@@ -92,7 +92,7 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
   const source = make_source(source_path, text);
   const sink = make_sink({ max: 200 });
 
-  const analysis = analyze_graph(source_path, sink);
+  const analysis = analyze_graph(source_path, sink, { target: "cpp" });
   const units = analysis.units;
   const entry_module = analysis.entry_module;
   if (entry_module === undefined) {

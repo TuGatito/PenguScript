@@ -4,6 +4,27 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Paquetes F5: invoke resuelve dependencias en loader, checker y LSP
+
+- **`src/project/layout.ts`**: layout de paquetes instalados a partir de
+  `pengu.toml`, `pengu.lock` y los checkouts; `PackageRecord`, `package_of`,
+  `entry_for` y detección de archivos de solo lectura. Si falta un checkout,
+  E0317 con la nota `pengu install`.
+- **`resolve_module_spec`**: orden estable — relativas/absolutas, `std/`
+  (intocable), ruta dentro del paquete actual, alias de dependencia, entry
+  por target/capa (`cpp`, `js`) y rutas internas del paquete.
+- **Loader**: `load_graph` construye el layout (salvo el LSP, que usa
+  `require_installed: false`), guarda el paquete de cada módulo y resuelve
+  los `invoke` contra la caché. `LoadedModule.package` y `ModuleGraph.layout`
+  quedan disponibles para el resto del pipeline.
+- **Driver**: `compile_cpp`/`compile_js` y `check` propagan el target; un
+  paquete `cpp` en JS (o viceversa) reporta E0812 en vez de E0301.
+- **LSP**: definición y documentLink apuntan al checkout; completion ve los
+  símbolos del paquete; renombrar un archivo de la caché se rechaza.
+- **Pruebas**: 16 casos nuevos de loader (alias, rutas internas, híbridos,
+  subpath, prioridad de `std/`, E0317, E0812), LSP y E2E con
+  compilación/ejecución en C++ y JavaScript.
+
 ## Paquetes F4: add, remove y update con edición segura
 
 - **`src/project/toml_edit.ts`**: edición textual de bloques

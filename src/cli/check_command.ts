@@ -84,7 +84,7 @@ export function run_check(
     const source = make_source(absolute, text);
     sources.set(absolute, source);
     const sink = make_sink({ max: 200 });
-    const analysis = analyze_graph(absolute, sink);
+    const analysis = analyze_graph(absolute, sink, { target: choice.target });
     // Con un `--target` explícito se comprueba además lo que ese backend no
     // sabe representar: `std/js/*` en C++ (E0518) y FFI/`meld` en JavaScript
     // (E0807), sin escribir archivos.

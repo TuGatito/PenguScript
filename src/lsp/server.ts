@@ -353,7 +353,7 @@ function handle_request(state: ServerState, message: JsonRpcMessage): void {
     case "textDocument/documentLink": {
       const file = uri === undefined ? undefined : file_of(state, uri);
       if (file === undefined) return respond(state, id, []);
-      respond(state, id, document_links(file));
+      respond(state, id, document_links(state.project as ProjectState, file));
       return;
     }
     case "textDocument/codeLens": {

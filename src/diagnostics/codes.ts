@@ -67,6 +67,7 @@ export const CODES = {
   invalid_any_cast: "E0514",
   not_first_class: "E0515",
   host_unsupported_target: "E0518",
+  package_layer: "E0812",
   await_outside_async: "E0516",
   async_not_allowed: "E0517",
 

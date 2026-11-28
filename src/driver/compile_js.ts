@@ -18,7 +18,7 @@ export function compile_js_file(path: string, options: CompileOptions = {}): Com
   const text = readFileSync(source_path, "utf8");
   const sink = make_sink({ max: 200 });
 
-  const analysis = analyze_graph(source_path, sink);
+  const analysis = analyze_graph(source_path, sink, { target: "js" });
   const entry_module = analysis.entry_module;
   const entry = entry_module === undefined ? undefined : analysis.units.find((unit) => unit.module === entry_module);
   if (sink.has_errors() || entry === undefined) {

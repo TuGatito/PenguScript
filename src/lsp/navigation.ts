@@ -5,6 +5,7 @@ import type { FileAnalysis, ProjectState } from "./project.ts";
 import type { LspDocumentSymbol, LspLocation } from "./protocol.ts";
 import { existing_symbol, span_to_source, to_lsp_range } from "./features.ts";
 import { is_bundled } from "../project/paths.ts";
+import { is_cache_file } from "../project/layout.ts";
 
 export function definition_at(project: ProjectState, file: FileAnalysis, offset: number): LspLocation | undefined {
   const symbol = existing_symbol(project, file, offset);
@@ -45,9 +46,13 @@ export interface PrepareRename {
 }
 
 // Lo que `prepareRename` necesita: rango del nombre y texto actual.
+function read_only(project: ProjectState, file: string): boolean {
+  return is_bundled(file) || (project.layout !== undefined && is_cache_file(project.layout, file));
+}
+
 export function prepare_rename_at(project: ProjectState, file: FileAnalysis, offset: number): PrepareRename | undefined {
   const symbol = existing_symbol(project, file, offset);
-  if (symbol === undefined || is_bundled(symbol.file)) return undefined;
+  if (symbol === undefined || read_only(project, symbol.file)) return undefined;
   return { range: to_lsp_range(file.source, symbol.span), placeholder: symbol.name };
 }
 
@@ -56,8 +61,8 @@ export function rename_at(project: ProjectState, file: FileAnalysis, offset: num
   const symbol = existing_symbol(project, file, offset);
   if (symbol === undefined) return undefined;
   if (symbol.scope === undefined && symbol.kind === "realm") return undefined;
-  // Renombrar `std/` rompería la biblioteca: se rechaza con mensaje claro.
-  if (is_bundled(symbol.file)) return undefined;
+  // Renombrar `std/` o un checkout de la caché rompería código ajeno.
+  if (read_only(project, symbol.file)) return undefined;
   const changes: Record<string, { range: Reference["range"]; newText: string }[]> = {};
   for (const reference of references_at(project, file, offset)) {
     const list = changes[reference.file] ?? [];

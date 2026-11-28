@@ -7,6 +7,8 @@ import type { Diagnostic } from "../diagnostics/diagnostic.ts";
 import { load_graph } from "../project/module_graph.ts";
 import { merge_host_types } from "../semantic/host_types.ts";
 import type { ParseCache } from "../project/module_graph.ts";
+import type { ProjectLayout } from "../project/layout.ts";
+import type { Target } from "./target.ts";
 import { same_method_signature } from "../semantic/module_info.ts";
 import type { EnchantedType } from "../semantic/type_env.ts";
 import { check_loaded_module } from "../semantic/checker.ts";
@@ -52,6 +54,9 @@ export interface AnalyzeOptions {
   readonly parse_cache?: ParseCache;
   // Raíz del proyecto cuando no debe deducirse del archivo (LSP con workspace).
   readonly root?: string;
+  readonly layout?: ProjectLayout;
+  readonly target?: Target;
+  readonly require_installed?: boolean;
 }
 
 export function analyze_project(source_path: string, options: AnalyzeOptions = {}): ProjectAnalysis {
@@ -59,6 +64,9 @@ export function analyze_project(source_path: string, options: AnalyzeOptions = {
     read_file: options.read_file,
     parse_cache: options.parse_cache,
     root: options.root,
+    layout: options.layout,
+    target: options.target,
+    require_installed: options.require_installed,
   });
 
   const modules: LoadedAnalysis[] = [];

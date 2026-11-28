@@ -110,6 +110,19 @@ manifiesto y el lock quedan intactos. `pengu remove <alias>` recalcula el
 grafo restante y `pengu update [alias]` conserva los commits de los demás
 paquetes. `--precise <ref>` reescribe solo esa ref.
 
+Una vez instalado, el paquete se usa como cualquier módulo:
+
+```pengu
+invoke "mi-lib"
+
+main = -> int
+  mi_lib::sumar(1, 2)
+```
+
+`invoke "mi-lib/src/extra"` resuelve una ruta interna y
+`invoke "mi-lib/js"` / `mi-lib/cpp` elige la capa de un paquete híbrido.
+`std/` siempre tiene prioridad sobre los alias de dependencia.
+
 `pengu.lock` guarda el commit completo, el checksum del subpath y los
 requerimientos de cada paquete. `pengu install --frozen` falla si el
 manifiesto o un checkout derivan del lock; `--force` reextrae el paquete

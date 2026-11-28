@@ -141,6 +141,7 @@ Formato: `archivo:línea:columna: severidad[código]: mensaje`.
 | E0807 | `js_target_unsupported` | El backend JS todavía no cubre esa construcción o ese comando. |
 | E0808 | `js_intrinsic_missing` | Un `declare` de la stdlib no tiene equivalente en el runtime JS. |
 | E0809 | `js_emit_failed` | El generador de JavaScript no puede traducir una construcción. |
+| E0812 | `package_layer` | El paquete no tiene capa C++/JS para el target solicitado. |
 
 ## LSP y bindgen (E09xx)
 

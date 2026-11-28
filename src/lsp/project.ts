@@ -16,6 +16,7 @@ import type { ProgramUnit } from "../codegen/cpp_module.ts";
 import { collect_type_realms } from "../codegen/cpp_module.ts";
 import type { ModuleInfo } from "../semantic/module_info.ts";
 import type { ParseCache } from "../project/module_graph.ts";
+import type { ProjectLayout } from "../project/layout.ts";
 import { build_index } from "./index.ts";
 
 export interface FileAnalysis {
@@ -36,6 +37,7 @@ export interface ProjectState {
   readonly units: readonly ProgramUnit[];
   readonly entry_module: ModuleInfo;
   readonly type_realms: ReadonlyMap<string, string>;
+  readonly layout: ProjectLayout | undefined;
 }
 
 // `overlays` son los buffers sin guardar, indexados por ruta absoluta:
@@ -56,6 +58,7 @@ export function build_project(
     read_file: (path) => overlays.get(path),
     parse_cache: options.parse_cache,
     root: options.root,
+    require_installed: false,
   });
 
   const files = new Map<string, FileAnalysis>();
@@ -87,6 +90,7 @@ export function build_project(
     units,
     entry_module,
     type_realms: collect_type_realms(units),
+    layout: project.graph.layout,
   };
 }
 

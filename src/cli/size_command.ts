@@ -39,7 +39,7 @@ export function run_size(
   const file = resolve(resolution.file);
   const json = flags.json === true;
   const sink = make_sink({ max: 200 });
-  const analysis = analyze_graph(file, sink);
+  const analysis = analyze_graph(file, sink, { target: "cpp" });
   if (sink.has_errors()) {
     return { exit_code: 1, output: render_diagnostics(sink.diagnostics, new Map(), { color: false }) };
   }

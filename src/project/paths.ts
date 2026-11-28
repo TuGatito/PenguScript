@@ -4,6 +4,9 @@ import { existsSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { STD_SOURCES } from "./std_bundle.ts";
+import type { ManifestTarget } from "./manifest.ts";
+import type { PackageRecord, ProjectLayout } from "./layout.ts";
+import { entry_for } from "./layout.ts";
 
 const MANIFEST = "pengu.toml";
 
@@ -45,6 +48,117 @@ function bundled_candidates(spec: string): string[] {
 }
 
 // Convierte una ruta de `invoke` en un archivo `.pengu`.
+export interface ResolveContext {
+  readonly from_file: string;
+  readonly spec: string;
+  readonly package: PackageRecord;
+  readonly layout: ProjectLayout;
+  readonly target: ManifestTarget;
+}
+
+export type ResolveFailure =
+  | { readonly kind: "not_found"; readonly tried: readonly string[] }
+  | { readonly kind: "not_installed"; readonly alias: string; readonly tried: readonly string[] }
+  | { readonly kind: "layer"; readonly alias: string; readonly layer: string; readonly target: ManifestTarget };
+
+export type ResolveResult =
+  | { readonly ok: true; readonly file: string }
+  | { readonly ok: false; readonly failure: ResolveFailure };
+
+function candidates(base: string): readonly string[] {
+  return [base, `${base}.pengu`, `${base}.d.pengu`, join(base, "index.pengu")];
+}
+
+function first_file(bases: readonly string[]): string | undefined {
+  for (const base of bases) {
+    for (const candidate of candidates(base)) {
+      if (is_file(candidate)) return candidate;
+    }
+  }
+  return undefined;
+}
+
+function tried_for(bases: readonly string[]): readonly string[] {
+  return bases.flatMap((base) => candidates(base));
+}
+
+export function resolve_module_spec(context: ResolveContext): ResolveResult {
+  const { from_file, spec, package: owner, layout, target } = context;
+
+  // 1. Rutas relativas o absolutas: nunca caen en un alias.
+  if (spec.startsWith("./") || spec.startsWith("../") || isAbsolute(spec)) {
+    const base = isAbsolute(spec) ? spec : resolve(dirname(from_file), spec);
+    const file = first_file([base]);
+    return file === undefined ? { ok: false, failure: { kind: "not_found", tried: tried_for([base]) } } : { ok: true, file };
+  }
+
+  // 2. std/ es intocable y manda sobre cualquier alias de dependencia.
+  if (spec.startsWith("std/")) {
+    const file = resolve_module_file(from_file, spec, layout.root.root);
+    if (file !== undefined) return { ok: true, file };
+    const base = join(layout.root.root, spec);
+    return { ok: false, failure: { kind: "not_found", tried: tried_for([base, join(BUNDLED_STD, spec.slice(4))]) } };
+  }
+
+  // 3. Dentro del paquete que contiene el archivo actual.
+  const local = join(owner.root, spec);
+  const local_file = first_file([local]);
+  if (local_file !== undefined) return { ok: true, file: local_file };
+
+  // 4. Alias de dependencia del paquete actual (nunca globales).
+  const parts = spec.split("/");
+  const alias = parts[0] ?? "";
+  const dependency = owner.requires.get(alias);
+  if (dependency === undefined) {
+    const declared = owner.manifest.dependencies.has(alias) || owner.manifest.dev_dependencies.has(alias);
+    return {
+      ok: false,
+      failure: {
+        kind: declared ? "not_installed" : "not_found",
+        alias,
+        tried: tried_for([local]),
+      },
+    };
+  }
+
+  const rest = parts.slice(1);
+  if (rest.length === 0) {
+    const entry = entry_for(dependency.manifest, target);
+    if (entry === undefined) {
+      return { ok: false, failure: { kind: "layer", alias, layer: target, target } };
+    }
+    const base = join(dependency.root, entry);
+    const file = first_file([base]);
+    return file === undefined
+      ? { ok: false, failure: { kind: "not_found", tried: tried_for([base]) } }
+      : { ok: true, file };
+  }
+
+  const layer = rest[0] ?? "";
+  const layer_entry = dependency.manifest.targets.get(layer as ManifestTarget)?.entry;
+  if ((layer === "cpp" || layer === "js") && layer_entry !== undefined) {
+    const tail = rest.slice(1).join("/");
+    if (tail === "") {
+      const base = join(dependency.root, layer_entry);
+      const file = first_file([base]);
+      return file === undefined
+        ? { ok: false, failure: { kind: "not_found", tried: tried_for([base]) } }
+        : { ok: true, file };
+    }
+    const bases = [join(dependency.root, layer_entry, tail), join(dependency.root, dirname(layer_entry), tail)];
+    const file = first_file(bases);
+    return file === undefined
+      ? { ok: false, failure: { kind: "not_found", tried: tried_for(bases) } }
+      : { ok: true, file };
+  }
+
+  const base = join(dependency.root, rest.join("/"));
+  const file = first_file([base]);
+  return file === undefined
+    ? { ok: false, failure: { kind: "not_found", tried: tried_for([base]) } }
+    : { ok: true, file };
+}
+
 export function resolve_module_file(from_file: string, spec: string, root: string): string | undefined {
   const relative = spec.startsWith(".") ? resolve(dirname(from_file), spec) : isAbsolute(spec) ? spec : undefined;
   const bases = relative !== undefined ? [relative] : [

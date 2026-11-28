@@ -4,8 +4,8 @@
 // en orden de dependencias. Los diagnósticos se acumulan para que el
 // driver los muestre una sola vez.
 
-import { readFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import type { Diagnostic } from "../diagnostics/diagnostic.ts";
 import { error as make_error } from "../diagnostics/diagnostic.ts";
 import { CODES } from "../diagnostics/codes.ts";
@@ -17,7 +17,13 @@ import type { Span } from "../util/span.ts";
 import { collect_module, same_method_signature } from "../semantic/module_info.ts";
 import type { ModuleInfo } from "../semantic/module_info.ts";
 import { symbol_type_of } from "../semantic/external.ts";
-import { find_project_root, read_source, resolve_module_file } from "./paths.ts";
+import { find_project_root, read_source, resolve_module_file, resolve_module_spec } from "./paths.ts";
+import type { ResolveFailure } from "./paths.ts";
+import type { PackageRecord, ProjectLayout } from "./layout.ts";
+import { load_layout, package_of } from "./layout.ts";
+import { parse_manifest } from "./manifest.ts";
+import type { Target } from "../driver/target.ts";
+import { DEFAULT_TARGET } from "../driver/target.ts";
 
 export interface SelectiveImport {
   readonly module: LoadedModule;
@@ -30,6 +36,7 @@ export interface LoadedModule {
   readonly info: ModuleInfo;
   readonly imports: Map<string, LoadedModule>;
   readonly selective: Map<string, SelectiveImport>;
+  readonly package: PackageRecord | undefined;
 }
 
 export interface ModuleGraph {
@@ -38,6 +45,8 @@ export interface ModuleGraph {
   readonly diagnostics: readonly Diagnostic[];
   // Diagnósticos por archivo: el LSP los publica documento a documento.
   readonly by_file: ReadonlyMap<string, readonly Diagnostic[]>;
+  // Layout de paquetes cuando el proyecto tiene pengu.toml.
+  readonly layout: ProjectLayout | undefined;
 }
 
 // Caché de parseo por contenido: si el texto no cambió, el AST se reutiliza.
@@ -73,6 +82,9 @@ export interface LoadOptions {
   readonly root?: string;
   // Reutiliza el AST de los archivos cuyo contenido no cambió.
   readonly parse_cache?: ParseCache;
+  readonly layout?: ProjectLayout;
+  readonly target?: Target;
+  readonly require_installed?: boolean;
 }
 
 interface LoadState {
@@ -84,6 +96,8 @@ interface LoadState {
   readonly root: string;
   readonly read_file: ((path: string) => string | undefined) | undefined;
   readonly parse_cache: ParseCache | undefined;
+  readonly layout: ProjectLayout | undefined;
+  readonly target: Target;
 }
 
 // Un diagnóstico se guarda en la lista global y en la de su archivo.
@@ -191,6 +205,31 @@ function is_type_declaration(decl: DeclNode): decl is DeclNode & { readonly name
   }
 }
 
+function resolution_error(failure: ResolveFailure, span: Span): Diagnostic {
+  if (failure.kind === "not_installed") {
+    return make_error(
+      CODES.package_not_installed,
+      "la dependencia «" + failure.alias + "» no está instalada",
+      span,
+      "ejecuta pengu install",
+    );
+  }
+  if (failure.kind === "layer") {
+    return make_error(
+      CODES.package_layer,
+      "el paquete «" + failure.alias + "» no tiene capa " + failure.layer.toUpperCase() + " para el target elegido",
+      span,
+      "usa un paquete con la capa adecuada o cambia --target",
+    );
+  }
+  return make_error(
+    CODES.module_not_found,
+    "no se encuentra el módulo",
+    span,
+    "se buscó: " + failure.tried.slice(0, 8).join(", "),
+  );
+}
+
 function load_one(state: LoadState, file: string): LoadedModule | undefined {
   const cached = state.loaded.get(file);
   if (cached !== undefined) return cached;
@@ -240,10 +279,27 @@ function load_one(state: LoadState, file: string): LoadedModule | undefined {
 
   state.visiting.add(file);
 
+  const owner = state.layout === undefined ? undefined : (package_of(state.layout, file) ?? state.layout.root);
   const imports = new Map<string, LoadedModule>();
   const imports_by_alias = new Map<string, LoadedModule>();
   for (const [alias, imported] of info.imports) {
-    const resolved = resolve_module_file(file, imported.path, state.root);
+    let resolved: string | undefined;
+    if (state.layout !== undefined && owner !== undefined) {
+      const result = resolve_module_spec({
+        from_file: file,
+        spec: imported.path,
+        package: owner,
+        layout: state.layout,
+        target: state.target,
+      });
+      if (!result.ok) {
+        report(state, resolution_error(result.failure, imported.span));
+        continue;
+      }
+      resolved = result.file;
+    } else {
+      resolved = resolve_module_file(file, imported.path, state.root);
+    }
     // Todos los módulos de `std/` son archivos: si uno no resuelve, es un
     // error del proyecto (o un compilador instalado sin esa parte de la
     // biblioteca), no algo que se pueda ignorar en silencio.
@@ -290,7 +346,7 @@ function load_one(state: LoadState, file: string): LoadedModule | undefined {
 
   state.visiting.delete(file);
 
-  const module: LoadedModule = { file, program: parse.program, info, imports, selective };
+  const module: LoadedModule = { file, program: parse.program, info, imports, selective, package: owner };
   state.loaded.set(file, module);
   state.order.push(module);
   return module;
@@ -298,6 +354,37 @@ function load_one(state: LoadState, file: string): LoadedModule | undefined {
 
 export function load_graph(entry_file: string, options: LoadOptions = {}): ModuleGraph {
   const root = options.root ?? find_project_root(dirname(entry_file));
+  const target = options.target ?? DEFAULT_TARGET;
+  let layout = options.layout;
+  const manifest_path = join(root, "pengu.toml");
+  if (layout === undefined && existsSync(manifest_path)) {
+    const loaded = load_layout(manifest_path, {
+      target,
+      require_installed: options.require_installed ?? true,
+    });
+    if (!loaded.ok) {
+      // Manifiestos mínimos usados solo como marcador de raíz (tests y
+      // utilidades que llaman al driver directamente) siguen usando el
+      // resolvedor histórico. El CLI valida el manifiesto antes de compilar.
+      let root_manifest_valid = false;
+      try {
+        root_manifest_valid = parse_manifest(manifest_path, readFileSync(manifest_path, "utf8")).ok;
+      } catch {
+        root_manifest_valid = false;
+      }
+      if (root_manifest_valid) {
+        const by_file = new Map<string, Diagnostic[]>();
+        for (const diagnostic of loaded.diagnostics) {
+          const list = by_file.get(diagnostic.span.file);
+          if (list === undefined) by_file.set(diagnostic.span.file, [diagnostic]);
+          else list.push(diagnostic);
+        }
+        return { entry: undefined, order: [], diagnostics: loaded.diagnostics, by_file, layout: undefined };
+      }
+    } else {
+      layout = loaded.layout;
+    }
+  }
   const state: LoadState = {
     loaded: new Map(),
     visiting: new Set(),
@@ -307,6 +394,8 @@ export function load_graph(entry_file: string, options: LoadOptions = {}): Modul
     root,
     read_file: options.read_file,
     parse_cache: options.parse_cache,
+    layout,
+    target,
   };
   const entry = load_one(state, entry_file);
   check_realm_collisions(state);
@@ -316,5 +405,6 @@ export function load_graph(entry_file: string, options: LoadOptions = {}): Modul
     order: state.order,
     diagnostics: state.diagnostics,
     by_file: state.by_file,
+    layout,
   };
 }
