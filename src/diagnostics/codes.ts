@@ -32,6 +32,7 @@ export const CODES = {
   not_const_evaluable: "E0308",
   manifest_syntax: "E0309",
   manifest_invalid: "E0310",
+  template_unknown: "E0316",
 
   duplicate_symbol: "E0401",
   reserved_name: "E0402",

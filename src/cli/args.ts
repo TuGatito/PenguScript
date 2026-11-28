@@ -24,6 +24,8 @@ const VALUE_FLAGS = new Set([
   "base-module",
   "only",
   "ts",
+  "template",
+  "name",
 ]);
 
 // Estos flags aceptan valores que empiezan por `-` (`--link -lraylib`).

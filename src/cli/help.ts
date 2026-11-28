@@ -10,6 +10,7 @@ export const COMMANDS = [
   "ts-bindgen",
   "size",
   "init",
+  "new",
   "doctor",
   "clean",
 ] as const;
@@ -35,7 +36,8 @@ export function main_help(): string {
     "  lsp       Inicia el servidor de lenguaje (JSON-RPC por stdio).",
     "  bindgen   Genera declaraciones .d.pengu desde cabeceras C/C++.",
     "  size      Mide tamaños y alineación reales de los tipos del proyecto.",
-    "  init      Crea un proyecto nuevo con pengu.toml y src/main.pengu.",
+    "  init      Crea un proyecto o librería con una plantilla oficial.",
+    "  new       Crea un directorio nuevo con una plantilla oficial.",
     "  doctor    Muestra el toolchain y la stdlib que usa el compilador.",
     "  clean     Borra la caché de compilación.",
     "",
@@ -117,9 +119,16 @@ const COMMAND_HELP: Readonly<Record<CommandName, string>> = {
     "  --json             Informe en JSON (implica --report).",
   ].join("\n"),
   init: [
-    `Uso: ${TOOL_NAME} init [directorio]`,
+    `Uso: ${TOOL_NAME} init [directorio] [--template <tipo>] [--name <paquete>]`,
     "",
-    "  Crea pengu.toml, src/main.pengu y .gitignore.",
+    "  Plantillas: bin (defecto), pengu-lib, cpp-lib, js-lib, hybrid-lib.",
+    "  No sobrescribe archivos existentes.",
+  ].join("\n"),
+  new: [
+    `Uso: ${TOOL_NAME} new <nombre> [--template <tipo>] [--name <paquete>]`,
+    "",
+    "  Crea el directorio y lo rellena con la plantilla indicada.",
+    "  El directorio debe no existir o estar vacío.",
   ].join("\n"),
   doctor: [
     `Uso: ${TOOL_NAME} doctor [--json]`,

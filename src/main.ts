@@ -5,6 +5,7 @@ import { run_check } from "./cli/check_command.ts";
 import { run_build } from "./cli/build_command.ts";
 import { run_run } from "./cli/run_command.ts";
 import { run_init } from "./cli/init_command.ts";
+import { run_new } from "./cli/new_command.ts";
 import { run_clean } from "./cli/clean_command.ts";
 import { run_fmt } from "./cli/fmt_command.ts";
 import { run_lsp } from "./cli/lsp_command.ts";
@@ -106,6 +107,12 @@ function main(argv: readonly string[]): number {
     }
     case "init": {
       const result = run_init(args);
+      if (result.exit_code === 0) print(result.output);
+      else print_error(result.output);
+      return result.exit_code;
+    }
+    case "new": {
+      const result = run_new(args);
       if (result.exit_code === 0) print(result.output);
       else print_error(result.output);
       return result.exit_code;

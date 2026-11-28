@@ -4,6 +4,28 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Plantillas F2: init/new con los cuatro arquetipos
+
+- **Registro de plantillas** (`src/templates/`): `bin`, `pengu-lib`, `cpp-lib`,
+  `js-lib` y `hybrid-lib`. Cada generador vive en TypeScript dentro del
+  binario; no depende de un directorio `templates/` externo.
+- **`pengu init [dir] [--template <tipo>] [--name <paquete>]`**: crea el
+  proyecto con la plantilla elegida, exige un `pengu.toml` ausente y comprueba
+  todos los destinos antes de escribir. Nunca sobrescribe archivos.
+- **`pengu new <nombre>`**: atajo que crea el directorio, exige que no exista
+  o esté vacío y usa el basename como nombre de paquete.
+- **Plantillas**:
+  - `bin`: proyecto ejecutable mínimo con `README` y `.gitignore`.
+  - `pengu-lib`: núcleo portable con ejemplo en `examples/`.
+  - `cpp-lib`: cabecera, `demo.c`, `.d.pengu`, envoltorio y `[native]`.
+  - `js-lib`: `std/js/dom`, `[targets.js]` y guía de `ts-bindgen`.
+  - `hybrid-lib`: `core` portable + `cpp` nativo + `js` navegador, con dos
+    aplicaciones de ejemplo y capas declaradas en `[targets.*]`.
+- **`--template` desconocido**: E0316 con la lista de plantillas oficiales.
+- **Pruebas**: 20 casos entre CLI y E2E; cada plantilla se genera y se valida
+  con `pengu check`, y `bin`, `pengu-lib`, `js-lib` e `hybrid-lib` ejecutan sus
+  ejemplos en el backend que les corresponde.
+
 ## Paquetes F1: parser TOML y manifiesto tipado
 
 - **`src/project/toml.ts`** (nuevo): parser del subconjunto de TOML que usan

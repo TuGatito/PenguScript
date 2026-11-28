@@ -54,6 +54,7 @@ Formato: `archivo:línea:columna: severidad[código]: mensaje`.
 | E0308 | `not_const_evaluable` | `static mut` con un valor que no se puede calcular en compilación. |
 | E0309 | `manifest_syntax` | `pengu.toml` no es TOML válido (clave duplicada, tabla repetida, cadena sin cerrar…). |
 | E0310 | `manifest_invalid` | El manifiesto no cumple el esquema: clave desconocida, tipo incorrecto, combinación bin/lib o nativa inválida, ruta `entry` fuera del paquete. |
+| E0316 | `template_unknown` | `--template` con un tipo que no existe; se listan las plantillas oficiales. |
 
 ## Símbolos (E04xx)
 

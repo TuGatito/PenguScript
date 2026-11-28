@@ -84,6 +84,10 @@ const ARCH_NAMES = new Set(["x86_64", "x64", "amd64", "aarch64", "arm64"]);
 const PACKAGE_NAME = /^[a-z][a-z0-9_-]*$/;
 const VERSION = /^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?$/;
 
+export function is_package_name(value: string): boolean {
+  return PACKAGE_NAME.test(value);
+}
+
 interface ManifestState {
   readonly source: Source;
   readonly diagnostics: Diagnostic[];
@@ -212,7 +216,7 @@ function parse_package(state: ManifestState, table: TomlTable): PackageInfo | un
 
   if (name === undefined || version === undefined || entry === undefined) return undefined;
 
-  if (!PACKAGE_NAME.test(name.value)) {
+  if (!is_package_name(name.value)) {
     report(state, "nombre de paquete no válido", name.span, "usa minúsculas, números, «-» o «_» y empieza por letra");
   }
   if (!VERSION.test(version.value)) {
@@ -380,7 +384,7 @@ function parse_dependency_table(
   alias: string,
   table: TomlTable,
 ): DependencyInfo | undefined {
-  if (!PACKAGE_NAME.test(alias)) {
+  if (!is_package_name(alias)) {
     report(state, "alias de dependencia no válido «" + alias + "»", table.span, "usa minúsculas, números, «-» o «_»");
     return undefined;
   }
