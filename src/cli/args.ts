@@ -19,6 +19,7 @@ const VALUE_FLAGS = new Set([
   "int64",
   "type",
   "compiler",
+  "cc",
   "base",
   "base-realm",
   "base-module",

@@ -28,6 +28,8 @@ import { make_source, span_from } from "../util/span.ts";
 import { find_cxx } from "./toolchain.ts";
 import { link_flags } from "./link.ts";
 import { compile_js_file } from "./compile_js.ts";
+import type { NativePlan } from "./native.ts";
+import { plan_native } from "./native.ts";
 import type { Target } from "./target.ts";
 import { DEFAULT_TARGET } from "./target.ts";
 import type { Int64Mode } from "../codegen/js_types.ts";
@@ -36,6 +38,7 @@ export interface CompileOptions {
   // Objetos o bibliotecas extra para el enlazador (`.o`, `.a`, `-lm`...).
   readonly link?: readonly string[];
   readonly compiler?: string;
+  readonly cc?: string;
   readonly out_dir?: string;
   // Backend de generación (`--target`). Por defecto, C++20.
   readonly target?: Target;
@@ -63,6 +66,7 @@ export interface CompileResult {
   readonly output_dir?: string;
   readonly js_entry_path?: string;
   readonly files?: readonly string[];
+  readonly native_plan?: NativePlan;
 }
 
 export function compile_file(path: string, options: CompileOptions = {}): CompileResult {
@@ -105,7 +109,19 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
   }
   // Los módulos pueden declarar sus bibliotecas con `link "..."`; se
   // suman a las de la línea de órdenes.
-  const link = link_flags([...units.flatMap((unit) => unit.module.links), ...(options.link ?? [])]);
+  const native = plan_native(analysis.graph.layout, "cpp", {
+    release: options.release === true,
+    cc: options.cc,
+  });
+  if (!native.ok) {
+    for (const diagnostic of native.diagnostics) sink.add(diagnostic);
+    return { ok: false, target: "cpp", diagnostics: sink.diagnostics, output: "", source_path };
+  }
+  const link = link_flags([
+    ...native.plan.link_args,
+    ...units.flatMap((unit) => unit.module.links),
+    ...(options.link ?? []),
+  ]);
   const generated = generate_program(units, entry_module, sink);
 
   if (sink.has_errors()) {
@@ -136,6 +152,7 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
     generated.code,
     RUNTIME_HEADER,
     compiler,
+    native.plan.fingerprint,
     ...link,
   ].join("\u0000");
   const cache_dir = options.out_dir ?? join(dirname(source_path), ".pengu-cache", content_hash(source_path, cache_key));
@@ -154,6 +171,7 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
       binary_path,
       cache_dir,
       reused: true,
+      native_plan: native.plan,
     };
   }
 
@@ -169,14 +187,15 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
 
   if (compile.status !== 0) {
     const stderr = (compile.stderr ?? "").trim();
+    const linker = /undefined reference|undefined symbol|collect2|linker command failed|duplicate symbol|cannot find -l|ld:\s/i.test(stderr);
     return {
       ok: false,
       target: "cpp",
       output: stderr,
       diagnostics: [
         make_diagnostic({
-          code: CODES.compile_failed,
-          message: "el compilador de C++ rechazó el código generado",
+          code: linker ? CODES.native_link : CODES.compile_failed,
+          message: linker ? "el enlazador rechazó el plan nativo" : "el compilador de C++ rechazó el código generado",
           span: span_from(source, 0, 0),
           notes: stderr.length > 0 ? [stderr.slice(-4000)] : [],
         }),
@@ -196,6 +215,7 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
     cpp_path,
     binary_path,
     cache_dir,
+    native_plan: native.plan,
   };
 }
 

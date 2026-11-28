@@ -40,6 +40,7 @@ export const CODES = {
   template_unknown: "E0316",
   package_not_installed: "E0317",
   package_subpath: "E0319",
+  native_path: "E0318",
 
   duplicate_symbol: "E0401",
   reserved_name: "E0402",
@@ -67,6 +68,8 @@ export const CODES = {
   invalid_any_cast: "E0514",
   not_first_class: "E0515",
   host_unsupported_target: "E0518",
+  native_build: "E0810",
+  native_link: "E0811",
   package_layer: "E0812",
   await_outside_async: "E0516",
   async_not_allowed: "E0517",

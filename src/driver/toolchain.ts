@@ -7,6 +7,7 @@
 import { spawnSync } from "node:child_process";
 
 const CANDIDATES = ["g++", "clang++", "c++"] as const;
+const C_CANDIDATES = ["cc", "gcc", "clang"] as const;
 
 export interface ToolchainInfo {
   readonly compiler: string;
@@ -18,6 +19,16 @@ export function find_cxx(preferred?: string): string | undefined {
     return command_available(preferred) ? preferred : undefined;
   }
   for (const candidate of CANDIDATES) {
+    if (command_available(candidate)) return candidate;
+  }
+  return undefined;
+}
+
+export function find_cc(preferred?: string): string | undefined {
+  const env = process.env.PENGU_CC;
+  const choice = preferred ?? (env !== undefined && env !== "" ? env : undefined);
+  if (choice !== undefined) return command_available(choice) ? choice : undefined;
+  for (const candidate of C_CANDIDATES) {
     if (command_available(candidate)) return candidate;
   }
   return undefined;

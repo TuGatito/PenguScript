@@ -4,6 +4,23 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Paquetes F6: enlace nativo transitivo, fuentes C y entorno de ejecución
+
+- **`src/driver/native.ts`**: plan nativo con merge `[native]` → sistema →
+  arquitectura, deduplicación de rutas, validación E0318, compilación
+  cacheada de `c_sources`, objetos, `.a`, `.so`, `-l`, `rpath` y fingerprint
+  para invalidar el binario. `runtime_env` prepara `LD_LIBRARY_PATH`,
+  `DYLD_LIBRARY_PATH` o `PATH` sin pisar el valor anterior.
+- **Enlace**: `compile_cpp` incluye el plan nativo en la orden y en la clave
+  de caché; un fallo del enlazador se reporta como E0811 y uno de C como
+  E0810. `pengu build` muestra `  dinámicas:` y `pengu run` ejecuta con el
+  entorno nativo. `--cc` y `PENGU_CC` eligen el compilador de C.
+- **Alcance**: el plan recorre la app y las dependencias transitivas en
+  post-orden, así que un `.a` de A y un `c_sources` de B llegan ambos al
+  enlace aunque A no importe el código de B.
+- **Pruebas**: 11 casos nuevos de plan/merge/rpath, c_sources, `.a`, `.so`,
+  transitivas, E0318, E0810, E0811 y el aviso de dinámicas.
+
 ## Paquetes F5: invoke resuelve dependencias en loader, checker y LSP
 
 - **`src/project/layout.ts`**: layout de paquetes instalados a partir de

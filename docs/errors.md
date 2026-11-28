@@ -61,6 +61,7 @@ Formato: `archivo:línea:columna: severidad[código]: mensaje`.
 | E0315 | `dependency_manifest` | El paquete descargado no tiene un `pengu.toml` válido en su subpath. |
 | E0316 | `template_unknown` | `--template` con un tipo que no existe; se listan las plantillas oficiales. |
 | E0317 | `package_not_installed` | `invoke` usa una dependencia cuyo checkout no está en la caché. |
+| E0318 | `native_path` | Ruta de `[native]` inexistente o extensión de `c_sources` no válida. |
 | E0319 | `package_subpath` | El subpath solicitado no existe en el commit o no contiene manifiesto. |
 
 ## Símbolos (E04xx)
@@ -141,6 +142,8 @@ Formato: `archivo:línea:columna: severidad[código]: mensaje`.
 | E0807 | `js_target_unsupported` | El backend JS todavía no cubre esa construcción o ese comando. |
 | E0808 | `js_intrinsic_missing` | Un `declare` de la stdlib no tiene equivalente en el runtime JS. |
 | E0809 | `js_emit_failed` | El generador de JavaScript no puede traducir una construcción. |
+| E0810 | `native_build` | El compilador de C rechazó una fuente de `c_sources`. |
+| E0811 | `native_link` | El enlazador rechazó el plan nativo (símbolo ausente, lib incompatible). |
 | E0812 | `package_layer` | El paquete no tiene capa C++/JS para el target solicitado. |
 
 ## LSP y bindgen (E09xx)

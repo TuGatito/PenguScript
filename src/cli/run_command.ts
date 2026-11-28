@@ -11,6 +11,7 @@ import { render_entry_failure, resolve_entry } from "./entry.ts";
 import { parse_target } from "../driver/target.ts";
 import { parse_int64_mode } from "../codegen/js_types.ts";
 import { run_js_entry } from "../driver/js_runner.ts";
+import { runtime_env } from "../driver/native.ts";
 
 export interface RunResult {
   readonly exit_code: number;
@@ -31,6 +32,7 @@ export function run_run(args: ParsedArgs): RunResult {
 
   const result = compile_file(file, {
     compiler: flag_string(args, "compiler"),
+    cc: flag_string(args, "cc"),
     link: link === undefined ? [] : link.split(",").map((item) => item.trim()).filter((item) => item.length > 0),
     target: choice.target,
     release: flag_bool(args, "release"),
@@ -50,6 +52,9 @@ export function run_run(args: ParsedArgs): RunResult {
   if (result.binary_path === undefined) {
     return { exit_code: 1, output: explain_failure(result, file) };
   }
-  const execution = spawnSync(result.binary_path, args.passthrough, { stdio: "inherit" });
+  const execution = spawnSync(result.binary_path, args.passthrough, {
+    stdio: "inherit",
+    env: result.native_plan === undefined ? process.env : runtime_env(result.native_plan, process.env),
+  });
   return { exit_code: execution.status ?? 1, output: "" };
 }

@@ -38,6 +38,7 @@ export function run_build(args: ParsedArgs): CommandResult {
 
   const result = compile_file(file, {
     compiler,
+    cc: flag_string(args, "cc"),
     link: link === undefined ? [] : link.split(",").map((item) => item.trim()).filter((item) => item.length > 0),
     target: choice.target,
     out: out === undefined ? undefined : resolve(out),
@@ -75,7 +76,10 @@ export function run_build(args: ParsedArgs): CommandResult {
     }
   }
   const extra = emit_cpp_notice(args, file, result);
-  return { exit_code: 0, output: extra === undefined ? message : `${message}\n${extra}` };
+  const runtime = result.native_plan?.runtime_dirs ?? [];
+  const dynamic = runtime.length === 0 ? undefined : `  dinámicas: ${runtime.join(", ")}`;
+  const output = [message, dynamic, extra].filter((line) => line !== undefined).join("\n");
+  return { exit_code: 0, output };
 }
 
 // `--emit-cpp`: copia el `.cpp` generado y la cabecera del runtime junto al

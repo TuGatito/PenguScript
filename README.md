@@ -129,6 +129,29 @@ manifiesto o un checkout derivan del lock; `--force` reextrae el paquete
 afectado. La caché vive en `PENGU_CACHE_DIR` si está definida, o en
 `${XDG_CACHE_HOME:-~/.cache}/pengu` en Linux. `pengu clean` no la borra.
 
+### Dependencias nativas
+
+Un paquete `cpp` o `hybrid` declara sus artefactos en `[native]`:
+
+```toml
+[native]
+include_dirs = ["native/include"]
+lib_dirs = ["native/lib"]
+static_libs = ["native/lib/libdemo.a"]
+shared_libs = ["native/lib/libdemo.so"]
+c_sources = ["native/src/demo.c"]
+links = ["m"]
+```
+
+Las rutas son relativas al `pengu.toml`; `[native.linux]`,
+`[native.windows]`, `[native.macos]` y sus variantes por arquitectura se
+mezclan en orden base → sistema → arquitectura. Las fuentes C se compilan y
+cachean en `.pengu-cache/native/`; `pengu build` añade `-L`, objetos, `.a`,
+`.so` y `-l`, con `rpath` en Linux/macOS. `pengu build` avisa de las
+dinámicas con `  dinámicas:` y `pengu run` prepara `LD_LIBRARY_PATH` (o
+`DYLD_LIBRARY_PATH`/`PATH` según el sistema) sin que haya que exportar nada.
+`--cc` o `PENGU_CC` eligen el compilador de C.
+
 Los módulos `std/js/*` describen objetos del navegador (DOM, Canvas,
 `localStorage`, `fetch`…) y solo existen con `--target js`: compilar con
 `--target cpp` un programa que los invoque informa `E0518`. Junto al catálogo
