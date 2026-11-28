@@ -4,6 +4,36 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Paquetes F1: parser TOML y manifiesto tipado
+
+- **`src/project/toml.ts`** (nuevo): parser del subconjunto de TOML que usan
+  `pengu.toml` y `pengu.lock` — tablas, claves punteadas, strings básicos y
+  literales, enteros, booleanos y arrays multilínea— con `span` real en cada
+  valor. Rechaza con E0309 lo que no soporta (floats, tablas inline, arrays de
+  tablas, claves o tablas duplicadas, cadenas sin cerrar) en vez de
+  interpretarlo a medias.
+- **`src/project/manifest.ts`** (nuevo): manifiesto tipado con `[package]`
+  (`type = "bin" | "lib"`, `kind = "pengu" | "cpp" | "js" | "hybrid"`),
+  `[targets.cpp]`/`[targets.js]`, `[native]` base + `[native.<os>]` +
+  `[native.<os>.<arch>]`, y dependencias runtime/desarrollo. Valida el
+  esquema con E0310: claves desconocidas, tipos incorrectos, combinaciones
+  `type`/`kind` inválidas, `entry` fuera del paquete, alias repetidos,
+  dependencia de sí mismo y rutas nativas mal formadas.
+- **Retrocompatibilidad**: un `pengu.toml` con `[package]` `name`,
+  `version` y `entry` sigue funcionando y se interpreta como `bin`/`pengu`.
+  El `pengu.toml` del repositorio no necesita cambios.
+- **`src/cli/entry.ts`**: `resolve_entry` reemplaza la regex de `entry` y
+  devuelve los diagnósticos del manifiesto. `check`, `build`, `run` y `size`
+  los pintan con caret (y `check --json` los serializa) en vez de caer en
+  silencio a `main.pengu`.
+- **Diagnósticos**: E0309 `manifest_syntax` y E0310 `manifest_invalid`, con
+  filas en `docs/errors.md`.
+- **Pruebas**: 35 casos nuevos entre parser TOML, manifiesto y CLI; se cubren
+  tablas, spans, arrays, escapes, defaults, nativos por SO/arquitectura,
+  dependencias y cada error de esquema. El script `test` pasa a
+  `bun test --isolate --timeout 30000`: cada archivo arranca con su propio
+  registro de módulos y los mocks de la extensión no se filtran entre pruebas.
+
 ## Extensión de VS Code: resaltado completo del lenguaje
 
 - **Gramática reescrita** (`editors/vscode/syntaxes/pengu.tmLanguage.json`): la

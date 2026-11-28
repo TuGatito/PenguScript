@@ -8,7 +8,7 @@ import { render_diagnostics } from "../diagnostics/render.ts";
 import { make_source } from "../util/span.ts";
 import { readFileSync } from "node:fs";
 import { flag_bool, flag_string, type ParsedArgs } from "./args.ts";
-import { default_entry } from "./entry.ts";
+import { render_entry_failure, resolve_entry } from "./entry.ts";
 import { parse_target } from "../driver/target.ts";
 import { parse_int64_mode } from "../codegen/js_types.ts";
 
@@ -23,7 +23,11 @@ function options_out(args: ParsedArgs): boolean {
 }
 
 export function run_build(args: ParsedArgs): CommandResult {
-  const file = default_entry(args.positionals);
+  const resolution = resolve_entry(args.positionals);
+  if (!resolution.ok) {
+    return { exit_code: 1, output: render_entry_failure(resolution.failure, process.stderr.isTTY === true) };
+  }
+  const file = resolution.file;
   const out = flag_string(args, "out");
   const compiler = flag_string(args, "compiler");
   const link = flag_string(args, "link");

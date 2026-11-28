@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 import { compile_file } from "../driver/compile.ts";
 import { explain_failure } from "./build_command.ts";
 import { flag_bool, flag_string, type ParsedArgs } from "./args.ts";
-import { default_entry } from "./entry.ts";
+import { render_entry_failure, resolve_entry } from "./entry.ts";
 import { parse_target } from "../driver/target.ts";
 import { parse_int64_mode } from "../codegen/js_types.ts";
 import { run_js_entry } from "../driver/js_runner.ts";
@@ -18,7 +18,11 @@ export interface RunResult {
 }
 
 export function run_run(args: ParsedArgs): RunResult {
-  const file = default_entry(args.positionals);
+  const resolution = resolve_entry(args.positionals);
+  if (!resolution.ok) {
+    return { exit_code: 1, output: render_entry_failure(resolution.failure, process.stderr.isTTY === true) };
+  }
+  const file = resolution.file;
   const link = flag_string(args, "link");
   const choice = parse_target(flag_string(args, "target"));
   if (!choice.ok) return { exit_code: 1, output: `error: ${choice.message}` };

@@ -18,7 +18,7 @@ describe("entrada del proyecto", () => {
   test("sin argumentos usa el entry de pengu.toml", () => {
     const dir = mkdtempSync(join(tmpdir(), "pengu_project_"));
     mkdirSync(join(dir, "src"), { recursive: true });
-    writeFileSync(join(dir, "pengu.toml"), '[package]\nname = "demo"\nentry = "src/main.pengu"\n');
+    writeFileSync(join(dir, "pengu.toml"), '[package]\nname = "demo"\nversion = "0.1.0"\nentry = "src/main.pengu"\n');
     writeFileSync(join(dir, "src/main.pengu"), 'invoke "std/io"\n\nmain = ->\n  io::println("hola")\n');
 
     const result = run_cli(dir, ["check", "--json"]);

@@ -4,7 +4,7 @@
 // proyecto, medidos compilando un programa de sondeo con el toolchain.
 
 import { dirname, join, resolve } from "node:path";
-import { default_entry } from "./entry.ts";
+import { render_entry_failure, resolve_entry } from "./entry.ts";
 import { analyze_graph } from "../driver/analyze.ts";
 import { parse_target } from "../driver/target.ts";
 import { compute_layout } from "../driver/layout.ts";
@@ -32,7 +32,11 @@ export function run_size(
       output: "error: «size» mide el diseño de memoria del backend C++; en JavaScript no hay tamaños ni alineación",
     };
   }
-  const file = resolve(positionals.length > 0 ? (positionals[0] ?? default_entry(positionals)) : default_entry(positionals));
+  const resolution = resolve_entry(positionals);
+  if (!resolution.ok) {
+    return { exit_code: 1, output: render_entry_failure(resolution.failure, process.stderr.isTTY === true) };
+  }
+  const file = resolve(resolution.file);
   const json = flags.json === true;
   const sink = make_sink({ max: 200 });
   const analysis = analyze_graph(file, sink);

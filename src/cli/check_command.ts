@@ -5,7 +5,7 @@
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { default_entry } from "./entry.ts";
+import { render_entry_failure, resolve_entry } from "./entry.ts";
 import { CODES } from "../diagnostics/codes.ts";
 import { error as make_error } from "../diagnostics/diagnostic.ts";
 import { make_source as source_of, span_from } from "../util/span.ts";
@@ -24,13 +24,43 @@ export interface CheckCommandResult {
   readonly output: string;
 }
 
+function diagnostic_json(diagnostic: Diagnostic): Record<string, unknown> {
+  return {
+    code: diagnostic.code,
+    severity: diagnostic.severity,
+    message: diagnostic.message,
+    file: diagnostic.span.file,
+    line: diagnostic.span.start.line,
+    column: diagnostic.span.start.column,
+    endLine: diagnostic.span.end.line,
+    endColumn: diagnostic.span.end.column,
+    notes: diagnostic.notes,
+  };
+}
+
 export function run_check(
   positionals: readonly string[],
   flags: Readonly<Record<string, string | true>>,
 ): CheckCommandResult {
   const choice = parse_target(typeof flags.target === "string" ? flags.target : undefined);
   if (!choice.ok) return { exit_code: 1, output: `error: ${choice.message}` };
-  const files = positionals.length > 0 ? positionals : [default_entry(positionals)];
+  const color = flags.color === true || (flags.color === undefined && process.stdout.isTTY);
+  let files: readonly string[];
+  if (positionals.length > 0) {
+    files = positionals;
+  } else {
+    const resolution = resolve_entry(positionals);
+    if (!resolution.ok) {
+      if (flags.json === true) {
+        return {
+          exit_code: 1,
+          output: JSON.stringify({ ok: false, diagnostics: resolution.failure.diagnostics.map(diagnostic_json) }),
+        };
+      }
+      return { exit_code: 1, output: render_entry_failure(resolution.failure, color) };
+    }
+    files = [resolution.file];
+  }
   const messages: string[] = [];
   const sources = new Map<string, Source>();
   const diagnostics: Diagnostic[] = [];
@@ -91,22 +121,11 @@ export function run_check(
   if (flags.json === true) {
     const payload = {
       ok: !failed,
-      diagnostics: diagnostics.map((diagnostic) => ({
-        code: diagnostic.code,
-        severity: diagnostic.severity,
-        message: diagnostic.message,
-        file: diagnostic.span.file,
-        line: diagnostic.span.start.line,
-        column: diagnostic.span.start.column,
-        endLine: diagnostic.span.end.line,
-        endColumn: diagnostic.span.end.column,
-        notes: diagnostic.notes,
-      })),
+      diagnostics: diagnostics.map(diagnostic_json),
     };
     return { exit_code: failed ? 1 : 0, output: JSON.stringify(payload) };
   }
 
-  const color = flags.color === true || (flags.color === undefined && process.stdout.isTTY);
   if (diagnostics.length > 0) {
     messages.push(render_diagnostics(diagnostics, sources, { color }));
   }

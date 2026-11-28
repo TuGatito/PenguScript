@@ -52,6 +52,8 @@ Formato: `archivo:línea:columna: severidad[código]: mensaje`.
 | E0306 | `realm_missing` | Se esperaba un `realm` y no aparece. |
 | E0307 | `unknown_symbol` | El módulo importado no exporta ese símbolo. |
 | E0308 | `not_const_evaluable` | `static mut` con un valor que no se puede calcular en compilación. |
+| E0309 | `manifest_syntax` | `pengu.toml` no es TOML válido (clave duplicada, tabla repetida, cadena sin cerrar…). |
+| E0310 | `manifest_invalid` | El manifiesto no cumple el esquema: clave desconocida, tipo incorrecto, combinación bin/lib o nativa inválida, ruta `entry` fuera del paquete. |
 
 ## Símbolos (E04xx)
 

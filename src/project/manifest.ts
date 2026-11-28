@@ -1,0 +1,515 @@
+// Manifiesto de PenguScript (pengu.toml).
+//
+// El parser TOML entrega tablas y valores con spans; este módulo los convierte
+// en un manifiesto tipado y valida el esquema. Un manifiesto con solo
+// [package] name/version/entry sigue siendo válido: se asume bin/pengu.
+
+import { isAbsolute } from "node:path";
+import type { Diagnostic } from "../diagnostics/diagnostic.ts";
+import { error as make_error } from "../diagnostics/diagnostic.ts";
+import { CODES } from "../diagnostics/codes.ts";
+import type { Source, Span } from "../util/span.ts";
+import type { TomlTable } from "./toml.ts";
+import { is_table, parse_toml } from "./toml.ts";
+
+export type PackageType = "bin" | "lib";
+export type PackageKind = "pengu" | "cpp" | "js" | "hybrid";
+export type ManifestTarget = "cpp" | "js";
+
+export interface PackageInfo {
+  readonly name: string;
+  readonly version: string;
+  readonly type: PackageType;
+  readonly kind: PackageKind;
+  readonly entry: string;
+  readonly description: string | undefined;
+  readonly license: string | undefined;
+}
+
+export interface TargetInfo {
+  readonly entry: string;
+  readonly span: Span;
+}
+
+export interface NativePaths {
+  readonly include_dirs: readonly string[];
+  readonly lib_dirs: readonly string[];
+  readonly static_libs: readonly string[];
+  readonly shared_libs: readonly string[];
+  readonly links: readonly string[];
+  readonly c_sources: readonly string[];
+}
+
+export interface NativeInfo extends NativePaths {
+  readonly span: Span;
+  readonly platforms: ReadonlyMap<string, NativeInfo>;
+  readonly architectures: ReadonlyMap<string, NativeInfo>;
+}
+
+export interface DependencyInfo {
+  readonly git: string;
+  readonly ref: string;
+  readonly subpath: string;
+  readonly span: Span;
+}
+
+export interface Manifest {
+  readonly file: string;
+  readonly package: PackageInfo;
+  readonly targets: ReadonlyMap<ManifestTarget, TargetInfo>;
+  readonly native: NativeInfo;
+  readonly dependencies: ReadonlyMap<string, DependencyInfo>;
+  readonly dev_dependencies: ReadonlyMap<string, DependencyInfo>;
+}
+
+export type ManifestParse =
+  | { readonly ok: true; readonly manifest: Manifest; readonly source: Source }
+  | { readonly ok: false; readonly source: Source; readonly diagnostics: readonly Diagnostic[] };
+
+const TOP_LEVEL = new Set(["package", "targets", "native", "dependencies", "dev-dependencies"]);
+const PACKAGE_KEYS = new Set(["name", "version", "type", "kind", "entry", "description", "license"]);
+const TARGET_KEYS = new Set(["entry"]);
+const DEPENDENCY_KEYS = new Set(["git", "ref", "subpath"]);
+const NATIVE_ARRAY_KEYS = new Set([
+  "include_dirs",
+  "lib_dirs",
+  "static_libs",
+  "shared_libs",
+  "links",
+  "c_sources",
+]);
+const OS_NAMES = new Set(["linux", "windows", "macos"]);
+const ARCH_NAMES = new Set(["x86_64", "x64", "amd64", "aarch64", "arm64"]);
+
+const PACKAGE_NAME = /^[a-z][a-z0-9_-]*$/;
+const VERSION = /^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?$/;
+
+interface ManifestState {
+  readonly source: Source;
+  readonly diagnostics: Diagnostic[];
+}
+
+function report(state: ManifestState, message: string, span: Span, ...notes: string[]): void {
+  state.diagnostics.push(make_error(CODES.manifest_invalid, message, span, ...notes));
+}
+
+function check_unknown(state: ManifestState, table: TomlTable, allowed: ReadonlySet<string>, context: string): void {
+  for (const [key, node] of table.entries) {
+    if (allowed.has(key)) continue;
+    report(
+      state,
+      "clave desconocida «" + key + "» en " + context,
+      node.span,
+      "las claves válidas son: " + [...allowed].join(", "),
+    );
+  }
+}
+
+function read_table(
+  state: ManifestState,
+  parent: TomlTable,
+  key: string,
+  required: boolean,
+  context: string,
+): TomlTable | undefined {
+  const node = parent.entries.get(key);
+  if (node === undefined) {
+    if (required) report(state, "falta la tabla «" + key + "» en " + context, parent.span);
+    return undefined;
+  }
+  if (!is_table(node)) {
+    report(state, "«" + key + "» debe ser una tabla", node.span);
+    return undefined;
+  }
+  return node;
+}
+
+function read_string(
+  state: ManifestState,
+  table: TomlTable,
+  key: string,
+  required: boolean,
+  context: string,
+): { readonly value: string; readonly span: Span } | undefined {
+  const node = table.entries.get(key);
+  if (node === undefined) {
+    if (required) report(state, "falta la clave «" + key + "» en " + context, table.span);
+    return undefined;
+  }
+  if (is_table(node) || node.kind !== "string") {
+    report(state, "«" + key + "» debe ser una cadena", node.span);
+    return undefined;
+  }
+  return { value: node.value, span: node.span };
+}
+
+function read_string_array(state: ManifestState, table: TomlTable, key: string): readonly string[] {
+  const node = table.entries.get(key);
+  if (node === undefined) return [];
+  if (is_table(node) || node.kind !== "array") {
+    report(state, "«" + key + "» debe ser un array de cadenas", node.span);
+    return [];
+  }
+  const values: string[] = [];
+  for (const item of node.value) {
+    if (item.kind !== "string") {
+      report(state, "«" + key + "» solo admite cadenas", item.span);
+      continue;
+    }
+    if (item.value.length === 0) {
+      report(state, "«" + key + "» no admite cadenas vacías", item.span);
+      continue;
+    }
+    values.push(item.value);
+  }
+  return values;
+}
+
+function safe_relative(value: string): boolean {
+  if (value.length === 0 || value.includes("\\")) return false;
+  if (isAbsolute(value) || /^[A-Za-z]:/.test(value)) return false;
+  return value.split("/").every((part) => part.length > 0 && part !== "." && part !== "..");
+}
+
+function safe_subpath(value: string): boolean {
+  return value === "." || safe_relative(value);
+}
+
+function parse_package(state: ManifestState, table: TomlTable): PackageInfo | undefined {
+  check_unknown(state, table, PACKAGE_KEYS, "la tabla [package]");
+  const name = read_string(state, table, "name", true, "[package]");
+  const version = read_string(state, table, "version", true, "[package]");
+  const entry = read_string(state, table, "entry", true, "[package]");
+  const type_value = read_string(state, table, "type", false, "[package]");
+  const kind_value = read_string(state, table, "kind", false, "[package]");
+  const description = read_string(state, table, "description", false, "[package]");
+  const license = read_string(state, table, "license", false, "[package]");
+
+  let type: PackageType = "bin";
+  if (type_value !== undefined) {
+    if (type_value.value === "bin" || type_value.value === "lib") type = type_value.value;
+    else report(state, "«type» debe ser «bin» o «lib»", type_value.span, "se recibió «" + type_value.value + "»");
+  }
+
+  let kind: PackageKind = "pengu";
+  if (kind_value !== undefined) {
+    if (
+      kind_value.value === "pengu" ||
+      kind_value.value === "cpp" ||
+      kind_value.value === "js" ||
+      kind_value.value === "hybrid"
+    ) {
+      kind = kind_value.value;
+    } else {
+      report(
+        state,
+        "«kind» debe ser «pengu», «cpp», «js» o «hybrid»",
+        kind_value.span,
+        "se recibió «" + kind_value.value + "»",
+      );
+    }
+  }
+
+  if (name === undefined || version === undefined || entry === undefined) return undefined;
+
+  if (!PACKAGE_NAME.test(name.value)) {
+    report(state, "nombre de paquete no válido", name.span, "usa minúsculas, números, «-» o «_» y empieza por letra");
+  }
+  if (!VERSION.test(version.value)) {
+    report(state, "versión no válida", version.span, "usa el formato «1.2.3» o «1.2.3-beta.1»");
+  }
+  if (!safe_relative(entry.value)) {
+    report(state, "«entry» debe ser una ruta relativa dentro del paquete", entry.span, "no uses rutas absolutas ni «..»");
+  }
+
+  return {
+    name: name.value,
+    version: version.value,
+    type,
+    kind,
+    entry: entry.value,
+    description: description?.value,
+    license: license?.value,
+  };
+}
+
+function parse_targets(state: ManifestState, table: TomlTable): Map<ManifestTarget, TargetInfo> {
+  const targets = new Map<ManifestTarget, TargetInfo>();
+  for (const [name, node] of table.entries) {
+    if (name !== "cpp" && name !== "js") {
+      report(state, "target desconocido «" + name + "»", node.span, "los disponibles son «cpp» y «js»");
+      continue;
+    }
+    if (!is_table(node)) {
+      report(state, "«targets." + name + "» debe ser una tabla", node.span);
+      continue;
+    }
+    check_unknown(state, node, TARGET_KEYS, "la tabla [targets." + name + "]");
+    const entry = read_string(state, node, "entry", true, "[targets." + name + "]");
+    if (entry === undefined) continue;
+    if (!safe_relative(entry.value)) {
+      report(state, "«targets." + name + ".entry» debe ser una ruta relativa", entry.span);
+      continue;
+    }
+    targets.set(name, { entry: entry.value, span: entry.span });
+  }
+  return targets;
+}
+
+function empty_native(span: Span): NativeInfo {
+  return {
+    include_dirs: [],
+    lib_dirs: [],
+    static_libs: [],
+    shared_libs: [],
+    links: [],
+    c_sources: [],
+    span,
+    platforms: new Map(),
+    architectures: new Map(),
+  };
+}
+
+function set_native_array(
+  paths: {
+    include_dirs: string[];
+    lib_dirs: string[];
+    static_libs: string[];
+    shared_libs: string[];
+    links: string[];
+    c_sources: string[];
+  },
+  key: string,
+  values: readonly string[],
+): void {
+  switch (key) {
+    case "include_dirs":
+      paths.include_dirs = [...values];
+      return;
+    case "lib_dirs":
+      paths.lib_dirs = [...values];
+      return;
+    case "static_libs":
+      paths.static_libs = [...values];
+      return;
+    case "shared_libs":
+      paths.shared_libs = [...values];
+      return;
+    case "links":
+      paths.links = [...values];
+      return;
+    case "c_sources":
+      paths.c_sources = [...values];
+      return;
+  }
+}
+
+function parse_native_layer(
+  state: ManifestState,
+  table: TomlTable,
+  allow_platforms: boolean,
+  allow_architectures: boolean,
+): NativeInfo {
+  const paths = {
+    include_dirs: [] as string[],
+    lib_dirs: [] as string[],
+    static_libs: [] as string[],
+    shared_libs: [] as string[],
+    links: [] as string[],
+    c_sources: [] as string[],
+  };
+  const platforms = new Map<string, NativeInfo>();
+  const architectures = new Map<string, NativeInfo>();
+  for (const [key, node] of table.entries) {
+    if (NATIVE_ARRAY_KEYS.has(key)) {
+      set_native_array(paths, key, read_string_array(state, table, key));
+      continue;
+    }
+    if (allow_platforms && is_table(node) && OS_NAMES.has(key)) {
+      platforms.set(key, parse_native_layer(state, node, false, true));
+      continue;
+    }
+    if (allow_architectures && is_table(node) && ARCH_NAMES.has(key)) {
+      architectures.set(key, parse_native_layer(state, node, false, false));
+      continue;
+    }
+    if (allow_platforms && is_table(node)) {
+      report(state, "sistema operativo desconocido «" + key + "»", node.span, "usa «linux», «windows» o «macos»");
+      continue;
+    }
+    if (allow_architectures && is_table(node)) {
+      report(state, "arquitectura desconocida «" + key + "»", node.span, "usa «x86_64» o «aarch64»");
+      continue;
+    }
+    report(state, "clave desconocida «" + key + "» en [native]", node.span);
+  }
+  return {
+    include_dirs: paths.include_dirs,
+    lib_dirs: paths.lib_dirs,
+    static_libs: paths.static_libs,
+    shared_libs: paths.shared_libs,
+    links: paths.links,
+    c_sources: paths.c_sources,
+    span: table.span,
+    platforms,
+    architectures,
+  };
+}
+
+function parse_native(state: ManifestState, root: TomlTable, kind: PackageKind): NativeInfo {
+  const node = root.entries.get("native");
+  if (node === undefined) return empty_native(root.span);
+  if (kind !== "cpp" && kind !== "hybrid") {
+    report(
+      state,
+      "«[native]» solo se admite en paquetes «cpp» o «hybrid»",
+      node.span,
+      "un paquete «" + kind + "» no puede declarar artefactos nativos",
+    );
+    return empty_native(node.span);
+  }
+  if (!is_table(node)) {
+    report(state, "«native» debe ser una tabla", node.span);
+    return empty_native(node.span);
+  }
+  return parse_native_layer(state, node, true, false);
+}
+
+function parse_dependency_table(
+  state: ManifestState,
+  alias: string,
+  table: TomlTable,
+): DependencyInfo | undefined {
+  if (!PACKAGE_NAME.test(alias)) {
+    report(state, "alias de dependencia no válido «" + alias + "»", table.span, "usa minúsculas, números, «-» o «_»");
+    return undefined;
+  }
+  check_unknown(state, table, DEPENDENCY_KEYS, "la dependencia «" + alias + "»");
+  const git = read_string(state, table, "git", true, "[" + alias + "]");
+  const ref = read_string(state, table, "ref", false, "[" + alias + "]");
+  const subpath = read_string(state, table, "subpath", false, "[" + alias + "]");
+  if (git === undefined) return undefined;
+  if (subpath !== undefined && !safe_subpath(subpath.value)) {
+    report(
+      state,
+      "«subpath» debe ser una ruta relativa dentro del repositorio",
+      subpath.span,
+      "no uses rutas absolutas ni «..»",
+    );
+    return undefined;
+  }
+  return {
+    git: git.value,
+    ref: ref?.value ?? "",
+    subpath: subpath?.value ?? ".",
+    span: table.span,
+  };
+}
+
+function parse_dependencies(
+  state: ManifestState,
+  root: TomlTable,
+  key: "dependencies" | "dev-dependencies",
+): Map<string, DependencyInfo> {
+  const result = new Map<string, DependencyInfo>();
+  const table = read_table(state, root, key, false, "la raíz");
+  if (table === undefined) return result;
+  for (const [alias, node] of table.entries) {
+    if (!is_table(node)) {
+      report(state, "«" + key + "." + alias + "» debe ser una tabla", node.span, "usa [dependencies.<alias>]");
+      continue;
+    }
+    const dependency = parse_dependency_table(state, alias, node);
+    if (dependency !== undefined) result.set(alias, dependency);
+  }
+  return result;
+}
+
+function validate_combinations(
+  state: ManifestState,
+  root: TomlTable,
+  pkg: PackageInfo,
+  targets: ReadonlyMap<ManifestTarget, TargetInfo>,
+  dependencies: ReadonlyMap<string, DependencyInfo>,
+  dev_dependencies: ReadonlyMap<string, DependencyInfo>,
+): void {
+  if (pkg.type === "bin" && pkg.kind === "hybrid") {
+    report(state, "un bin no puede ser «hybrid»", root.span, "«hybrid» describe una librería con capas por target");
+  }
+  if (pkg.kind === "hybrid" && pkg.type !== "lib") {
+    report(state, "«hybrid» exige «type = \"lib\"»", root.span);
+  }
+  if (pkg.kind === "hybrid" && (!targets.has("cpp") || !targets.has("js"))) {
+    report(
+      state,
+      "un paquete «hybrid» necesita [targets.cpp].entry y [targets.js].entry",
+      root.span,
+      "las dos capas son obligatorias para no mezclar símbolos entre backends",
+    );
+  }
+  if (pkg.type === "lib" && pkg.kind === "pengu" && targets.size > 0) {
+    report(state, "un paquete «pengu» es portable y no declara [targets.*]", root.span);
+  }
+  if (pkg.kind === "cpp" && targets.has("js")) {
+    report(state, "un paquete «cpp» no declara [targets.js]", root.span, "usa «kind = \"hybrid\"» si necesitas las dos capas");
+  }
+  if (pkg.kind === "js" && targets.has("cpp")) {
+    report(state, "un paquete «js» no declara [targets.cpp]", root.span, "usa «kind = \"hybrid\"» si necesitas las dos capas");
+  }
+  for (const alias of dependencies.keys()) {
+    if (alias === pkg.name) {
+      report(state, "el paquete no puede depender de sí mismo", dependencies.get(alias)?.span ?? root.span);
+    }
+  }
+  for (const [alias, dependency] of dev_dependencies) {
+    if (dependencies.has(alias)) {
+      report(state, "la dependencia «" + alias + "» está en [dependencies] y [dev-dependencies]", dependency.span);
+    }
+    if (alias === pkg.name) {
+      report(state, "el paquete no puede depender de sí mismo", dependency.span);
+    }
+  }
+}
+
+export function parse_manifest(file: string, text: string): ManifestParse {
+  const parsed = parse_toml(file, text);
+  if (!parsed.ok) return { ok: false, source: parsed.source, diagnostics: parsed.diagnostics };
+
+  const state: ManifestState = { source: parsed.document.source, diagnostics: [] };
+  const root = parsed.document.root;
+  check_unknown(state, root, TOP_LEVEL, "la raíz");
+
+  const package_table = read_table(state, root, "package", true, "la raíz");
+  if (package_table === undefined) {
+    return { ok: false, source: state.source, diagnostics: state.diagnostics };
+  }
+  const pkg = parse_package(state, package_table);
+  if (pkg === undefined) {
+    return { ok: false, source: state.source, diagnostics: state.diagnostics };
+  }
+
+  const targets_table = read_table(state, root, "targets", false, "la raíz");
+  const targets =
+    targets_table === undefined ? new Map<ManifestTarget, TargetInfo>() : parse_targets(state, targets_table);
+  const native = parse_native(state, root, pkg.kind);
+  const dependencies = parse_dependencies(state, root, "dependencies");
+  const dev_dependencies = parse_dependencies(state, root, "dev-dependencies");
+  validate_combinations(state, root, pkg, targets, dependencies, dev_dependencies);
+
+  if (state.diagnostics.length > 0) {
+    return { ok: false, source: state.source, diagnostics: state.diagnostics };
+  }
+
+  return {
+    ok: true,
+    source: state.source,
+    manifest: {
+      file,
+      package: pkg,
+      targets,
+      native,
+      dependencies,
+      dev_dependencies,
+    },
+  };
+}

@@ -1,0 +1,308 @@
+// Manifiesto tipado: defaults retrocompatibles, targets, nativos y dependencias.
+// Los errores usan E0310 y conservan la línea del valor culpable.
+
+import { describe, expect, test } from "bun:test";
+import { CODES } from "../../src/diagnostics/codes.ts";
+import type { Manifest } from "../../src/project/manifest.ts";
+import { parse_manifest } from "../../src/project/manifest.ts";
+
+function ok(text: string): Manifest {
+  const result = parse_manifest("pengu.toml", text);
+  if (!result.ok) {
+    throw new Error(result.diagnostics.map((item) => item.code + ": " + item.message).join("\n"));
+  }
+  return result.manifest;
+}
+
+function codes(text: string): readonly string[] {
+  const result = parse_manifest("pengu.toml", text);
+  return result.ok ? [] : result.diagnostics.map((item) => item.code);
+}
+
+function messages(text: string): readonly string[] {
+  const result = parse_manifest("pengu.toml", text);
+  return result.ok ? [] : result.diagnostics.map((item) => item.message);
+}
+
+const MINIMAL = `
+[package]
+name = "demo"
+version = "0.1.0"
+entry = "src/main.pengu"
+`;
+
+describe("manifiesto", () => {
+  test("un manifiesto mínimo sigue siendo bin/pengu", () => {
+    const manifest = ok(MINIMAL);
+    expect(manifest.package.type).toBe("bin");
+    expect(manifest.package.kind).toBe("pengu");
+    expect(manifest.targets.size).toBe(0);
+    expect(manifest.native.include_dirs).toEqual([]);
+    expect(manifest.dependencies.size).toBe(0);
+    expect(manifest.dev_dependencies.size).toBe(0);
+  });
+
+  test("acepta una librería cpp con nativos por SO y arquitectura", () => {
+    const manifest = ok(`
+[package]
+name = "mi-cpp-lib"
+version = "1.2.3"
+type = "lib"
+kind = "cpp"
+entry = "src/lib.pengu"
+
+[native]
+include_dirs = ["native/include"]
+lib_dirs = ["native/lib"]
+c_sources = ["native/src/demo.c"]
+static_libs = ["native/lib/libdemo.a"]
+shared_libs = ["native/lib/libdemo.so"]
+links = ["m"]
+
+[native.linux]
+lib_dirs = ["native/lib/linux"]
+
+[native.linux.x86_64]
+static_libs = ["native/lib/linux-x86_64/libdemo.a"]
+
+[native.windows.x86_64]
+shared_libs = ["native/lib/win-x64/demo.dll"]
+`);
+    expect(manifest.package.type).toBe("lib");
+    expect(manifest.package.kind).toBe("cpp");
+    expect(manifest.native.include_dirs).toEqual(["native/include"]);
+    expect(manifest.native.c_sources).toEqual(["native/src/demo.c"]);
+    const linux = manifest.native.platforms.get("linux");
+    expect(linux?.lib_dirs).toEqual(["native/lib/linux"]);
+    expect(linux?.architectures.get("x86_64")?.static_libs).toEqual([
+      "native/lib/linux-x86_64/libdemo.a",
+    ]);
+    const windows = manifest.native.platforms.get("windows");
+    expect(windows?.architectures.get("x86_64")?.shared_libs).toEqual(["native/lib/win-x64/demo.dll"]);
+  });
+
+  test("acepta un híbrido con sus dos capas", () => {
+    const manifest = ok(`
+[package]
+name = "mi-hybrid"
+version = "0.1.0"
+type = "lib"
+kind = "hybrid"
+entry = "src/core.pengu"
+
+[targets.cpp]
+entry = "src/cpp.pengu"
+
+[targets.js]
+entry = "src/js.pengu"
+
+[native]
+c_sources = ["native/src/demo.c"]
+`);
+    expect(manifest.targets.get("cpp")?.entry).toBe("src/cpp.pengu");
+    expect(manifest.targets.get("js")?.entry).toBe("src/js.pengu");
+    expect(manifest.native.c_sources).toEqual(["native/src/demo.c"]);
+  });
+
+  test("lee dependencias runtime y de desarrollo", () => {
+    const manifest = ok(`
+[package]
+name = "app"
+version = "0.1.0"
+entry = "src/main.pengu"
+
+[dependencies.mi-util]
+git = "github:usuario/mi-util"
+ref = "v1.0.0"
+subpath = "packages/util"
+
+[dev-dependencies.mi-test]
+git = "https://github.com/usuario/mi-test.git"
+`);
+    expect(manifest.dependencies.get("mi-util")?.git).toBe("github:usuario/mi-util");
+    expect(manifest.dependencies.get("mi-util")?.ref).toBe("v1.0.0");
+    expect(manifest.dependencies.get("mi-util")?.subpath).toBe("packages/util");
+    expect(manifest.dev_dependencies.get("mi-test")?.ref).toBe("");
+    expect(manifest.dev_dependencies.get("mi-test")?.subpath).toBe(".");
+  });
+
+  test("el manifiesto del repositorio sigue siendo válido", () => {
+    const text = `
+# Manifiesto del repositorio.
+[package]
+name = "penguscript"
+version = "0.1.0"
+entry = "examples/01_hello/main.pengu"
+`;
+    const manifest = ok(text);
+    expect(manifest.package.name).toBe("penguscript");
+    expect(manifest.package.kind).toBe("pengu");
+  });
+
+  test("reporta TOML roto con E0309", () => {
+    expect(codes("[package\nname = \"demo\"\n")).toContain(CODES.manifest_syntax);
+  });
+
+  test("rechaza claves y tablas desconocidas con E0310", () => {
+    expect(codes("[package]\nname = \"demo\"\nversion = \"0.1.0\"\nentry = \"src/main.pengu\"\n\n[otra]\nx = 1\n")).toContain(
+      CODES.manifest_invalid,
+    );
+    expect(codes("[package]\nname = \"demo\"\nversion = \"0.1.0\"\nentry = \"src/main.pengu\"\nautor = \"yo\"\n")).toContain(
+      CODES.manifest_invalid,
+    );
+  });
+
+  test("exige la tabla package y sus claves", () => {
+    expect(codes("[otra]\nx = 1\n")).toContain(CODES.manifest_invalid);
+    expect(codes("[package]\nname = \"demo\"\nversion = \"0.1.0\"\n")).toContain(CODES.manifest_invalid);
+  });
+
+  test("valida nombre, versión, tipo y kind", () => {
+    const bad_name = "[package]\nname = \"Demo\"\nversion = \"0.1.0\"\nentry = \"src/main.pengu\"\n";
+    const bad_version = "[package]\nname = \"demo\"\nversion = \"1\"\nentry = \"src/main.pengu\"\n";
+    const bad_type = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\ntype = \"app\"\nentry = \"src/main.pengu\"\n";
+    const bad_kind = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nkind = \"wasm\"\nentry = \"src/main.pengu\"\n";
+    for (const text of [bad_name, bad_version, bad_type, bad_kind]) {
+      expect(codes(text)).toContain(CODES.manifest_invalid);
+    }
+  });
+
+  test("rechaza un entry absoluto o que sale del paquete", () => {
+    for (const entry of ["/tmp/main.pengu", "../main.pengu", "src/../../main.pengu", "src\\\\main.pengu"]) {
+      const text = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nentry = \"" + entry + "\"\n";
+      expect(codes(text)).toContain(CODES.manifest_invalid);
+    }
+  });
+
+  test("un híbrido exige type lib y las dos capas", () => {
+    const missing = `
+[package]
+name = "demo"
+version = "0.1.0"
+type = "lib"
+kind = "hybrid"
+entry = "src/core.pengu"
+`;
+    expect(messages(missing).join("\n")).toContain("targets.cpp");
+    const bin = `
+[package]
+name = "demo"
+version = "0.1.0"
+type = "bin"
+kind = "hybrid"
+entry = "src/main.pengu"
+`;
+    expect(codes(bin)).toContain(CODES.manifest_invalid);
+  });
+
+  test("native solo se admite en cpp/hybrid", () => {
+    const text = `
+[package]
+name = "demo"
+version = "0.1.0"
+type = "lib"
+kind = "js"
+entry = "src/lib.pengu"
+
+[native]
+include_dirs = ["include"]
+`;
+    expect(messages(text).join("\n")).toContain("solo se admite");
+  });
+
+  test("rechaza sistemas operativos y arquitecturas desconocidos", () => {
+    const bad_os = `
+[package]
+name = "demo"
+version = "0.1.0"
+type = "lib"
+kind = "cpp"
+entry = "src/lib.pengu"
+
+[native.plan9]
+lib_dirs = ["lib"]
+`;
+    expect(messages(bad_os).join("\n")).toContain("sistema operativo desconocido");
+    const bad_arch = `
+[package]
+name = "demo"
+version = "0.1.0"
+type = "lib"
+kind = "cpp"
+entry = "src/lib.pengu"
+
+[native.linux.riscv]
+lib_dirs = ["lib"]
+`;
+    expect(messages(bad_arch).join("\n")).toContain("arquitectura desconocida");
+  });
+
+  test("rechaza dependencias con forma plana, alias inválido o subpath inseguro", () => {
+    const flat = `
+[package]
+name = "demo"
+version = "0.1.0"
+entry = "src/main.pengu"
+
+[dependencies]
+foo = "github:usuario/foo"
+`;
+    expect(codes(flat)).toContain(CODES.manifest_invalid);
+    const bad_alias = `
+[package]
+name = "demo"
+version = "0.1.0"
+entry = "src/main.pengu"
+
+[dependencies.Foo]
+git = "github:usuario/foo"
+`;
+    expect(codes(bad_alias)).toContain(CODES.manifest_invalid);
+    const bad_subpath = `
+[package]
+name = "demo"
+version = "0.1.0"
+entry = "src/main.pengu"
+
+[dependencies.foo]
+git = "github:usuario/foo"
+subpath = "../fuera"
+`;
+    expect(codes(bad_subpath)).toContain(CODES.manifest_invalid);
+  });
+
+  test("rechaza dependencias duplicadas y de sí mismo", () => {
+    const duplicated = `
+[package]
+name = "demo"
+version = "0.1.0"
+entry = "src/main.pengu"
+
+[dependencies.foo]
+git = "github:usuario/foo"
+
+[dev-dependencies.foo]
+git = "github:usuario/foo"
+`;
+    expect(codes(duplicated)).toContain(CODES.manifest_invalid);
+    const self = `
+[package]
+name = "demo"
+version = "0.1.0"
+entry = "src/main.pengu"
+
+[dependencies.demo]
+git = "github:usuario/demo"
+`;
+    expect(codes(self)).toContain(CODES.manifest_invalid);
+  });
+
+  test("el error de un valor lleva la línea correcta", () => {
+    const text = "[package]\nname = \"demo\"\nversion = \"1\"\nentry = \"src/main.pengu\"\n";
+    const result = parse_manifest("pengu.toml", text);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    const diagnostic = result.diagnostics.find((item) => item.message.includes("versión"));
+    expect(diagnostic?.span.start.line).toBe(3);
+  });
+});
