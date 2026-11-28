@@ -11,6 +11,7 @@ export const COMMANDS = [
   "size",
   "init",
   "new",
+  "install",
   "doctor",
   "clean",
 ] as const;
@@ -38,6 +39,7 @@ export function main_help(): string {
     "  size      Mide tamaños y alineación reales de los tipos del proyecto.",
     "  init      Crea un proyecto o librería con una plantilla oficial.",
     "  new       Crea un directorio nuevo con una plantilla oficial.",
+    "  install   Resuelve dependencias Git y escribe o verifica pengu.lock.",
     "  doctor    Muestra el toolchain y la stdlib que usa el compilador.",
     "  clean     Borra la caché de compilación.",
     "",
@@ -129,6 +131,13 @@ const COMMAND_HELP: Readonly<Record<CommandName, string>> = {
     "",
     "  Crea el directorio y lo rellena con la plantilla indicada.",
     "  El directorio debe no existir o estar vacío.",
+  ].join("\n"),
+  install: [
+    `Uso: ${TOOL_NAME} install [--frozen] [--force]`,
+    "",
+    "  Resuelve las dependencias Git del manifiesto, escribe pengu.lock y",
+    "  extrae los checkouts en la caché compartida.",
+    "  --frozen falla ante cualquier deriva; --force reextrae el checkout.",
   ].join("\n"),
   doctor: [
     `Uso: ${TOOL_NAME} doctor [--json]`,

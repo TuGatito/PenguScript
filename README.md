@@ -77,7 +77,9 @@ están en [editors/vscode/README.md](editors/vscode/README.md).
 | `pengu size [archivo]` | Bytes y alineación medidos (`--json`, `--type`, `--fields`) |
 | `pengu bindgen <cabecera>` | Genera `*.d.pengu` desde una cabecera C/C++ |
 | `pengu ts-bindgen <archivo.d.ts>` | Genera `*.d.pengu` desde tipos de TypeScript (`--realm`, `--out`, `--check`, `--report`) |
-| `pengu init [dir] [nombre]` | Crea un proyecto con `pengu.toml` |
+| `pengu init [dir] [--template <tipo>] [--name <paquete>]` | Crea un proyecto o librería con una plantilla oficial |
+| `pengu new <nombre> [--template <tipo>]` | Crea el directorio y lo rellena con una plantilla |
+| `pengu install [--frozen] [--force]` | Resuelve dependencias Git, escribe `pengu.lock` y extrae los checkouts |
 | `pengu doctor` | Toolchain y huella de la stdlib; avisa si el proyecto tiene otra (`--json`) |
 | `pengu clean` | Borra las cachés `.pengu-cache` |
 
@@ -87,6 +89,24 @@ por defecto es C++20. El backend JavaScript (ES2022/ESM) emite un `.mjs` por
 `.pengu-cache/js-<hash>/`, o en el directorio que indique `--out`; el código se
 ejecuta con `bun` o `node`. Cubre el lenguaje completo y la stdlib de
 `--target js` (backend terminado según `scratch/plan_codegen_js.md`).
+
+### Dependencias Git
+
+Las dependencias se declaran en `pengu.toml` y se materializan con
+`pengu install` en una caché compartida:
+
+```toml
+[dependencies.mi-lib]
+git = "https://github.com/usuario/mi-lib"
+ref = "v1.2.0"
+subpath = "."
+```
+
+`pengu.lock` guarda el commit completo, el checksum del subpath y los
+requerimientos de cada paquete. `pengu install --frozen` falla si el
+manifiesto o un checkout derivan del lock; `--force` reextrae el paquete
+afectado. La caché vive en `PENGU_CACHE_DIR` si está definida, o en
+`${XDG_CACHE_HOME:-~/.cache}/pengu` en Linux. `pengu clean` no la borra.
 
 Los módulos `std/js/*` describen objetos del navegador (DOM, Canvas,
 `localStorage`, `fetch`…) y solo existen con `--target js`: compilar con

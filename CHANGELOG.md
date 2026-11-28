@@ -4,6 +4,36 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Paquetes F3: specs Git, caché y pengu.lock
+
+- **`src/packages/spec.ts`**: parser de specs Git — `usuario/repo`,
+  `github:`, `https://`, `ssh://`, `git@host:ruta` y `file://`— con source
+  canónico, ref `#`/`@`, subpath normalizado y alias por defecto.
+- **`src/packages/cache.ts`**: raíz de caché (`PENGU_CACHE_DIR`, XDG,
+  macOS/Windows), mirrors por hash de source, checkouts inmutables por
+  commit/subpath y locks por id.
+- **`src/packages/git.ts`**: `git init --bare`, fetch, resolución de tags,
+  ramas y commits, y extracción atómica con `read-tree`/`checkout-index`;
+  todo con `spawnSync`, sin shell.
+- **`src/packages/checksum.ts`**: SHA-256 determinista del árbol del subpath,
+  excluyendo `.git/`, `.pengu-cache/`, `node_modules/` y `pengu.lock`.
+- **`src/packages/lock.ts`**: `pengu.lock` tipado y emisor determinista:
+  `lock_version`, hash del manifiesto, `[root.requires]`,
+  `[root.dev-requires]` y paquetes ordenados por id con sus `requires`.
+- **`src/packages/resolve.ts`**: grafo BFS/DFS por paquete, dependencias
+  transitivas, conflictos de source/commit, ciclos, límites de profundidad y
+  validación del manifiesto ajeno (E0311–E0315, E0319).
+- **`pengu install [--frozen] [--force]`**: resuelve y escribe el lock,
+  reutiliza checkouts, detecta deriva del manifiesto/checksum y permite
+  reparar un checkout con `--force`. `--frozen` no descarga ni escribe.
+- **Códigos**: E0311 `dependency_spec`, E0312 `dependency_lock`, E0313
+  `dependency_conflict`, E0314 `dependency_fetch`, E0315
+  `dependency_manifest`, E0317 `package_not_installed` y E0319
+  `package_subpath`.
+- **Pruebas**: 25 casos nuevos de specs, lock, caché Git e `install` E2E con
+  repositorios locales, tags, dependencias transitivas, `--frozen` offline,
+  checksums manipulados y `--force`.
+
 ## Plantillas F2: init/new con los cuatro arquetipos
 
 - **Registro de plantillas** (`src/templates/`): `bin`, `pengu-lib`, `cpp-lib`,
