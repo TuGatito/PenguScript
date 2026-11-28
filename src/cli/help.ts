@@ -12,6 +12,9 @@ export const COMMANDS = [
   "init",
   "new",
   "install",
+  "add",
+  "remove",
+  "update",
   "doctor",
   "clean",
 ] as const;
@@ -40,6 +43,9 @@ export function main_help(): string {
     "  init      Crea un proyecto o librería con una plantilla oficial.",
     "  new       Crea un directorio nuevo con una plantilla oficial.",
     "  install   Resuelve dependencias Git y escribe o verifica pengu.lock.",
+    "  add       Añade o reemplaza una dependencia Git en pengu.toml.",
+    "  remove    Elimina una dependencia y recalcula el lock.",
+    "  update    Re-resuelve todas las refs o solo una dependencia.",
     "  doctor    Muestra el toolchain y la stdlib que usa el compilador.",
     "  clean     Borra la caché de compilación.",
     "",
@@ -138,6 +144,23 @@ const COMMAND_HELP: Readonly<Record<CommandName, string>> = {
     "  Resuelve las dependencias Git del manifiesto, escribe pengu.lock y",
     "  extrae los checkouts en la caché compartida.",
     "  --frozen falla ante cualquier deriva; --force reextrae el checkout.",
+  ].join("\n"),
+  add: [
+    `Uso: ${TOOL_NAME} add <spec> [--subpath <ruta>] [--dev] [--name <alias>]`,
+    "",
+    "  Resuelve el paquete antes de escribir; si falla, el manifiesto y el",
+    "  lock quedan intactos. Acepta usuario/repo, github:, https://, ssh:// y file://.",
+  ].join("\n"),
+  remove: [
+    `Uso: ${TOOL_NAME} remove <alias> [--dev]`,
+    "",
+    "  Elimina el bloque y recalcula el lock desde el manifiesto restante.",
+  ].join("\n"),
+  update: [
+    `Uso: ${TOOL_NAME} update [alias] [--precise <ref>]`,
+    "",
+    "  Sin alias re-resuelve todas las refs. Con alias conserva los commits",
+    "  de los demás paquetes; --precise reescribe la ref en el manifiesto.",
   ].join("\n"),
   doctor: [
     `Uso: ${TOOL_NAME} doctor [--json]`,

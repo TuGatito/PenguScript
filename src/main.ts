@@ -7,6 +7,9 @@ import { run_run } from "./cli/run_command.ts";
 import { run_init } from "./cli/init_command.ts";
 import { run_new } from "./cli/new_command.ts";
 import { run_install } from "./cli/install_command.ts";
+import { run_add } from "./cli/add_command.ts";
+import { run_remove } from "./cli/remove_command.ts";
+import { run_update } from "./cli/update_command.ts";
 import { run_clean } from "./cli/clean_command.ts";
 import { run_fmt } from "./cli/fmt_command.ts";
 import { run_lsp } from "./cli/lsp_command.ts";
@@ -120,6 +123,24 @@ function main(argv: readonly string[]): number {
     }
     case "install": {
       const result = run_install(args);
+      if (result.exit_code === 0) print(result.output);
+      else print_error(result.output);
+      return result.exit_code;
+    }
+    case "add": {
+      const result = run_add(args);
+      if (result.exit_code === 0) print(result.output);
+      else print_error(result.output);
+      return result.exit_code;
+    }
+    case "remove": {
+      const result = run_remove(args);
+      if (result.exit_code === 0) print(result.output);
+      else print_error(result.output);
+      return result.exit_code;
+    }
+    case "update": {
+      const result = run_update(args);
       if (result.exit_code === 0) print(result.output);
       else print_error(result.output);
       return result.exit_code;

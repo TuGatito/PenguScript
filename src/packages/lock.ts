@@ -3,6 +3,8 @@
 // El lock es autosuficiente: ids canónicos, commits completos, checksums y
 // requerimientos por paquete. No guarda rutas de la caché ni timestamps.
 
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { PackageKind } from "../project/manifest.ts";
 import type { Diagnostic } from "../diagnostics/diagnostic.ts";
 import { error as make_error } from "../diagnostics/diagnostic.ts";
@@ -196,6 +198,22 @@ function emit_requires(lines: string[], header: string, requires: ReadonlyMap<st
     lines.push(key(alias) + " = " + quote(id));
   }
   lines.push("");
+}
+
+export function write_lock_file(root: string, lock: PackageLock): boolean {
+  const path = join(root, "pengu.lock");
+  const text = emit_lock(lock);
+  if (existsSync(path)) {
+    try {
+      if (readFileSync(path, "utf8") === text) return false;
+    } catch {
+      // Si no se puede leer, se reescribe de forma atómica.
+    }
+  }
+  const temporary = join(root, ".pengu.lock.tmp");
+  writeFileSync(temporary, text, "utf8");
+  renameSync(temporary, path);
+  return true;
 }
 
 export function emit_lock(lock: PackageLock): string {

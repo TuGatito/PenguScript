@@ -4,6 +4,30 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Paquetes F4: add, remove y update con edición segura
+
+- **`src/project/toml_edit.ts`**: edición textual de bloques
+  `[dependencies.<alias>]` y `[dev-dependencies.<alias>]`; conserva
+  comentarios y orden, reemplaza cuerpos, borra bloques y cambia/añade
+  `ref`. Rechaza `[dependencies]` con E0310.
+- **`src/packages/manifest_edit.ts`**: validación del manifiesto antes y
+  después de editar, detección de alias en la tabla contraria (E0313) y
+  escritura atómica del `pengu.toml`.
+- **`pengu add <spec> [--subpath] [--dev] [--name]`**: resuelve y extrae el
+  grafo **antes** de escribir; si falla, manifiesto y lock no cambian.
+  Guarda el source canónico, la ref y el subpath.
+- **`pengu remove <alias> [--dev]`**: elimina el bloque y recalcula el lock
+  desde el manifiesto restante.
+- **`pengu update [alias] [--precise <ref>]`**: sin alias re-resuelve todo;
+  con alias resuelve solo ese subárbol y conserva los commits de los demás
+  (poda los paquetes que dejan de ser alcanzables). `--precise` reescribe la
+  ref en el manifiesto.
+- **`pengu.lock`**: escritura atómica compartida entre `install`, `add`,
+  `remove` y `update`.
+- **Pruebas**: 13 casos nuevos de edición TOML y E2E con repositorios
+  locales, `--dev`, `--subpath`, `--name`, ramas, `--precise`, conflictos de
+  alias y fallos que no deben escribir nada.
+
 ## Paquetes F3: specs Git, caché y pengu.lock
 
 - **`src/packages/spec.ts`**: parser de specs Git — `usuario/repo`,

@@ -80,6 +80,9 @@ están en [editors/vscode/README.md](editors/vscode/README.md).
 | `pengu init [dir] [--template <tipo>] [--name <paquete>]` | Crea un proyecto o librería con una plantilla oficial |
 | `pengu new <nombre> [--template <tipo>]` | Crea el directorio y lo rellena con una plantilla |
 | `pengu install [--frozen] [--force]` | Resuelve dependencias Git, escribe `pengu.lock` y extrae los checkouts |
+| `pengu add <spec> [--subpath] [--dev] [--name]` | Resuelve antes de editar y añade o reemplaza una dependencia |
+| `pengu remove <alias> [--dev]` | Elimina una dependencia y recalcula el lock |
+| `pengu update [alias] [--precise <ref>]` | Re-resuelve todas las refs o solo una dependencia |
 | `pengu doctor` | Toolchain y huella de la stdlib; avisa si el proyecto tiene otra (`--json`) |
 | `pengu clean` | Borra las cachés `.pengu-cache` |
 
@@ -101,6 +104,11 @@ git = "https://github.com/usuario/mi-lib"
 ref = "v1.2.0"
 subpath = "."
 ```
+
+`pengu add <spec>` resuelve el paquete antes de escribir; si falla, el
+manifiesto y el lock quedan intactos. `pengu remove <alias>` recalcula el
+grafo restante y `pengu update [alias]` conserva los commits de los demás
+paquetes. `--precise <ref>` reescribe solo esa ref.
 
 `pengu.lock` guarda el commit completo, el checksum del subpath y los
 requerimientos de cada paquete. `pengu install --frozen` falla si el

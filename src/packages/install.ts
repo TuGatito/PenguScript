@@ -1,6 +1,6 @@
 // Orquestación de §pengu install§: lock, checkouts y verificación.
 
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { find_project_root } from "../project/paths.ts";
 import { parse_manifest } from "../project/manifest.ts";
@@ -11,7 +11,7 @@ import { render_diagnostics } from "../diagnostics/render.ts";
 import { make_source, span_from } from "../util/span.ts";
 import { cache_root, checkout_path, remove_checkout, with_cache_lock } from "./cache.ts";
 import { ensure_commit, ensure_mirror, extract_checkout } from "./git.ts";
-import { emit_lock, parse_lock } from "./lock.ts";
+import { parse_lock, write_lock_file } from "./lock.ts";
 import type { PackageLock } from "./lock.ts";
 import { resolve_graph } from "./resolve.ts";
 import { sha256_text, tree_checksum } from "./checksum.ts";
@@ -88,22 +88,6 @@ function verify_lock(lock: PackageLock, cache: string, frozen: boolean, force: b
     }
   }
   return undefined;
-}
-
-function write_lock(root: string, lock: PackageLock): boolean {
-  const path = join(root, "pengu.lock");
-  const text = emit_lock(lock);
-  if (existsSync(path)) {
-    try {
-      if (readFileSync(path, "utf8") === text) return false;
-    } catch {
-      // Si no se puede leer, se reescribe de forma atómica.
-    }
-  }
-  const temporary = join(root, ".pengu.lock.tmp");
-  writeFileSync(temporary, text, "utf8");
-  renameSync(temporary, path);
-  return true;
 }
 
 export function install_project(cwd: string, options: InstallOptions): InstallOutcome {
@@ -186,7 +170,7 @@ export function install_project(cwd: string, options: InstallOptions): InstallOu
   }
   const invalid = verify_lock(resolved.result.lock, cache, false, false);
   if (invalid !== undefined) return { ok: false, output: render_diagnostics([invalid], new Map()) };
-  write_lock(root, resolved.result.lock);
+  write_lock_file(root, resolved.result.lock);
   return {
     ok: true,
     output: "✓ " + resolved.result.lock.packages.size + " paquete(s) instalado(s); pengu.lock actualizado",

@@ -26,6 +26,8 @@ const VALUE_FLAGS = new Set([
   "ts",
   "template",
   "name",
+  "subpath",
+  "precise",
 ]);
 
 // Estos flags aceptan valores que empiezan por `-` (`--link -lraylib`).
