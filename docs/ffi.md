@@ -17,6 +17,11 @@ biblioteca del sistema.
   fusionan `.pengu` y `.d.pengu` del mismo nombre.
 - La raíz del proyecto es el directorio con `pengu.toml`; desde ahí se
   resuelven las rutas relativas y el `std/` del proyecto.
+- `bindgen` emite **solo** lo que declara la cabecera enlazada. Lo que llega
+  por `#include` (cabeceras del sistema o del proyecto) sirve para que clang
+  resuelva los tipos, pero no se copia al archivo: cada cabecera es su propio
+  módulo. Para reutilizar otro conjunto de enlaces se usa `--base
+  cabecera.h --base-realm otro` (raygui sobre raylib).
 - `realm raylib` fija el espacio de nombres del C++ generado (`raylib::InitWindow`).
 
 ## Las declaraciones

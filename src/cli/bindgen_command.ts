@@ -30,7 +30,10 @@ export function run_bindgen(args: ParsedArgs): CommandResult {
 
   const clang = flag_string(args, "clang") ?? find_clang();
   if (clang === undefined) {
-    return { exit_code: 1, output: "no se encontró clang; instala clang y vuelve a intentarlo" };
+    return {
+      exit_code: 1,
+      output: "pengu bindgen: no se encontró clang; instala clang o indica la ruta con --clang <ruta>",
+    };
   }
 
   let ast: unknown;
@@ -38,7 +41,14 @@ export function run_bindgen(args: ParsedArgs): CommandResult {
     ast = dump_ast(header, clang, args.include_dirs);
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
-    return { exit_code: 1, output: `clang falló al analizar la cabecera:\n${detail}` };
+    return {
+      exit_code: 1,
+      output: [
+        `pengu bindgen: clang falló al analizar «${header}»`,
+        detail,
+        "pista: revisa las rutas de los #include y añade -I <directorio> si faltan cabeceras",
+      ].join("\n"),
+    };
   }
 
   const realm = sanitize_realm(flag_string(args, "realm") ?? basename(header));

@@ -19,6 +19,18 @@ export interface BindingReport {
   readonly skipped: readonly string[];
 }
 
+// Nombres que PenguScript ya tiene como tipo: un alias con ese nombre
+// redeclararía un tipo incorporado (p. ej. size_t = uint64_t).
+const BUILTIN_TYPE_NAMES: ReadonlySet<string> = new Set([
+  "void", "bool", "char", "signed char", "unsigned char", "short",
+  "unsigned short", "int", "unsigned int", "long", "unsigned long",
+  "long long", "unsigned long long", "float", "double", "long double",
+  "wchar_t", "char8_t", "char16_t", "char32_t", "nullptr_t", "size_t",
+  "ptrdiff_t", "intptr_t", "uintptr_t", "byte",
+  "int8_t", "int16_t", "int32_t", "int64_t",
+  "uint8_t", "uint16_t", "uint32_t", "uint64_t",
+]);
+
 export function sanitize_realm(name: string): string {
   const base = name.replace(/\.[^.]*$/, "");
   let out = "";
@@ -162,6 +174,10 @@ export function render_bindings(
     }
     const target = alias_target(item.type, registry);
     if (target === undefined || target === item.name) continue;
+    if (BUILTIN_TYPE_NAMES.has(item.name)) {
+      skipped.push(`${item.name}: el alias redefiniría un tipo incorporado de PenguScript`);
+      continue;
+    }
     if (is_keyword(item.name)) {
       skipped.push(`${item.name}: el alias es palabra reservada de PenguScript`);
       continue;

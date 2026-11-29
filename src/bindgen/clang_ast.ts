@@ -5,6 +5,9 @@
 // enums y typedefs.
 
 import { spawnSync } from "node:child_process";
+import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 export interface NativeParam {
   readonly name: string;
@@ -61,6 +64,7 @@ interface AstNode {
   readonly type?: { readonly qualType?: string };
   readonly decl?: { readonly id?: string; readonly kind?: string };
   readonly isImplicit?: boolean;
+  readonly loc?: unknown;
   readonly isUnion?: boolean;
   readonly tagUsed?: string;
   readonly completeDefinition?: boolean;
@@ -78,19 +82,46 @@ export function find_clang(): string | undefined {
   return undefined;
 }
 
+// El AST de una cabecera que incluye cabeceras del sistema puede pesar cientos
+// de MiB (webui.h: ~176 MB). Por eso clang escribe el JSON en un archivo
+// temporal y solo después se lee: `spawnSync` con maxBuffer abortaba con
+// ENOBUFS y el mensaje se perdía. El error incluye ahora el estado del proceso,
+// `error` (ENOENT, ENOBUFS, señal) y el stderr real.
 export function dump_ast(header: string, clang: string, include_dirs: readonly string[] = []): unknown {
   const includes = include_dirs.flatMap((dir) => ["-I", dir]);
-  const dump = spawnSync(
-    clang,
-    ["-x", "c++-header", "-std=c++20", ...includes, "-Xclang", "-ast-dump=json", "-fsyntax-only", header],
-    { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
-  );
-  if (dump.status !== 0) {
-    throw new Error((dump.stderr ?? "").trim() || "clang no pudo analizar la cabecera");
+  const dir = mkdtempSync(join(tmpdir(), "pengu-ast-"));
+  const file = join(dir, "ast.json");
+  const fd = openSync(file, "w");
+  let dump: ReturnType<typeof spawnSync>;
+  try {
+    dump = spawnSync(
+      clang,
+      ["-x", "c++-header", "-std=c++20", ...includes, "-Xclang", "-ast-dump=json", "-fsyntax-only", header],
+      { stdio: ["ignore", fd, "pipe"], encoding: "utf8", maxBuffer: 16 * 1024 * 1024 },
+    );
+  } finally {
+    closeSync(fd);
   }
-  const text = (dump.stdout ?? "").trim();
-  if (text.length === 0) throw new Error("clang no devolvió ningún AST");
-  return JSON.parse(text);
+
+  try {
+    if (dump.status !== 0) {
+      const raw_stderr = dump.stderr;
+      const stderr = (typeof raw_stderr === "string" ? raw_stderr : raw_stderr?.toString("utf8") ?? "").trim();
+      const spawn_error = dump.error === undefined ? "" : String(dump.error);
+      const detail = [stderr, spawn_error].filter((part) => part.length > 0).join("\n");
+      throw new Error(detail || `clang terminó con estado ${String(dump.status)} sin explicación`);
+    }
+    const text = readFileSync(file, "utf8").trim();
+    if (text.length === 0) throw new Error("clang no devolvió ningún AST");
+    return JSON.parse(text);
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      throw new Error(`clang devolvió un AST ilegible (${String(error.message)})`);
+    }
+    throw error;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 function is_node(value: unknown): value is AstNode {
@@ -103,8 +134,10 @@ function children(node: AstNode): readonly AstNode[] {
 
 export function collect_functions(ast: unknown): NativeFunction[] {
   const functions: NativeFunction[] = [];
+  const seen = new Set<string>();
   visit_nodes(ast, (node) => {
     if (node.kind !== "FunctionDecl" || node.name === undefined || node.isImplicit === true) return;
+    if (!in_main_file(node)) return;
     const qual = node.type?.qualType ?? "";
     if (!qual.includes("(")) return;
     if (node.name.startsWith("operator")) return;
@@ -113,6 +146,10 @@ export function collect_functions(ast: unknown): NativeFunction[] {
       if (child.kind !== "ParmVarDecl") continue;
       params.push({ name: child.name ?? `arg${params.length}`, type: child.type?.qualType ?? "int" });
     }
+    // Una cabecera C++ puede traer sobrecargas del mismo nombre; PenguScript no
+    // tiene sobrecarga, así que se conserva la primera firma.
+    if (seen.has(node.name)) return;
+    seen.add(node.name);
     functions.push({
       name: node.name,
       params,
@@ -135,9 +172,13 @@ export function collect_header(ast: unknown): NativeHeader {
 
   const record_names = new Map<string, string>();
   const records: NativeRecord[] = [];
+  const record_seen = new Set<string>();
   visit_nodes(ast, (node) => {
     if (node.kind !== "RecordDecl" && node.kind !== "CXXRecordDecl") return;
+    if (!in_main_file(node)) return;
     if (node.completeDefinition !== true || node.name === undefined) return;
+    if (record_seen.has(node.name)) return;
+    record_seen.add(node.name);
     if (node.id !== undefined) record_names.set(node.id, node.name);
     if (node.name.length === 0) return;
     const fields: NativeField[] = [];
@@ -158,8 +199,9 @@ export function collect_header(ast: unknown): NativeHeader {
   const enum_names = new Map<string, string>();
   const typedefs: NativeTypedef[] = [];
   for (const node of typedef_nodes) {
+    if (!in_main_file(node)) continue;
     const name = node.name;
-    if (name === undefined || name.startsWith("__")) continue;
+    if (name === undefined || name.startsWith("__") || node.isImplicit === true) continue;
     const qual = node.type?.qualType ?? "";
     const tag = children(node).find((child) => child.kind === "EnumType" || child.kind === "RecordType");
     if (tag?.kind === "EnumType" && tag.decl?.id !== undefined) {
@@ -179,6 +221,7 @@ export function collect_header(ast: unknown): NativeHeader {
   const enums: NativeEnum[] = [];
   visit_nodes(ast, (node) => {
     if (node.kind !== "EnumDecl") return;
+    if (!in_main_file(node)) return;
     const name = node.name !== undefined && node.name.length > 0
       ? node.name
       : (node.id === undefined ? undefined : enum_names.get(node.id));
@@ -199,6 +242,22 @@ export function collect_header(ast: unknown): NativeHeader {
   });
 
   return { functions: collect_functions(ast), records, enums, typedefs, skipped };
+}
+
+// Un nodo pertenece a la cabecera enlazada cuando ninguna de sus ubicaciones
+// viene de un archivo incluido. Hay que mirar también las ubicaciones anidadas
+// (spellingLoc/expansionLoc) que usan las macros. El dumper omite `file` cuando
+// repite archivo, así que `file` no sirve como criterio; `includedFrom` sí.
+function has_included_from(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(has_included_from);
+  if (typeof value !== "object" || value === null) return false;
+  const record = value as Record<string, unknown>;
+  if ("includedFrom" in record) return true;
+  return Object.values(record).some(has_included_from);
+}
+
+export function in_main_file(node: AstNode): boolean {
+  return node.loc !== undefined && !has_included_from(node.loc);
 }
 
 function visit_nodes(ast: unknown, visit: (node: AstNode) => void): void {

@@ -32,6 +32,8 @@ describe("bindgen", () => {
   });
 
   test("los -I llegan a clang y no se comen el archivo de salida", () => {
+    // -I sirve para que la cabecera compile; las declaraciones de las
+    // cabeceras incluidas no se re-emiten (para reutilizarlas se usa --base).
     if (find_clang() === undefined) return;
     const includes = join(fixtures, "includes");
     const target = join(fixtures, "usa_include.d.pengu");
@@ -51,8 +53,9 @@ describe("bindgen", () => {
     const result = run_bindgen(args);
     expect(result.exit_code).toBe(0);
     const text = readFileSync(target, "utf8");
-    expect(text).toContain("base_valor = () -> int");
     expect(text).toContain("usa_base = () -> int");
+    // base.h vino por #include: es otro módulo y no se copia aquí.
+    expect(text).not.toContain("base_valor");
     rmSync(target);
   });
 });

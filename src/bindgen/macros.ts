@@ -2,6 +2,7 @@
 // de las que tienen un valor constante utilizable desde PenguScript.
 
 import { spawnSync } from "node:child_process";
+import { resolve } from "node:path";
 import type { NativeEnum } from "./clang_ast.ts";
 import { is_keyword } from "../frontend/token.ts";
 
@@ -48,17 +49,28 @@ export function collect_macros(
     return { constants: [], skipped: [(defines.stderr ?? "clang -dM falló").trim()] };
   }
 
+  // Tabla completa (compilador + cabeceras del sistema + la cabecera): se usa
+  // para evaluar expresiones como WEBUI_MAX_IDS = UINT16_MAX.
+  const all = parse_defines(defines.stdout ?? "");
+  const raw_by_name = new Map<string, string>();
+  for (const macro of all) raw_by_name.set(macro.name, macro.body);
+
+  // Solo las macros definidas por la cabecera enlazada. El resto vienen de sus
+  // #include y emitirlas choca con el preprocesador de C++ (UINT16_MAX, EOF…).
+  const detailed = spawnSync(
+    clang,
+    ["-x", "c++-header", "-std=c++20", ...include_dirs.flatMap((dir) => ["-I", dir]), "-E", "-dD", header],
+    { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+  );
+  const own = detailed.status === 0 ? own_macros(detailed.stdout ?? "", header) : all;
+
   const macros: RawMacro[] = [];
-  for (const line of (defines.stdout ?? "").split("\n")) {
-    const match = /^#define\s+([A-Za-z_]\w*)(\([^)]*\))?\s*(.*)$/.exec(line.trim());
-    if (match === null) continue;
-    const name = match[1] ?? "";
-    if (match[2] !== undefined) continue; // macro de función
+  for (const macro of own) {
+    const name = macro.name;
     if (name.length === 1) continue;
     if (PLATFORM_PREFIXES.some((prefix) => name.startsWith(prefix))) continue;
-    const body = (match[3] ?? "").trim();
-    if (body.length === 0) continue; // guardas y macros vacías
-    macros.push({ name, body });
+    if (macro.body.length === 0) continue; // guardas y macros vacías
+    macros.push(macro);
   }
 
   const skipped: string[] = [];
@@ -67,9 +79,6 @@ export function collect_macros(
     for (const variant of item.variants) known_enums.set(variant.name, variant.value);
   }
   const enum_names = new Set(enums.map((item) => item.name));
-
-  const raw_by_name = new Map<string, string>();
-  for (const macro of macros) raw_by_name.set(macro.name, macro.body);
 
   const constants: NativeConstant[] = [];
   const resolved = new Map<string, number>();
@@ -158,6 +167,61 @@ export function collect_macros(
   }
 
   return { constants, skipped };
+}
+
+function parse_defines(text: string): RawMacro[] {
+  const macros: RawMacro[] = [];
+  for (const line of text.split("\n")) {
+    const match = /^#define\s+([A-Za-z_]\w*)(\([^)]*\))?\s*(.*)$/.exec(line.trim());
+    if (match === null) continue;
+    if (match[2] !== undefined) continue; // macro de función
+    macros.push({ name: match[1] ?? "", body: (match[3] ?? "").trim() });
+  }
+  return macros;
+}
+
+// Con -dD el preprocesador conserva los #define y los marcadores de línea:
+// el archivo actual cambia con cada `# <linea> "<archivo>"` y así se distingue
+// lo que escribió la cabecera de lo que vino de sus #include.
+function own_macros(text: string, header: string): RawMacro[] {
+  const macros = new Map<string, string>();
+  let current = "";
+  let pending: string | undefined;
+  const consume = (line: string): void => {
+    if (!line.startsWith("#define ")) return;
+    const match = /^#define\s+([A-Za-z_]\w*)(\([^)]*\))?\s*(.*)$/.exec(line);
+    if (match === null || match[2] !== undefined) return;
+    macros.set(match[1] ?? "", (match[3] ?? "").trim());
+  };
+  for (const line of text.split("\n")) {
+    if (pending !== undefined) {
+      pending += " " + line;
+      if (!line.endsWith("\\")) {
+        if (same_file(current, header)) consume(pending);
+        pending = undefined;
+      }
+      continue;
+    }
+    const marker = /^#\s+\d+\s+"([^"]*)"/.exec(line);
+    if (marker !== null) {
+      current = marker[1] ?? "";
+      continue;
+    }
+    if (line.startsWith("#define ")) {
+      if (line.endsWith("\\")) pending = line;
+      else if (same_file(current, header)) consume(line);
+    }
+  }
+  return [...macros].map(([name, body]) => ({ name, body }));
+}
+
+function same_file(left: string, right: string): boolean {
+  if (left === right) return true;
+  try {
+    return resolve(left) === resolve(right);
+  } catch {
+    return false;
+  }
 }
 
 function is_literal(text: string): boolean {

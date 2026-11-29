@@ -4,6 +4,30 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Bindgen F1–F3: AST grande y cabeceras del sistema
+
+- **`dump_ast`**: clang escribe el AST JSON en un archivo temporal en vez de
+  `stdout` con `maxBuffer` de 64 MiB. Una cabecera como `webui.h` genera
+  ~176 MB y antes moría con `ENOBUFS` sin explicación. El error ahora incluye
+  `dump.error`, el estado del proceso y el `stderr` real.
+- **Solo la cabecera enlazada**: se descartan las declaraciones que vienen de
+  un `#include` (se detecta `includedFrom` en cualquier ubicación anidada de
+  `loc`). El AST de `webui.h` trae 7 174 funciones; las propias son 112.
+  Los records y las funciones se deduplican y los typedefs implícitos se
+  ignoran. `--base` sigue siendo el mecanismo para reutilizar otro módulo.
+- **Macros**: `-E -dD` atribuye cada `#define` a su archivo, así que solo se
+  emiten las macros de la cabecera (webui: 4 constantes) pero se evalúan con
+  la tabla completa (p. ej. `WEBUI_MAX_IDS = UINT16_MAX` → 65535). Ya no se
+  emite `UINT16_MAX`, que rompía el C++ generado al expandirse.
+- **Typedefs**: un alias que redefiniría un tipo incorporado de PenguScript
+  (`size_t`, `ptrdiff_t`, `intN_t`…) se omite con motivo.
+- **CLI**: los errores de `pengu bindgen` dicen qué cabecera falló y sugieren
+  `-I`/`--clang`.
+- **Pruebas**: `tests/bindgen/system_headers.test.ts` cubre cabeceras que
+  incluyen `<stdint.h>`, `<stdio.h>` y `<pthread.h>`; la prueba de `-I`
+  documenta que lo incluido no se re-emite.
+- **Docs**: `docs/ffi.md` explica el contrato de `#include`/`--base`.
+
 ## Paquetes F8: documentación, ayuda y cierre
 
 - **`docs/packages.md`**: manifiesto, lock, comandos, especificaciones Git,
