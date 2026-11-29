@@ -8,6 +8,8 @@ import { spawnSync } from "node:child_process";
 import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { CallbackSignature } from "./callbacks.ts";
+import { parse_function_pointer } from "./callbacks.ts";
 
 export interface NativeParam {
   readonly name: string;
@@ -47,6 +49,7 @@ export interface NativeTypedef {
   readonly name: string;
   readonly type: string;
   readonly function_pointer: boolean;
+  readonly callback?: CallbackSignature;
 }
 
 export interface NativeHeader {
@@ -211,11 +214,12 @@ export function collect_header(ast: unknown): NativeHeader {
     if (tag?.kind === "RecordType") {
       const record_name = tag.decl?.id === undefined ? undefined : record_names.get(tag.decl.id);
       if (record_name !== undefined && record_name !== name) {
-        typedefs.push({ name, type: `struct ${record_name}`, function_pointer: false });
+        typedefs.push({ name, type: "struct " + record_name, function_pointer: false });
       }
       continue;
     }
-    typedefs.push({ name, type: qual, function_pointer: /\(\s*\*/.test(qual) });
+    const callback = parse_function_pointer(qual);
+    typedefs.push({ name, type: qual, function_pointer: qual.includes("(*"), callback });
   }
 
   const enums: NativeEnum[] = [];

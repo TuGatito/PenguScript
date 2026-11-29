@@ -386,12 +386,13 @@ function qualified_hint(env: TypeEnv, bare: string): string {
 // puedan nombrar cualificados: `result::Result`, `time::Duration`.
 export function register_qualified_types(
   env: TypeEnv,
-  modules: ReadonlyMap<string, { readonly env: Pick<TypeEnv, "runes" | "omens" | "aliases"> }>,
+  modules: ReadonlyMap<string, { readonly env: Pick<TypeEnv, "runes" | "omens" | "aliases" | "callbacks"> }>,
 ): void {
   for (const [alias, module] of modules) {
     for (const name of module.env.runes.keys()) env.qualified.set(`${alias}::${name}`, name);
     for (const name of module.env.omens.keys()) env.qualified.set(`${alias}::${name}`, name);
     for (const name of module.env.aliases.keys()) env.qualified.set(`${alias}::${name}`, name);
+    for (const name of module.env.callbacks.keys()) env.qualified.set(`${alias}::${name}`, name);
   }
 }
 

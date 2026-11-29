@@ -2,6 +2,7 @@
 // encabezado: records, enums, typedefs (alias) y callbacks.
 
 import type { NativeEnum, NativeHeader, NativeRecord } from "./clang_ast.ts";
+import type { CallbackSignature } from "./callbacks.ts";
 import { map_c_type } from "./type_map.ts";
 
 export interface TypeRegistry {
@@ -10,7 +11,7 @@ export interface TypeRegistry {
   readonly records: ReadonlyMap<string, NativeRecord>;
   readonly enums: ReadonlyMap<string, NativeEnum>;
   readonly aliases: ReadonlyMap<string, string>;
-  readonly callbacks: ReadonlySet<string>;
+  readonly callbacks: ReadonlyMap<string, CallbackSignature>;
 }
 
 export interface ResolvedType {
@@ -40,11 +41,14 @@ export function build_registry(header: NativeHeader, base?: { readonly realm: st
   for (const record of header.records) records.set(record.name, record);
   const enums = new Map<string, NativeEnum>();
   for (const item of header.enums) enums.set(item.name, item);
-  const callbacks = new Set<string>();
+  const callbacks = new Map<string, CallbackSignature>();
   const aliases = new Map<string, string>();
   for (const item of header.typedefs) {
-    if (item.function_pointer) callbacks.add(item.name);
-    else aliases.set(item.name, item.type);
+    if (item.function_pointer) {
+      if (item.callback !== undefined) callbacks.set(item.name, item.callback);
+    } else {
+      aliases.set(item.name, item.type);
+    }
   }
   return { qualified, records, enums, aliases, callbacks };
 }
@@ -90,11 +94,13 @@ export function resolve_native_type(
     return { pengu: "raw<void>", ok: true, note: `puntero a «${inner}»` };
   }
 
-  // Un typedef de función es un callback: se enlaza como `raw<void>`
-  // (el puntero cruza la ABI igual y el usuario puede pasar `nullptr`).
-  if (registry.callbacks.has(text)) return { pengu: "raw<void>", ok: true, note: "callback" };
-  const qualified = registry.qualified.get(text);
-  if (qualified !== undefined) return { pengu: qualified, ok: true, note: undefined };
+  // Un typedef de función es un callback: se usa su tipo `callback`, que el
+  // emisor declara con la firma C exacta.
+  if (registry.callbacks.has(text)) return { pengu: text, ok: true, note: undefined };
+  if (registry.qualified.has(text)) {
+    const qualified = registry.qualified.get(text) as string;
+    return { pengu: qualified, ok: true, note: undefined };
+  }
   if (registry.aliases.has(text)) return { pengu: text, ok: true, note: undefined };
   if (registry.records.has(text) || registry.enums.has(text)) {
     return { pengu: text, ok: true, note: undefined };

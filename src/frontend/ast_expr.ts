@@ -330,6 +330,8 @@ export interface AwaitNode {
 
 export interface LambdaNode {
   readonly kind: "lambda";
+  // El checker lo marca cuando el cuerpo usa estado del ámbito exterior.
+  captures?: boolean;
   readonly sigils: readonly string[];
   readonly needs: readonly string[];
   readonly params: readonly ParamNode[];

@@ -187,6 +187,7 @@ function infer_expr_impl(ctx: CheckContext, node: ExprNode): PenguType {
         report_error(ctx, CODES.unknown_identifier, "«@» solo puede usarse dentro de un rune", node.span);
         return UNKNOWN;
       }
+      if (ctx.current_lambda !== undefined) ctx.current_lambda.node.captures = true;
       return ctx.self_type;
     case "parent_call":
       return any_type("llamada a parent");
@@ -342,6 +343,11 @@ export function report_error(
 function infer_ident(ctx: CheckContext, name: string, span: Span): PenguType {
   const variable = lookup(ctx.scope, name);
   if (variable !== undefined) {
+    // Un literal que lee una variable exterior la captura: no puede cruzar
+    // como callback C.
+    if (ctx.current_lambda !== undefined && lookup(ctx.current_lambda.base_scope, name) === variable) {
+      ctx.current_lambda.node.captures = true;
+    }
     if (variable.moved) {
       report_error(ctx, CODES.use_after_move, `«${name}» se usó después de moverse`, span);
     }

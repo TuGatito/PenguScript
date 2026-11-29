@@ -17,6 +17,7 @@ import type {
 } from "../frontend/ast.ts";
 import { CODES } from "../diagnostics/codes.ts";
 import { check_first_class_value } from "./checker_first_class.ts";
+import { callback_accepts, callback_info, captures_state } from "./callbacks.ts";
 import { error as make_error, warning as make_warning } from "../diagnostics/diagnostic.ts";
 import type { Span } from "../util/span.ts";
 import type { ParamNode } from "../frontend/ast_param.ts";
@@ -723,6 +724,17 @@ export function check_argument_value(
   value?: ExprNode,
 ): void {
   if (is_generic_type(ctx, expected) || is_generic_type(ctx, actual)) return;
+  if (callback_accepts(ctx, expected, actual, value)) return;
+  if (callback_info(ctx, expected) !== undefined && actual.kind === "nullptr") return;
+  if (callback_info(ctx, expected) !== undefined && actual.kind === "function" && captures_state(value)) {
+    report_error(
+      ctx,
+      CODES.invalid_callback,
+      "un callback C no puede capturar variables del ámbito: usa una función de nivel superior",
+      span,
+    );
+    return;
+  }
   if (!can_assign(expected, actual, ctx.module.env)) {
     if (literal_fits_type(ctx, expected, value)) return;
     if (enum_value_fits(ctx, expected, actual)) return;

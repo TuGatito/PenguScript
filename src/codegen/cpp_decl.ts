@@ -60,16 +60,10 @@ export function emit_type_declarations(g: GenContext, decls: readonly DeclNode[]
   }
   const types = order_type_decls(type_decls);
 
-  // Los opacos son declaraciones incompletas y los callbacks punteros a
-  // función: no dependen de nada, así que van antes que cualquier tipo.
+  // Los opacos son declaraciones incompletas: van antes que cualquier tipo.
   for (const decl of decls) {
     if (decl.kind === "opaque_decl") {
       line(g, `struct ${cpp_identifier(decl.name)};`);
-    }
-  }
-  for (const decl of decls) {
-    if (decl.kind === "callback_decl") {
-      emit_callback(g, decl);
     }
   }
 
@@ -98,6 +92,14 @@ export function emit_type_declarations(g: GenContext, decls: readonly DeclNode[]
       case "seal_decl":
         with_sigils(g, decl.sigils, () => emit_seal(g, decl, methods_by_rune.get(decl.name) ?? []));
         break;
+    }
+  }
+
+  // Los callbacks son punteros a función, pero su firma puede referirse a
+  // runes, omens y alias: se emiten después de los tipos.
+  for (const decl of decls) {
+    if (decl.kind === "callback_decl") {
+      emit_callback(g, decl);
     }
   }
 
@@ -159,6 +161,14 @@ function c_boundary_type(rendered: string): string {
   return rendered === "std::string" ? "const char*" : rendered;
 }
 
+// `ref<ffi::CString>` cruza como el `char*` del buffer interno.
+function is_cstring_buffer(node: TypeNode | undefined, g: GenContext): boolean {
+  const inner = node?.kind === "ref_type" ? node.inner : undefined;
+  if (inner?.kind !== "named_type") return false;
+  const bare = inner.name.slice(inner.name.lastIndexOf("::") + 2);
+  return bare === "CString" && g.type_realms.get("CString") === "ffi";
+}
+
 function emit_extern(g: GenContext, decl: Extract<DeclNode, { kind: "extern_decl" }>): void {
   line(g, `extern "${decl.abi ?? "C"}" {`);
   g.indent += 1;
@@ -170,7 +180,11 @@ function emit_extern(g: GenContext, decl: Extract<DeclNode, { kind: "extern_decl
     const variadic = declared.params.some((param) => param.variadic);
     const fixed = variadic ? params.slice(0, -1) : params;
     const result = declared.result ? cpp_type_node(declared.result, g.module.env, g.type_realms) : "void";
-    const rendered = fixed.map((param) => `${c_boundary_type(param.type)} ${param.name}`);
+    const rendered = fixed.map((param, index) => {
+      const declared_param = declared.params[index];
+      if (is_cstring_buffer(declared_param?.type, g)) return `char* ${param.name}`;
+      return `${c_boundary_type(param.type)} ${param.name}`;
+    });
     if (variadic) rendered.push("...");
     line(g, `${c_boundary_type(result)} ${cpp_identifier(declared.name)}(${rendered.join(", ")});`);
   }

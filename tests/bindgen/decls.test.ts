@@ -80,7 +80,7 @@ describe("declaraciones de .d.pengu", () => {
       expect(result.diagnostics.map((diagnostic) => diagnostic.message)).toEqual([]);
       const cpp = readFileSync(result.cpp_path as string, "utf8");
       expect(cpp).toContain("using Doble = int (*)(int);");
-      expect(cpp).toContain("int aplicar(Doble f, int x);");
+      expect(cpp).toContain("int aplicar(main_realm::Doble f, int x);");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

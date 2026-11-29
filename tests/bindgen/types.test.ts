@@ -66,7 +66,8 @@ describe("bindgen tipos", () => {
       expect(text).toContain("bits 3 nivel: uint32_t");
       expect(text).toContain("pesos: array<float, 2>");
       expect(text).toContain("probar = (p: Punto, c: Coordenada, m: Modo, d: Dato, r: Registro) -> int");
-      expect(text).toContain("avisar_si_hay = (aviso: raw<void>) -> int");
+      expect(text).toContain("callback Aviso = (a0: int) -> void");
+      expect(text).toContain("avisar_si_hay = (aviso: Aviso) -> int");
 
       const object = build_object(compiler, dir, "tipos", IMPLEMENTATION);
 

@@ -486,7 +486,9 @@ export function infer_lambda(ctx: CheckContext, node: LambdaNode): PenguType {
 
   const previous_return = ctx.current_return;
   const previous_async = ctx.async_depth;
+  const previous_lambda = ctx.current_lambda;
   ctx.current_return = declared_result;
+  ctx.current_lambda = { node, base_scope: ctx.scope };
   // Una lambda no `async` dentro de una `async` no hereda el permiso de
   // `await`: el contexto se reinicia.
   ctx.async_depth = node.is_async ? previous_async + 1 : 0;
@@ -516,6 +518,7 @@ export function infer_lambda(ctx: CheckContext, node: LambdaNode): PenguType {
   } finally {
     ctx.current_return = previous_return;
     ctx.async_depth = previous_async;
+    ctx.current_lambda = previous_lambda;
   }
 }
 

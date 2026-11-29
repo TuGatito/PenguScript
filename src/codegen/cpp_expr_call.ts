@@ -34,6 +34,7 @@ import {
 import { omen_methods_of } from "../semantic/module_info.ts";
 import type { FunctionInfo } from "../semantic/module_info.ts";
 import { find_echo_method } from "../semantic/type_env.ts";
+import type { CallbackInfo } from "../semantic/type_env.ts";
 import type { PenguType } from "../semantic/types.ts";
 import { UNKNOWN, integer_shape, is_float, is_numeric, is_string, named, primitive, type_equals } from "../semantic/types.ts";
 import { is_conversion_target } from "../semantic/checker_expr.ts";
@@ -94,6 +95,59 @@ export function emit_variadic_args(
   return [...fixed, packed].join(", ");
 }
 
+// Callback signature for a named type, looking in this module and in every
+// imported module (callback types arrive as bare names).
+function callback_of(g: GenContext, type: PenguType): CallbackInfo | undefined {
+  if (type.kind !== "named" || type.args.length > 0) return undefined;
+  const own = g.module.env.callbacks.get(type.name);
+  if (own !== undefined) return own;
+  for (const module of g.external_modules.values()) {
+    const found = module.env.callbacks.get(type.name);
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+
+// C++ type used by the C side of a callback parameter.
+function callback_param_cpp(type: PenguType, g: GenContext): string {
+  return is_string(type) ? "const char*" : cpp_type(type, g.type_realms);
+}
+
+// Convert a C argument to the PenguScript type of the target function.
+function callback_arg_to_pengu(type: PenguType, text: string): string {
+  return is_string(type) ? `::pengu::from_c_string(${text})` : text;
+}
+
+// `ref<ffi::CString>` se pasa como el puntero al buffer interno.
+function is_cstring_buffer(type: PenguType, g: GenContext): boolean {
+  return (
+    type.kind === "ref" &&
+    type.inner.kind === "named" &&
+    type.inner.name === "CString" &&
+    g.type_realms.get("CString") === "ffi"
+  );
+}
+
+// Wrap a module-level function in a captureless adapter that matches the C
+// callback signature. This also converts `string` parameters at the boundary.
+export function emit_callback_adapter(
+  g: GenContext,
+  expr: ExprNode,
+  expected: PenguType,
+): string | undefined {
+  const info = callback_of(g, expected);
+  if (info === undefined) return undefined;
+  const target = emit_expr(g, expr);
+  const params = info.params.map((param, index) => `${callback_param_cpp(param, g)} a${index}`);
+  const args = info.params.map((param, index) => callback_arg_to_pengu(param, `a${index}`));
+  const call = `${target}(${args.join(", ")})`;
+  if (info.result.kind === "void") {
+    return `+[](${params.join(", ")}) -> void { ${call}; }`;
+  }
+  const result = is_string(info.result) ? `::pengu::c_str(${call})` : call;
+  return `+[](${params.join(", ")}) -> ${cpp_type(info.result, g.type_realms)} { return ${result}; }`;
+}
+
 // La función nativa llamada, si es un `extern "C"`.
 function extern_function_of(g: GenContext, callee: ExprNode): FunctionInfo | undefined {
   if (callee.kind === "ident") {
@@ -117,8 +171,16 @@ function emit_extern_args(g: GenContext, node: CallNode, fn: FunctionInfo): stri
   return node.args
     .map((arg, index) => {
       const param = index < fixed.length ? fixed[index] : fn.variadic ? fn.params[fn.params.length - 1] : undefined;
-      const rendered = emit_expr(g, arg.expr);
+      let rendered = emit_expr(g, arg.expr);
       const arg_type = type_of(g, arg.expr);
+      // Una función de nivel superior pasada a un parámetro `callback` se
+      // adapta a la firma C (y a sus conversiones de `string`).
+      if (param !== undefined && arg_type.kind === "function") {
+        rendered = emit_callback_adapter(g, arg.expr, param.type) ?? rendered;
+      }
+      if (param !== undefined && is_cstring_buffer(param.type, g)) {
+        return `${rendered}.ptr()`;
+      }
       // Un enum de C (`omen` unitario) pasado a un entero se convierte
       // explícitamente, como haría C con el enum subyacente.
       if (param !== undefined && integer_shape(param.type) !== undefined && arg_type.kind === "named") {
@@ -165,8 +227,11 @@ export function emit_call(g: GenContext, node: CallNode): string {
         ? emit_variadic_args(g, node, element, Math.max(0, params.length - 1))
         : node.args
             .map((arg, index) => {
-              const rendered = emit_expr(g, arg.expr);
+              let rendered = emit_expr(g, arg.expr);
               const param = params[index];
+              if (param !== undefined && type_of(g, arg.expr).kind === "function") {
+                rendered = emit_callback_adapter(g, arg.expr, param) ?? rendered;
+              }
               // Pasar un `unique<T>` por valor lo mueve.
               return param?.kind === "unique" && !arg.mutable ? `std::move(${rendered})` : rendered;
             })

@@ -57,6 +57,32 @@ Reglas de las firmas:
   `pengu size --fields` informa del ancho (`bits 3`) en vez de un
   desplazamiento, porque `offsetof` no es legal sobre un bitfield.
 
+## Callbacks
+
+`pengu bindgen` traduce los punteros a función de la cabecera a tipos
+`callback Nombre = (params) -> ret`, tanto los `typedef` como los que aparecen
+inline en una firma (reciben un nombre sintético como
+`webui_bind_func_callback`). El parámetro de la función externa usa ese tipo
+en vez de `raw<void>`.
+
+Una función de PenguScript de nivel superior (o un `const` de nivel superior)
+es asignable a un `callback` con la misma firma; el codegen inserta un
+adaptador sin captura que respeta la ABI C y convierte `string`/`const char*`.
+Un valor local de tipo `function<...>` no cruza, porque puede capturar estado.
+`nullptr` es válido para cualquier callback.
+
+```pengu
+invoke "webui.d"
+
+evento = (e: raw<webui::webui_event_t>) -> void
+  unsafe
+    io::println(e.window)
+
+main = -> void
+  w = webui::webui_new_window()
+  webui::webui_bind(w, "boton", evento)
+```
+
 ## Reglas de ABI
 
 `tests/bindgen/abi.test.ts` compara `sizeof`, `alignof` y `offsetof` de un
@@ -93,20 +119,26 @@ bitfields y arrays incluidos, y además lo cruza por valor en ambos sentidos.
 `nullptr` y se desreferencia dentro de `unsafe`. `ref<T>` en un `extern` es una
 referencia C++ (`T&`), con la misma ABI que un puntero.
 
-Un `char*` escribible se traduce a `raw<char>` (`const char*` sigue siendo
-`string`). Para pasarlo, crea el buffer con `std/ffi`:
+Un `char*` escribible en un **parámetro de función externa** se traduce a
+`mut buffer: ref<ffi::CString>`; el archivo generado hace `invoke "std/ffi"` y
+el codegen pasa `.ptr()` en la llamada, sin `unsafe` en el sitio de uso:
 
 ```coffee
 invoke "std/ffi"
+invoke "raylib"
 
 main = -> void
-  buffer = ffi::cstring("", size_t::from(64))
-  unsafe
-    raylib::TextCopy(buffer.ptr(), "hola desde C")
+  mut buffer = ffi::cstring("", size_t::from(64))
+  raylib::TextCopy(mut ref(buffer), "hola desde C")
   io::println(buffer.text())
 ```
 
-`ffi::CString` guarda un `vector<char>` terminado en NUL, con `ptr()`, `text()`,
+El `mut` es el contrato habitual: la función C puede escribir en el buffer. Un
+`char*` dentro de un `callback` o en un campo de `rune` sigue como `raw<char>`
+(C entrega el puntero, no un buffer nuestro), y un `char*` de retorno sigue
+como `raw<char>` porque la propiedad es de la biblioteca.
+
+`ffi::CString` guarda un `vector<char>` terminado en NUL, con `ptr()`, `text()`
 `len()`, `capacity()`, `clear()` y `set()`. `ffi::read(ptr)` y
 `ffi::write(ptr, texto)` trabajan con punteros sueltos.
 

@@ -68,6 +68,7 @@ export const CODES = {
   invalid_any_cast: "E0514",
   not_first_class: "E0515",
   host_unsupported_target: "E0518",
+  invalid_callback: "E0519",
   native_build: "E0810",
   native_link: "E0811",
   package_layer: "E0812",

@@ -972,11 +972,11 @@ Rules:
 - An `opaque` name has no size: use it only inside `raw<T>` (or `ref<T>`); by value it is `E0715`.
 - A `meld` is created empty (`Valor()`) and then you assign the active field. **Reading** a `meld` field requires `unsafe`, because the value depends on the last write (`E0714`). Only trivial types fit in a `union` (`E0713`), and a `meld` field cannot have a default value or `bits`.
 - `bits N campo: T` needs an integer type and `1 <= N <= width of T` (`E0712`). In C++ it is a bitfield, so `pengu size --fields` reports `bits N` instead of an offset.
-- `callback` types cross the ABI as C function pointers; `string` parameters are `const char*`.
+- `callback` types cross the ABI as C function pointers; `string` parameters are `const char*`. A top-level function (or a captureless literal) is assignable to a matching callback; `nullptr` is valid and a literal that captures surrounding state is `E0519`.
 - `link` is transitive: any module in the project may declare the libraries it needs.
 - `pengu bindgen` translates the header's object-like macros too: an integer or decimal constant becomes `define`, a compound literal such as `CLITERAL(Color){255, 0, 0, 255}` becomes a `const Color`, and a macro that aliases an enum variant becomes a `define` with the variant's value. Function-like macros, platform macros and non-constant expressions are reported as omitted.
 - `pengu bindgen --check` regenerates in memory and fails when the committed file is stale; `--base header.h --base-realm raylib` reuses another binding, qualifying its types (`raylib::Rectangle`) instead of duplicating them.
-- A writable `char*` parameter becomes `raw<char>`, while `const char*` stays `string`. Build the buffer with `std/ffi::cstring(texto, capacidad)` and pass `buffer.ptr()` inside `unsafe`; `buffer.text()` reads what the C function wrote, and `ffi::read`/`ffi::write` work on loose pointers.
+- A writable `char*` parameter of an extern function becomes `mut buffer: ref<ffi::CString>`; the generated file imports `std/ffi` and the call site passes `mut ref(buffer)` without `unsafe`. Build it with `ffi::cstring(texto, capacidad)`, read it with `buffer.text()`. Inside callbacks and record fields `char*` stays `raw<char>`, and a returned `char*` stays `raw<char>` (the library owns it). `ffi::read`/`ffi::write` work on loose pointers.
 
 Flujo con `pengu bindgen`:
 

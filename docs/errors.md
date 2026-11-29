@@ -98,6 +98,7 @@ Formato: `archivo:línea:columna: severidad[código]: mensaje`.
 | E0516 | `await_outside_async` | `await` en una función o lambda que no es `async`. |
 | E0517 | `async_not_allowed` | `async` donde no cabe (campo de `rune`, `declare`, operador libre…). |
 | E0518 | `host_unsupported_target` | El programa invoca `std/js/*` (objetos del navegador) y se compila con `--target cpp`. |
+| E0519 | `invalid_callback` | Un valor de función con capturas se intenta pasar a un tipo `callback` (puntero a función C). |
 
 ## Memoria (E06xx)
 

@@ -7,6 +7,7 @@
 import type { DiagnosticSink } from "../diagnostics/sink.ts";
 import { CODES } from "../diagnostics/codes.ts";
 import { check_first_class_value } from "./checker_first_class.ts";
+import { callback_accepts, callback_info, captures_state } from "./callbacks.ts";
 import { error as make_error } from "../diagnostics/diagnostic.ts";
 import type { Span } from "../util/span.ts";
 import type { ModuleInfo } from "./module_info.ts";
@@ -70,6 +71,9 @@ export interface CheckContext {
   locals: LocalSymbol[];
   // Bloque que se está chequeando: ámbito de las variables declaradas.
   block_span: Span | undefined;
+  // Lambda cuyo cuerpo se está chequeando: si un identificador resuelve a un
+  // ámbito exterior, el literal captura estado y no puede cruzar a C.
+  current_lambda?: { readonly node: { captures?: boolean }; readonly base_scope: Scope };
 }
 
 // Registra una declaración local para el índice de símbolos.
@@ -402,6 +406,18 @@ export function check_initialization(
   }
   annotate_literal(ctx, expected, value);
   if (expected.kind === "function") check_first_class_value(ctx, value);
+  if (callback_accepts(ctx, expected, actual, value)) return;
+  if (callback_info(ctx, expected) !== undefined && actual.kind === "nullptr") return;
+  if (callback_info(ctx, expected) !== undefined && actual.kind === "function" && captures_state(value)) {
+    ctx.sink.add(
+      make_error(
+        CODES.invalid_callback,
+        "un callback C no puede capturar variables del ámbito: usa una función de nivel superior",
+        span,
+      ),
+    );
+    return;
+  }
   if (compound_fits(ctx, expected, value, actual)) return;
   if (can_assign(expected, actual, ctx.module.env)) return;
   if (literal_fits(ctx, expected, value)) return;

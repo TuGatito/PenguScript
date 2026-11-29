@@ -8,6 +8,8 @@ import type { NativeEnum, NativeHeader, NativeRecord } from "./clang_ast.ts";
 import type { MacroTable, NativeConstant } from "./macros.ts";
 import type { BaseTypes } from "./base.ts";
 import { build_registry, resolve_native_type } from "./native_types.ts";
+import { callback_key, parse_function_pointer } from "./callbacks.ts";
+import type { CallbackSignature } from "./callbacks.ts";
 import type { TypeRegistry } from "./native_types.ts";
 import { order_records } from "./records.ts";
 import { is_keyword } from "../frontend/token.ts";
@@ -95,6 +97,8 @@ function final_field_type(qual_type: string, registry: TypeRegistry, depth = 0):
   const bare = text.replace(/^(struct|class|union|enum)\s+/, "");
   const alias = registry.aliases.get(bare);
   if (alias !== undefined) return final_field_type(alias, registry, depth + 1);
+  // Un campo no puede usar un callback declarado después del record.
+  if (registry.callbacks.has(bare)) return "raw<void>";
   const resolved = resolve_native_type(bare, registry);
   if (resolved.ok) return resolved.pengu;
   return undefined;
@@ -108,6 +112,36 @@ function alias_target(qual_type: string, registry: TypeRegistry): string | undef
   if (registry.records.has(bare) || registry.enums.has(bare)) return bare;
   const resolved = resolve_native_type(bare, registry);
   return resolved.ok && resolved.pengu !== "int" ? resolved.pengu : undefined;
+}
+
+// Un `char*` escribible de una función externa es un buffer que la biblioteca
+// lee o escribe: en PenguScript se pasa como `ref<ffi::CString>`.
+function is_writable_char_pointer(qual_type: string): boolean {
+  if (/\bconst\b/.test(qual_type)) return false;
+  const cleaned = qual_type.replace(/\s+/g, " ").trim();
+  return /^char\s*\*+$/.test(cleaned);
+}
+
+function render_callback(
+  name: string,
+  signature: CallbackSignature,
+  registry: TypeRegistry,
+): { lines: string[]; error: string | undefined } {
+  if (signature.variadic) return { lines: [], error: "callback variádico no soportado" };
+  const params: string[] = [];
+  for (let index = 0; index < signature.params.length; index += 1) {
+    const type = signature.params[index] as string;
+    const mapped = resolve_native_type(type, registry);
+    if (!mapped.ok) {
+      return { lines: [], error: `parámetro ${index + 1} de tipo no traducible «${type}»` };
+    }
+    params.push(`a${index}: ${mapped.pengu}`);
+  }
+  const result = resolve_native_type(signature.result, registry);
+  if (!result.ok) {
+    return { lines: [], error: `retorno de tipo no traducible «${signature.result}»` };
+  }
+  return { lines: [`callback ${name} = (${params.join(", ")}) -> ${result.pengu}`], error: undefined };
 }
 
 function render_constant(item: NativeConstant): string {
@@ -131,6 +165,8 @@ export function render_bindings(
     `realm ${realm}`,
     "",
   ];
+  const uses_buffers = header.functions.some((fn) => fn.params.some((param) => is_writable_char_pointer(param.type)));
+  if (uses_buffers) lines.push('invoke "std/ffi"', "");
   for (const library of links) lines.push(`link "${library}"`, "");
   if (base !== undefined) lines.push(`invoke "${base.module}"`, "");
   const skipped: string[] = [...header.skipped];
@@ -169,7 +205,9 @@ export function render_bindings(
   for (const item of header.typedefs) {
     if (base?.names.has(item.name) === true) continue;
     if (item.function_pointer) {
-      skipped.push(`${item.name}: callback (se usa como raw<void>)`);
+      if (item.callback === undefined) {
+        skipped.push(`${item.name}: puntero a función no traducible`);
+      }
       continue;
     }
     const target = alias_target(item.type, registry);
@@ -184,6 +222,58 @@ export function render_bindings(
     }
     lines.push(`echo ${item.name} = ${target}`, "");
   }
+
+  // Callbacks: typedefs de puntero a función y punteros inline de las firmas.
+  // Se emiten después de los tipos para que sus firmas puedan referenciarlos.
+  const callback_names = new Map<string, string>();
+  const callback_valid = new Set<string>();
+  const typedef_callbacks: { name: string; signature: CallbackSignature }[] = [];
+  for (const item of header.typedefs) {
+    if (!item.function_pointer || item.callback === undefined) continue;
+    if (base?.names.has(item.name) === true) continue;
+    typedef_callbacks.push({ name: item.name, signature: item.callback });
+    callback_names.set(callback_key(item.callback), item.name);
+  }
+  const synthetic_callbacks: { name: string; signature: CallbackSignature }[] = [];
+  const used_callback_names = new Set(typedef_callbacks.map((item) => item.name));
+  for (const fn of header.functions) {
+    for (const param of fn.params) {
+      const signature = parse_function_pointer(param.type);
+      if (signature === undefined) continue;
+      const key = callback_key(signature);
+      if (callback_names.has(key)) continue;
+      let name = sanitize_identifier(`${fn.name}_${param.name}_callback`);
+      while (used_callback_names.has(name)) name = `${name}_2`;
+      used_callback_names.add(name);
+      callback_names.set(key, name);
+      synthetic_callbacks.push({ name, signature });
+    }
+  }
+  for (const item of [...typedef_callbacks, ...synthetic_callbacks]) {
+    const rendered = render_callback(item.name, item.signature, registry);
+    if (rendered.error !== undefined) {
+      skipped.push(`${item.name}: ${rendered.error}`);
+      continue;
+    }
+    lines.push(...rendered.lines, "");
+    callback_valid.add(callback_key(item.signature));
+  }
+
+  const map_param_type = (type: string): { pengu: string; ok: boolean; buffer?: boolean } => {
+    if (is_writable_char_pointer(type)) return { pengu: "ref<ffi::CString>", ok: true, buffer: true };
+    const signature = parse_function_pointer(type);
+    if (signature !== undefined) {
+      const key = callback_key(signature);
+      const name = callback_names.get(key);
+      if (name !== undefined && callback_valid.has(key)) return { pengu: name, ok: true };
+      return resolve_native_type(type, registry);
+    }
+    const typedef = registry.callbacks.get(type.trim());
+    if (typedef !== undefined && !callback_valid.has(callback_key(typedef))) {
+      return { pengu: "raw<void>", ok: true };
+    }
+    return resolve_native_type(type, registry);
+  };
 
   // Constantes de la cabecera (#define): después de los tipos, porque un
   // `const Color` necesita el rune, y antes del `extern`.
@@ -212,9 +302,10 @@ export function render_bindings(
     const params: string[] = [];
     let supported = true;
     for (const param of fn.params) {
-      const mapped = resolve_native_type(param.type, registry);
+      const mapped = map_param_type(param.type);
       if (!mapped.ok) supported = false;
-      params.push(`${sanitize_identifier(param.name)}: ${mapped.pengu}`);
+      const contract = mapped.buffer === true ? "mut " : "";
+      params.push(`${contract}${sanitize_identifier(param.name)}: ${mapped.pengu}`);
     }
     const result = resolve_native_type(fn.result, registry);
     if (!result.ok) supported = false;

@@ -46,6 +46,7 @@ export function collect_type_realms(units: readonly ProgramUnit[]): TypeRealms {
     for (const name of unit.module.env.runes.keys()) if (!realms.has(name)) realms.set(name, realm);
     for (const name of unit.module.env.omens.keys()) if (!realms.has(name)) realms.set(name, realm);
     for (const name of unit.module.env.aliases.keys()) if (!realms.has(name)) realms.set(name, realm);
+    for (const name of unit.module.env.callbacks.keys()) if (!realms.has(name)) realms.set(name, realm);
   }
   return realms;
 }

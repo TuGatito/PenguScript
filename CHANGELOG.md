@@ -4,6 +4,31 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Bindgen: callbacks tipados y buffers C (F1–F3)
+
+- **bindgen**: los typedefs de puntero a función se traducen a
+  `callback Nombre = (...) -> ...` y los punteros inline de las firmas reciben
+  un `callback` sintético (`webui_bind_func_callback`). Los parámetros externos
+  usan ese tipo en lugar de `raw<void>`; los campos de rune siguen como
+  `raw<void>`.
+- **Checker**: una función de nivel superior (símbolo del módulo o importado)
+  encaja en un tipo `callback` con la misma firma, en argumentos,
+  inicializaciones, asignaciones y retornos. `nullptr` también vale. Un valor
+  local de tipo `function<...>` no cruza (puede capturar).
+- **Codegen**: la conversión emite un adaptador sin captura que ajusta la firma
+  C y convierte `string` (`const char*` ↔ `std::string`). Los `callback` se
+  emiten después de los tipos y se cualifican con su realm.
+- **Pruebas**: `tests/checker/callbacks.test.ts` (conversión, locales y firmas)
+  y `tests/bindgen/callbacks.test.ts` (typedefs, inline y llamada real desde C).
+- **Literales**: el checker marca las capturas de un literal; uno sin capturas
+  cruza la ABI y uno con capturas se rechaza con E0519 y un mensaje claro.
+- **Buffers**: un `char*` escribible de una función externa pasa a
+  `mut buffer: ref<ffi::CString>`; el archivo generado importa `std/ffi` y el
+  codegen pasa `.ptr()` en la llamada. En callbacks, campos y retornos el
+  `char*` sigue como `raw<char>`.
+- **Pruebas (buffers)**: `tests/bindgen/buffers.test.ts` usa `ffi::CString` sin
+  `unsafe` en el sitio de uso; los literales se cubren en el checker.
+
 ## Bindgen F1–F3: AST grande y cabeceras del sistema
 
 - **`dump_ast`**: clang escribe el AST JSON en un archivo temporal en vez de
