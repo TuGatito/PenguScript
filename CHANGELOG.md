@@ -4,6 +4,23 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Compilador: `static mut` con inicialización dinámica
+
+- `static mut` ya no exige un inicializador const-evaluable: se emite como un
+  global `static` de C++ y puede construir mapas, vectores o llamar funciones
+  al cargar el módulo. `define` y `const` mantienen la regla de const-evaluación.
+- Habilita registros de callbacks (`static mut handlers: map<size_t, function<...>>`),
+  necesarios para envoltorios idiomáticos sobre bibliotecas C.
+- Los prototipos de funciones libres se emiten antes de las constantes y los
+  `static mut`: una función o un inicializador puede llamar a una función
+  declarada más abajo en el archivo.
+- Pruebas: inicialización dinámica, un mapa de funciones y referencias hacia
+  adelante en `tests/regression/f8.test.ts`.
+- Asignación a través de un puntero (`*p = v` con `raw<T>`) dentro de `unsafe`:
+  el checker la acepta y el codegen emite `*(p) = v`. Pruebas en
+  `tests/regression/f7.test.ts`.
+- Docs: `cheatsheet.md` y `errors.md` (E0308 ahora es solo para `define`).
+
 ## Bindgen: callbacks tipados y buffers C (F1–F3)
 
 - **bindgen**: los typedefs de puntero a función se traducen a

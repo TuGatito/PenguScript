@@ -196,16 +196,9 @@ function check_const(ctx: CheckContext, decl: ConstDecl): void {
       ),
     );
   }
-  if (decl.is_static && !info.evaluable) {
-    ctx.sink.add(
-      make_error(
-        CODES.not_const_evaluable,
-        `«${decl.name}» es «static mut» y necesita un valor evaluable en compilación`,
-        decl.value.span,
-        "usa literales, «const» o operaciones puras",
-      ),
-    );
-  }
+  // `static mut` admite inicialización en tiempo de ejecución (por ejemplo
+  // un `map` o un `vector`): en C++ es un global con inicializador dinámico.
+  // `define` y `const` siguen exigiendo un valor evaluable en compilación.
 }
 
 // Los sigilos de la declaración vuelven a estar activos mientras se

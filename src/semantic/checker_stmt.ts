@@ -353,6 +353,28 @@ function assign_target(
       check_initialization(ctx, ctx.self_type, value, node.value.span, "al asignar a «@»", node.value);
       return;
     }
+    case "unary": {
+      if (target.op !== "*") {
+        report_error(ctx, CODES.invalid_assignment, "el destino de la asignación no es asignable", target.span);
+        return;
+      }
+      const operand = infer_expr(ctx, target.operand);
+      if (operand.kind !== "raw") {
+        report_error(
+          ctx,
+          CODES.invalid_assignment,
+          `no se puede escribir a través de «${type_display(operand)}»: usa «raw<T>»`,
+          target.span,
+        );
+        return;
+      }
+      if (ctx.unsafe_depth === 0) {
+        report_error(ctx, CODES.unsafe_required, "escribir a través de un «raw<T>» requiere «unsafe»", target.span);
+        return;
+      }
+      check_initialization(ctx, operand.inner, value, node.value.span, "al escribir en el puntero", node.value);
+      return;
+    }
     default:
       report_error(ctx, CODES.invalid_assignment, "el destino de la asignación no es asignable", target.span);
   }

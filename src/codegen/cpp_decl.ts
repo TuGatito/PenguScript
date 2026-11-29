@@ -118,6 +118,10 @@ export function emit_const_declarations(g: GenContext, decls: readonly DeclNode[
 
 // Constantes, funciones, externos y bloques `enchanting`.
 export function emit_rest_declarations(g: GenContext, decls: readonly DeclNode[]): void {
+  // Prototipos primero: un `static mut` o una función pueden llamar a otra
+  // función declarada más abajo en el archivo.
+  emit_function_prototypes(g, decls);
+
   // Las constantes van antes que las funciones (que pueden usarlas) y
   // en orden de dependencia entre ellas.
   emit_const_declarations(g, decls);
@@ -343,6 +347,7 @@ function union_of(sets: readonly ReadonlySet<string>[]): ReadonlySet<string> {
 function generic_param_overrides(
   g: GenContext,
   decl: FunctionDecl,
+  with_defaults = true,
 ): { readonly template_params: readonly string[]; readonly rendered: readonly string[] } {
   const template_params: string[] = [];
   // Un sigilo ya deducible desde un parámetro anterior no hace falta
@@ -359,9 +364,51 @@ function generic_param_overrides(
     const own = param.type ? sigils_in_node(param.type) : new Set<string>();
     const deducible = own.size > 0 && [...own].every((sigil) => seen.has(sigil));
     for (const sigil of own) seen.add(sigil);
-    return emit_param(g, param, deducible);
+    return emit_param(g, param, deducible, with_defaults);
   });
   return { template_params, rendered };
+}
+
+interface RenderedSignature {
+  readonly template_params: readonly string[];
+  readonly result: string;
+  readonly name: string;
+  readonly params: string;
+}
+
+// Firma completa de una función libre. Los prototipos omiten los valores por
+// defecto: C++ no permite repetirlos en la definición.
+function render_function_signature(
+  g: GenContext,
+  decl: FunctionDecl,
+  with_defaults: boolean,
+): RenderedSignature {
+  const generic = decl.sigils.length > 0;
+  const overrides = generic ? generic_param_overrides(g, decl, with_defaults) : undefined;
+  const template_params = generic ? [...decl.sigils, ...(overrides?.template_params ?? [])] : [];
+  const result = decl.result ? cpp_type_node(decl.result, g.module.env, g.type_realms) : "void";
+  const params = (overrides?.rendered ?? decl.params.map((param) => emit_param(g, param, false, with_defaults))).join(", ");
+  const name = decl.operator === undefined ? cpp_identifier(decl.name) : operator_name(decl.operator);
+  return { template_params, result, name, params };
+}
+
+// Declara todas las funciones libres antes de las constantes y los `static
+// mut`: un inicializador o una función pueden llamar a otra declarada más
+// abajo, y C++ exige la declaración previa.
+export function emit_function_prototypes(g: GenContext, decls: readonly DeclNode[]): void {
+  for (const decl of decls) {
+    if (decl.kind !== "function_decl" || decl.is_async) continue;
+    // Un parámetro sin tipo se emite como `auto`, que no vale en un prototipo.
+    if (decl.params.some((param) => param.type === undefined)) continue;
+    // En una plantilla, C++ solo permite los valores por defecto en la
+    // primera declaración: van en el prototipo y no en la definición.
+    const sig = render_function_signature(g, decl, decl.sigils.length > 0);
+    if (sig.template_params.length > 0) {
+      const names = sig.template_params.map((sigil) => "typename " + sigil).join(", ");
+      line(g, "template <" + names + ">");
+    }
+    line(g, sig.result + " " + sig.name + "(" + sig.params + ");");
+  }
 }
 
 function emit_function(g: GenContext, decl: FunctionDecl): void {
@@ -376,20 +423,16 @@ function emit_function(g: GenContext, decl: FunctionDecl): void {
     );
     return;
   }
-  const generic = decl.sigils.length > 0;
-  const overrides = generic ? generic_param_overrides(g, decl) : undefined;
-  if (generic) {
-    const names = [...decl.sigils, ...(overrides?.template_params ?? [])];
-    line(g, `template <${names.map((sigil) => `typename ${sigil}`).join(", ")}>`);
+  const sig = render_function_signature(g, decl, decl.sigils.length === 0);
+  if (sig.template_params.length > 0) {
+    const names = sig.template_params.map((sigil) => "typename " + sigil).join(", ");
+    line(g, "template <" + names + ">");
   }
-  const result = decl.result ? cpp_type_node(decl.result, g.module.env, g.type_realms) : "void";
-  const params = (overrides?.rendered ?? decl.params.map((param) => emit_param(g, param))).join(", ");
-  const name = decl.operator === undefined ? cpp_identifier(decl.name) : operator_name(decl.operator);
-  line(g, `${result} ${name}(${params}) {`);
+  line(g, sig.result + " " + sig.name + "(" + sig.params + ") {");
   g.indent += 1;
   push_scope(g);
   for (const param of decl.params) declare_local(g, param.name);
-  emit_value_block(g, decl.body, result);
+  emit_value_block(g, decl.body, sig.result);
   pop_scope(g);
   g.indent -= 1;
   line(g, "}");
@@ -495,7 +538,7 @@ function emit_free_methods(
   }
 }
 
-function emit_param(g: GenContext, param: ParamNode, wrap = false): string {
+function emit_param(g: GenContext, param: ParamNode, wrap = false, with_defaults = true): string {
   const name = cpp_identifier(param.name);
   // Un parámetro `ref<T>` ya es una referencia en C++: el `mut` del
   // contrato decide si es `T&` o `const T&`, y no hay que envolverlo en
@@ -532,7 +575,7 @@ function emit_param(g: GenContext, param: ParamNode, wrap = false): string {
   const is_pointer =
     base.startsWith("std::unique_ptr") || base.endsWith("*");
   const rendered = is_primitive || is_pointer ? base : `const ${base}&`;
-  return param.default_value
+  return param.default_value && with_defaults
     ? `${rendered} ${name} = ${emit_expr(g, param.default_value)}`
     : `${rendered} ${name}`;
 }

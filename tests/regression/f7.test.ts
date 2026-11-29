@@ -221,3 +221,30 @@ main = ->
     expect(found).toContain(CODES.unsafe_required);
   });
 });
+
+describe("F7 raw pointer writes", () => {
+  test("escribir a través de un raw<T> requiere unsafe", () => {
+    const found = codes(`
+write = (p: raw<int>) -> void
+  *p = 1
+`);
+    expect(found).toContain(CODES.unsafe_required);
+  });
+
+  test("una escritura por raw<T> actualiza el valor", () => {
+    const output = run_source("raw_write", `invoke "std/io"
+
+write = (p: raw<int>) -> void
+  unsafe
+    *p = 42
+
+main = -> void
+  mut x = 0
+  unsafe
+    write(raw<int>(ref(x)))
+  io::println("#{x}")
+`);
+    expect(output.trim()).toBe("42");
+  });
+});
+

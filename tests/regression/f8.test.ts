@@ -53,14 +53,44 @@ main = ->
     expect(output.trim()).toBe("15 10");
   });
 
-  test("static mut exige un valor const-evaluable", () => {
-    const found = codes(`
-hacer = -> int
-  1
+  test("static mut admite inicialización en tiempo de ejecución", () => {
+    const output = run_project("static_mut_dynamic", {
+      "main.pengu": `invoke "std/io"
 
-static mut x = hacer()
-`);
-    expect(found).toContain(CODES.not_const_evaluable);
+hacer = -> int
+  41
+
+static mut valor = hacer()
+
+main = -> void
+  unsafe
+    io::println("#{valor + 1}")
+`,
+    });
+    expect(output.trim()).toBe("42");
+  });
+
+  test("static mut con un mapa de funciones", () => {
+    const output = run_project("static_mut_registry", {
+      "main.pengu": `invoke "std/io"
+
+static mut handlers: map<size_t, function<(int) -> void>> = map{}
+
+register = (id: size_t, handler: function<(int) -> void>) -> void
+  unsafe
+    handlers.insert(id, handler)
+
+on_value = (value: int) -> void
+  io::println("registry #{value}")
+
+main = -> void
+  register(size_t::from(1), on_value)
+  unsafe
+    if size_t::from(1) in handlers
+      handlers[size_t::from(1)](42)
+`,
+    });
+    expect(output.trim()).toBe("registry 42");
   });
 
   test("static mut con literales y const se emite y muta en unsafe", () => {
@@ -140,3 +170,40 @@ main = ->
     expect(graph.diagnostics.map((item) => item.code)).toContain(CODES.realm_duplicate);
   });
 });
+
+describe("F8 forward references", () => {
+  test("una función puede llamar a otra declarada después", () => {
+    const output = run_project("forward_call", {
+      "main.pengu": `invoke "std/io"
+
+a = -> int
+  b()
+
+b = -> int
+  1
+
+main = -> void
+  io::println("#{a()}")
+`,
+    });
+    expect(output.trim()).toBe("1");
+  });
+
+  test("static mut puede inicializarse con una función declarada después", () => {
+    const output = run_project("forward_static", {
+      "main.pengu": `invoke "std/io"
+
+static mut valor = hacer()
+
+hacer = -> int
+  41
+
+main = -> void
+  unsafe
+    io::println("#{valor}")
+`,
+    });
+    expect(output.trim()).toBe("41");
+  });
+});
+

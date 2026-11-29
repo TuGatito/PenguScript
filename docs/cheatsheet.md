@@ -425,7 +425,7 @@ The two never mix. `geometry.x` is a type error (`geometry` is a realm, not a va
 - **Nombre al importar**: sin `as`, el módulo se importa con el nombre de su **realm** (`invoke "./geo"` → `geo::suma`), no con el nombre del archivo.
 - **Reapertura**: varios archivos pueden declarar el mismo realm; sus tipos, funciones y constantes se **fusionan**, así que un archivo ve lo que declara otro del mismo realm. Un tipo declarado dos veces en el mismo realm es `E0304`.
 - **`const`**: se evalúa si puede hacerse en compilación y se emite como `constexpr` cuando es evaluable (literales, aritmética pura y `const` previas, en cualquier orden del archivo). Si envuelve `atomic`/`mutex`/`shared_mutex`, se emite como `inline` no constante para permitir la mutación interior. Los contenedores se construyen en ejecución (`const` normal).
-- **`static mut`**: se emite como variable `static` de módulo y su inicialización debe ser **const-evaluable**; si no, `E0308`. Leerla o escribirla exige `unsafe`.
+- **`static mut`**: se emite como variable `static` de módulo. Su inicializador puede evaluarse en ejecución (mapas, vectores, llamadas), así que sirve para registros; `define` y `const` siguen exigiendo un valor const-evaluable. Leerla o escribirla exige `unsafe`.
 - **`_`**: el prefijo es solo una convención; no cambia la visibilidad (todo lo de nivel superior es público).
 
 ### Names on both sides
@@ -463,7 +463,7 @@ Variables infer the type from the value, but you can assign a specific type to t
 Variables are local to functions and blocks. Module-level mutable state has two forms:
 
 - **Safe synchronized state:** `const` wrapping an `atomic<T>`, `mutex`, or `shared_mutex` (see **Concurrency Safety**). The binding itself is immutable, while interior mutation is thread-safe.
-- **Unsynchronized global state (`static mut`):** declared explicitly at top level, initialized with a const-evaluable expression. Reading or writing a `static mut` in safe code is a **compile error**; any access must be inside an `unsafe` block or `unsafe` function (same model as Rust).
+- **Unsynchronized global state (`static mut`):** declared explicitly at top level, with an initializer evaluated at run time when needed (maps, vectors, function calls). Reading or writing a `static mut` in safe code is a **compile error**; any access must be inside an `unsafe` block or `unsafe` function (same model as Rust).
 
 ```coffee
 const GLOBAL_CONSTANT = 100
@@ -476,7 +476,7 @@ get_speed = -> int
     speed
 ```
 
-`static mut` is initialized with a const-evaluable expression (literals, `const`s, and pure operations; no allocation or reads of another `static mut`) and is shared by the whole module. Like any top-level symbol it is public: a module that imports it can access it through the realm, provided the access is wrapped in `unsafe`. For safe concurrent state, prefer `const` with `atomic<T>`, `mutex`, or `shared_mutex`. `const` is the preferred way to define module-level values. There are no implicit global variables.
+`static mut` is initialized when the module loads; the initializer may allocate (a `map`, a `vector`, a call) and is shared by the whole module. Initialization order across modules is not specified: register handlers before starting the window. Like any top-level symbol it is public: a module that imports it can access it through the realm, provided the access is wrapped in `unsafe`. For safe concurrent state, prefer `const` with `atomic<T>`, `mutex`, or `shared_mutex`. `const` is the preferred way to define module-level values. There are no implicit global variables.
 
 For consistency across different code bases, all variable and function names must use the snake_case style, as opposed to type names, which must use PascalCase.
 
