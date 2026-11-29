@@ -5,7 +5,7 @@
 // driver los muestre una sola vez.
 
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import type { Diagnostic } from "../diagnostics/diagnostic.ts";
 import { error as make_error } from "../diagnostics/diagnostic.ts";
 import { CODES } from "../diagnostics/codes.ts";
@@ -215,11 +215,16 @@ function resolution_error(failure: ResolveFailure, span: Span): Diagnostic {
     );
   }
   if (failure.kind === "layer") {
+    const mismatch = failure.layer !== failure.target;
     return make_error(
       CODES.package_layer,
-      "el paquete «" + failure.alias + "» no tiene capa " + failure.layer.toUpperCase() + " para el target elegido",
+      mismatch
+        ? "la capa «" + failure.layer + "» de «" + failure.alias + "» no se puede usar con «--target " + failure.target + "»"
+        : "el paquete «" + failure.alias + "» no tiene capa " + failure.layer.toUpperCase() + " para el target elegido",
       span,
-      "usa un paquete con la capa adecuada o cambia --target",
+      mismatch
+        ? "usa «--target " + failure.layer + "» o invoca el paquete sin capa"
+        : "usa un paquete con la capa adecuada o cambia --target",
     );
   }
   return make_error(
@@ -228,6 +233,84 @@ function resolution_error(failure: ResolveFailure, span: Span): Diagnostic {
     span,
     "se buscó: " + failure.tried.slice(0, 8).join(", "),
   );
+}
+
+// El núcleo de un paquete hybrid es portable: no puede importar host ni
+// declarar FFI/native. Las capas lo hacen por él. El error se emite al cargar,
+// antes de que el checker o el codegen intenten representarlo.
+function validate_hybrid_core(
+  state: LoadState,
+  owner: PackageRecord | undefined,
+  file: string,
+  info: ModuleInfo,
+  program: Program,
+): void {
+  if (owner === undefined || owner.manifest.package.kind !== "hybrid") return;
+  if (resolve(file) !== resolve(owner.root, owner.manifest.package.entry)) return;
+  const host = [...info.imports.values()].find(
+    (imported) => imported.path === "std/js" || imported.path.startsWith("std/js/"),
+  );
+  if (host !== undefined) {
+    report(
+      state,
+      make_error(
+        CODES.package_layer,
+        "el núcleo del paquete «" + owner.name + "» no puede importar «" + host.path + "»",
+        host.span,
+        "el núcleo de un paquete hybrid es portable; mueve ese uso a la capa js",
+      ),
+    );
+  }
+  const extern = [...info.functions.values()].find((fn) => fn.is_extern);
+  if (extern !== undefined) {
+    report(
+      state,
+      make_error(
+        CODES.package_layer,
+        "el núcleo del paquete «" + owner.name + "» no puede declarar «extern \"C\"»",
+        extern.span,
+        "mueve la FFI a la capa cpp del paquete",
+      ),
+    );
+  }
+  const host_type = program.decls.find(
+    (decl) => decl.kind === "host_decl" || decl.kind === "host_global_decl" || decl.kind === "host_namespace_decl",
+  );
+  if (host_type !== undefined) {
+    report(
+      state,
+      make_error(
+        CODES.package_layer,
+        "el núcleo del paquete «" + owner.name + "» no puede declarar tipos del host",
+        host_type.span,
+        "el núcleo de un paquete hybrid es portable; mueve ese uso a la capa js",
+      ),
+    );
+  }
+  const link = program.decls.find((decl) => decl.kind === "link_decl");
+  if (link !== undefined) {
+    report(
+      state,
+      make_error(
+        CODES.package_layer,
+        "el núcleo del paquete «" + owner.name + "» no puede declarar «link»",
+        link.span,
+        "mueve el enlace nativo a la capa cpp del paquete",
+      ),
+    );
+  }
+  const meld = program.decls.find((decl) => decl.kind === "meld_decl");
+  if (meld !== undefined) {
+    report(
+      state,
+      make_error(
+        CODES.package_layer,
+        "el núcleo del paquete «" + owner.name + "» no puede declarar un «meld»",
+        meld.span,
+        "mueve la unión C a la capa cpp del paquete",
+      ),
+    );
+  }
 }
 
 function load_one(state: LoadState, file: string): LoadedModule | undefined {
@@ -280,6 +363,7 @@ function load_one(state: LoadState, file: string): LoadedModule | undefined {
   state.visiting.add(file);
 
   const owner = state.layout === undefined ? undefined : (package_of(state.layout, file) ?? state.layout.root);
+  validate_hybrid_core(state, owner, file, info, parse.program);
   const imports = new Map<string, LoadedModule>();
   const imports_by_alias = new Map<string, LoadedModule>();
   for (const [alias, imported] of info.imports) {

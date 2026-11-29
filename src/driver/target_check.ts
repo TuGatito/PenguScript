@@ -12,6 +12,9 @@ import { error } from "../diagnostics/diagnostic.ts";
 import type { Target } from "./target.ts";
 import type { ProgramUnit } from "../codegen/cpp_module.ts";
 import type { Span } from "../util/span.ts";
+import { resolve } from "node:path";
+import type { ProjectLayout } from "../project/layout.ts";
+import { package_of } from "../project/layout.ts";
 
 const HOST_MODULE_PREFIX = "std/js/";
 
@@ -40,11 +43,55 @@ function display_path(path: string): string {
   return cut < 0 ? path : HOST_MODULE_PREFIX + path.slice(cut + marker.length);
 }
 
+function layer_error(
+  unit: ProgramUnit,
+  target: Target,
+  layout: ProjectLayout,
+): { message: string; note: string } | undefined {
+  const pkg = package_of(layout, unit.module.file);
+  if (pkg === undefined) return undefined;
+  const kind = pkg.manifest.package.kind;
+  if (kind === "cpp" && target === "js") {
+    return {
+      message: "el paquete «" + pkg.name + "» solo tiene capa C++ y se está compilando con «--target js»",
+      note: "usa «--target cpp» o un paquete js/hybrid",
+    };
+  }
+  if (kind === "js" && target === "cpp") {
+    return {
+      message: "el paquete «" + pkg.name + "» solo tiene capa JS y se está compilando con «--target cpp»",
+      note: "usa «--target js» o un paquete cpp/hybrid",
+    };
+  }
+  const file = resolve(unit.module.file);
+  for (const layer of ["cpp", "js"] as const) {
+    if (layer === target) continue;
+    const entry = pkg.manifest.targets.get(layer)?.entry;
+    if (entry !== undefined && resolve(pkg.root, entry) === file) {
+      return {
+        message: "la capa «" + layer + "» de «" + pkg.name + "» no se puede compilar con «--target " + target + "»",
+        note: "usa «--target " + layer + "» o invoca el núcleo del paquete",
+      };
+    }
+  }
+  return undefined;
+}
+
 export function validate_target(
   units: readonly ProgramUnit[],
   target: Target,
   sink: DiagnosticSink,
+  layout?: ProjectLayout,
 ): void {
+  if (layout !== undefined) {
+    const seen = new Set<string>();
+    for (const unit of units) {
+      const failure = layer_error(unit, target, layout);
+      if (failure === undefined || seen.has(unit.module.file)) continue;
+      seen.add(unit.module.file);
+      sink.add(error(CODES.package_layer, failure.message, unit.program.span, failure.note));
+    }
+  }
   if (target !== "cpp") return;
   const seen = new Set<string>();
   for (const unit of units) {

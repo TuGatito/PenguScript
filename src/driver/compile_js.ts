@@ -11,6 +11,7 @@ import { make_sink } from "../diagnostics/sink.ts";
 import { generate_js_program } from "../codegen/js_module.ts";
 import { DEFAULT_INT64_MODE } from "../codegen/js_types.ts";
 import { analyze_graph } from "./analyze.ts";
+import { validate_target } from "./target_check.ts";
 import type { CompileOptions, CompileResult } from "./compile.ts";
 
 export function compile_js_file(path: string, options: CompileOptions = {}): CompileResult {
@@ -22,6 +23,10 @@ export function compile_js_file(path: string, options: CompileOptions = {}): Com
   const entry_module = analysis.entry_module;
   const entry = entry_module === undefined ? undefined : analysis.units.find((unit) => unit.module === entry_module);
   if (sink.has_errors() || entry === undefined) {
+    return { ok: false, target: "js", diagnostics: sink.diagnostics, output: "", source_path };
+  }
+  validate_target(analysis.units, "js", sink, analysis.graph.layout);
+  if (sink.has_errors()) {
     return { ok: false, target: "js", diagnostics: sink.diagnostics, output: "", source_path };
   }
 

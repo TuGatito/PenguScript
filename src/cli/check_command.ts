@@ -89,11 +89,14 @@ export function run_check(
     // sabe representar: `std/js/*` en C++ (E0518) y FFI/`meld` en JavaScript
     // (E0807), sin escribir archivos.
     if (choice.target === "cpp" && !sink.has_errors()) {
-      validate_target(analysis.units, "cpp", sink);
+      validate_target(analysis.units, "cpp", sink, analysis.graph.layout);
     }
-    if (choice.target === "js" && !sink.has_errors() && analysis.entry_module !== undefined) {
-      const entry = analysis.units.find((unit) => unit.module === analysis.entry_module);
-      if (entry !== undefined) generate_js_program(analysis.units, entry, sink, {});
+    if (choice.target === "js" && !sink.has_errors()) {
+      validate_target(analysis.units, "js", sink, analysis.graph.layout);
+      if (!sink.has_errors() && analysis.entry_module !== undefined) {
+        const entry = analysis.units.find((unit) => unit.module === analysis.entry_module);
+        if (entry !== undefined) generate_js_program(analysis.units, entry, sink, {});
+      }
     }
     // Los diagnósticos pueden venir de otros módulos del grafo.
     for (const diagnostic of sink.diagnostics) {

@@ -103,7 +103,7 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
     return { ok: false, target: "cpp", diagnostics: sink.diagnostics, output: "", source_path };
   }
   // El backend C++ no puede emitir `host` ni `std/js/*` (T1).
-  validate_target(units, "cpp", sink);
+  validate_target(units, "cpp", sink, analysis.graph.layout);
   if (sink.has_errors()) {
     return { ok: false, target: "cpp", diagnostics: sink.diagnostics, output: "", source_path };
   }

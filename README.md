@@ -152,6 +152,30 @@ dinámicas con `  dinámicas:` y `pengu run` prepara `LD_LIBRARY_PATH` (o
 `DYLD_LIBRARY_PATH`/`PATH` según el sistema) sin que haya que exportar nada.
 `--cc` o `PENGU_CC` eligen el compilador de C.
 
+### Capas y paquetes híbridos
+
+Un paquete `kind = "hybrid"` combina un núcleo portable y dos capas:
+
+```toml
+[package]
+name = "mi-hybrid"
+kind = "hybrid"
+entry = "src/core.pengu"
+
+[targets.cpp]
+entry = "src/cpp.pengu"
+
+[targets.js]
+entry = "src/js.pengu"
+```
+
+`invoke "mi-hybrid"` usa solo el núcleo y funciona en ambos targets;
+`invoke "mi-hybrid/cpp"` solo compila con `--target cpp` e
+`invoke "mi-hybrid/js"` solo con `--target js`. El núcleo no puede importar
+`std/js/*`, declarar `extern "C"`, usar `meld` ni usar `link`: esos usos pertenecen a una
+capa y se reportan como E0812/E0518/E0807 antes del codegen. Un paquete `cpp`
+consumido desde JS, o un `js` desde C++, también falla con E0812.
+
 Los módulos `std/js/*` describen objetos del navegador (DOM, Canvas,
 `localStorage`, `fetch`…) y solo existen con `--target js`: compilar con
 `--target cpp` un programa que los invoque informa `E0518`. Junto al catálogo

@@ -4,6 +4,22 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Paquetes F7: capas cpp/js y aislamiento del núcleo híbrido
+
+- **Capas**: `invoke "pkg"` usa el núcleo portable; `pkg/cpp` solo se acepta
+  con `--target cpp` y `pkg/js` con `--target js`. Un paquete `cpp` en JS o
+  uno `js` en C++ reporta E0812 desde el resolvedor, antes del codegen.
+- **Validación directa**: `validate_target` recibe el layout y también
+  rechaza compilar directamente una capa con el backend contrario, incluso
+  cuando el archivo se pasa sin pasar por un alias.
+- **Núcleo híbrido**: `load_graph` prohíbe `std/js/*`, `extern "C"`, `link`
+  y `meld` en el entry de un paquete `hybrid`; el diagnóstico es
+  E0812/E0518/E0807, no un error de emisión C++. Las capas conservan el
+  acceso a host y FFI.
+- **Pruebas**: 10 casos nuevos de capas, aislamiento y las cuatro
+  combinaciones de la plantilla `hybrid-lib`, incluida su compilación y
+  ejecución en C++ y JavaScript.
+
 ## Paquetes F6: enlace nativo transitivo, fuentes C y entorno de ejecución
 
 - **`src/driver/native.ts`**: plan nativo con merge `[native]` → sistema →

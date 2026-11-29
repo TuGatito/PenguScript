@@ -137,6 +137,11 @@ export function resolve_module_spec(context: ResolveContext): ResolveResult {
   const layer = rest[0] ?? "";
   const layer_entry = dependency.manifest.targets.get(layer as ManifestTarget)?.entry;
   if ((layer === "cpp" || layer === "js") && layer_entry !== undefined) {
+    // Una capa concreta solo se puede compilar con su backend. El núcleo de
+    // un híbrido sigue siendo `invoke "pkg"` y sirve para ambos.
+    if (layer !== target) {
+      return { ok: false, failure: { kind: "layer", alias, layer, target } };
+    }
     const tail = rest.slice(1).join("/");
     if (tail === "") {
       const base = join(dependency.root, layer_entry);
