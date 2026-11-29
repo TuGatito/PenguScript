@@ -1,5 +1,19 @@
 # PenguScript 0.2.0 - Language Guide
 
+## Proyectos y paquetes
+
+```sh
+pengu new mi-app
+cd mi-app
+pengu add usuario/mi-lib#v1.2.0
+pengu install --frozen
+pengu run
+```
+
+`pengu new` acepta `--template bin|pengu-lib|cpp-lib|js-lib|hybrid-lib`.
+Las dependencias viven en `pengu.toml` y se fijan en `pengu.lock`. Consulta
+[packages.md](packages.md) y [templates.md](templates.md).
+
 ## Whitespace
 ---
 

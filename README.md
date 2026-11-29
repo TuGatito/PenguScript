@@ -41,6 +41,25 @@ Los scripts no editan perfiles de shell: funcionan igual desde bash, zsh o fish.
 En Windows hay equivalentes `scripts\install.ps1` y `scripts\vsix.ps1`.
 Detalles en [scripts/README.md](scripts/README.md).
 
+### Proyectos, plantillas y paquetes
+
+```sh
+pengu new mi-app
+cd mi-app
+pengu add usuario/mi-lib#v1.2.0
+pengu install --frozen
+pengu run
+```
+
+`pengu new` crea un proyecto con una de las cinco plantillas oficiales
+(`bin`, `pengu-lib`, `cpp-lib`, `js-lib` y `hybrid-lib`). `pengu add` resuelve
+la dependencia Git antes de editar `pengu.toml` y escribe `pengu.lock`;
+`pengu install --frozen` verifica la caché sin red; `pengu run` compila y
+ejecuta el `entry` del manifiesto.
+
+La referencia completa está en [docs/packages.md](docs/packages.md) y
+[docs/templates.md](docs/templates.md).
+
 ## Extensión de VS Code
 
 `editors/vscode/` incluye la extensión completa: resaltado de todo el lenguaje,

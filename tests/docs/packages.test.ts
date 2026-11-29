@@ -1,0 +1,75 @@
+// F8: la documentación de paquetes y plantillas no puede mentir.
+
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { CODES } from "../../src/diagnostics/codes.ts";
+import { parse_manifest } from "../../src/project/manifest.ts";
+import { TEMPLATE_KINDS } from "../../src/templates/types.ts";
+import { command_help, main_help } from "../../src/cli/help.ts";
+
+const read = (path: string): string => readFileSync(new URL(path, import.meta.url), "utf8");
+
+describe("docs/packages.md", () => {
+  test("documenta comandos, flags y variables", () => {
+    const text = read("../../docs/packages.md");
+    for (const needle of [
+      "pengu new",
+      "pengu add",
+      "pengu remove",
+      "pengu update",
+      "pengu install",
+      "--frozen",
+      "--force",
+      "PENGU_CACHE_DIR",
+      "file://",
+    ]) {
+      expect(text).toContain(needle);
+    }
+  });
+
+  test("todos los ejemplos TOML parsean con parse_manifest", () => {
+    const text = read("../../docs/packages.md");
+    const fence = String.fromCharCode(96).repeat(3);
+    const blocks = text.split(fence + "toml").slice(1).map((part) => part.split(fence)[0] ?? "");
+    expect(blocks.length).toBeGreaterThanOrEqual(4);
+    for (const block of blocks) {
+      const parsed = parse_manifest("pengu.toml", block);
+      if (!parsed.ok) {
+        throw new Error(parsed.diagnostics.map((item) => item.code + ": " + item.message).join("; "));
+      }
+    }
+  });
+
+  test("todos los códigos de paquetes están en docs/errors.md", () => {
+    const text = read("../../docs/errors.md");
+    for (const code of Object.values(CODES).filter((value) => /^E03(09|1[0-9])$|^E08(1[0-2])$/.test(value))) {
+      expect(text).toContain(code);
+    }
+  });
+});
+
+describe("docs/templates.md", () => {
+  test("lista las cinco plantillas del registro", () => {
+    const text = read("../../docs/templates.md");
+    expect(TEMPLATE_KINDS).toHaveLength(5);
+    for (const kind of TEMPLATE_KINDS) expect(text).toContain(kind);
+  });
+
+  test("la ayuda menciona plantillas, paquetes y --frozen", () => {
+    const help = main_help();
+    const new_help = command_help("new");
+    const install_help = command_help("install");
+    for (const needle of ["pengu new", "pengu add", "pengu install --frozen"]) expect(help).toContain(needle);
+    for (const kind of TEMPLATE_KINDS) expect(new_help).toContain(kind);
+    expect(install_help).toContain("--frozen");
+  });
+
+  test("README y cheatsheet tienen el recorrido de inicio", () => {
+    for (const path of ["../../README.md", "../../docs/cheatsheet.md"]) {
+      const text = read(path);
+      for (const needle of ["pengu new", "pengu add", "pengu install --frozen", "pengu run"]) {
+        expect(text).toContain(needle);
+      }
+    }
+  });
+});

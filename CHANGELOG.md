@@ -4,6 +4,21 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Paquetes F8: documentación, ayuda y cierre
+
+- **`docs/packages.md`**: manifiesto, lock, comandos, especificaciones Git,
+  caché, resolución, nativos, seguridad y solución de problemas.
+- **`docs/templates.md`**: árbol y comandos de las cinco plantillas oficiales.
+- **Visibilidad**: README y `docs/cheatsheet.md` añaden el recorrido
+  `pengu new → pengu add → pengu install --frozen → pengu run`; `pengu help`
+  documenta plantillas, ejemplos y el modo `--frozen`.
+- **Pruebas**: los ejemplos TOML de la documentación parsean con
+  `parse_manifest`, las cinco plantillas están listadas y un quickstart E2E
+  usa un repo local.
+- **Cierre F1–F8**: TOML/manifiesto, plantillas, dependencias Git/caché/lock,
+  `add/remove/update`, layout e `invoke`, nativos, capas híbridas y
+  documentación/quickstart.
+
 ## Paquetes F7: capas cpp/js y aislamiento del núcleo híbrido
 
 - **Capas**: `invoke "pkg"` usa el núcleo portable; `pkg/cpp` solo se acepta
