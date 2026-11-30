@@ -39,10 +39,18 @@ export function collect_macros(
   clang: string,
   include_dirs: readonly string[] = [],
   enums: readonly NativeEnum[] = [],
+  preincludes: readonly string[] = [],
 ): MacroTable {
+  const target = resolve(header);
+  const clang_flags = [
+    ...include_dirs.flatMap((dir) => ["-I", dir]),
+    ...preincludes
+      .filter((path) => resolve(path) !== target)
+      .flatMap((path) => ["-include", path]),
+  ];
   const defines = spawnSync(
     clang,
-    ["-x", "c++-header", "-std=c++20", ...include_dirs.flatMap((dir) => ["-I", dir]), "-E", "-dM", header],
+    ["-x", "c++-header", "-std=c++20", ...clang_flags, "-E", "-dM", header],
     { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
   );
   if (defines.status !== 0) {
@@ -59,7 +67,7 @@ export function collect_macros(
   // #include y emitirlas choca con el preprocesador de C++ (UINT16_MAX, EOF…).
   const detailed = spawnSync(
     clang,
-    ["-x", "c++-header", "-std=c++20", ...include_dirs.flatMap((dir) => ["-I", dir]), "-E", "-dD", header],
+    ["-x", "c++-header", "-std=c++20", ...clang_flags, "-E", "-dD", header],
     { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
   );
   const own = detailed.status === 0 ? own_macros(detailed.stdout ?? "", header) : all;

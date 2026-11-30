@@ -38,7 +38,7 @@ export function run_bindgen(args: ParsedArgs): CommandResult {
 
   let ast: unknown;
   try {
-    ast = dump_ast(header, clang, args.include_dirs);
+    ast = dump_ast(header, clang, args.include_dirs, args.preincludes);
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     return {
@@ -53,7 +53,7 @@ export function run_bindgen(args: ParsedArgs): CommandResult {
 
   const realm = sanitize_realm(flag_string(args, "realm") ?? basename(header));
   const parsed = collect_header(ast);
-  const macros = collect_macros(header, clang, args.include_dirs, parsed.enums);
+  const macros = collect_macros(header, clang, args.include_dirs, parsed.enums, args.preincludes);
   const link = flag_string(args, "link");
   const libraries = link === undefined ? [] : [library_name(link)].filter((name) => name.length > 0);
   const base = base_types(args, clang);
@@ -95,9 +95,9 @@ function base_types(args: ParsedArgs, clang: string): BaseTypes | undefined | { 
     return { error: { exit_code: 1, output: `no existe la cabecera base «${base_header}»` } };
   }
   try {
-    const base_ast = dump_ast(path, clang, args.include_dirs);
+    const base_ast = dump_ast(path, clang, args.include_dirs, args.preincludes);
     const base_parsed = collect_header(base_ast);
-    const base_macros = collect_macros(path, clang, args.include_dirs, base_parsed.enums);
+    const base_macros = collect_macros(path, clang, args.include_dirs, base_parsed.enums, args.preincludes);
     const base_realm = sanitize_realm(flag_string(args, "base-realm") ?? basename(path).replace(/\.[^./\\]+$/, ""));
     const module = flag_string(args, "base-module") ?? basename(path).replace(/\.[^./\\]+$/, "");
     return collect_base(base_parsed, base_macros, base_realm, module);

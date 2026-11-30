@@ -3,6 +3,7 @@
 
 import type { NativeEnum, NativeHeader, NativeRecord } from "./clang_ast.ts";
 import type { CallbackSignature } from "./callbacks.ts";
+import type { BaseTypes } from "./base.ts";
 import { map_c_type } from "./type_map.ts";
 
 export interface TypeRegistry {
@@ -34,9 +35,15 @@ function clean(qual_type: string): string {
     .trim();
 }
 
-export function build_registry(header: NativeHeader, base?: { readonly realm: string; readonly names: ReadonlySet<string> }): TypeRegistry {
+export function build_registry(header: NativeHeader, base?: BaseTypes): TypeRegistry {
   const qualified = new Map<string, string>();
-  for (const name of base?.names ?? []) qualified.set(name, `${base?.realm ?? ""}::${name}`);
+  for (const name of base?.names ?? []) {
+    // Un typedef que renombra un tipo de la base (Camera → Camera3D) se
+    // cualifica con el tipo destino: `raylib::Camera3D`.
+    const alias = base?.aliases.get(name);
+    const target = alias !== undefined && base?.names.has(alias) ? alias : name;
+    qualified.set(name, `${base?.realm ?? ""}::${target}`);
+  }
   const records = new Map<string, NativeRecord>();
   for (const record of header.records) records.set(record.name, record);
   const enums = new Map<string, NativeEnum>();

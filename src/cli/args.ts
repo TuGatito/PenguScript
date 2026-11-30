@@ -5,6 +5,8 @@ export interface ParsedArgs {
   readonly passthrough: readonly string[];
   /** Directorios de `-I` (bindgen los pasa a clang). */
   readonly include_dirs: readonly string[];
+  /** Cabeceras de `--include` (bindgen las pre-incluye con clang). */
+  readonly preincludes: readonly string[];
 }
 
 // Flags que esperan un valor en el argumento siguiente (`--out ruta`).
@@ -42,6 +44,7 @@ export function parse_args(argv: readonly string[]): ParsedArgs {
   const flags: Record<string, string | true> = {};
   const passthrough: string[] = [];
   const include_dirs: string[] = [];
+  const preincludes: string[] = [];
   let command = "";
 
   for (let index = 0; index < argv.length; index += 1) {
@@ -50,6 +53,18 @@ export function parse_args(argv: readonly string[]): ParsedArgs {
     if (arg === "--") {
       passthrough.push(...argv.slice(index + 1));
       break;
+    }
+    if (arg === "--include" || arg === "-include") {
+      const next = argv[index + 1];
+      if (next !== undefined && !next.startsWith("-")) {
+        preincludes.push(next);
+        index += 1;
+      }
+      continue;
+    }
+    if (arg.startsWith("--include=")) {
+      preincludes.push(arg.slice("--include=".length));
+      continue;
     }
     if (arg.startsWith("--")) {
       const body = arg.slice(2);
@@ -112,7 +127,7 @@ export function parse_args(argv: readonly string[]): ParsedArgs {
     positionals.push(arg);
   }
 
-  return { command, positionals, flags, passthrough, include_dirs };
+  return { command, positionals, flags, passthrough, include_dirs, preincludes };
 }
 
 export function flag_string(args: ParsedArgs, name: string): string | undefined {

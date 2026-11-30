@@ -9,6 +9,8 @@ export interface BaseTypes {
   readonly realm: string;
   readonly module: string;
   readonly names: ReadonlySet<string>;
+  /** typedef de la base → tipo destino (para resolver alias al calificar). */
+  readonly aliases: ReadonlyMap<string, string>;
   readonly functions: ReadonlySet<string>;
   readonly constants: ReadonlySet<string>;
 }
@@ -25,5 +27,11 @@ export function collect_base(
   for (const item of header.typedefs) names.add(item.name);
   const functions = new Set(header.functions.map((item) => item.name));
   const constants = new Set(macros.constants.map((item) => item.name));
-  return { realm, module, names, functions, constants };
+  const aliases = new Map<string, string>();
+  for (const item of header.typedefs) {
+    if (item.function_pointer) continue;
+    const target = item.type.replace(/^\s*(struct|class|union|enum)\s+/, "").trim();
+    aliases.set(item.name, target);
+  }
+  return { realm, module, names, aliases, functions, constants };
 }

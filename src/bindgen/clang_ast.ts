@@ -7,7 +7,7 @@
 import { spawnSync } from "node:child_process";
 import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { CallbackSignature } from "./callbacks.ts";
 import { parse_function_pointer } from "./callbacks.ts";
 
@@ -90,8 +90,21 @@ export function find_clang(): string | undefined {
 // temporal y solo después se lee: `spawnSync` con maxBuffer abortaba con
 // ENOBUFS y el mensaje se perdía. El error incluye ahora el estado del proceso,
 // `error` (ENOENT, ENOBUFS, señal) y el stderr real.
-export function dump_ast(header: string, clang: string, include_dirs: readonly string[] = []): unknown {
-  const includes = include_dirs.flatMap((dir) => ["-I", dir]);
+export function dump_ast(
+  header: string,
+  clang: string,
+  include_dirs: readonly string[] = [],
+  preincludes: readonly string[] = [],
+): unknown {
+  // Pre-incluir la propia cabecera la marcaría como incluida y el AST
+  // descartaría todas sus declaraciones como si vinieran de otro archivo.
+  const target = resolve(header);
+  const includes = [
+    ...include_dirs.flatMap((dir) => ["-I", dir]),
+    ...preincludes
+      .filter((path) => resolve(path) !== target)
+      .flatMap((path) => ["-include", path]),
+  ];
   const dir = mkdtempSync(join(tmpdir(), "pengu-ast-"));
   const file = join(dir, "ast.json");
   const fd = openSync(file, "w");

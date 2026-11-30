@@ -4,6 +4,24 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Bindgen: cabeceras preincluidas y alias de la base
+
+- **`--include <cabecera>`**: pasa `-include` a clang al analizar la cabecera y
+  sus macros. Lo necesitan cabeceras que asumen otra ya incluida, como
+  `rcamera.h` y `raygui.h` con `raylib.h`; las declaraciones preincluidas no se
+  re-emiten (se reutilizan con `--base`). También acepta `--include=ruta` y
+  `-include ruta`.
+- **Alias de la base**: al reutilizar un módulo con `--base`, un typedef que
+  renombra un tipo de esa base se cualifica con el destino y no con el alias
+  (`Camera` → `raylib::Camera3D`), que es lo que espera el C++ generado.
+- **Preinclude de la propia cabecera**: se ignora para que clang no marque el
+  archivo como incluido y descarte todas sus declaraciones.
+- **CLI**: `pengu help bindgen` documenta `--include`, `--base`, `--base-realm`,
+  `--base-module` y `--check`.
+- **Docs y pruebas**: `docs/ffi.md`, `README.md` y `docs/cheatsheet.md`;
+  `tests/bindgen/bindgen.test.ts` cubre la preinclusión y la cualificación de
+  un alias de la base.
+
 ## Compilador: `static mut` con inicialización dinámica
 
 - `static mut` ya no exige un inicializador const-evaluable: se emite como un

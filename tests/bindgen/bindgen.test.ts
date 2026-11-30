@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { run_bindgen } from "../../src/cli/bindgen_command.ts";
 import { parse_args } from "../../src/cli/args.ts";
@@ -57,5 +58,48 @@ describe("bindgen", () => {
     // base.h vino por #include: es otro módulo y no se copia aquí.
     expect(text).not.toContain("base_valor");
     rmSync(target);
+  });
+
+  test("--include pre-incluye cabeceras y --base cualifica sus alias", () => {
+    if (find_clang() === undefined) return;
+    const dir = mkdtempSync(join(tmpdir(), "pengu-preinclude-"));
+    try {
+      const base = join(fixtures, "preinclude/base.h");
+      const usa = join(fixtures, "preinclude/usa_preinclude.h");
+      const base_out = join(dir, "base.d.pengu");
+      const out = join(dir, "usa.d.pengu");
+
+      const base_run = run_bindgen(parse_args(["bindgen", base, "--realm", "base", "--out", base_out]));
+      expect(base_run.exit_code).toBe(0);
+
+      // Sin -include, clang no conoce Camera y la cabecera falla; el flag se
+      // pasa a clang tal cual, como rcamera.h/raygui.h esperan raylib.h.
+      const args = parse_args([
+        "bindgen",
+        usa,
+        "--include",
+        base,
+        "--base",
+        base,
+        "--base-realm",
+        "base",
+        "--base-module",
+        "./base.d",
+        "--realm",
+        "consumer",
+        "--out",
+        out,
+      ]);
+      expect(args.preincludes).toEqual([base]);
+      const result = run_bindgen(args);
+      expect(result.exit_code).toBe(0);
+      const text = readFileSync(out, "utf8");
+      expect(text).toContain("camera_identity = () -> base::Camera3D");
+      // El alias Camera → Camera3D se resuelve contra el tipo de la base.
+      expect(text).toContain("camera_x = (camera: base::Camera3D) -> float");
+      expect(text).not.toContain("base::Camera)");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

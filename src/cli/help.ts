@@ -119,7 +119,12 @@ const COMMAND_HELP: Readonly<Record<CommandName, string>> = {
     "  --clang <ruta>     Ejecutable clang++ a usar.",
     "  --realm <nombre>   Realm de las declaraciones generadas.",
     "  -I <dir>           Directorio de includes (repetible).",
-    "  --link <lib>       Solo informa de la orden de enlace (`-llib`).",
+    "  --include <cab>    Pre-incluye una cabecera con clang (repetible).",
+    "  --base <cab>       Reutiliza los tipos de otra cabecera ya enlazada.",
+    "  --base-realm <r>   Realm de la cabecera base.",
+    "  --base-module <m>  Ruta del módulo base que importa el archivo.",
+    "  --link <lib>       Emite `link` en el .d.pengu generado.",
+    "  --check            Falla si el archivo no está al día.",
   ].join("\n"),
   "ts-bindgen": [
     `Uso: ${TOOL_NAME} ts-bindgen <archivo.d.ts> [opciones]`,

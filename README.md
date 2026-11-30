@@ -386,7 +386,9 @@ pengu bindgen ../raylib-pengu/include/raygui.h -I ../raylib-pengu/include \
 `--check` falla si el archivo comprometido está desactualizado. `--base`
 reutiliza otra cabecera: sus tipos se cualifican (`raylib::Rectangle`) y no se
 repiten, así que `raygui.d.pengu` solo declara las 61 funciones `Gui*` y sus 6
-constantes. Los ejemplos `17_raylib` y `18_raygui` los usan; el segundo
+constantes. Si la cabecera da por hecho que otra ya está incluida (raygui y
+rcamera esperan `raylib.h`), `--include raylib.h` la pre-incluye con clang sin
+re-emitir sus tipos. Los ejemplos `17_raylib` y `18_raygui` los usan; el segundo
 necesita el objeto de raygui con `-DRAYGUI_IMPLEMENTATION`.
 
 ## Enlaces con TypeScript

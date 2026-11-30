@@ -147,6 +147,7 @@ como `raw<char>` porque la propiedad es de la biblioteca.
 ```bash
 pengu bindgen cabecera.h [--out archivo.d.pengu] [--realm nombre] \
   [--link biblioteca] [-I directorio] [-I directorio ...] \
+  [--include otra.h] \
   [--base otra.h --base-realm otro --base-module "../otro/otro.d"] \
   [--clang ruta] [--check]
 ```
@@ -155,11 +156,16 @@ pengu bindgen cabecera.h [--out archivo.d.pengu] [--realm nombre] \
   anónimos con `typedef`), typedefs, callbacks y macros constantes.
 - `--link raylib` emite `link "raylib"` en el archivo, así que el ejecutable
   enlaza sin banderas extra; `-I` se pasa a clang.
+- `--include cabecera.h` pre-incluye la cabecera con clang (`-include`). Sirve
+  para cabeceras que dan por hecho que otra ya está incluida, como
+  `rcamera.h` y `raygui.h` con `raylib.h`. La cabecera pre-incluida no se
+  re-emite: sus tipos se reutilizan con `--base`.
 - `--check` regenera en memoria y falla si el archivo no existe, está
   desactualizado o se generó en otra plataforma. No escribe nada.
 - `--base` reutiliza otra cabecera: sus tipos se cualifican con
   `--base-realm` (`raylib::Rectangle`) y no se repiten, y el archivo hace
-  `invoke "<--base-module>"`.
+  `invoke "<--base-module>"`. Si el tipo usado es un alias de la base
+  (`Camera` → `Camera3D`), se emite el destino (`raylib::Camera3D`).
 - El informe final lista funciones, constantes y todo lo omitido con su motivo.
 
 Flujo completo con raylib y raygui:
