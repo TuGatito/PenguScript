@@ -5,7 +5,9 @@ const { inlay_sizes, inlay_types, completion_docs, status_size, hover_sizes } = 
 const { LanguageClient, TransportKind } = require("vscode-languageclient/node");
 
 // El cliente 11 ya no exporta el enum de traza: vive en vscode-jsonrpc.
-const Trace = require("vscode-jsonrpc").Trace ?? { Off: 0, Messages: 1, Verbose: 2 };
+// Los valores deben coincidir con `Trace` del protocolo: Off=0, Messages=1,
+// Compact=2, Verbose=3.
+const Trace = require("vscode-jsonrpc").Trace ?? { Off: 0, Messages: 1, Verbose: 3 };
 
 function trace_setting() {
   const value = workspace.getConfiguration("pengu").get("lsp.trace.server", "off");

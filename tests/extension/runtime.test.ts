@@ -176,6 +176,7 @@ const vscode_stub = {
 
 mock.module("vscode", () => vscode_stub);
 mock.module("vscode-languageclient/node", () => ({ LanguageClient, TransportKind: { stdio: 1 } }));
+mock.module("vscode-jsonrpc", () => ({ Trace: { Off: 0, Messages: 1, Verbose: 3 } }));
 
 const extension = require_cjs("../../editors/vscode/src/extension.js");
 const diagnostics = require_cjs("../../editors/vscode/src/diagnostics.js");

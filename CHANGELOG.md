@@ -4,6 +4,13 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## CI: test de extensión sin dependencias ocultas
+
+- El test de humo de la extensión mockea `vscode-jsonrpc`, igual que ya
+  mockea `vscode-languageclient`. Así corre en CI con solo las dependencias
+  raíz, que es lo que instala el workflow. El fallback de `Trace.Verbose` usa
+  el valor real del protocolo (3), no el de `Compact` (2).
+
 ## Bindgen: typedefs anónimos en clang 18
 
 - **Compatibilidad con clang 18**: un `typedef enum { … } Nombre;` llega
