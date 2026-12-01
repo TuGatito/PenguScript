@@ -14,6 +14,13 @@ export interface VarInfo {
   readonly mutable: boolean;
   readonly kind: VarKind;
   readonly span: Span;
+  // Identidad estable del lugar que representa esta variable. Un `ref`
+  // solo puede volver al llamante si su origen es un parámetro `ref`/`mut`
+  // o el receptor del método.
+  readonly origin: string;
+  // Orígenes que puede alcanzar el valor actual. Un `ref` local guarda aquí
+  // el lugar prestado, no su propia identidad.
+  origins: Map<string, string>;
   moved: boolean;
   borrowed: boolean;
 }
@@ -34,12 +41,15 @@ export function declare(
   options: { mutable?: boolean; kind?: VarKind; span: Span },
 ): VarInfo | undefined {
   if (scope.vars.has(name)) return undefined;
+  const kind = options.kind ?? "local";
   const info: VarInfo = {
     name,
     type,
     mutable: options.mutable ?? false,
-    kind: options.kind ?? "local",
+    kind,
     span: options.span,
+    origin: `${kind}:${options.span.file}:${options.span.start.offset}:${name}`,
+    origins: new Map(),
     moved: false,
     borrowed: false,
   };

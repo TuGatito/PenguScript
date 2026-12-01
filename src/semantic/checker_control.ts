@@ -23,6 +23,12 @@ import { suggest_name } from "../util/suggest.ts";
 import { declare, lookup } from "./scopes.ts";
 import type { CheckContext } from "./checker_context.ts";
 import { record_local, with_scope } from "./checker_context.ts";
+import {
+  allowed_return_origins,
+  check_ref_return,
+  check_ref_storage,
+  mark_parameter_origin,
+} from "./ref_origins.ts";
 import { symbol_type_of } from "./external.ts";
 import {
   add_borrow,
@@ -483,8 +489,22 @@ export function infer_lambda(ctx: CheckContext, node: LambdaNode): PenguType {
   const declared_result = node.result === undefined
     ? undefined
     : resolve_type_node(node.result, ctx.module.env, ctx.sink);
+  if (declared_result !== undefined) {
+    check_ref_storage(ctx, declared_result, node.result?.span ?? node.span, "el retorno de la lambda");
+  }
+  for (let index = 0; index < params.length; index += 1) {
+    const param = node.params[index];
+    const type = params[index];
+    if (param === undefined || type === undefined) continue;
+    check_ref_storage(ctx, type, param.span, `el parámetro «${param.name}» de la lambda`);
+    if (param.variadic) {
+      const binding = param_binding_type(param, type);
+      check_ref_storage(ctx, binding, param.span, `el parámetro variádico «${param.name}» de la lambda`);
+    }
+  }
 
   const previous_return = ctx.current_return;
+  const previous_origins = ctx.return_origins;
   const previous_async = ctx.async_depth;
   const previous_lambda = ctx.current_lambda;
   ctx.current_return = declared_result;
@@ -496,14 +516,23 @@ export function infer_lambda(ctx: CheckContext, node: LambdaNode): PenguType {
     const body = with_new_scope(ctx, () => {
       node.params.forEach((param, index) => {
         const binding = param_binding_type(param, params[index] ?? UNKNOWN);
-        declare(ctx.scope, param.name, binding, {
+        const info = declare(ctx.scope, param.name, binding, {
           mutable: param.mutable,
           kind: "param",
           span: param.span,
         });
+        if (info !== undefined) mark_parameter_origin(info);
         record_local(ctx, param.name, binding, param.mutable, "parameter", param.span, node.body.span);
       });
-      return infer_block(ctx, node.body);
+      ctx.return_origins = node.is_unsafe
+        ? undefined
+        : allowed_return_origins(ctx, node.params.map((param) => param.name), false);
+      const inferred = infer_block(ctx, node.body);
+      if ((declared_result ?? inferred).kind === "ref") {
+        const last = node.body.statements[node.body.statements.length - 1];
+        check_ref_return(ctx, last?.kind === "expr_stmt" ? last.expr : undefined);
+      }
+      return inferred;
     });
 
     const variadic = node.params.some((param) => param.variadic);
@@ -517,6 +546,7 @@ export function infer_lambda(ctx: CheckContext, node: LambdaNode): PenguType {
     return function_type(params, node.is_async ? future_type(result) : result, variadic, required);
   } finally {
     ctx.current_return = previous_return;
+    ctx.return_origins = previous_origins;
     ctx.async_depth = previous_async;
     ctx.current_lambda = previous_lambda;
   }

@@ -4,6 +4,28 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 1: origen de referencias y E0605
+
+- **`ref<T>` no escapa de un origen local**: un `return` (explícito o implícito)
+  de un `ref<T>` solo se acepta si el lugar prestado viene de un parámetro
+  `ref`/`mut` o del receptor de una `rune`, `unique<T>` o `shared<T>`. Un
+  origen local o un parámetro por valor produce `E0605`.
+- **El origen se propaga por llamadas**: una función que devuelve la referencia
+  de su parámetro `ref` conserva el origen del llamante; devolver una referencia
+  a una variable local a través de otra función sigue dando `E0605`.
+- **No se almacenan referencias**: campos de `rune`, payloads de `omen`,
+  `vector<ref<T>>`, `optional<ref<T>>`, `shared<ref<T>>` y variables locales
+  con esos tipos se rechazan con `E0605`. Un `ref<T>` de nivel superior sigue
+  siendo válido.
+- **Alcance honesto**: es un análisis local de origen, no un borrow checker de
+  lifetimes. Las funciones `unsafe` y las declaraciones `extern` conservan la
+  escapatoria explícita.
+- **Tests**: `tests/checker/ref_origins.test.ts` cubre retornos locales,
+  parámetros por valor, propagación segura por llamadas, receptores de métodos,
+  tipos por valor, `unsafe`, campos y contenedores.
+  `tests/e2e/ref_origins.test.ts` compila y ejecuta un retorno desde parámetro
+  `ref` y otro desde el receptor de un método.
+
 ## CI: test de extensión sin dependencias ocultas
 
 - El test de humo de la extensión mockea `vscode-jsonrpc`, igual que ya
@@ -32,11 +54,11 @@ sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
   `version_line()` y muestran toolchain y lenguaje. Un test falla si
   `package.json`, `pengu.toml`, README o la cabecera de la cheatsheet se
   desincronizan.
-- **Documentación honesta**: la cheatsheet marca como no implementadas las
+- **Documentación honesta**: la cheatsheet marcó como no implementadas las
   garantías de `ThreadSafe`, captura segura de closures y `E0605`; corrige el
   ejemplo de `thread` a `mut t = thread(() -> void ...)` y documenta que los
-  bloques sin `<!-- compile -->` son fragmentos. `docs/errors.md` aclara que
-  `E0605` está reservado y aún no se emite.
+  bloques sin `<!-- compile -->` son fragmentos. En Fase 0 `docs/errors.md`
+  aclaraba que `E0605` estaba reservado y aún no se emitía.
 - **Documentos ejecutables**: `tests/docs/snippets.test.ts` compila los bloques
   marcados `<!-- compile -->` del README y la cheatsheet. El ejemplo de
   concurrencia sin estado compartido se compila en CI.

@@ -1100,7 +1100,7 @@ Rules:
 - `mut x: T` already compiles to `T&`. Do not write `mut ref<T>` for a parameter or local binding — it is redundant.
 - Assignment through a `mut` binding writes to the **referent**. Rebinding is not possible; use `raw<T>` under `unsafe` if you need that.
 - As a **return type**, `ref<T>` means `const T&` and `mut ref<T>` means `T&`. This is the only place where `mut ref<T>` is meaningful; it is how a const/mut `operator []` returns a writable element.
-- `ref<T>` is **not allowed as a struct field** (target rule). **Not enforced in 0.1.0:** the checker still accepts `ref<T>` fields and container elements such as `vector<ref<T>>`; do not use them. Use `raw<T>` under `unsafe` if a borrow must outlive the current scope; the danger has to be visible.
+- `ref<T>` is **not allowed as a struct field, an omen payload, or inside a stored container** (`vector<ref<T>>`, `optional<ref<T>>`, `shared<ref<T>>`). In 0.1.0 the checker rejects these positions with `E0605`; a top-level `ref<T>` local or parameter remains valid. Use `raw<T>` under `unsafe` if a borrow must outlive the current scope; the danger has to be visible.
 - `ref<shared<T>>` is redundant: declare `mut x: shared<T>` instead.
 - `ref<unique<T>>` is redundant: use `mut box: unique<T>` to mutate the pointer in place, or `raw<T>` under `unsafe` to observe it without owning.
 - Passing a temporary to `ref<T>` extends its lifetime for the call (same as C++).
@@ -1246,11 +1246,12 @@ Rules:
 - **An unsafe function is unsafe to call.** Calling it from safe code requires wrapping the call in `unsafe` (or being inside another unsafe function).
 - **Keep `unsafe` blocks as small as possible.** The larger the block, the more code loses compiler guarantees.
 - **Justify every `unsafe` with a comment.** Inside an unsafe block, the compiler trusts the programmer — say why that trust is warranted.
-- **A safe function may return `ref<T>` only if the referent comes from its receiver or from a `ref<T>` or `mut` parameter** (target rule). **Not enforced in 0.1.0:** `E0605 dangling_reference` is reserved but never emitted, and origin analysis is absent. Returning a reference to a local currently compiles in the checker. If a borrow must outlive the arguments, return `raw<T>` under `unsafe` or return a value.
+- **A safe function may return `ref<T>` only if the referent comes from its receiver or from a `ref<T>` or `mut` parameter.** In 0.1.0 the checker follows the origin: a local variable, a value parameter, or a local container gives `E0605`. The receiver counts for a `rune`, `unique<T>` and `shared<T>`; a value receiver such as `int` is a copy and does not count. This is a local origin check, not a lifetime proof: `unsafe` functions and `extern` declarations remain explicit escape hatches. If a borrow must outlive the arguments, return `raw<T>` under `unsafe` or return a value.
 
 #### Estado en 0.1.0 (memoria, `mut` y `unsafe`)
 
 - **Ley de Exclusividad**: `r = ref(x)` registra un préstamo de `x` en el ámbito actual; mutar `x` (`x = …`, `x += …`, `x.campo = …`, un método `mut` o `f(mut x)`) mientras el préstamo viva da `E0602`. El préstamo termina al cerrar el ámbito: un bloque `do` lo libera (`do { r = ref(n) }; n = 2` compila).
+- **Origen de referencias**: un `ref<T>` devuelto solo puede venir de un parámetro `ref`/`mut` o del receptor de una `rune`, `unique<T>` o `shared<T>`. Un origen local o un parámetro por valor da `E0605`. Campos y contenedores que almacenan `ref<T>` también dan `E0605`. Es un análisis local de origen, no un sistema de lifetimes; `unsafe` y `extern` pueden escapar deliberadamente.
 - **Recorrer y mutar**: `for x in xs` bloquea la mutación estructural de `xs` durante el bucle (`E0602`).
 - **Contrato `mut`**: si la función declara `mut n`, la llamada debe escribir `incrementar(mut n)`; pasa una variable `mut`, no una expresión. Escribir `mut` sobre un parámetro que no lo declara también es error (`E0406`).
 - **Campos y métodos**: `p.x = …` y `p.metodo_mut()` exigen que `p` se declare `mut` (o que sea `ref`/`shared`/`unique`/`raw`). Se exime a `atomic`, `mutex`, `shared_mutex` y `condition_variable`, que tienen mutabilidad interior.

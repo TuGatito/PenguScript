@@ -38,6 +38,7 @@ import {
   UNKNOWN,
   VOID,
   any_type,
+  contains_ref,
   generic_type,
   is_any,
   named,
@@ -51,6 +52,13 @@ import { STRING_TYPES, is_primitive_type } from "../frontend/ast_type.ts";
 import { enchant_target_of, type_pattern_type } from "./enchant_targets.ts";
 import { check_bitfield, check_meld } from "./meld_check.ts";
 import { reject_opaque_by_value } from "./opaque_check.ts";
+import {
+  allowed_return_origins,
+  check_ref_field,
+  check_ref_return,
+  check_ref_storage,
+  mark_parameter_origin,
+} from "./ref_origins.ts";
 import type { PenguType } from "./types.ts";
 import { future_inner } from "./types.ts";
 import type { ExternalImports } from "./external.ts";
@@ -125,10 +133,16 @@ function check_decl(ctx: CheckContext, decl: DeclNode): void {
     case "omen_decl":
       check_omen(ctx, decl);
       break;
+    case "seal_decl": {
+      const alias = ctx.module.env.aliases.get(decl.name);
+      if (alias !== undefined && alias.seal) {
+        check_ref_field(ctx, alias.target, decl.span, `el sello «${decl.name}»`);
+      }
+      break;
+    }
     case "realm_decl":
     case "invoke_decl":
     case "echo_decl":
-    case "seal_decl":
     case "link_decl":
     case "opaque_decl":
       break;
@@ -144,10 +158,12 @@ function check_callback(ctx: CheckContext, decl: CallbackDecl): void {
       ? any_type(`parámetro ${param.name}`)
       : resolve_type_node(param.type, ctx.module.env, ctx.sink);
     reject_opaque_by_value(ctx, type, param.span, `el parámetro «${param.name}» del callback`);
+    check_ref_storage(ctx, type, param.type?.span ?? param.span, `el parámetro «${param.name}» del callback`);
   }
   if (decl.result !== undefined) {
     const result = resolve_type_node(decl.result, ctx.module.env, ctx.sink);
     reject_opaque_by_value(ctx, result, decl.result.span, "el retorno del callback");
+    check_ref_storage(ctx, result, decl.result.span, "el retorno del callback");
   }
 }
 
@@ -157,10 +173,12 @@ function check_extern(ctx: CheckContext, decl: Extract<DeclNode, { kind: "extern
       if (param.type === undefined) continue;
       const type = resolve_type_node(param.type, ctx.module.env, ctx.sink);
       reject_opaque_by_value(ctx, type, param.span, `el parámetro «${param.name}» de «${declared.name}»`);
+      check_ref_storage(ctx, type, param.type.span, `el parámetro «${param.name}» de «${declared.name}»`);
     }
     if (declared.result !== undefined) {
       const result = resolve_type_node(declared.result, ctx.module.env, ctx.sink);
       reject_opaque_by_value(ctx, result, declared.result.span, `el retorno de «${declared.name}»`);
+      check_ref_storage(ctx, result, declared.result.span, `el retorno de «${declared.name}»`);
     }
   }
 }
@@ -183,6 +201,9 @@ function check_const(ctx: CheckContext, decl: ConstDecl): void {
     check_initialization(ctx, info.declared_type, value, decl.value.span, "en la constante", decl.value);
   } else {
     info.type = value;
+  }
+  if (contains_ref(info.type)) {
+    check_ref_field(ctx, info.type, decl.span, `la constante «${decl.name}»`);
   }
 
   info.evaluable = eval_const(make_const_scope(ctx.module), decl.value) !== undefined;
@@ -220,7 +241,9 @@ function check_function(ctx: CheckContext, decl: FunctionDecl): void {
   if (info === undefined) return;
 
   reject_opaque_by_value(ctx, info.result, decl.span, "el retorno de la función");
+  check_ref_storage(ctx, info.result, decl.result?.span ?? decl.span, "el retorno de la función");
   const previous_return = ctx.current_return;
+  const previous_origins = ctx.return_origins;
   const previous_unsafe = ctx.unsafe_depth;
   const previous_async = ctx.async_depth;
   // El cuerpo de una función `async` vale `T` (no `future<T>`), que es lo que
@@ -236,7 +259,14 @@ function check_function(ctx: CheckContext, decl: FunctionDecl): void {
   try {
     const body = with_fresh_scope(ctx, () => {
       check_params(ctx, decl.params, decl.body.span);
-      return infer_block(ctx, decl.body);
+      ctx.return_origins = ctx.current_return?.kind === "ref" && !decl.is_unsafe
+        ? allowed_return_origins(ctx, decl.params.map((param) => param.name), false)
+        : undefined;
+      const inferred = infer_block(ctx, decl.body);
+      if (ctx.current_return?.kind === "ref") {
+        check_ref_return(ctx, last_expression(decl.body));
+      }
+      return inferred;
     });
     if (ctx.current_return !== undefined) {
       annotate_literal(ctx, ctx.current_return, last_expression(decl.body));
@@ -251,6 +281,7 @@ function check_function(ctx: CheckContext, decl: FunctionDecl): void {
     }
   } finally {
     ctx.current_return = previous_return;
+    ctx.return_origins = previous_origins;
     ctx.unsafe_depth = previous_unsafe;
     ctx.async_depth = previous_async;
   }
@@ -263,12 +294,17 @@ function check_params(ctx: CheckContext, params: readonly ParamNode[], scope: Sp
       ? any_type(`parámetro ${param.name}`)
       : resolve_type_node(param.type, ctx.module.env, ctx.sink);
     reject_opaque_by_value(ctx, type, param.span, `el parámetro «${param.name}»`);
+    check_ref_storage(ctx, type, param.type?.span ?? param.span, `el parámetro «${param.name}»`);
     const binding = param_binding_type(param, type);
-    declare(ctx.scope, param.name, binding, {
+    if (param.variadic) {
+      check_ref_storage(ctx, binding, param.type?.span ?? param.span, `el parámetro variádico «${param.name}»`);
+    }
+    const info = declare(ctx.scope, param.name, binding, {
       mutable: param.mutable,
       kind: "param",
       span: param.span,
     });
+    if (info !== undefined) mark_parameter_origin(info);
     record_local(ctx, param.name, binding, param.mutable, "parameter", param.span, scope);
     if (param.default_value !== undefined) {
       const value = infer_block(ctx, {
@@ -323,6 +359,7 @@ function check_rune(ctx: CheckContext, decl: RuneDecl): void {
       if (type === undefined) continue;
       if (field.bits !== undefined) check_bitfield(ctx, type, field.bits, field.span);
       reject_opaque_by_value(ctx, type, field.span, "un campo");
+      check_ref_field(ctx, type, field.span, `el campo «${field.name}»`);
     }
 
     for (const field of decl.fields) {
@@ -400,9 +437,17 @@ function check_enchanting(ctx: CheckContext, decl: EnchantingDecl): void {
   }
 
   const target_sigils = ctx.module.env.runes.get(target)?.sigils ?? decl.sigils;
+  const allow_self_escape =
+    target === "unique" ||
+    target === "shared" ||
+    ctx.module.env.runes.has(target) ||
+    (alias !== undefined &&
+      !alias.seal &&
+      alias.target.kind === "named" &&
+      ctx.module.env.runes.has(alias.target.name));
   with_sigils(ctx, target_sigils, () => {
     for (const method of decl.methods) {
-      with_sigils(ctx, method.sigils, () => check_method(ctx, method, self_type));
+      with_sigils(ctx, method.sigils, () => check_method(ctx, method, self_type, allow_self_escape));
     }
   });
 }
@@ -483,7 +528,12 @@ function last_expression(body: Block): ExprNode | undefined {
   return last !== undefined && last.kind === "expr_stmt" ? last.expr : undefined;
 }
 
-function check_method(ctx: CheckContext, method: MethodDecl, self_type: PenguType): void {
+function check_method(
+  ctx: CheckContext,
+  method: MethodDecl,
+  self_type: PenguType,
+  allow_self_escape: boolean,
+): void {
   const previous_self = ctx.self_type;
   const previous_mutable = ctx.self_mutable;
   const previous_return = ctx.current_return;
@@ -495,13 +545,28 @@ function check_method(ctx: CheckContext, method: MethodDecl, self_type: PenguTyp
   ctx.current_return = method.result === undefined
     ? undefined
     : resolve_type_node(method.result, ctx.module.env, ctx.sink);
+  if (ctx.current_return !== undefined) {
+    check_ref_storage(ctx, ctx.current_return, method.result?.span ?? method.span, `el retorno de «${method.name}»`);
+  }
+  const previous_origins = ctx.return_origins;
   if (method.is_unsafe) ctx.unsafe_depth += 1;
   if (method.is_async) ctx.async_depth += 1;
 
   try {
     const body = with_fresh_scope(ctx, () => {
       check_params(ctx, method.params, method.body.span);
-      return infer_block(ctx, method.body);
+      ctx.return_origins = ctx.current_return?.kind === "ref" && !method.is_unsafe
+        ? allowed_return_origins(
+          ctx,
+          method.params.map((param) => param.name),
+          allow_self_escape,
+        )
+        : undefined;
+      const inferred = infer_block(ctx, method.body);
+      if (ctx.current_return?.kind === "ref") {
+        check_ref_return(ctx, last_expression(method.body));
+      }
+      return inferred;
     });
     if (ctx.current_return !== undefined) {
       annotate_literal(ctx, ctx.current_return, last_expression(method.body));
@@ -518,6 +583,7 @@ function check_method(ctx: CheckContext, method: MethodDecl, self_type: PenguTyp
     ctx.self_type = previous_self;
     ctx.self_mutable = previous_mutable;
     ctx.current_return = previous_return;
+    ctx.return_origins = previous_origins;
     ctx.unsafe_depth = previous_unsafe;
     ctx.async_depth = previous_async;
   }
@@ -534,6 +600,11 @@ function check_omen(ctx: CheckContext, decl: OmenDecl): void {
         decl.span,
       ),
     );
+  }
+  for (const variant of omen.variants.values()) {
+    for (const payload of variant.payload) {
+      check_ref_field(ctx, payload, variant.span, `el variante «${variant.name}»`);
+    }
   }
 }
 

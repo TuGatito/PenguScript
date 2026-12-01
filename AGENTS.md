@@ -101,9 +101,9 @@ fragmento, déjalo sin marca y no lo presentes como programa autónomo.
 - No prometas seguridad no implementada. En particular, a día de hoy:
   - `ThreadSafe`/`Send`/`Sync` **no** existen en el checker;
   - la captura de closures es por referencia (`[&]`), sin análisis de escape;
-  - `E0605 dangling_reference` está reservado pero no se emite;
-  - `ref<T>` como campo de `rune` todavía se acepta aunque la regla diga que
-    no.
+  - `E0605` comprueba el **origen** de una referencia (retorno local, campo o
+    contenedor), pero no demuestra que el préstamo dure lo suficiente; las
+    funciones `unsafe` y los `extern` siguen siendo escapatorias explícitas.
 - No añadas `[&]` a mano en codegen nuevo. Si necesitas captura, primero
   implementa la regla y su test.
 - No emitas `std::hash` incondicional para un `rune` con campos no hashables.

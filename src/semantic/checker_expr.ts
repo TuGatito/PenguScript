@@ -57,6 +57,7 @@ import {
   is_numeric,
   is_string,
   join_types,
+  contains_ref,
   named,
   numeric_join,
   primitive,
@@ -99,6 +100,7 @@ import {
   host_type_of,
 } from "./host_types.ts";
 import { check_statement } from "./checker_stmt.ts";
+import { origin_of } from "./ref_origins.ts";
 import { infer_call, infer_construction, infer_declared, literal_element } from "./checker_call.ts";
 import { infer_member, infer_path, rune_operator_method } from "./checker_member.ts";
 import { infer_binary, infer_cast, infer_unary, is_display } from "./checker_ops.ts";
@@ -131,6 +133,7 @@ export function with_new_scope<T>(ctx: CheckContext, fn: () => T): T {
 export function infer_expr(ctx: CheckContext, node: ExprNode): PenguType {
   const type = infer_expr_impl(ctx, node);
   ctx.types?.set(node, type);
+  if (contains_ref(type)) ctx.expr_origins.set(node, origin_of(ctx, node));
   return type;
 }
 

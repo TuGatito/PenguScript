@@ -98,11 +98,18 @@ import {
 import { check_statement } from "./checker_stmt.ts";
 import { infer_member } from "./checker_member.ts";
 import { check_capabilities, check_generic_instantiation, unify_sigils } from "./checker_generics.ts";
+import { record_call_origins } from "./ref_origins.ts";
 import { infer_block, infer_expr, report_error, known_names, with_new_scope, with_loop, loop_result_type } from "./checker_expr.ts";
 import { infer_primitive_conversion, is_conversion_target, is_display, ORDERING_VARIANTS } from "./checker_ops.ts";
 
 
 export function infer_call(ctx: CheckContext, node: CallNode): PenguType {
+  const type = infer_call_impl(ctx, node);
+  record_call_origins(ctx, node, type);
+  return type;
+}
+
+function infer_call_impl(ctx: CheckContext, node: CallNode): PenguType {
   // Métodos declarados con `enchanting` sobre tipos incorporados: el
   // receptor no lleva realm, así que la sobrecarga se elige aquí.
   if (node.callee.kind === "member" && has_enchanted_method(ctx, node.callee.name)) {

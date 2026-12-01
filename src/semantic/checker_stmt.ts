@@ -15,11 +15,13 @@ import { ensure_not_borrowed } from "./checker_context.ts";
 import { can_assign, check_initialization, record_local, report_type_mismatch, with_block_span } from "./checker_context.ts";
 import { declare, lookup } from "./scopes.ts";
 import { infer_expr, mark_moved, root_ident } from "./checker_expr.ts";
+import { check_ref_return, check_ref_storage, origin_of, set_variable_origins } from "./ref_origins.ts";
 import { find_rune_field, find_rune_method } from "./type_env.ts";
 import { rune_field_of, rune_method_of } from "./rune_lookup.ts";
 import {
   UNKNOWN,
   VOID,
+  contains_ref,
   is_any,
   is_numeric,
   is_string,
@@ -45,13 +47,16 @@ export function check_statement(ctx: CheckContext, statement: StmtNode): PenguTy
         reject_opaque_by_value(ctx, type, statement.span, "una constante local");
         check_initialization(ctx, type, value, statement.value.span, "en la constante", statement.value);
       }
-      if (declare(ctx.scope, statement.name, type, {
+      check_ref_storage(ctx, type, statement.value.span, `la constante «${statement.name}»`);
+      const info = declare(ctx.scope, statement.name, type, {
         mutable: false,
         kind: "const",
         span: statement.span,
-      }) === undefined) {
+      });
+      if (info === undefined) {
         report_error(ctx, CODES.duplicate_symbol, `«${statement.name}» ya está declarado`, statement.span);
       } else {
+        if (contains_ref(type)) set_variable_origins(ctx, info, statement.value);
         record_local(ctx, statement.name, type, false, "variable", statement.span, ctx.block_span ?? statement.span);
       }
       return VOID;
@@ -102,13 +107,22 @@ function check_assign(ctx: CheckContext, node: AssignStmtNode): PenguType {
     reject_opaque_by_value(ctx, declared, node.span, "una variable local");
     check_initialization(ctx, declared, value, node.value.span, "en la inicialización", node.value);
     const target = node.targets[0];
+    check_ref_storage(
+      ctx,
+      declared,
+      node.declared_type.span,
+      target?.kind === "ident" ? `la variable «${target.name}»` : "la variable local",
+    );
     if (target !== undefined && target.kind === "ident") {
-      if (declare(ctx.scope, target.name, declared, {
+      const info = declare(ctx.scope, target.name, declared, {
         mutable: node.mutable,
         kind: "local",
         span: node.span,
-      }) === undefined) {
+      });
+      if (info === undefined) {
         report_error(ctx, CODES.duplicate_symbol, `«${target.name}» ya está declarado`, node.span);
+      } else if (contains_ref(declared)) {
+        set_variable_origins(ctx, info, node.value);
       }
       ctx.types?.set(target, declared);
       record_local(ctx, target.name, declared, node.mutable, "variable", target.span, ctx.block_span ?? node.span);
@@ -128,7 +142,10 @@ function check_assign(ctx: CheckContext, node: AssignStmtNode): PenguType {
       return VOID;
     }
     node.targets.forEach((target, index) => {
-      assign_target(ctx, target, items[index] ?? UNKNOWN, node, true);
+      const item = items[index] ?? UNKNOWN;
+      assign_target(ctx, target, item, node, true);
+      const itemExpr = node.value.kind === "tuple" ? node.value.items[index] : undefined;
+      if (itemExpr !== undefined) set_target_origins(ctx, target, itemExpr);
     });
     return VOID;
   }
@@ -138,6 +155,7 @@ function check_assign(ctx: CheckContext, node: AssignStmtNode): PenguType {
   const expected = target_type(ctx, target);
   if (node.op === "=") {
     assign_target(ctx, target, value, node, true);
+    set_target_origins(ctx, target, node.value);
     return VOID;
   }
 
@@ -214,11 +232,15 @@ function assign_target(
       if (variable === undefined) {
         if (declare_new) {
           // `x = v` y `mut x = v` declaran la variable.
-          declare(ctx.scope, target.name, value, {
+          check_ref_storage(ctx, value, target.span, `la variable «${target.name}»`);
+          const info = declare(ctx.scope, target.name, value, {
             mutable: node.mutable,
             kind: "local",
             span: target.span,
           });
+          if (info !== undefined && contains_ref(value)) {
+            set_variable_origins(ctx, info, node.value);
+          }
           ctx.types?.set(target, value);
           record_local(ctx, target.name, value, node.mutable, "variable", target.span, ctx.block_span ?? node.span);
           return;
@@ -380,6 +402,17 @@ function assign_target(
   }
 }
 
+function set_target_origins(ctx: CheckContext, target: ExprNode, value: ExprNode): void {
+  if (target.kind !== "ident") return;
+  const variable = lookup(ctx.scope, target.name);
+  if (variable === undefined || !contains_ref(variable.type)) return;
+  // Reasignar no borra un origen anterior: sin análisis de flujo, una rama
+  // puede haber dejado la referencia apuntando a un lugar local. Acumular
+  // es conservador y evita aceptar un retorno que solo es seguro en la
+  // última ruta recorrida por el checker.
+  for (const [id, label] of origin_of(ctx, value)) variable.origins.set(id, label);
+}
+
 // El `operator []` puede devolver `ref<V>`; para leer o escribir el
 // índice el valor útil es `V`.
 function index_value_type(type: PenguType | undefined): PenguType | undefined {
@@ -438,6 +471,7 @@ function check_return(
     return VOID;
   }
   check_initialization(ctx, ctx.current_return, value, valueNode.span, "como valor de retorno", valueNode);
+  if (ctx.current_return.kind === "ref") check_ref_return(ctx, valueNode);
   return VOID;
 }
 

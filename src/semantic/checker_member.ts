@@ -326,6 +326,7 @@ export function infer_member(
       }
       const method = find_rune_method(lookup.env, lookup.rune, name);
       if (method !== undefined) {
+        if (node !== undefined) ctx.member_methods.set(node, method);
         return function_type(
           method.params,
           method.result,
@@ -340,6 +341,7 @@ export function infer_member(
     if (alias !== undefined) {
       const method = alias.methods.get(name);
       if (method !== undefined) {
+        if (node !== undefined) ctx.member_methods.set(node, method);
         return function_type(
           method.params,
           method.result,
@@ -352,6 +354,7 @@ export function infer_member(
     if (omen !== undefined) {
       const method = omen_methods_of(omen)?.get(name);
       if (method !== undefined) {
+        if (node !== undefined) ctx.member_methods.set(node, method);
         return function_type(
           method.params,
           method.result,
@@ -390,6 +393,7 @@ export function infer_member(
 
   const echo_method = find_echo_method(ctx.module.env, object, name);
   if (echo_method !== undefined) {
+    if (node !== undefined) ctx.member_methods.set(node, echo_method);
     return function_type(
       echo_method.params,
       echo_method.result,

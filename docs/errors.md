@@ -108,7 +108,7 @@ Formato: `archivo:línea:columna: severidad[código]: mensaje`.
 | E0602 | `exclusive_borrow` | Mutación mientras hay un préstamo activo o mientras se recorre un contenedor. |
 | E0603 | `unsafe_required` | Operación `unsafe` fuera de un bloque `unsafe`. |
 | E0604 | `mutation_during_iteration` | Mutación estructural durante la iteración. |
-| E0605 | `dangling_reference` | Referencia que sobreviviría a su valor. **Planificado; el checker de 0.1.0 aún no lo emite.** |
+| E0605 | `dangling_reference` | Referencia que sobreviviría a su valor: retorno de un origen local, o `ref<T>` almacenado en un campo/contenedor. Es un análisis local de origen, no un sistema de lifetimes. |
 | E0606 | `borrow_across_await` | Un `ref<T>` local seguiría vivo después de un `await`. |
 
 ## Runes y omens (E07xx)

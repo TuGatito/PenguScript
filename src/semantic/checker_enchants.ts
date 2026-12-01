@@ -288,6 +288,7 @@ export function resolve_enchanted_call(
   if (chosen.method.info.mutable) check_mut_self(ctx, node.callee, object);
   validate_arguments(ctx, chosen, node, name, args);
   annotate(ctx, node.callee, chosen.method);
+  ctx.member_methods.set(node.callee, chosen.method.info);
   return chosen.result;
 }
 

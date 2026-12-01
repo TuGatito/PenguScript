@@ -11,12 +11,12 @@ import { callback_accepts, callback_info, captures_state } from "./callbacks.ts"
 import { error as make_error } from "../diagnostics/diagnostic.ts";
 import type { Span } from "../util/span.ts";
 import type { ModuleInfo } from "./module_info.ts";
-import type { MethodTarget, TypeEnv } from "./type_env.ts";
+import type { MethodInfo, MethodTarget, TypeEnv } from "./type_env.ts";
 import { is_heir_of } from "./type_env.ts";
 import type { Scope } from "./scopes.ts";
 import { make_scope } from "./scopes.ts";
 import type { PenguType } from "./types.ts";
-import type { ExprNode } from "../frontend/ast.ts";
+import type { CallNode, ExprNode } from "../frontend/ast.ts";
 import {
   type_display,
   type_equals,
@@ -58,6 +58,19 @@ export interface CheckContext {
   types: Map<ExprNode, PenguType> | undefined;
   // Métodos enhechizados ya resueltos: nodo del miembro → función libre.
   member_targets: Map<ExprNode, MethodTarget> | undefined;
+  // Origen de las referencias que devuelve cada llamada. Se consulta al
+  // comprobar retornos y asignaciones para no perder el lugar prestado.
+  call_origins: Map<CallNode, ReadonlyMap<string, string>>;
+  // Origen de toda expresión que produce una referencia, anotado mientras
+  // su ámbito léxico sigue vivo. Es lo que permite comprobar la última
+  // expresión de una función después de cerrar su bloque.
+  expr_origins: Map<ExprNode, ReadonlyMap<string, string>>;
+  // Método concreto que resuelve un acceso `obj.metodo`, para mapear sus
+  // parámetros `ref`/`mut` al origen de los argumentos.
+  member_methods: Map<ExprNode, MethodInfo>;
+  // Orígenes que un `return` de tipo `ref<T>` puede devolver. `undefined`
+  // significa que no se comprueba (función `unsafe`, retorno no-ref, etc.).
+  return_origins: Set<string> | undefined;
   // Módulos importados con `invoke`, resueltos por el cargador.
   external: ExternalImports | undefined;
   // Préstamos activos y profundidad de ámbitos.
@@ -120,6 +133,10 @@ export function make_context(
     self_assign: false,
     types: undefined,
     member_targets: undefined,
+    call_origins: new Map(),
+    expr_origins: new Map(),
+    member_methods: new Map(),
+    return_origins: undefined,
     external: undefined,
     borrows: [],
     scope_depth: 0,
