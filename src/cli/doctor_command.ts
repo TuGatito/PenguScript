@@ -13,7 +13,7 @@ import { find_project_root } from "../project/paths.ts";
 import { project_std } from "../project/std_fingerprint.ts";
 import type { StdIdentity } from "../project/std_fingerprint.ts";
 import { STD_FILE_COUNT, STD_FINGERPRINT } from "../project/std_bundle.ts";
-import { LANGUAGE_NAME, LANGUAGE_VERSION, TOOL_NAME, VERSION } from "../version.ts";
+import { LANGUAGE_VERSION, VERSION, version_line } from "../version.ts";
 
 export interface DoctorResult {
   readonly exit_code: number;
@@ -50,10 +50,7 @@ export function run_doctor(args: ParsedArgs, cwd: string): DoctorResult {
     return { exit_code: toolchains.length === 0 ? 1 : 0, output: JSON.stringify(payload, null, 2) };
   }
 
-  const lines = [
-    `${TOOL_NAME} ${VERSION} (${LANGUAGE_NAME} ${LANGUAGE_VERSION})`,
-    `bun ${process.versions.bun ?? "desconocido"}`,
-  ];
+  const lines = [version_line(), `bun ${process.versions.bun ?? "desconocido"}`];
   if (toolchains.length === 0) lines.push("sin compilador de C++20 (instala g++ o clang++)");
   for (const info of toolchains) lines.push(`${info.compiler} ${info.version}`);
   lines.push(`std ${STD_FILE_COUNT} archivo(s) · ${STD_FINGERPRINT}`);

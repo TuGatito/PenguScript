@@ -5,7 +5,12 @@ compilación a C++20. Este repositorio contiene el compilador, el checker, el
 formateador, el servidor LSP y las herramientas de enlace con código nativo,
 escritos en TypeScript y ejecutados con [Bun](https://bun.sh).
 
-Versión actual: **0.1.0** (todo el *toolchain* en desarrollo activo).
+Versión actual del *toolchain*: **0.1.0**. La especificación del lenguaje es
+**0.2.0**; `pengu --version` muestra ambas.
+
+`src/version.ts` es la fuente única de verdad. Los tests de
+`tests/docs/version.test.ts` fallan si `package.json`, `pengu.toml`, este
+README o la cabecera de `docs/cheatsheet.md` se desincronizan.
 
 ## Requisitos
 
@@ -20,12 +25,22 @@ bun install
 ## Uso rápido
 
 ```bash
-bun run src/main.ts --version      # pengu 0.1.0
+bun run src/main.ts --version      # pengu 0.1.0 (PenguScript 0.2.0)
 bun run src/main.ts run examples/01_hello/main.pengu
 bun run src/main.ts check examples/03_control/main.pengu
 bun run src/main.ts fmt examples
 bun run src/main.ts lsp            # servidor LSP por stdio
 bun run src/main.ts size examples/11_polimorfismo/main.pengu   # tamaños medidos
+```
+
+Programa mínimo:
+
+<!-- compile -->
+```pengu
+invoke "std/io"
+
+main = -> void
+  io::println("¡Hola, PenguScript!")
 ```
 
 Para tener el comando en el `PATH` y la extensión de VS Code instalada:
@@ -109,8 +124,9 @@ Los comandos `build`, `run` y `check` aceptan `--target <cpp|js>`: el backend
 por defecto es C++20. El backend JavaScript (ES2022/ESM) emite un `.mjs` por
 `realm` más `pengu_rt.mjs` (runtime) e `index.mjs` (lanzador) en
 `.pengu-cache/js-<hash>/`, o en el directorio que indique `--out`; el código se
-ejecuta con `bun` o `node`. Cubre el lenguaje completo y la stdlib de
-`--target js` (backend terminado según `scratch/plan_codegen_js.md`).
+ejecuta con `bun` o `node`. Cubre el lenguaje y la stdlib disponibles para
+`--target js`; las divergencias conocidas con C++ están documentadas en
+`docs/javascript.md`.
 
 ### Dependencias Git
 

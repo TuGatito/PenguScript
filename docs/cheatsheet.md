@@ -1,5 +1,14 @@
 # PenguScript 0.2.0 - Language Guide
 
+> **Implementation status (toolchain 0.1.0).** This document specifies language
+> 0.2.0. The current toolchain does not implement every rule yet. Sections
+> titled **Estado en 0.1.0** describe what actually works; any other capability
+> is a target, not a guarantee. Safety rules that are not enforced are marked
+> **not enforced in 0.1.0**.
+>
+> Only blocks preceded by `<!-- compile -->` are compiled in CI. All other
+> blocks are illustrative fragments; they are **not** standalone programs.
+
 ## Proyectos y paquetes
 
 ```sh
@@ -37,11 +46,11 @@ This guide is the source of truth for the language. These are the decisions the 
 | Generics | Sigils on functions, runes, omens, echoes, and seals. Inference from arguments; explicit instantiation when a sigil appears only in the return type. |
 | Generic types | Generic `omen`, `echo`, and `seal` are supported alongside generic `rune` and functions. |
 | Memory | `ref<T>` borrows; `unique<T>` moves; `shared<T>` counts; `weak<T>` observes and must be promoted with `.lock()`; `raw<T>` is `unsafe` only. Law of Exclusivity prevents aliasing mutation and iterator invalidation at compile time. |
-| Concurrency | Structural `ThreadSafe` verification on `thread` captures/arguments; `static mut` access requires `unsafe`. Safe global mutable state uses `const` with `atomic<T>`, `mutex`, or `shared_mutex`. |
+| Concurrency | `thread` exists but structural `ThreadSafe` verification is **not enforced in 0.1.0**; treat captures as experimental. `static mut` access requires `unsafe`. Safe global mutable state uses `const` with `atomic<T>`, `mutex`, or `shared_mutex`. |
 | Unsafe casts | There is no `unsafe as` keyword. The same `as` operator is checked in safe code and unchecked inside an `unsafe` block or function. |
 | Module state | `const` is immutable and const-evaluable (or a non-reassignable synchronization primitive). `static mut` is `unsafe`-only mutable module-level state. There are no implicit globals. |
 | Characters | `char` has character literals (`'a'`, escapes). `string[i]` and `string_view[i]` return `char`. |
-| Functions as values | Function literals are first-class values of type `function<Sig>`. They support closures with safe capture by value/move by default, and non-escaping reference capture. |
+| Functions as values | Function literals are first-class values of type `function<Sig>`. The target is safe capture by value/move and non-escaping reference capture; **escape analysis is not implemented in 0.1.0**. |
 | Comprehensions | List → `vector<T>`, map → `map<K,V>`, set → `set<T>` / `unordered_set<T>`. |
 | `do` / `switch` / `match` | All are expressions and statements. `switch` has constant patterns, no fallthrough, and optional `else`. `match` destructures algebraic omens with optional `if` guards and mandatory compile-time exhaustiveness. `do` creates a lexical scope and yields its last expression. |
 | Display | Interpolation `"#{expr}"` requires `Display`; runes opt in with a const `to_string = -> string`. |
@@ -179,14 +188,14 @@ These are methods, not free functions: `x.sqrt()`, not `sqrt(x)`. They are what 
 | `optional<T>` | `std::optional<T>` | `<optional>` | forma larga |
 | `variant<...>` | `std::variant<...>` | `<variant>` | |
 | `any` | `std::any` | `<any>` | |
-| `function<Sig>` | `std::function<Sig>` | `<functional>` | first-class function value; supports safe closures |
+| `function<Sig>` | `std::function<Sig>` | `<functional>` | first-class function value; closure capture is experimental in 0.1.0 |
 | `init_list<T>` | `std::initializer_list<T>` | `<initializer_list>` | |
 | `complex<T>` | `std::complex<T>` | `<complex>` | |
 | `atomic<T>` | `std::atomic<T>` | `<atomic>` | thread-safe atomic value |
 | `mutex` | `std::mutex` | `<mutex>` | mutual exclusion lock |
 | `shared_mutex` | `std::shared_mutex` | `<shared_mutex>` | reader-writer lock |
 | `condition_variable` | `std::condition_variable` | `<condition_variable>` | |
-| `thread` | `std::thread` | `<thread>` | enforces structural `ThreadSafe` |
+| `thread` | `std::thread` | `<thread>` | experimental in 0.1.0; no `ThreadSafe` checking |
 
 State in 0.1.0: `any` is implemented as `::pengu::Value`, a heterogeneous
 `Display` box (it can be printed and passed to variadics, but not extracted
@@ -207,7 +216,8 @@ mut bits = bitset<8>(0)          -- tamaño en bits + valor inicial
 cuenta: atomic<int> = atomic<int>(0)
 c = complex<double>(1.0, 2.0)
 mut m = mutex()
-hilo = thread(() -> io::println("hola"))
+mut hilo = thread(() -> void
+  io::println("hola"))
 ```
 
 Los literales pueden llevar el tipo delante, que es obligatorio cuando
@@ -754,37 +764,45 @@ rune Handler
 Rules:
 
 - `function<Sig>` is a first-class type; there is no separate `fn` declaration syntax. A named function is just a local holding a function literal.
-- **Closures with safe capture by default:** Function literals may capture variables from their enclosing lexical scope (locals, parameters, or `@` / `@field`).
-  - **Value/move capture (default):** Captured variables are copied by value into the closure by default (or moved if the variable is move-only, such as `unique<T>`, which invalidates the outer binding via `use after move`). Because the closure owns its captured state, it can safely escape the current scope (e.g., be returned, stored in a `rune` field, or sent to a `thread`) with zero risk of dangling references.
-  - **Non-escaping reference capture:** Capturing by reference (`ref(x)` or `mut x`) is permitted **only** when the compiler statically proves the closure **does not escape** its immediate lexical scope — for example, when passed directly as an argument to a synchronous function that does not store it in a `rune`, `static mut`, or `thread`. The **Law of Exclusivity** applies to reference-captured variables for the duration of that call.
+- **Closures with capture (target semantics, not enforced in 0.1.0):** Function literals may capture variables from their enclosing lexical scope (locals, parameters, or `@` / `@field`).
+  - **Value/move capture (target default):** Captured variables should be copied by value into the closure by default (or moved if the variable is move-only, such as `unique<T>`, which invalidates the outer binding via `use after move`). Once implemented, the closure would own its captured state and could safely escape the current scope (e.g., be returned, stored in a `rune` field, or sent to a `thread`) with zero risk of dangling references.
+  - **Non-escaping reference capture (target rule):** Capturing by reference (`ref(x)` or `mut x`) should be permitted **only** when the compiler statically proves the closure **does not escape** its immediate lexical scope — for example, when passed directly as an argument to a synchronous function that does not store it in a `rune`, `static mut`, or `thread`. The **Law of Exclusivity** would apply to reference-captured variables for the duration of that call.
 - **Zero-overhead non-capturing literals:** A function literal that captures nothing emits a plain C++ function pointer or stateless lambda with no hidden environment or heap allocation.
 - Function types may contain `ref<T>` and `function<...>` parameters. A `mut` parameter is a calling contract, not part of the type, so function values with `mut` parameters are not first-class in v0.2.0. `unsafe` functions are not first-class values either.
 
+> **Not enforced in 0.1.0.** The C++ backend currently emits `[&]` for every
+> closure and the JS backend uses lexical binding. There is no escape analysis:
+> returning or storing a closure that captures a local can produce a dangling
+> reference. The examples below describe the target semantics, not current
+> behavior. Do not return or store a closure that captures a local until the
+> capture/escape work lands.
+
 ```coffee
--- ✓ Safe escaping closure: `name` is captured by copy
+-- Target semantics: `name` is captured by copy
 make_greeter = (name: string) -> function<() -> void>
   -> void
     io::println("hello #{name}")
 
--- ✓ Non-escaping reference capture: `total` is mutated synchronously
+-- Target semantics: non-escaping reference capture; `total` is mutated synchronously
 apply_to_all = (items: ref<vector<int>>, f: function<(int) -> void>) -> void
   for x in items
     f(x)
 
 mut total = 0
 apply_to_all(ref(nums), (x: int) -> void
-  total += x                 -- ✓ closure does not escape; captured by [&total]
+  total += x                 -- Target: closure does not escape; captured by [&total]
 )
 
--- ✗ Compile error: cannot return a closure that captures `ref(x)`
+-- Target: compile error, cannot return a closure that captures `ref(x)`
 bad_closure = -> function<() -> int>
   x = 42
   r = ref(x)
   -> int
-    r                        -- ✗ `r` borrows local `x` and would dangle if escaped
+    r                        -- Target: `r` borrows local `x` and would dangle if escaped
 ```
 
 ```c++
+// Target semantics. 0.1.0 emits [&] for every closure, including this one.
 // make_greeter: explicit value capture [name = name]
 std::function<void()> make_greeter(std::string name) {
   return [name = name]() -> void {
@@ -1082,7 +1100,7 @@ Rules:
 - `mut x: T` already compiles to `T&`. Do not write `mut ref<T>` for a parameter or local binding — it is redundant.
 - Assignment through a `mut` binding writes to the **referent**. Rebinding is not possible; use `raw<T>` under `unsafe` if you need that.
 - As a **return type**, `ref<T>` means `const T&` and `mut ref<T>` means `T&`. This is the only place where `mut ref<T>` is meaningful; it is how a const/mut `operator []` returns a writable element.
-- `ref<T>` is **not allowed as a struct field.** Use `raw<T>` under `unsafe` if a borrow must outlive the current scope; the danger has to be visible.
+- `ref<T>` is **not allowed as a struct field** (target rule). **Not enforced in 0.1.0:** the checker still accepts `ref<T>` fields and container elements such as `vector<ref<T>>`; do not use them. Use `raw<T>` under `unsafe` if a borrow must outlive the current scope; the danger has to be visible.
 - `ref<shared<T>>` is redundant: declare `mut x: shared<T>` instead.
 - `ref<unique<T>>` is redundant: use `mut box: unique<T>` to mutate the pointer in place, or `raw<T>` under `unsafe` to observe it without owning.
 - Passing a temporary to `ref<T>` extends its lifetime for the call (same as C++).
@@ -1224,11 +1242,11 @@ Rules:
 
 - **`raw<T>` operations require `unsafe`.** The type may appear in a signature, but creating, reading, writing, or doing arithmetic on a raw pointer outside `unsafe` is a compile error.
 - **`static mut` access requires `unsafe`.** Reading or writing a `static mut` variable in safe code is a compile error.
-- **Non-`ThreadSafe` transfers require `unsafe`.** Spawning a `thread` with `raw<T>`, `ref<T>` to stack locals, or unsynchronized mutable shared state requires `unsafe`.
+- **Non-`ThreadSafe` transfers require `unsafe`** (target rule). **Not enforced in 0.1.0:** there is no `ThreadSafe` analysis, so this bullet is a design goal, not a compiler guarantee.
 - **An unsafe function is unsafe to call.** Calling it from safe code requires wrapping the call in `unsafe` (or being inside another unsafe function).
 - **Keep `unsafe` blocks as small as possible.** The larger the block, the more code loses compiler guarantees.
 - **Justify every `unsafe` with a comment.** Inside an unsafe block, the compiler trusts the programmer — say why that trust is warranted.
-- **A safe function may return `ref<T>` only if the referent comes from its receiver or from a `ref<T>` or `mut` parameter.** Returning a reference to a local, a temporary, or a by-value parameter would dangle and is rejected. If a borrow must outlive the arguments, the function must be `unsafe` and return `raw<T>` (or return a value instead).
+- **A safe function may return `ref<T>` only if the referent comes from its receiver or from a `ref<T>` or `mut` parameter** (target rule). **Not enforced in 0.1.0:** `E0605 dangling_reference` is reserved but never emitted, and origin analysis is absent. Returning a reference to a local currently compiles in the checker. If a borrow must outlive the arguments, return `raw<T>` under `unsafe` or return a value.
 
 #### Estado en 0.1.0 (memoria, `mut` y `unsafe`)
 
@@ -1239,44 +1257,64 @@ Rules:
 - **Movimiento**: pasar un `unique<T>` a un parámetro por valor lo mueve, también a través de `campo` e `índice`; usar la raíz después da `E0601`.
 - **`unsafe`**: obligatorio para `*p` sobre `raw<T>`, para crear `raw<T>(ref(x))`, para leer o escribir `static mut`, para `get_unchecked` y para llamar a una función `unsafe`. Las conversiones estrechas dentro de `unsafe` siguen el mismo camino que `as`.
 
-### Concurrency Safety
+### Concurrency (experimental in 0.1.0)
 
-PenguScript prevents data races at compile time without requiring manual `Send`/`Sync` trait annotations or lifetime parameters:
+**Real state:** `thread` maps to `std::thread`; `mut t = thread(...)` and
+`.join()` / `.detach()` work. The checker does **not** implement `ThreadSafe`,
+`Send` or `Sync`, and there is no escape analysis: closures currently capture by
+reference (`[&]`). A closure that mutates shared state can race without a
+diagnostic. Do not treat safe code as race-free in 0.1.0; use `atomic<T>`,
+`mutex` or `shared_mutex` explicitly and inspect the generated C++.
 
-1. **Isolation of `static mut`:** Reading or writing a `static mut` variable in safe code is a **compile error**; it may only be accessed inside an `unsafe` block or `unsafe` function. For safe mutable module-level state, declare `const` with `atomic<T>`, or wrap the state in a `mutex` or `shared_mutex` (emitted as non-`const` `static`/`inline` C++20 synchronization primitives so `.lock()` / `.fetch_add()` compile cleanly while PenguScript forbids reassigning the binding).
-2. **Structural `ThreadSafe` verification:** When spawning a `thread` or passing data across threads, the compiler structurally verifies that every captured or passed value is safe for concurrent execution:
-   - **Safe (`ThreadSafe`):** Values passed by copy/move containing no `raw<T>` or `ref<T>` (`int`, `string`, `vector<T>`, `rune`s of `ThreadSafe` fields, `unique<T>` moved into the thread), `atomic<T>`, `mutex`, `shared_mutex`, and `shared<T>` where `T` is immutable or synchronized.
-   - **Rejected in safe code:** Passing `raw<T>`, `ref<T>` borrowing a local stack variable, or unsynchronized mutable containers/runes across a thread boundary is a **compile error** and requires `unsafe`.
+1. **Implemented — isolation of `static mut`:** Reading or writing a `static mut`
+   variable in safe code is a **compile error**; it may only be accessed inside
+   an `unsafe` block or `unsafe` function. For safe mutable module-level state,
+   declare `const` with `atomic<T>`, or wrap the state in a `mutex` or
+   `shared_mutex` (emitted as non-`const` `static`/`inline` C++20 synchronization
+   primitives so `.lock()` / `.fetch_add()` compile cleanly while PenguScript
+   forbids reassigning the binding).
+2. **Target — structural `ThreadSafe` verification (not implemented):** When
+   spawning a `thread` or passing data across threads, the compiler should
+   structurally verify that every captured or passed value is safe for
+   concurrent execution:
+   - **Safe (`ThreadSafe`):** Values passed by copy/move containing no `raw<T>`
+     or `ref<T>` (`int`, `string`, `vector<T>`, `rune`s of `ThreadSafe` fields,
+     `unique<T>` moved into the thread), `atomic<T>`, `mutex`, `shared_mutex`,
+     and `shared<T>` where `T` is immutable or synchronized.
+   - **Rejected in safe code (target):** Passing `raw<T>`, `ref<T>` borrowing a
+     local stack variable, or unsynchronized mutable containers/runes across a
+     thread boundary should be a **compile error** and require `unsafe`.
 
-```coffee
-const COUNTER = atomic<int>(0)
+This example has no shared mutable state and is compiled in CI:
+
+<!-- compile -->
+```pengu
+invoke "std/io"
 
 worker = (steps: int) -> void
-  for i in 0..<steps
-    COUNTER.fetch_add(1)
+  io::println("trabajo #{steps}")
 
-t = thread(-> void
-  worker(1000)
-)
-t.join()
+main = -> void
+  mut t = thread(() -> void
+    worker(1000)
+  )
+  t.join()
 ```
 
 ```c++
-#include <atomic>
+#include <iostream>
 #include <thread>
 
-inline std::atomic<int> COUNTER{0};
-
 void worker(int steps) {
-  for (int i = 0; i < steps; ++i) {
-    COUNTER.fetch_add(1);
-  }
+  std::cout << "trabajo " << steps << '\n';
 }
 
-std::thread t([]() -> void {
-  worker(1000);
-});
-t.join();
+int main() {
+  std::thread t([]() -> void {
+    worker(1000);
+  });
+  t.join();
+}
 ```
 
 ### Choosing a type — quick reference

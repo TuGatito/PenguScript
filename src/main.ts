@@ -17,8 +17,7 @@ import { run_bindgen } from "./cli/bindgen_command.ts";
 import { run_ts_bindgen } from "./cli/tsbindgen_command.ts";
 import { run_size } from "./cli/size_command.ts";
 import { run_doctor } from "./cli/doctor_command.ts";
-import { LANGUAGE_NAME, LANGUAGE_VERSION } from "./version.ts";
-import { TOOL_NAME, VERSION } from "./version.ts";
+import { TOOL_NAME, version_line } from "./version.ts";
 
 // Si el consumidor cierra la tubería antes de tiempo (`pengu doctor | head`),
 // salir en silencio en vez de volcar un EPIPE.
@@ -44,7 +43,7 @@ function main(argv: readonly string[]): number {
   const args = parse_args(argv);
 
   if (args.flags.version === true || args.command === "--version" || args.command === "version") {
-    print(`${TOOL_NAME} ${VERSION}`);
+    print(version_line());
     return 0;
   }
   if (args.flags.help === true || args.command === "help") {

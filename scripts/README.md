@@ -12,6 +12,7 @@ Utilidades para compilar e instalar PenguScript sin depender del shell que uses.
 | `gen_std_js.ts` | Regenera `std/js/*_generated.d.pengu` con `pengu ts-bindgen` (`--check` en la suite). |
 | `gen_stdlib_docs.ts` | Regenera `docs/stdlib_api.md` desde `std/` con el parser real (`--check` en la suite). |
 | `gen_stdlib_js_docs.ts` | Regenera `docs/stdlib_js.md` desde `std/js/` (`--check` en la suite). |
+| `test_shard.ts` | Reparte los archivos de test para CI (`SHARD`/`SHARDS`); `--list` muestra el reparto. |
 
 ## Instalar el ejecutable
 

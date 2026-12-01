@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  quality:
+    name: Typecheck, versión y documentos ejecutables
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      - run: bun run test:docs
+
+  tests:
+    name: Tests (shard ${{ matrix.shard }}/4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    env:
+      SHARDS: 4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - run: SHARD=${{ matrix.shard }} bun run test:shard
+
+  smoke:
+    name: Builds C++20 y JavaScript
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - name: La versión muestra toolchain y lenguaje
+        run: bun run src/main.ts --version | tee /tmp/pengu-version.txt && grep -F "PenguScript" /tmp/pengu-version.txt
+      - name: Build y ejecución C++20
+        run: |
+          bun run src/main.ts build examples/01_hello/main.pengu --out /tmp/pengu-hello
+          /tmp/pengu-hello
+      - name: Build y ejecución JavaScript
+        run: bun run src/main.ts run examples/01_hello/main.pengu --target js

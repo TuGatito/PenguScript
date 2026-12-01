@@ -1,4 +1,4 @@
-import { TOOL_NAME, VERSION } from "../version.ts";
+import { TOOL_NAME, version_line } from "../version.ts";
 
 export const COMMANDS = [
   "build",
@@ -27,7 +27,7 @@ export function is_command(name: string): name is CommandName {
 
 export function main_help(): string {
   return [
-    `${TOOL_NAME} ${VERSION} — compilador de PenguScript`,
+    `${version_line()} — compilador de PenguScript`,
     "",
     "Uso:",
     `  ${TOOL_NAME} <comando> [opciones] [archivo|directorio]`,

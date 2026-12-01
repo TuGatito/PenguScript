@@ -4,6 +4,33 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 0: verdad documental, versión única y CI
+
+- **CI**: `.github/workflows/ci.yml` ejecuta typecheck, documentos
+  ejecutables, la suite en cuatro shards y humo de build/run para C++20 y
+  JavaScript. Antes no había ninguna verificación automática en el repositorio.
+- **Versión única**: `src/version.ts` es la fuente de verdad de `VERSION` y
+  `LANGUAGE_VERSION`; `pengu --version` y `pengu doctor` comparten
+  `version_line()` y muestran toolchain y lenguaje. Un test falla si
+  `package.json`, `pengu.toml`, README o la cabecera de la cheatsheet se
+  desincronizan.
+- **Documentación honesta**: la cheatsheet marca como no implementadas las
+  garantías de `ThreadSafe`, captura segura de closures y `E0605`; corrige el
+  ejemplo de `thread` a `mut t = thread(() -> void ...)` y documenta que los
+  bloques sin `<!-- compile -->` son fragmentos. `docs/errors.md` aclara que
+  `E0605` está reservado y aún no se emite.
+- **Documentos ejecutables**: `tests/docs/snippets.test.ts` compila los bloques
+  marcados `<!-- compile -->` del README y la cheatsheet. El ejemplo de
+  concurrencia sin estado compartido se compila en CI.
+- **Errores de `run`**: un fallo del enlazador se prueba como `E0811` visible,
+  no como una salida vacía.
+- **Sharding**: `scripts/test_shard.ts` reparte los archivos de test de forma
+  estable (`SHARD`/`SHARDS`) para que CI no dependa de una suite de ~865 s.
+- **AGENTS.md**: contrato de trabajo para personas y agentes: mapa del
+  repositorio, estilo, prohibiciones, tests, documentación y cierre de fase.
+- No se implementa todavía ninguna garantía nueva de seguridad: esta fase solo
+  elimina afirmaciones falsas y añade la red que impedirá que vuelvan.
+
 ## Bindgen: cabeceras preincluidas y alias de la base
 
 - **`--include <cabecera>`**: pasa `-include` a clang al analizar la cabecera y
