@@ -190,6 +190,12 @@ function command(id: string): (...args: unknown[]) => unknown {
 }
 
 const temp = mkdtempSync(join(tmpdir(), "pengu_extension_"));
+const pengu_wrapper = join(temp, "pengu");
+writeFileSync(
+  pengu_wrapper,
+  `#!/bin/sh\nexec "${process.execPath}" "${join(import.meta.dir, "../../src/main.ts")}" "$@"\n`,
+  { mode: 0o755 },
+);
 
 afterAll(() => {
   rmSync(temp, { recursive: true, force: true });
@@ -205,7 +211,7 @@ describe("extensión en ejecución", () => {
   });
 
   test("con ejecutable arranca el LSP y registra comandos y tareas", async () => {
-    settings["pengu.executable"] = "pengu";
+    settings["pengu.executable"] = pengu_wrapper;
     await extension.activate(context);
     expect(recorded.status.at(-1)?.text).toContain("pengu 0.1.0");
     expect(new Set(recorded.commands.map((entry) => entry.id)).size).toBe(12);
@@ -227,6 +233,7 @@ describe("extensión en ejecución", () => {
   });
 
   test("verificar al guardar publica los diagnósticos", async () => {
+    settings["pengu.executable"] = pengu_wrapper;
     settings["pengu.check.onSave"] = true;
     const file = join(temp, "roto.pengu");
     writeFileSync(file, 'main = ->\n  x: int = "texto"\n');

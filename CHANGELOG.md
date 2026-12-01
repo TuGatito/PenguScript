@@ -10,6 +10,9 @@ sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
   mockea `vscode-languageclient`. Así corre en CI con solo las dependencias
   raíz, que es lo que instala el workflow. El fallback de `Trace.Verbose` usa
   el valor real del protocolo (3), no el de `Compact` (2).
+- El test usa un `pengu` de juguete en un directorio temporal que ejecuta el
+  compilador del repositorio. No depende de una instalación global ni del
+  `PATH` de la máquina.
 
 ## Bindgen: typedefs anónimos en clang 18
 
