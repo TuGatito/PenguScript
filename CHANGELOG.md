@@ -4,6 +4,14 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Bindgen: typedefs anónimos en clang 18
+
+- **Compatibilidad con clang 18**: un `typedef enum { … } Nombre;` llega
+  envuelto en `ElaboratedType` en clang 18 y directamente como `EnumType` en
+  clang 23. El bindgen ahora atraviesa solo ese envoltorio transparente, de modo
+  que el enum conserva su nombre y sus variantes (y las macros que lo usan)
+  también en CI. Un test sintético cubre la forma de clang 18.
+
 ## Fase 0: verdad documental, versión única y CI
 
 - **CI**: `.github/workflows/ci.yml` ejecuta typecheck, documentos

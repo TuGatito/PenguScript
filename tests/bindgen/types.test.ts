@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { run_bindgen } from "../../src/cli/bindgen_command.ts";
 import { parse_args } from "../../src/cli/args.ts";
-import { find_clang } from "../../src/bindgen/clang_ast.ts";
+import { collect_header, find_clang } from "../../src/bindgen/clang_ast.ts";
 import { compile_file } from "../../src/driver/compile.ts";
 import { run_size } from "../../src/cli/size_command.ts";
 import { build_object, c_compiler } from "./native.ts";
@@ -42,6 +42,47 @@ const IMPLEMENTATION = [
 ].join("\n");
 
 describe("bindgen tipos", () => {
+  test("un typedef enum envuelto en ElaboratedType conserva nombre y variantes", () => {
+    const ast = {
+      kind: "TranslationUnitDecl",
+      inner: [
+        {
+          kind: "EnumDecl",
+          id: "0x1",
+          loc: { file: "/tmp/tipos.h", line: 1 },
+          inner: [
+            { kind: "EnumConstantDecl", name: "MODO_A", inner: [{ kind: "ConstantExpr", value: "1" }] },
+            { kind: "EnumConstantDecl", name: "MODO_B", inner: [{ kind: "ConstantExpr", value: "4" }] },
+            { kind: "EnumConstantDecl", name: "MODO_C" },
+          ],
+        },
+        {
+          kind: "TypedefDecl",
+          name: "Modo",
+          loc: { file: "/tmp/tipos.h", line: 1 },
+          inner: [
+            {
+              kind: "ElaboratedType",
+              inner: [{ kind: "EnumType", decl: { id: "0x1", kind: "EnumDecl" } }],
+            },
+          ],
+        },
+      ],
+    };
+    const header = collect_header(ast);
+    expect(header.enums).toEqual([
+      {
+        name: "Modo",
+        variants: [
+          { name: "MODO_A", value: 1 },
+          { name: "MODO_B", value: 4 },
+          { name: "MODO_C", value: 5 },
+        ],
+      },
+    ]);
+    expect(header.skipped).not.toContain("un enum anónimo sin typedef");
+  });
+
   test("records, uniones, enums, alias y bitfields cruzan la ABI", () => {
     if (find_clang() === undefined) return;
     const compiler = c_compiler();

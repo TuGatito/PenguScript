@@ -148,6 +148,21 @@ function children(node: AstNode): readonly AstNode[] {
   return node.inner ?? [];
 }
 
+// Clang 18 envuelve el tipo de un `typedef` anónimo en `ElaboratedType`
+// (`typedef enum { … } Modo;`), mientras que clang 23 lo expone directamente.
+// Solo atravesamos ese envoltorio transparente: un puntero o un array no debe
+// convertirse en el tipo del typedef.
+function typedef_tag(node: AstNode): AstNode | undefined {
+  for (const child of children(node)) {
+    if (child.kind === "EnumType" || child.kind === "RecordType") return child;
+    if (child.kind === "ElaboratedType") {
+      const nested = typedef_tag(child);
+      if (nested !== undefined) return nested;
+    }
+  }
+  return undefined;
+}
+
 export function collect_functions(ast: unknown): NativeFunction[] {
   const functions: NativeFunction[] = [];
   const seen = new Set<string>();
@@ -219,7 +234,7 @@ export function collect_header(ast: unknown): NativeHeader {
     const name = node.name;
     if (name === undefined || name.startsWith("__") || node.isImplicit === true) continue;
     const qual = node.type?.qualType ?? "";
-    const tag = children(node).find((child) => child.kind === "EnumType" || child.kind === "RecordType");
+    const tag = typedef_tag(node);
     if (tag?.kind === "EnumType" && tag.decl?.id !== undefined) {
       enum_names.set(tag.decl.id, name);
       continue;
