@@ -17,6 +17,7 @@ import type {
 } from "../frontend/ast.ts";
 import { CODES } from "../diagnostics/codes.ts";
 import { check_first_class_value } from "./checker_first_class.ts";
+import { is_captured_from_lambda, reject_captured_write } from "./closure_captures.ts";
 import { callback_accepts, callback_info, captures_state } from "./callbacks.ts";
 import { error as make_error, warning as make_warning } from "../diagnostics/diagnostic.ts";
 import type { Span } from "../util/span.ts";
@@ -130,7 +131,23 @@ function infer_call_impl(ctx: CheckContext, node: CallNode): PenguType {
     const self_field = first.expr.kind === "member" && first.expr.object.kind === "self";
     const mutable = first.mutable || (self_field && ctx.self_mutable);
     const root = root_ident(first.expr);
-    if (root !== undefined) add_borrow(ctx, root.name, node.span);
+    if (root !== undefined) {
+      const variable = lookup(ctx.scope, root.name);
+      if (variable !== undefined && is_captured_from_lambda(ctx, variable)) {
+        report_error(
+          ctx,
+          CODES.captured_mutation,
+          `no se puede tomar una referencia a «${root.name}» desde una closure: se captura por copia`,
+          root.span,
+          [
+            "la referencia apuntaría a una copia local de la closure",
+            "pasa el dato como parámetro o comparte el estado con «shared»",
+          ],
+        );
+      } else {
+        add_borrow(ctx, root.name, node.span);
+      }
+    }
     const target = node.type_args[0];
     if (target === undefined) return ref_to(inner, mutable);
     const resolved = resolve_type_node(target, ctx.module.env, ctx.sink);
@@ -376,6 +393,14 @@ export function check_mut_receiver(
       ? MUTATING_MEMBERS.has(callee.name)
       : false);
   if (!mutating) return;
+  // Una copia capturada por valor no puede mutarse: C++ la trata como
+  // `const` dentro de la lambda. `shared`/`raw` sí pueden modificar su
+  // destino porque la copia es un handle; `ref`/`unique` ya son E0607 al
+  // capturarse.
+  const kind = variable.type.kind;
+  if (kind !== "shared" && kind !== "raw" && kind !== "ref" && kind !== "unique") {
+    if (reject_captured_write(ctx, variable, root.span)) return;
+  }
   ensure_not_borrowed(ctx, root.name, callee.span, "modificar");
   ensure_not_iterating(ctx, root.name, callee.span, "modificar");
   if (variable.mutable) return;
@@ -705,7 +730,9 @@ export function check_mut_argument(
       `«mut» requiere una variable declarada con «mut»`,
       arg.expr.span,
     );
+    return;
   }
+  reject_captured_write(ctx, variable, arg.expr.span);
 }
 
 // Un enumerador de un omen unitario (los enums de C) encaja donde se

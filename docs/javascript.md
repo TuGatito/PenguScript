@@ -74,6 +74,7 @@ desde `main`, así que el resultado se lee como código escrito a mano.
 | Tema | C++20 | JavaScript |
 |------|-------|------------|
 | `#texto` | bytes UTF-8 | unidades UTF-16 |
+| Captura de closures | copia al crear | instantánea de la variable; un objeto conserva su identidad |
 | Iteración de `map`/`set` | ordenada | orden de inserción |
 | `int64_t` | exacto | `BigInt` (o `number` con `--int64 number`) |
 | `os::arch()` | `x86_64`, `aarch64` | se traduce desde Node |
@@ -84,6 +85,13 @@ desde `main`, así que el resultado se lee como código escrito a mano.
 Las diferencias están cubiertas por `tests/e2e/js_parity.test.ts` y
 `tests/e2e/js_std_parity.test.ts`, que compilan el mismo fuente con los dos
 backends y comparan la salida byte a byte.
+
+Las closures capturan por copia en ambos backends. En JavaScript la captura se
+materializa con una IIFE que recibe los valores al crear la closure; para
+primitivos coincide con C++. Un objeto capturado conserva su identidad porque
+JavaScript no tiene objetos por valor: mutarlo después desde fuera también se
+verá dentro de la closure. No uses esa vía para compartir estado mutable; usa
+`shared<T>` y sincronización explícita.
 
 ## Rendimiento
 

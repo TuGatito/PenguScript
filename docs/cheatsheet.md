@@ -50,7 +50,7 @@ This guide is the source of truth for the language. These are the decisions the 
 | Unsafe casts | There is no `unsafe as` keyword. The same `as` operator is checked in safe code and unchecked inside an `unsafe` block or function. |
 | Module state | `const` is immutable and const-evaluable (or a non-reassignable synchronization primitive). `static mut` is `unsafe`-only mutable module-level state. There are no implicit globals. |
 | Characters | `char` has character literals (`'a'`, escapes). `string[i]` and `string_view[i]` return `char`. |
-| Functions as values | Function literals are first-class values of type `function<Sig>`. The target is safe capture by value/move and non-escaping reference capture; **escape analysis is not implemented in 0.1.0**. |
+| Functions as values | Function literals are first-class values of type `function<Sig>`. Closures capture safe values by copy, so they can escape safely; `ref<T>`, `@` and non-copyable captures are rejected (`E0607`), and mutating a capture is `E0608`. A captured `raw<T>` is still unsafe to dereference. |
 | Comprehensions | List → `vector<T>`, map → `map<K,V>`, set → `set<T>` / `unordered_set<T>`. |
 | `do` / `switch` / `match` | All are expressions and statements. `switch` has constant patterns, no fallthrough, and optional `else`. `match` destructures algebraic omens with optional `if` guards and mandatory compile-time exhaustiveness. `do` creates a lexical scope and yields its last expression. |
 | Display | Interpolation `"#{expr}"` requires `Display`; runes opt in with a const `to_string = -> string`. |
@@ -188,7 +188,7 @@ These are methods, not free functions: `x.sqrt()`, not `sqrt(x)`. They are what 
 | `optional<T>` | `std::optional<T>` | `<optional>` | forma larga |
 | `variant<...>` | `std::variant<...>` | `<variant>` | |
 | `any` | `std::any` | `<any>` | |
-| `function<Sig>` | `std::function<Sig>` | `<functional>` | first-class function value; closure capture is experimental in 0.1.0 |
+| `function<Sig>` | `std::function<Sig>` | `<functional>` | first-class function value; closures capture by copy |
 | `init_list<T>` | `std::initializer_list<T>` | `<initializer_list>` | |
 | `complex<T>` | `std::complex<T>` | `<complex>` | |
 | `atomic<T>` | `std::atomic<T>` | `<atomic>` | thread-safe atomic value |
@@ -764,57 +764,60 @@ rune Handler
 Rules:
 
 - `function<Sig>` is a first-class type; there is no separate `fn` declaration syntax. A named function is just a local holding a function literal.
-- **Closures with capture (target semantics, not enforced in 0.1.0):** Function literals may capture variables from their enclosing lexical scope (locals, parameters, or `@` / `@field`).
-  - **Value/move capture (target default):** Captured variables should be copied by value into the closure by default (or moved if the variable is move-only, such as `unique<T>`, which invalidates the outer binding via `use after move`). Once implemented, the closure would own its captured state and could safely escape the current scope (e.g., be returned, stored in a `rune` field, or sent to a `thread`) with zero risk of dangling references.
-  - **Non-escaping reference capture (target rule):** Capturing by reference (`ref(x)` or `mut x`) should be permitted **only** when the compiler statically proves the closure **does not escape** its immediate lexical scope — for example, when passed directly as an argument to a synchronous function that does not store it in a `rune`, `static mut`, or `thread`. The **Law of Exclusivity** would apply to reference-captured variables for the duration of that call.
-- **Zero-overhead non-capturing literals:** A function literal that captures nothing emits a plain C++ function pointer or stateless lambda with no hidden environment or heap allocation.
+- **Captured by copy.** A closure captures the variables it reads from the enclosing scope by copying them when the closure is created. The closure owns that state, so returning it or storing it in a field does not by itself leave a dangling reference. A captured `raw<T>` remains unsafe to dereference, and a captured `shared<T>` can still race until `ThreadSafe` exists.
+- **Non-capturing literals emit `[]`.** A closure that captures nothing has no environment; C++ receives a stateless lambda.
+- **No reference capture in 0.1.0.** Capturing a `ref<T>`, `@`, non-copyable values such as `unique<T>`, a rune with a custom destructor, or containers holding them is **E0607**. Copy the value first, pass it as a parameter, or use `shared<T>` for shared ownership. Capture by reference and move-only function values are future work.
+- **Captured variables are read-only inside the closure.** Assigning to a captured variable, taking a reference to it, passing it as a `mut` argument, iterating it with `mut`, or mutating its copied value through a mutating method is **E0608**: the copy cannot mutate the original. Handles such as `shared<T>` and `raw<T>` can still update their target; `ref<T>` and `unique<T>` are already **E0607** when captured. Return a value, or share state explicitly with `shared<T>` and synchronization.
+- **C callbacks still require no capture.** A closure with captured state cannot cross an ABI boundary; that is **E0519**.
 - Function types may contain `ref<T>` and `function<...>` parameters. A `mut` parameter is a calling contract, not part of the type, so function values with `mut` parameters are not first-class in v0.2.0. `unsafe` functions are not first-class values either.
 
-> **Not enforced in 0.1.0.** The C++ backend currently emits `[&]` for every
-> closure and the JS backend uses lexical binding. There is no escape analysis:
-> returning or storing a closure that captures a local can produce a dangling
-> reference. The examples below describe the target semantics, not current
-> behavior. Do not return or store a closure that captures a local until the
-> capture/escape work lands.
-
 ```coffee
--- Target semantics: `name` is captured by copy
+-- `name` is copied into the closure, which can escape safely.
 make_greeter = (name: string) -> function<() -> void>
-  -> void
+  () -> void
     io::println("hello #{name}")
 
--- Target semantics: non-escaping reference capture; `total` is mutated synchronously
-apply_to_all = (items: ref<vector<int>>, f: function<(int) -> void>) -> void
-  for x in items
-    f(x)
+-- The closure keeps the value of `x` at creation time: prints `10 20`.
+main = ->
+  mut x = 10
+  f = () -> int
+    x
+  x = 20
+  io::println("#{f()} #{x}")
 
-mut total = 0
-apply_to_all(ref(nums), (x: int) -> void
-  total += x                 -- Target: closure does not escape; captured by [&total]
-)
-
--- Target: compile error, cannot return a closure that captures `ref(x)`
-bad_closure = -> function<() -> int>
+-- E0607: a reference cannot be captured by value.
+bad_ref = -> function<() -> int>
   x = 42
   r = ref(x)
-  -> int
-    r                        -- Target: `r` borrows local `x` and would dangle if escaped
+  () -> int
+    r
+
+-- E0608: mutating the captured copy would not touch the original.
+bad_mut = ->
+  mut total = 0
+  f = () -> void
+    total += 1
+  f()
 ```
 
 ```c++
-// Target semantics. 0.1.0 emits [&] for every closure, including this one.
-// make_greeter: explicit value capture [name = name]
+// The closure owns a copy of `name`.
 std::function<void()> make_greeter(std::string name) {
-  return [name = name]() -> void {
+  return [name]() -> void {
     io::println(std::format("hello {}", name));
   };
 }
 
-// non-escaping call: reference capture [&total]
-apply_to_all(nums, [&total](int x) -> void {
-  total += x;
-});
+// A non-capturing closure has an empty capture list.
+auto twice = [](int x) -> int {
+  return x * 2;
+};
 ```
+
+The JavaScript backend creates the same snapshot with an immediately invoked
+wrapper: `((x) => (() => { ... }))(x)`. For primitives the behavior matches
+C++. JavaScript has no value objects, so a captured object keeps its identity;
+that divergence is documented in `docs/javascript.md`.
 
 ## Argument Defaults
 ---
@@ -1262,10 +1265,11 @@ Rules:
 
 **Real state:** `thread` maps to `std::thread`; `mut t = thread(...)` and
 `.join()` / `.detach()` work. The checker does **not** implement `ThreadSafe`,
-`Send` or `Sync`, and there is no escape analysis: closures currently capture by
-reference (`[&]`). A closure that mutates shared state can race without a
-diagnostic. Do not treat safe code as race-free in 0.1.0; use `atomic<T>`,
-`mutex` or `shared_mutex` explicitly and inspect the generated C++.
+`Send` or `Sync`. Closures capture by copy, so they no longer alias stack
+locals; a captured `shared<T>` with mutable state can still race because the
+checker does not verify synchronization. Do not treat safe code as race-free in
+0.1.0; use `atomic<T>`, `mutex` or `shared_mutex` explicitly and inspect the
+generated C++.
 
 1. **Implemented — isolation of `static mut`:** Reading or writing a `static mut`
    variable in safe code is a **compile error**; it may only be accessed inside

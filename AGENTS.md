@@ -100,12 +100,15 @@ fragmento, déjalo sin marca y no lo presentes como programa autónomo.
   ramas “temporales” o tests desactivados sin issue.
 - No prometas seguridad no implementada. En particular, a día de hoy:
   - `ThreadSafe`/`Send`/`Sync` **no** existen en el checker;
-  - la captura de closures es por referencia (`[&]`), sin análisis de escape;
+  - las closures capturan **por copia**; capturar `ref<T>`, `@`, un valor no
+    copiable o una rune con destructor propio es `E0607`, y mutar una captura
+    es `E0608`. La captura por referencia y los valores move-only requieren una
+    fase posterior;
   - `E0605` comprueba el **origen** de una referencia (retorno local, campo o
     contenedor), pero no demuestra que el préstamo dure lo suficiente; las
     funciones `unsafe` y los `extern` siguen siendo escapatorias explícitas.
-- No añadas `[&]` a mano en codegen nuevo. Si necesitas captura, primero
-  implementa la regla y su test.
+- No añadas `[&]` a mano en codegen nuevo. Las IIFEs internas del generador
+  pueden usarlo; las lambdas del usuario deben llevar su lista explícita.
 - No emitas `std::hash` incondicional para un `rune` con campos no hashables.
 - No ejecutes scripts de instalación de paquetes ni publiques con CI en rojo.
 - No cambies la sintaxis para “modernizar” sin justificar el problema de

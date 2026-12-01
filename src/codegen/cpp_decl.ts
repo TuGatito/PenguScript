@@ -29,6 +29,8 @@ import { generic_type, named } from "../semantic/types.ts";
 import type { TypeDecl } from "./cpp_type_order.ts";
 import { is_type_decl, order_type_decls } from "./cpp_type_order.ts";
 import { enchant_target_of, type_pattern_type } from "../semantic/enchant_targets.ts";
+import { is_hashable } from "../semantic/key_types.ts";
+import { resolve_type_node } from "../semantic/type_env.ts";
 
 
 // Los sigilos deben estar activos mientras se emite una declaración
@@ -704,6 +706,14 @@ function emit_hash_specializations(g: GenContext, decls: readonly TypeDecl[]): v
   for (const decl of decls) {
     if (decl.kind === "rune_decl") {
       if (decl.fields.length === 0) continue;
+      // Un campo función/opaco/`unique` no tiene `std::hash`. El checker ya
+      // impide usar esa rune como clave; no emitimos una especialización que
+      // rompería cualquier compilación que solo declare el tipo.
+      if (
+        decl.fields.some((field) =>
+          !is_hashable(g.module.env, resolve_type_node(field.type, g.module.env, g.sink))
+        )
+      ) continue;
       if (!emitted) line(g, "namespace std {");
       emitted = true;
       const name = cpp_identifier(decl.name);
@@ -754,6 +764,8 @@ function emit_hash_specializations(g: GenContext, decls: readonly TypeDecl[]): v
       continue;
     }
     if (decl.kind === "seal_decl") {
+      const target_type = resolve_type_node(decl.target, g.module.env, g.sink);
+      if (!is_hashable(g.module.env, target_type)) continue;
       if (!emitted) line(g, "namespace std {");
       emitted = true;
       const name = cpp_identifier(decl.name);

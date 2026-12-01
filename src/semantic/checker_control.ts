@@ -23,6 +23,7 @@ import { suggest_name } from "../util/suggest.ts";
 import { declare, lookup } from "./scopes.ts";
 import type { CheckContext } from "./checker_context.ts";
 import { record_local, with_scope } from "./checker_context.ts";
+import { reject_captured_write } from "./closure_captures.ts";
 import {
   allowed_return_origins,
   check_ref_return,
@@ -398,6 +399,15 @@ export function infer_for_iter(
     if (first === undefined) return VOID;
     // Mientras dure el bucle no se puede mutar el contenedor.
     const root = root_ident(node.iterable);
+    if (node.mutable && root !== undefined) {
+      const variable = lookup(ctx.scope, root.name);
+      if (variable !== undefined) {
+        const kind = variable.type.kind;
+        if (kind !== "shared" && kind !== "raw" && kind !== "ref" && kind !== "unique") {
+          reject_captured_write(ctx, variable, root.span);
+        }
+      }
+    }
     if (root !== undefined) ctx.iterating.push({ name: root.name, span: node.span });
     if (second !== undefined) {
       // `for i, x in seq` recorre índices; `for k, v in m` recorre pares.
@@ -507,8 +517,10 @@ export function infer_lambda(ctx: CheckContext, node: LambdaNode): PenguType {
   const previous_origins = ctx.return_origins;
   const previous_async = ctx.async_depth;
   const previous_lambda = ctx.current_lambda;
+  const frame = { node, base_scope: ctx.scope };
   ctx.current_return = declared_result;
-  ctx.current_lambda = { node, base_scope: ctx.scope };
+  ctx.current_lambda = frame;
+  ctx.lambda_stack.push(frame);
   // Una lambda no `async` dentro de una `async` no hereda el permiso de
   // `await`: el contexto se reinicia.
   ctx.async_depth = node.is_async ? previous_async + 1 : 0;
@@ -549,6 +561,7 @@ export function infer_lambda(ctx: CheckContext, node: LambdaNode): PenguType {
     ctx.return_origins = previous_origins;
     ctx.async_depth = previous_async;
     ctx.current_lambda = previous_lambda;
+    ctx.lambda_stack.pop();
   }
 }
 

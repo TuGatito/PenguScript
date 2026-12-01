@@ -24,6 +24,7 @@ import { declare, lookup } from "./scopes.ts";
 import type { CheckContext } from "./checker_context.ts";
 import { with_scope } from "./checker_context.ts";
 import { symbol_type_of } from "./external.ts";
+import { record_lambda_read, record_lambda_self } from "./closure_captures.ts";
 import {
   add_borrow,
   ensure_not_iterating,
@@ -190,7 +191,7 @@ function infer_expr_impl(ctx: CheckContext, node: ExprNode): PenguType {
         report_error(ctx, CODES.unknown_identifier, "«@» solo puede usarse dentro de un rune", node.span);
         return UNKNOWN;
       }
-      if (ctx.current_lambda !== undefined) ctx.current_lambda.node.captures = true;
+      record_lambda_self(ctx, node.span);
       return ctx.self_type;
     case "parent_call":
       return any_type("llamada a parent");
@@ -346,11 +347,9 @@ export function report_error(
 function infer_ident(ctx: CheckContext, name: string, span: Span): PenguType {
   const variable = lookup(ctx.scope, name);
   if (variable !== undefined) {
-    // Un literal que lee una variable exterior la captura: no puede cruzar
-    // como callback C.
-    if (ctx.current_lambda !== undefined && lookup(ctx.current_lambda.base_scope, name) === variable) {
-      ctx.current_lambda.node.captures = true;
-    }
+    // Un literal que lee una variable exterior la captura por copia: no
+    // puede cruzar como callback C y no puede quedarse con una referencia.
+    record_lambda_read(ctx, name, variable, span);
     if (variable.moved) {
       report_error(ctx, CODES.use_after_move, `«${name}» se usó después de moverse`, span);
     }

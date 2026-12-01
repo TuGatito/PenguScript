@@ -4,6 +4,36 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 2: captura de closures por copia
+
+- **Las closures capturan por copia**: una lambda que lee una variable exterior
+  se queda con una copia creada en ese momento. Puede escapar de su función,
+  guardarse en un campo o devolverse sin dejar una referencia colgante.
+- **Lista de captura explícita en C++**: una lambda sin capturas emite `[]`;
+  con capturas emite `[x]`, nunca un `[&]` implícito para lambdas del usuario.
+  Las IIFEs internas del generador conservan su captura por referencia.
+- **Instantánea también en JavaScript**: la closure se envuelve en una IIFE que
+  recibe los valores al crearse. Para primitivos el resultado coincide con C++;
+  un objeto conserva su identidad porque JavaScript no tiene objetos por valor
+  (documentado en `docs/javascript.md`).
+- **Capturas prohibidas (`E0607`)**: `ref<T>`, `@`, `unique<T>`, runes con
+  destructor propio, primitivas de sincronización no copiables (`atomic`,
+  `mutex`, `shared_mutex`, `condition_variable`, `thread`) y cualquier valor no
+  copiable. La captura por referencia y los valores move-only quedan para una
+  fase posterior.
+- **Mutación de una captura (`E0608`)**: asignar a una variable exterior desde
+  la closure, tomar una referencia a ella, pasarla como argumento `mut`,
+  recorrerla con `mut` o mutar su copia con un método mutante se rechaza; la
+  copia no puede modificar el original. Los handles `shared`/`raw` sí pueden
+  actualizar su destino.
+- **Hash seguro**: no se emite `std::hash` para una `rune` con campos no
+  hashables (por ejemplo, un campo `function<...>`). Así una rune que solo
+  declara un callback vuelve a compilar.
+- **Tests**: `tests/checker/closures.test.ts` cubre captura por copia, lambdas
+  anidadas, campos heredados no copiables, destructores, `E0607` y `E0608`;
+  `tests/e2e/closures.test.ts` ejecuta el escape, la instantánea y las lambdas
+  anidadas en C++ y JS, y comprueba el campo función en C++.
+
 ## Fase 1: origen de referencias y E0605
 
 - **`ref<T>` no escapa de un origen local**: un `return` (explícito o implícito)

@@ -16,7 +16,7 @@ import { is_heir_of } from "./type_env.ts";
 import type { Scope } from "./scopes.ts";
 import { make_scope } from "./scopes.ts";
 import type { PenguType } from "./types.ts";
-import type { CallNode, ExprNode } from "../frontend/ast.ts";
+import type { CallNode, ExprNode, LambdaNode } from "../frontend/ast.ts";
 import {
   type_display,
   type_equals,
@@ -37,6 +37,13 @@ export interface Borrow {
   readonly name: string;
   readonly depth: number;
   readonly span: Span;
+}
+
+// Lambda cuyo cuerpo se está chequeando. `base_scope` es el ámbito anterior
+// al cuerpo: una variable declarada dentro de la lambda no se captura.
+export interface LambdaFrame {
+  readonly node: LambdaNode;
+  readonly base_scope: Scope;
 }
 
 export interface CheckContext {
@@ -86,7 +93,10 @@ export interface CheckContext {
   block_span: Span | undefined;
   // Lambda cuyo cuerpo se está chequeando: si un identificador resuelve a un
   // ámbito exterior, el literal captura estado y no puede cruzar a C.
-  current_lambda?: { readonly node: { captures?: boolean }; readonly base_scope: Scope };
+  current_lambda?: LambdaFrame;
+  // Lambdas activas de fuera hacia dentro. Una lectura exterior debe
+  // capturarse en cada lambda que la rodea; una escritura exterior es E0608.
+  lambda_stack: LambdaFrame[];
 }
 
 // Registra una declaración local para el índice de símbolos.
@@ -143,6 +153,7 @@ export function make_context(
     iterating: [],
     locals: [],
     block_span: undefined,
+    lambda_stack: [],
   };
 }
 

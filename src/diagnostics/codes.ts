@@ -81,6 +81,8 @@ export const CODES = {
   mutation_during_iteration: "E0604",
   dangling_reference: "E0605",
   borrow_across_await: "E0606",
+  invalid_closure_capture: "E0607",
+  captured_mutation: "E0608",
 
   omen_not_exhaustive: "E0701",
   invalid_omen_variant: "E0702",

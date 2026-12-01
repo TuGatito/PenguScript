@@ -16,6 +16,7 @@ import { can_assign, check_initialization, record_local, report_type_mismatch, w
 import { declare, lookup } from "./scopes.ts";
 import { infer_expr, mark_moved, root_ident } from "./checker_expr.ts";
 import { check_ref_return, check_ref_storage, origin_of, set_variable_origins } from "./ref_origins.ts";
+import { reject_captured_write } from "./closure_captures.ts";
 import { find_rune_field, find_rune_method } from "./type_env.ts";
 import { rune_field_of, rune_method_of } from "./rune_lookup.ts";
 import {
@@ -188,9 +189,14 @@ function require_mutable_root(ctx: CheckContext, target: ExprNode, action: strin
   if (root === undefined) return true;
   const variable = lookup(ctx.scope, root.name);
   if (variable === undefined) return true;
+  const kind = variable.type.kind;
+  // Escribir el contenido de un `shared`/`raw` capturado modifica el destino,
+  // no la copia del handle. `ref`/`unique` ya son E0607 al capturarse.
+  if (kind !== "shared" && kind !== "raw" && kind !== "ref" && kind !== "unique") {
+    if (reject_captured_write(ctx, variable, root.span)) return false;
+  }
   if (!ensure_not_borrowed(ctx, root.name, root.span, action)) return false;
   if (variable.mutable) return true;
-  const kind = variable.type.kind;
   if (kind === "ref" || kind === "shared" || kind === "unique" || kind === "raw") return true;
   report_error(
     ctx,
@@ -248,6 +254,7 @@ function assign_target(
         report_error(ctx, CODES.unknown_identifier, `no existe «${target.name}» en este ámbito`, target.span);
         return;
       }
+      if (reject_captured_write(ctx, variable, target.span)) return;
       if (!variable.mutable) {
         report_error(
           ctx,

@@ -110,6 +110,8 @@ Formato: `archivo:línea:columna: severidad[código]: mensaje`.
 | E0604 | `mutation_during_iteration` | Mutación estructural durante la iteración. |
 | E0605 | `dangling_reference` | Referencia que sobreviviría a su valor: retorno de un origen local, o `ref<T>` almacenado en un campo/contenedor. Es un análisis local de origen, no un sistema de lifetimes. |
 | E0606 | `borrow_across_await` | Un `ref<T>` local seguiría vivo después de un `await`. |
+| E0607 | `invalid_closure_capture` | Una closure intenta capturar `ref<T>`, `@`, un valor no copiable como `unique<T>` o una rune con destructor propio. La captura es por copia. |
+| E0608 | `captured_mutation` | Una closure intenta asignar a una variable capturada, tomar una referencia a ella, pasarla como argumento `mut`, recorrerla con `mut` o mutar su copia mediante un método mutante. La copia no puede mutar el original; los handles `shared`/`raw` sí pueden actualizar su destino. |
 
 ## Runes y omens (E07xx)
 

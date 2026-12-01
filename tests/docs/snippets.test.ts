@@ -82,10 +82,12 @@ describe("snippets ejecutables", () => {
     expect(text).toContain("mut t = thread(() -> void");
   });
 
-  test("la cheatsheet no promete captura segura de closures", () => {
+  test("la cheatsheet describe la captura de closures por copia", () => {
     const text = readFileSync(join(root, "docs/cheatsheet.md"), "utf8");
     expect(text).not.toContain("supports safe closures");
-    expect(text).not.toContain("Value/move capture (default)");
-    expect(text).toContain("Not enforced in 0.1.0");
+    expect(text).not.toContain("emits `[&]` for every closure");
+    expect(text).toContain("Captured by copy");
+    expect(text).toContain("E0607");
+    expect(text).toContain("E0608");
   });
 });

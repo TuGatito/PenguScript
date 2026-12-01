@@ -328,10 +328,17 @@ export interface AwaitNode {
   readonly span: Span;
 }
 
+export interface LambdaCapture {
+  readonly name: string;
+}
+
 export interface LambdaNode {
   readonly kind: "lambda";
   // El checker lo marca cuando el cuerpo usa estado del ámbito exterior.
   captures?: boolean;
+  // Variables exteriores que el checker resolvió para capturar por copia.
+  // El codegen C++ las emite en la lista de captura explícita.
+  capture_list?: LambdaCapture[];
   readonly sigils: readonly string[];
   readonly needs: readonly string[];
   readonly params: readonly ParamNode[];

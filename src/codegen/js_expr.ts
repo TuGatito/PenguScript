@@ -489,7 +489,13 @@ function emit_lambda(g: JsContext, node: Extract<ExprNode, { kind: "lambda" }>):
   g.return_type = saved_return;
   g.await_depth = saved_async;
   const indent = "  ".repeat(g.indent);
-  return `(${node.is_async ? "async " : ""}(${params.join(", ")}) => {\n${body}\n${indent}})`;
+  const arrow = `(${node.is_async ? "async " : ""}(${params.join(", ")}) => {\n${body}\n${indent}})`;
+  // La closure captura por copia en el momento de crearse: envolvemos la
+  // flecha en una IIFE que recibe los valores. Sin capturas no hay envoltorio.
+  const captures = (node.capture_list ?? []).map((capture) => js_identifier(capture.name));
+  if (captures.length === 0) return arrow;
+  const args = captures.join(", ");
+  return `((${args}) => ${arrow})(${args})`;
 }
 
 function declare_local_name(g: JsContext, name: string): void {

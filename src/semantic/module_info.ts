@@ -278,6 +278,7 @@ function register_rune(rune: RuneDecl, env: TypeEnv, sink: DiagnosticSink, meld 
       ? { params: params.map((param) => param.type), span: rune.constructor.span }
       : undefined,
     parent: rune.parent,
+    has_destructor: rune.destructor !== undefined,
     span: rune.name_span,
   };
   env.runes.set(rune.name, info);

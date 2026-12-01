@@ -69,6 +69,10 @@ export interface RuneInfo {
   readonly methods: Map<string, MethodInfo>;
   readonly constructor: ConstructorInfo | undefined;
   readonly parent: string | undefined;
+  // Copiar una rune con destructor propio puede duplicar un recurso que el
+  // destructor libera. Las closures no la capturan hasta que exista una regla
+  // de propiedad más fina.
+  readonly has_destructor: boolean;
   readonly span: Span;
 }
 

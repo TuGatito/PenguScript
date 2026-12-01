@@ -478,21 +478,24 @@ export function emit_lambda(g: GenContext, node: import("../frontend/ast_expr.ts
     })
     .join(", ");
   const result = node.result ? cpp_type_node(node.result, g.module.env, g.type_realms) : "auto";
+  const captures = (node.capture_list ?? []).map((capture) => cpp_identifier(capture.name));
   return build_lambda(g, params, result, () => {
     push_scope(g);
     for (const param of node.params) declare_local(g, param.name);
     emit_value_block(g, node.body, result);
     pop_scope(g);
-  });
+  }, `[${captures.join(", ")}]`);
 }
 
-// Construye una lambda capturando por referencia el contexto actual.
-// `result === undefined` deja que C++ deduzca el tipo de retorno.
+// Construye una lambda. Por defecto captura por referencia: solo lo usan
+// las IIFEs internas del generador. Las lambdas del usuario pasan una lista
+// explícita, casi siempre vacía o con copias.
 export function build_lambda(
   g: GenContext,
   params: string,
   result: string | undefined,
   build: () => void,
+  capture = "[&]",
 ): string {
   const outer_lines = g.lines;
   const outer_indent = g.indent;
@@ -505,6 +508,6 @@ export function build_lambda(
   const signature = result === undefined ? "" : ` -> ${result}`;
   const pad = "  ".repeat(outer_indent);
   const body = inner.length === 0 ? `${pad}  ;` : inner.map((text) => `${pad}  ${text}`).join("\n");
-  return `[&](${params})${signature} {\n${body}\n${pad}}`;
+  return `${capture}(${params})${signature} {\n${body}\n${pad}}`;
 }
 
