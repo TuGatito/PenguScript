@@ -7,6 +7,7 @@ import { run_run } from "./cli/run_command.ts";
 import { run_init } from "./cli/init_command.ts";
 import { run_new } from "./cli/new_command.ts";
 import { run_install } from "./cli/install_command.ts";
+import { run_audit } from "./cli/audit_command.ts";
 import { run_add } from "./cli/add_command.ts";
 import { run_remove } from "./cli/remove_command.ts";
 import { run_update } from "./cli/update_command.ts";
@@ -122,6 +123,12 @@ function main(argv: readonly string[]): number {
     }
     case "install": {
       const result = run_install(args);
+      if (result.exit_code === 0) print(result.output);
+      else print_error(result.output);
+      return result.exit_code;
+    }
+    case "audit": {
+      const result = run_audit(args);
       if (result.exit_code === 0) print(result.output);
       else print_error(result.output);
       return result.exit_code;

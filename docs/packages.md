@@ -176,6 +176,7 @@ o si un checkout no coincide con el checksum.
 | `pengu install` | Resuelve, extrae checkouts y escribe `pengu.lock` |
 | `pengu install --frozen` | Verifica sin red y falla ante cualquier deriva |
 | `pengu install --force` | Reextrae los checkouts afectados y recalcula checksums |
+| `pengu audit` | Verifica `pengu.lock` contra `pengu.toml` y los checksums cacheados, sin red ni escrituras |
 
 Especificaciones aceptadas:
 

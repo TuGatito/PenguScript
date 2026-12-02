@@ -12,7 +12,7 @@ import { make_source, span_from } from "../util/span.ts";
 import { cache_root, checkout_path, remove_checkout, with_cache_lock } from "./cache.ts";
 import { ensure_commit, ensure_mirror, extract_checkout } from "./git.ts";
 import { parse_lock, write_lock_file } from "./lock.ts";
-import type { PackageLock } from "./lock.ts";
+import type { LockPackage, PackageLock } from "./lock.ts";
 import { resolve_graph } from "./resolve.ts";
 import { sha256_text, tree_checksum } from "./checksum.ts";
 
@@ -37,6 +37,39 @@ function error_at(file: string, code: string, message: string, ...notes: string[
 
 function package_root(checkout: string, subpath: string): string {
   return subpath === "." ? checkout : join(checkout, subpath);
+}
+
+function verify_checkout(pkg: LockPackage, cache: string): Diagnostic | undefined {
+  const checkout = checkout_path(pkg.commit, pkg.subpath, cache);
+  if (!existsSync(checkout)) {
+    return make_error(
+      CODES.dependency_lock,
+      "falta el checkout de «" + pkg.name + "»",
+      empty_span("pengu.lock"),
+      "ejecuta pengu install",
+    );
+  }
+  const root = package_root(checkout, pkg.subpath);
+  if (!existsSync(join(root, "pengu.toml"))) {
+    return make_error(
+      CODES.dependency_lock,
+      "el checkout de «" + pkg.name + "» no contiene su manifiesto",
+      empty_span("pengu.lock"),
+      "ejecuta pengu install --force",
+    );
+  }
+  const actual = tree_checksum(root);
+  if (actual !== pkg.checksum) {
+    return make_error(
+      CODES.dependency_lock,
+      "el contenido de «" + pkg.name + "» no coincide con el lock",
+      empty_span("pengu.lock"),
+      "esperado: " + pkg.checksum,
+      "actual:   " + actual,
+      "ejecuta pengu install --force",
+    );
+  }
+  return undefined;
 }
 
 function verify_lock(lock: PackageLock, cache: string, frozen: boolean, force: boolean): Diagnostic | undefined {
@@ -66,28 +99,84 @@ function verify_lock(lock: PackageLock, cache: string, frozen: boolean, force: b
         return make_error(CODES.dependency_fetch, locked.value.message, empty_span("pengu.lock"), locked.value.stderr ?? "");
       }
     }
-    const root = package_root(checkout, pkg.subpath);
-    if (!existsSync(join(root, "pengu.toml"))) {
-      return make_error(
-        CODES.dependency_lock,
-        "el checkout de «" + pkg.name + "» no contiene su manifiesto",
-        empty_span("pengu.lock"),
-        "ejecuta pengu install --force",
-      );
-    }
-    const actual = tree_checksum(root);
-    if (actual !== pkg.checksum) {
-      return make_error(
-        CODES.dependency_lock,
-        "el contenido de «" + pkg.name + "» no coincide con el lock",
-        empty_span("pengu.lock"),
-        "esperado: " + pkg.checksum,
-        "actual:   " + actual,
-        "ejecuta pengu install --force",
-      );
-    }
+    const invalid = verify_checkout(pkg, cache);
+    if (invalid !== undefined) return invalid;
   }
   return undefined;
+}
+
+export interface AuditOptions {
+  readonly cache?: string;
+}
+
+export function audit_project(cwd: string, options: AuditOptions = {}): InstallOutcome {
+  const root = find_project_root(cwd);
+  const manifest_path = join(root, "pengu.toml");
+  if (!existsSync(manifest_path)) {
+    return { ok: false, output: "error: no hay pengu.toml; ejecuta pengu init" };
+  }
+
+  let manifest_text: string;
+  try {
+    manifest_text = readFileSync(manifest_path, "utf8");
+  } catch {
+    return { ok: false, output: "error: no se pudo leer pengu.toml" };
+  }
+  const parsed = parse_manifest(manifest_path, manifest_text);
+  if (!parsed.ok) {
+    return {
+      ok: false,
+      output: render_diagnostics(parsed.diagnostics, new Map([[manifest_path, parsed.source]])),
+    };
+  }
+
+  const lock_path = join(root, "pengu.lock");
+  if (!existsSync(lock_path)) {
+    return {
+      ok: false,
+      output: error_at(
+        "pengu.lock",
+        CODES.dependency_lock,
+        "no existe pengu.lock",
+        "ejecuta pengu install para generarlo",
+      ),
+    };
+  }
+
+  let lock_text: string;
+  try {
+    lock_text = readFileSync(lock_path, "utf8");
+  } catch {
+    return { ok: false, output: "error: no se pudo leer pengu.lock" };
+  }
+  const parsed_lock = parse_lock(lock_path, lock_text);
+  if (!parsed_lock.ok) {
+    return {
+      ok: false,
+      output: render_diagnostics(parsed_lock.diagnostics, new Map()),
+    };
+  }
+  if (parsed_lock.lock.manifest !== sha256_text(manifest_text)) {
+    return {
+      ok: false,
+      output: error_at(
+        "pengu.lock",
+        CODES.dependency_lock,
+        "el lock no coincide con el manifiesto",
+        "ejecuta pengu install",
+      ),
+    };
+  }
+
+  const cache = options.cache ?? cache_root();
+  for (const pkg of [...parsed_lock.lock.packages.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
+    const invalid = verify_checkout(pkg, cache);
+    if (invalid !== undefined) return { ok: false, output: render_diagnostics([invalid], new Map()) };
+  }
+  return {
+    ok: true,
+    output: "✓ lock íntegro (" + parsed_lock.lock.packages.size + " paquete(s))",
+  };
 }
 
 export function install_project(cwd: string, options: InstallOptions): InstallOutcome {

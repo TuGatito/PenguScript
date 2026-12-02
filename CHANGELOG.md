@@ -4,6 +4,21 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 5: auditoría del lock de paquetes
+
+- **`pengu audit`**: verifica `pengu.lock` contra `pengu.toml` y cada checkout
+  cacheado, sin red y sin escribir archivos.
+- **Checksums**: comprueba que el manifiesto raíz no cambió y que el
+  `tree_checksum` de cada paquete coincide con el lock. Los fallos se reportan
+  como `E0312` con una nota para ejecutar `pengu install` o
+  `pengu install --force`.
+- **Verificación compartida**: `verify_checkout` centraliza la comprobación de
+  checkout, manifiesto y checksum; `verify_lock` la reutiliza después de
+  descargar, y `audit_project` la usa en modo solo lectura.
+- **Tests**: `tests/packages/audit.test.ts` cubre lock limpio, archivo alterado,
+  checkout ausente, lock ausente y manifiesto raíz cambiado.
+- **Documentación**: `docs/packages.md` documenta el comando y su alcance.
+
 ## Fase 4: aritmética entera comprobada
 
 - **Aritmética entera comprobada en C++**: `+`, `-`, `*`, `/`, `%`, unario `-`
