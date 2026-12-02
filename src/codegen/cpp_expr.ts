@@ -171,8 +171,13 @@ export function emit_expr(g: GenContext, node: ExprNode): string {
       return emit_binary(g, node);
     case "cast":
       return emit_cast(g, node);
-    case "range":
-      return `::pengu::Range{${emit_expr(g, node.start)}, ${emit_expr(g, node.end)}, ${node.inclusive ? "true" : "false"}}`;
+    case "range": {
+      // `Range` guarda `long long`; el cast explícito evita que clang rechace
+      // un extremo `size_t` por narrowing en la inicialización con llaves.
+      const start = `static_cast<long long>(${emit_expr(g, node.start)})`;
+      const end = `static_cast<long long>(${emit_expr(g, node.end)})`;
+      return `::pengu::Range{${start}, ${end}, ${node.inclusive ? "true" : "false"}}`;
+    }
     case "tuple": {
       const items = node.items.map((item) => emit_expr(g, item));
       const type = type_of(g, node);

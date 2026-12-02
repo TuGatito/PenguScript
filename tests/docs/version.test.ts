@@ -33,7 +33,7 @@ describe("versión única", () => {
     expect(readme).toContain(`${TOOL_NAME} ${VERSION} (${LANGUAGE_NAME} ${LANGUAGE_VERSION})`);
 
     const cheatsheet = read("docs/cheatsheet.md");
-    expect(cheatsheet.split("\n")[0]).toBe(`# ${LANGUAGE_NAME} ${LANGUAGE_VERSION} - Language Guide`);
+    expect(cheatsheet.split(/\r?\n/)[0]).toBe(`# ${LANGUAGE_NAME} ${LANGUAGE_VERSION} - Language Guide`);
     expect(cheatsheet).toContain("toolchain 0.1.0");
   });
 

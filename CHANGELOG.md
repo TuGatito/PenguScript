@@ -25,6 +25,10 @@ sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
   `test:docs:portable` y smoke de CLI. La suite completa y los snippets que
   compilan C++ siguen en Linux: Windows no tiene el toolchain POSIX que exige
   el runtime y no se finge paridad.
+- **Portabilidad de C++ y documentos**: los extremos de un rango se emiten con
+  `static_cast<long long>` para que clang (macOS) no rechace un `size_t` por
+  narrowing; `tests/docs/version.test.ts` acepta finales CRLF para que la
+  comprobación de la cabecera funcione en Windows.
 - **Documentación**: `docs/releases.md` describe el proceso de tag, los
   artefactos, el build local y los límites (sin firma ni notarización, binarios
   cruzados no ejecutados en CI, solo `linux-x64` con humo nativo). README y
