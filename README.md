@@ -82,6 +82,21 @@ uno como un programa completo y resume el resultado con `N pass / M fail`. La
 convención de descubrimiento y las aserciones de `std/test` están en
 [docs/testing.md](docs/testing.md).
 
+### Documentación de API
+
+`pengu doc` recorre los archivos `.pengu` del proyecto, lee las firmas con el
+parser y escribe en stdout una referencia Markdown determinista con los
+metadatos del paquete y sus símbolos públicos. `--out <archivo>` la escribe en
+un archivo y `--force` permite sobrescribirlo. Los comentarios por símbolo no
+existen en el lenguaje: solo el bloque `--` al inicio de cada archivo se usa
+como resumen del módulo. Los detalles y los límites están en
+[docs/api_docs.md](docs/api_docs.md).
+
+```sh
+pengu doc
+pengu doc --out docs/API.md
+```
+
 ## Extensión de VS Code
 
 `editors/vscode/` incluye la extensión completa: resaltado de todo el lenguaje,
@@ -113,6 +128,7 @@ están en [editors/vscode/README.md](editors/vscode/README.md).
 | `pengu run <archivo>` | Compila y ejecuta; lo que sigue a `--` va al programa |
 | `pengu build <archivo>` | Compila a nativo (`-o`/`--out`, `--compiler`, `--link`, `--release`, `--emit-cpp`) |
 | `pengu check <archivo>` | Solo análisis: lexer, parser y checker (`--target`) |
+| `pengu doc [ruta]` | Referencia Markdown determinista de la API pública (`--out`, `--force`) |
 | `pengu fmt [ruta]` | Formatea (`--check` para verificar sin escribir) |
 | `pengu lsp` | Servidor LSP por stdin/stdout |
 | `pengu size [archivo]` | Bytes y alineación medidos (`--json`, `--type`, `--fields`) |
@@ -445,6 +461,7 @@ Estos enlaces describen objetos de JavaScript: compilar un archivo que invoque
 - [`docs/lsp.md`](docs/lsp.md): capacidades del servidor LSP y ajustes de la extensión.
 - [`docs/javascript.md`](docs/javascript.md): backend JavaScript (`--target js`), forma del código emitido y diferencias con C++20.
 - [`docs/testing.md`](docs/testing.md): `pengu test` y la convención `*.test.pengu`.
+- [`docs/api_docs.md`](docs/api_docs.md): `pengu doc`, la referencia Markdown de la API de un proyecto y sus límites.
 - [`docs/cheatsheet.md`](docs/cheatsheet.md): chuleta del lenguaje, con las secciones de objetos del host y de funciones `async`.
 - `docs/errors.md`: catálogo de códigos de diagnóstico.
 - [`scratch/plan_typescript.md`](scratch/plan_typescript.md): plan por fases.

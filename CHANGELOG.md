@@ -4,6 +4,34 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 6: documentación de API
+
+- **Comando `pengu doc`**: recorre los `.pengu` de un proyecto o directorio,
+  parsea cada archivo y emite una referencia Markdown de los metadatos de
+  `[package]` y de la API pública: constantes, funciones, runes, omens, echoes,
+  seals, métodos de `enchanting` e intrínsecos de `declare`.
+- **Salida determinista**: los módulos se ordenan por ruta relativa y los
+  símbolos conservan el orden del archivo; no hay timestamps ni rutas
+  absolutas. El documento va a stdout por defecto.
+- **Escritura explícita**: `--out <archivo>` escribe el documento y `--force`
+  permite sobrescribir uno existente; sin `--force` el comando falla sin tocar
+  el archivo.
+- **Límite honesto**: el parser descarta los comentarios y el AST no conserva
+  documentación por símbolo. Solo el bloque de comentarios `--` al inicio de un
+  archivo se usa como resumen del módulo, igual que en la referencia de `std/`.
+  `host`, `extern`, `opaque`, `callback`, `meld`, `link` e `invoke` quedan fuera
+  de esta versión.
+- **Formato compartido**: `src/docs/signatures.ts` centraliza la notación de
+  tipos, parámetros y firmas que usan `pengu doc` y `scripts/gen_stdlib_docs.ts`.
+- **Documentación**: `docs/api_docs.md` describe el comando, el descubrimiento,
+  el determinismo y los límites; README y el índice de documentos enlazan la
+  guía.
+- **Tests**: `tests/cli/doc_command.test.ts` cubre metadatos y símbolos, orden
+  estable, ausencia de rutas absolutas, exclusión de pruebas y directorios
+  ignorados, ausencia de fuentes, errores de uso, parseo, manifiesto inválido,
+  ausencia de manifiesto, escritura con `--out`, protección contra
+  sobrescritura, `--force` y la ayuda del comando.
+
 ## Fase 6: `pengu test`
 
 - **Comando `pengu test`**: descubre archivos `*.test.pengu` de forma recursiva

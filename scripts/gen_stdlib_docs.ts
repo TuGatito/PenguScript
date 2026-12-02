@@ -10,66 +10,11 @@ import { parse_text } from "../src/frontend/parser.ts";
 import type { DeclNode } from "../src/frontend/ast_decl.ts";
 import type { TypeNode } from "../src/frontend/ast_type.ts";
 import type { ParamNode } from "../src/frontend/ast_param.ts";
-import type { ExprNode } from "../src/frontend/ast_expr.ts";
+import { params_text, type_text } from "../src/docs/signatures.ts";
 
 const root = join(import.meta.dir, "..");
 const std_dir = join(root, "std");
 const output = join(root, "docs", "stdlib_api.md");
-
-function type_text(type: TypeNode | undefined): string {
-  if (type === undefined) return "void";
-  switch (type.kind) {
-    case "primitive_type":
-      return type.name;
-    case "named_type":
-      return type.args.length === 0 ? type.name : `${type.name}<${type.args.map(type_text).join(", ")}>`;
-    case "optional_type":
-      return `${type_text(type.inner)}?`;
-    case "ref_type":
-      return `ref<${type_text(type.inner)}>`;
-    case "function_type": {
-      const params = type.params.map(type_text).join(", ");
-      return `function<(${params}) -> ${type_text(type.result)}>`;
-    }
-    case "tuple_type":
-      return `(${type.items.map(type_text).join(", ")})`;
-    case "array_type":
-      return `array<${type_text(type.element)}>`;
-    default:
-      return "?";
-  }
-}
-
-function default_text(expr: ExprNode): string | undefined {
-  switch (expr.kind) {
-    case "int_lit":
-    case "float_lit":
-      return expr.value;
-    case "bool_lit":
-      return expr.value ? "true" : "false";
-    case "char_lit":
-      return `'${expr.value}'`;
-    case "string_lit":
-      return expr.parts.every((part) => part.kind === "text_part")
-        ? `"${expr.parts.map((part) => (part.kind === "text_part" ? part.text : "")).join("")}"`
-        : undefined;
-    default:
-      return undefined;
-  }
-}
-
-function params_text(params: readonly ParamNode[]): string {
-  return params
-    .map((param) => {
-      const mutable = param.mutable ? "mut " : "";
-      const name = param.variadic ? `...${param.name}` : param.name;
-      const type = param.type === undefined ? "" : `: ${type_text(param.type)}`;
-      const fallback = param.default_value === undefined ? undefined : default_text(param.default_value);
-      const value = param.default_value === undefined ? "" : ` = ${fallback ?? "…"}`;
-      return `${mutable}${name}${type}${value}`;
-    })
-    .join(", ");
-}
 
 function signature(name: string, params: readonly ParamNode[], result: TypeNode | undefined): string {
   return `\`${name}(${params_text(params)}) -> ${type_text(result)}\``;

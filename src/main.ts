@@ -5,6 +5,7 @@ import { run_check } from "./cli/check_command.ts";
 import { run_build } from "./cli/build_command.ts";
 import { run_run } from "./cli/run_command.ts";
 import { run_test } from "./cli/test_command.ts";
+import { run_doc } from "./cli/doc_command.ts";
 import { run_init } from "./cli/init_command.ts";
 import { run_new } from "./cli/new_command.ts";
 import { run_install } from "./cli/install_command.ts";
@@ -85,6 +86,12 @@ function main(argv: readonly string[]): number {
     }
     case "test": {
       const result = run_test(args, process.cwd());
+      if (result.exit_code === 0) print(result.output);
+      else print_error(result.output);
+      return result.exit_code;
+    }
+    case "doc": {
+      const result = run_doc(args, process.cwd());
       if (result.exit_code === 0) print(result.output);
       else print_error(result.output);
       return result.exit_code;
