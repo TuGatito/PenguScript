@@ -158,13 +158,15 @@ function closes_type_arguments(next: Token | undefined): boolean {
 
 interface Builder {
   readonly lines: string[];
+  /** Anchuras originales de los INDENT abiertos, como en el lexer. */
+  readonly indent_widths: number[];
   buffer: string;
   indent: number;
   blanks: number;
   last_line: number;
 }
 
-function flush(builder: Builder, max_blank_lines: number): void {
+function flush(builder: Builder, max_blank_lines: number, indent: number = builder.indent): void {
   const text = builder.buffer.trimEnd();
   builder.buffer = "";
   if (text.length === 0) {
@@ -174,16 +176,51 @@ function flush(builder: Builder, max_blank_lines: number): void {
     return;
   }
   builder.blanks = 0;
-  builder.lines.push(`${" ".repeat(builder.indent)}${text}`);
+  builder.lines.push(`${" ".repeat(indent)}${text}`);
+}
+
+// El lexer ignora los comentarios al calcular la indentación, así que un
+// comentario llega antes del INDENT/DEDENT de la línea siguiente. Para
+// colocarlo en el bloque al que pertenece se compara su columna original con
+// las anchuras abiertas y, si es la primera línea de un bloque, con el INDENT
+// que viene detrás.
+function comment_indent(
+  builder: Builder,
+  token: Token,
+  upcoming: Token | undefined,
+  indent_width: number,
+  own_line: boolean,
+): number {
+  const width = Math.max(0, token.span.start.column - 1);
+  let depth = 0;
+  for (let index = 0; index < builder.indent_widths.length; index += 1) {
+    const known = builder.indent_widths[index];
+    if (known !== undefined && known <= width) depth = index;
+  }
+  if (own_line && upcoming !== undefined && upcoming.kind === "indent") {
+    const next_width = upcoming.span.end.column - upcoming.span.start.column;
+    if (next_width <= width) depth = builder.indent_widths.length;
+  }
+  return depth * indent_width;
 }
 
 export function format_tokens(tokens: readonly Token[], options: FormatOptions = {}): string {
   const indent_width = options.indent_width ?? 2;
   const max_blank_lines = options.max_blank_lines ?? 1;
-  const builder: Builder = { lines: [], buffer: "", indent: 0, blanks: 0, last_line: 0 };
+  const builder: Builder = {
+    lines: [],
+    indent_widths: [0],
+    buffer: "",
+    indent: 0,
+    blanks: 0,
+    last_line: 0,
+  };
 
   let previous: Token | undefined;
   let prefix_pending = false;
+  // Un comentario al final de una línea deja el NEWLINE de esa misma línea:
+  // no debe contar como línea en blanco.
+  let comment_line_open = false;
 
   for (let token_index = 0; token_index < tokens.length; token_index += 1) {
     const token = tokens[token_index] as Token;
@@ -192,29 +229,44 @@ export function format_tokens(tokens: readonly Token[], options: FormatOptions =
         flush(builder, max_blank_lines);
         break;
       case "indent":
+        // Un INDENT nunca llega con una línea a medias en un flujo válido;
+        // si llegara, esa línea pertenece al nivel anterior.
+        if (builder.buffer.trim().length > 0) flush(builder, max_blank_lines);
+        builder.indent_widths.push(token.span.end.column - token.span.start.column);
         builder.indent += indent_width;
         previous = undefined;
         break;
       case "dedent":
+        // Al final del archivo sin salto de línea, el DEDENT llega con la
+        // última línea aún en el búfer: se cierra en su nivel, no en el nuevo.
+        if (builder.buffer.trim().length > 0) flush(builder, max_blank_lines);
         builder.indent = Math.max(0, builder.indent - indent_width);
+        if (builder.indent_widths.length > 1) builder.indent_widths.pop();
         previous = undefined;
         break;
       case "newline":
-        flush(builder, max_blank_lines);
+        if (comment_line_open) comment_line_open = false;
+        else flush(builder, max_blank_lines);
         previous = undefined;
         prefix_pending = false;
         break;
       case "comment": {
-        // Un comentario ocupa su propia línea.
-        if (builder.buffer.trim().length > 0) flush(builder, max_blank_lines);
+        // Un comentario ocupa su propia línea; su columna original decide el
+        // bloque, no el último INDENT procesado.
+        const own_line = builder.buffer.trim().length === 0;
+        if (!own_line) flush(builder, max_blank_lines);
         if (token.span.start.line > builder.last_line + 1) builder.lines.push("");
+        const indent = comment_indent(builder, token, next_content(tokens, token_index), indent_width, own_line);
         builder.buffer = token.text.trimEnd();
-        flush(builder, max_blank_lines);
+        flush(builder, max_blank_lines, indent);
         builder.last_line = token.span.end.line;
         previous = undefined;
+        prefix_pending = false;
+        comment_line_open = !own_line;
         break;
       }
       default: {
+        comment_line_open = false;
         if (builder.buffer.length === 0 && token.span.start.line > builder.last_line + 1) {
           builder.lines.push("");
         }

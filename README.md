@@ -151,6 +151,14 @@ ejecuta con `bun` o `node`. Cubre el lenguaje y la stdlib disponibles para
 `--target js`; las divergencias conocidas con C++ están documentadas en
 `docs/javascript.md`.
 
+`pengu fmt` reconstruye el texto desde los tokens del lexer con dos espacios por
+nivel y como máximo una línea en blanco consecutiva. Normaliza CRLF, espacios
+finales y el salto final, conserva el contenido de cadenas e interpolaciones y
+escribe cada comentario en su propia línea, en el nivel del bloque que marca su
+columna. `--check` no
+escribe y sale con 1 si algún archivo cambiaría; el LSP usa el mismo
+formateador.
+
 ### Dependencias Git
 
 Las dependencias se declaran en `pengu.toml` y se materializan con

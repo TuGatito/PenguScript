@@ -37,6 +37,13 @@ This means that how you indent your code is important. Luckily PenguScript doesn
 
 An indent must be at least 1 space or 1 tab, but you can use as many as you like. All the code snippets on this page will use two spaces.
 
+**Estado en 0.1.0.** `pengu fmt` reescribe el archivo con dos espacios por
+nivel y conserva como máximo una línea en blanco consecutiva. Normaliza CRLF,
+espacios finales y el salto final; no reinterpreta cadenas ni interpolaciones.
+Cada comentario conserva su texto, ocupa su propia línea y se coloca en el nivel
+del bloque que marca su columna. `pengu fmt --check` no escribe y sale con 1 si
+el archivo cambiaría.
+
 ## Language decisions (v0.2.0)
 ---
 

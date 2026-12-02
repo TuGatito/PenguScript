@@ -74,4 +74,33 @@ describe("formateador", () => {
     expect(once).toContain("result::ok<int, string>(dato)");
     expect(formatted(once)).toBe(once);
   });
+
+  test("un comentario conserva el nivel del bloque al que pertenece", () => {
+    const source =
+      "main = ->\n  -- nivel uno\n  if true\n    -- nivel dos\n    pass\n  -- cierre\n-- fuera\nx = 1\n";
+    const once = formatted(source);
+    expect(once).toBe(source);
+    expect(formatted(once)).toBe(once);
+  });
+
+  test("un comentario al final de una línea no crea una línea en blanco", () => {
+    const source = "main = ->\n  x = 1 -- inline\n  pass\n";
+    expect(formatted(source)).toBe("main = ->\n  x = 1\n  -- inline\n  pass\n");
+  });
+
+  test("el último bloque mantiene su indentación aunque falte el salto final", () => {
+    const source = "main = ->\n  if true\n    pass";
+    expect(formatted(source)).toBe("main = ->\n  if true\n    pass\n");
+    expect(formatted(formatted(source))).toBe(formatted(source));
+  });
+
+  test("no toca el contenido de cadenas ni de interpolaciones", () => {
+    const source = 'main = ->\n  a = "  x  +  y  -- no es comentario"\n  b = "valor: #{ a+b }"\n';
+    expect(formatted(source)).toBe(source);
+  });
+
+  test("normaliza espacios finales, CRLF y el salto final", () => {
+    const source = "main = ->\r\n  pass   \r\n\r\n";
+    expect(formatted(source)).toBe("main = ->\n  pass\n");
+  });
 });

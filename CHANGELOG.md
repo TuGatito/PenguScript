@@ -4,6 +4,26 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 6: formato estable de comentarios y cierre de bloques
+
+- **Comentarios en su bloque**: `pengu fmt` usa la columna original del
+  comentario y las anchuras de los `INDENT` abiertos para colocarlo en el nivel
+  correcto, aunque el lexer lo entregue antes del `INDENT`/`DEDENT` de la línea
+  siguiente. Un comentario fuera de un bloque ya no se desplaza dentro de él y
+  uno al final de una línea deja de crear una línea en blanco.
+- **Cierre sin salto final**: si el archivo no termina en salto de línea, el
+  último `DEDENT` conserva la indentación de la última línea en lugar de
+  aplanarla.
+- **Contrato sin cambios en cadenas**: el formateador solo normaliza espacios
+  entre tokens; el contenido de cadenas e interpolaciones se conserva.
+- **Documentación**: README y `docs/cheatsheet.md` describen el contrato del
+  formateador, incluido `--check`.
+- **Tests**: `tests/formatter/formatter.test.ts` cubre la indentación de
+  comentarios anidados, la ausencia de líneas en blanco tras un comentario en
+  línea, el archivo sin salto final, las cadenas/interpolaciones y la
+  idempotencia; `tests/cli/fmt_command.test.ts` cubre `--check` sin escritura,
+  el formateo en su sitio y el resumen de archivos pendientes.
+
 ## Fase 6: documentación de API
 
 - **Comando `pengu doc`**: recorre los `.pengu` de un proyecto o directorio,
