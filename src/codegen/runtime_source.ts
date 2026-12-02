@@ -1483,7 +1483,131 @@ E from(I value) {
 }
 
 [[noreturn]] inline void panic(const std::string& message) {
+  std::cout.flush();
+  std::cerr.flush();
   throw std::runtime_error(message);
+}
+
+// --- Aritmética entera comprobada -----------------------------------------
+//
+// El código seguro no puede depender del UB de C++ para +, -, *, /, %,
+// negación ni desplazamientos. Los tipos con signo desbordan con un panic;
+// los tipos sin signo conservan el wrap definido de C++.
+
+template <class T>
+constexpr T checked_add(T a, T b) {
+  if constexpr (std::is_signed_v<T>) {
+    T result{};
+    if (__builtin_add_overflow(a, b, &result)) {
+      ::pengu::panic("desbordamiento en suma de enteros");
+    }
+    return result;
+  } else {
+    return static_cast<T>(a + b);
+  }
+}
+
+template <class T>
+constexpr T checked_sub(T a, T b) {
+  if constexpr (std::is_signed_v<T>) {
+    T result{};
+    if (__builtin_sub_overflow(a, b, &result)) {
+      ::pengu::panic("desbordamiento en resta de enteros");
+    }
+    return result;
+  } else {
+    return static_cast<T>(a - b);
+  }
+}
+
+template <class T>
+constexpr T checked_mul(T a, T b) {
+  if constexpr (std::is_signed_v<T>) {
+    T result{};
+    if (__builtin_mul_overflow(a, b, &result)) {
+      ::pengu::panic("desbordamiento en multiplicación de enteros");
+    }
+    return result;
+  } else {
+    return static_cast<T>(a * b);
+  }
+}
+
+template <class T>
+constexpr T checked_div(T a, T b) {
+  if (b == 0) {
+    ::pengu::panic("división por cero");
+  }
+  if constexpr (std::is_signed_v<T>) {
+    if (a == std::numeric_limits<T>::min() && b == static_cast<T>(-1)) {
+      ::pengu::panic("desbordamiento en división de enteros");
+    }
+  }
+  return static_cast<T>(a / b);
+}
+
+template <class T>
+constexpr T checked_mod(T a, T b) {
+  if (b == 0) {
+    ::pengu::panic("resto por cero");
+  }
+  if constexpr (std::is_signed_v<T>) {
+    if (a == std::numeric_limits<T>::min() && b == static_cast<T>(-1)) {
+      ::pengu::panic("desbordamiento en resto de enteros");
+    }
+  }
+  return static_cast<T>(a % b);
+}
+
+template <class T>
+constexpr T checked_neg(T a) {
+  if constexpr (std::is_signed_v<T>) {
+    if (a == std::numeric_limits<T>::min()) {
+      ::pengu::panic("desbordamiento en negación de enteros");
+    }
+    return static_cast<T>(-a);
+  } else {
+    return static_cast<T>(0 - a);
+  }
+}
+
+template <class T>
+constexpr T checked_shl(T a, unsigned long long count) {
+  constexpr auto bits = sizeof(T) * 8;
+  if (count >= bits) {
+    ::pengu::panic("desplazamiento fuera de rango");
+  }
+  if constexpr (std::is_signed_v<T>) {
+    const __int128 value =
+        static_cast<__int128>(a) * (static_cast<__int128>(1) << count);
+    if (value < static_cast<__int128>(std::numeric_limits<T>::min()) ||
+        value > static_cast<__int128>(std::numeric_limits<T>::max())) {
+      ::pengu::panic("desbordamiento en desplazamiento a la izquierda");
+    }
+    return static_cast<T>(value);
+  } else {
+    using U = std::make_unsigned_t<T>;
+    return static_cast<T>(static_cast<U>(a) << count);
+  }
+}
+
+template <class T>
+constexpr T checked_shr(T a, unsigned long long count) {
+  constexpr auto bits = sizeof(T) * 8;
+  if (count >= bits) {
+    ::pengu::panic("desplazamiento fuera de rango");
+  }
+  if constexpr (std::is_signed_v<T>) {
+    if (count == 0 || a >= 0) return static_cast<T>(a >> count);
+    // Desplazamiento aritmético: redondea hacia menos infinito, no hacia cero.
+    using U = std::make_unsigned_t<T>;
+    const U magnitude = static_cast<U>(-(a + 1)) + 1;
+    const U mask = (static_cast<U>(1) << count) - 1;
+    const U shifted = (magnitude + mask) >> count;
+    return static_cast<T>(-static_cast<T>(shifted));
+  } else {
+    return static_cast<T>(a >> count);
+  }
 }
 
 // T::try_from(x): comprobación de rango en tiempo de ejecución.

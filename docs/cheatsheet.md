@@ -587,6 +587,22 @@ const std::string user = "Alex";
 const std::string result = std::format("Name: {}, Age: {}", user, age);
 ```
 
+### Checked integer arithmetic
+
+Integer arithmetic is checked at runtime for the built-in integer types:
+
+- signed `+`, `-`, `*` and unary `-` panic on overflow;
+- unsigned arithmetic wraps using C++ semantics;
+- `/` and `%` panic on a zero divisor; signed minimum `/ -1` and `% -1` panic;
+- `<<` and `>>` panic if the shift count is greater than or equal to the bit
+  width; a signed left shift that overflows panics;
+- signed right shift is arithmetic (rounds toward negative infinity);
+- floating-point arithmetic, string concatenation and operators overloaded on
+  user runes keep their C++ semantics and are not checked.
+
+A panic is reported as `panic: ...`, flushes buffered standard output, and exits
+with code 1.
+
 ### Character literals
 
 `char` has its own literal syntax, using single quotes and the usual C++ escapes:
@@ -1534,7 +1550,7 @@ for x in primes
 
 The safe operations have **deterministic** out-of-bounds behavior:
 
-- `arr[i]` — panics (`std::out_of_range` is caught by the runtime and reported as a panic, not propagated as an exception to user code).
+- `arr[i]` — panics: el runtime informa del panic y termina; no se propaga como excepción de C++ al código de usuario.
 - `arr.get(i)` — returns `none`.
 - `arr.get_unchecked(i)` — undefined behavior, `unsafe` only.
 
@@ -3628,7 +3644,7 @@ bad = Color::try_from(99)          -- none
 
 `T::try_from` and `T::from` are generated only for conversions that can actually fail: narrowing, sign change of the same width, `double → float`, float → int, string → number, and int → omen. A `try_from` for a conversion that can never fail is not generated; use `as` instead. They never require `unsafe` — that is their purpose.
 
-`T::from(x)` panics on failure. The panic is not a C++ exception; the runtime terminates the process with a message. Same behavior as `arr[i]` on out-of-bounds.
+`T::from(x)` panics on failure. The generated `main` catches the panic, flushes output, prints `panic: ...`, and exits with code 1; it is not propagated to user code. Same behavior as `arr[i]` on out-of-bounds.
 
 ### Conversion matrix — what to use when
 

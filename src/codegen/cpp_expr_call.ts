@@ -36,7 +36,7 @@ import type { FunctionInfo } from "../semantic/module_info.ts";
 import { find_echo_method } from "../semantic/type_env.ts";
 import type { CallbackInfo } from "../semantic/type_env.ts";
 import type { PenguType } from "../semantic/types.ts";
-import { UNKNOWN, integer_shape, is_float, is_numeric, is_string, named, primitive, type_equals } from "../semantic/types.ts";
+import { UNKNOWN, integer_shape, is_float, is_integer, is_numeric, is_string, named, primitive, type_equals } from "../semantic/types.ts";
 import { is_conversion_target } from "../semantic/checker_expr.ts";
 import { resolve_type_node } from "../semantic/type_env.ts";
 import { STRING_TYPES } from "../frontend/ast_type.ts";
@@ -629,6 +629,14 @@ export function emit_unary(g: GenContext, node: import("../frontend/ast_expr.ts"
       if (type.kind === "ref") return operand;
       return `*(${operand})`;
     }
+    case "-": {
+      const type = type_of(g, node.operand);
+      const shape = type.kind === "primitive" && is_integer(type) ? integer_shape(type) : undefined;
+      if (shape?.signed && shape.bits >= 32) {
+        return `::pengu::checked_neg<${cpp_type(type, g.type_realms)}>(${operand})`;
+      }
+      return `-(${operand})`;
+    }
     default:
       return `${node.op}(${operand})`;
   }
@@ -651,10 +659,37 @@ export function emit_binary(g: GenContext, node: BinaryNode): string {
       }
       return `::pengu::Ordering(${left} <=> ${right})`;
     }
-    default:
+    default: {
+      const result_type = type_of(g, node);
+      if (
+        result_type.kind === "primitive" &&
+        is_integer(result_type) &&
+        result_type.name !== "bool"
+      ) {
+        const cpp = cpp_type(result_type, g.type_realms);
+        switch (node.op) {
+          case "+":
+            return `::pengu::checked_add<${cpp}>(${left}, ${right})`;
+          case "-":
+            return `::pengu::checked_sub<${cpp}>(${left}, ${right})`;
+          case "*":
+            return `::pengu::checked_mul<${cpp}>(${left}, ${right})`;
+          case "/":
+            return `::pengu::checked_div<${cpp}>(${left}, ${right})`;
+          case "%":
+            return `::pengu::checked_mod<${cpp}>(${left}, ${right})`;
+          case "<<":
+            return `::pengu::checked_shl<${cpp}>(${left}, static_cast<unsigned long long>(${right}))`;
+          case ">>":
+            return `::pengu::checked_shr<${cpp}>(${left}, static_cast<unsigned long long>(${right}))`;
+          default:
+            break;
+        }
+      }
       // Los operadores libres los encuentra C++ por ADL (el argumento
       // es del realm que declara el operador).
       return `(${left} ${node.op} ${right})`;
+    }
   }
 }
 

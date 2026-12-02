@@ -4,6 +4,28 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 4: aritmética entera comprobada
+
+- **Aritmética entera comprobada en C++**: `+`, `-`, `*`, `/`, `%`, unario `-`
+  y desplazamientos de enteros pasan por helpers del runtime. El desbordamiento
+  con signo, la división o resto por cero, `min / -1`, `min % -1`, un contador
+  de desplazamiento fuera de rango y el desbordamiento de un desplazamiento
+  izquierdo con signo producen un panic con mensaje.
+- **Sin cambios en unsigned**: la aritmética sin signo conserva el wrap definido
+  de C++. Los flotantes, la concatenación de strings y los operadores de runes
+  de usuario mantienen la semántica de C++.
+- **Desplazamiento derecho con signo**: es aritmético y redondea hacia menos
+  infinito (`-1 >> 1 == -1`), no hacia cero.
+- **El panic no pierde salida**: el runtime vacía `stdout`/`stderr` antes de
+  informar del panic, y el `main` generado también vacía la salida antes de
+  imprimir el mensaje y devolver 1.
+- **Documentación**: la cheatsheet explica la política de aritmética y corrige
+  las descripciones obsoletas de `arr[i]` y `T::from`.
+- **Tests**: `tests/e2e/arithmetic.test.ts` cubre aritmética normal, wrap
+  unsigned, desbordamiento con signo, división por cero, `min / -1`, unario
+  `-min`, contador de desplazamiento y desplazamiento derecho con signo,
+  incluyendo la conservación de la salida antes del panic.
+
 ## Fase 3: `ThreadSafe` en capturas de hilos
 
 - **`thread` verifica capturas**: solo acepta una lambda directa o una función

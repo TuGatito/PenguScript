@@ -129,6 +129,8 @@ export function generate_program(
       body.push("    return 0;");
     }
     body.push("  } catch (const std::exception& error) {");
+    body.push("    std::cout.flush();");
+    body.push("    std::fflush(stderr);");
     body.push('    std::fprintf(stderr, "panic: %s\\n", error.what());');
     body.push("    return 1;");
     body.push("  }");
