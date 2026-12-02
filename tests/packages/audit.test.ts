@@ -36,6 +36,7 @@ function setup(): Fixture {
     name: "dep",
     source: `file://${checkout}`,
     ref: COMMIT,
+    version: "",
     commit: COMMIT,
     subpath: ".",
     checksum: tree_checksum(checkout),

@@ -28,6 +28,7 @@ function sample(): PackageLock {
           name: "b",
           source: "file:///tmp/b",
           ref: "main",
+          version: "",
           commit: COMMIT_B,
           subpath: "paquetes/b",
           checksum: CHECKSUM_B,
@@ -42,6 +43,7 @@ function sample(): PackageLock {
           name: "a",
           source: "https://github.com/u/a",
           ref: "v1.0.0",
+          version: "1.0.0",
           commit: COMMIT_A,
           subpath: ".",
           checksum: CHECKSUM_A,
@@ -62,6 +64,16 @@ describe("pengu.lock", () => {
     expect(parsed.lock.packages.size).toBe(2);
     expect(parsed.lock.root_requires.get("alfa")).toBe(ID_A);
     expect(parsed.lock.packages.get(ID_B)?.requires.get("a")).toBe(ID_A);
+    expect(parsed.lock.packages.get(ID_A)?.version).toBe("1.0.0");
+    expect(text).toContain('version = "1.0.0"');
+  });
+
+  test("un lock anterior sin version sigue siendo válido y se reemite igual", () => {
+    const text = emit_lock(sample()).replace('version = "1.0.0"\n', "");
+    const parsed = parse_lock("pengu.lock", text);
+    if (!parsed.ok) throw new Error(parsed.diagnostics.map((item) => item.message).join("\n"));
+    expect(parsed.lock.packages.get(ID_A)?.version).toBe("");
+    expect(emit_lock(parsed.lock)).toBe(text);
   });
 
   test("ordena requerimientos y paquetes por clave", () => {
@@ -76,9 +88,10 @@ describe("pengu.lock", () => {
     const text = emit_lock(sample());
     const wrong_version = text.replace("lock_version = 1", "lock_version = 2");
     const bad_checksum = text.replace(CHECKSUM_A, "sha256:1234");
+    const bad_release = text.replace('version = "1.0.0"', 'version = "1.0"');
     const unknown = text.replace("kind = \"cpp\"", "kind = \"cpp\"\nextra = true");
 
-    for (const broken of [wrong_version, bad_checksum, unknown]) {
+    for (const broken of [wrong_version, bad_checksum, bad_release, unknown]) {
       const parsed = parse_lock("pengu.lock", broken);
       expect(parsed.ok).toBe(false);
       if (!parsed.ok) expect(parsed.diagnostics[0]?.code).toBe("E0312");

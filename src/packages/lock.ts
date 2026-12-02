@@ -13,12 +13,14 @@ import type { Span } from "../util/span.ts";
 import type { TomlTable } from "../project/toml.ts";
 import { is_table, parse_toml } from "../project/toml.ts";
 import { canonical_id, normalize_subpath } from "./spec.ts";
+import { parse_version } from "../util/semver.ts";
 
 export interface LockPackage {
   readonly id: string;
   readonly name: string;
   readonly source: string;
   readonly ref: string;
+  readonly version: string;
   readonly commit: string;
   readonly subpath: string;
   readonly checksum: string;
@@ -38,7 +40,7 @@ export type LockParse =
   | { readonly ok: true; readonly lock: PackageLock }
   | { readonly ok: false; readonly diagnostics: readonly Diagnostic[] };
 
-const PACKAGE_KEYS = new Set(["name", "source", "ref", "commit", "subpath", "checksum", "kind", "requires"]);
+const PACKAGE_KEYS = new Set(["name", "source", "ref", "version", "commit", "subpath", "checksum", "kind", "requires"]);
 const TOP_KEYS = new Set(["lock_version", "manifest", "root", "packages"]);
 const ROOT_KEYS = new Set(["requires", "dev-requires"]);
 const KINDS = new Set<PackageKind>(["pengu", "cpp", "js", "hybrid"]);
@@ -130,11 +132,15 @@ export function parse_lock(file: string, text: string): LockParse {
       const name = read_string(node, "name", true, diagnostics);
       const source = read_string(node, "source", true, diagnostics);
       const ref = read_string(node, "ref", true, diagnostics);
+      const version = read_string(node, "version", false, diagnostics);
       const commit = read_string(node, "commit", true, diagnostics);
       const subpath = read_string(node, "subpath", true, diagnostics);
       const checksum = read_string(node, "checksum", true, diagnostics);
       const kind = read_string(node, "kind", true, diagnostics);
       if (commit !== undefined && !HEX40.test(commit)) diagnostics.push(fail("commit inválido en «" + id + "»", node.span));
+      if (version !== undefined && parse_version(version) === undefined) {
+        diagnostics.push(fail("versión inválida en «" + id + "»: usa «1.2.3»", node.span));
+      }
       if (checksum !== undefined && !CHECKSUM.test(checksum)) diagnostics.push(fail("checksum inválido en «" + id + "»", node.span));
       if (kind !== undefined && !KINDS.has(kind as PackageKind)) diagnostics.push(fail("kind inválido en «" + id + "»", node.span));
       const normalized = subpath === undefined ? undefined : normalize_subpath(subpath);
@@ -149,6 +155,7 @@ export function parse_lock(file: string, text: string): LockParse {
         name,
         source,
         ref,
+        version: version ?? "",
         commit,
         subpath,
         checksum,
@@ -234,6 +241,7 @@ export function emit_lock(lock: PackageLock): string {
     lines.push("name = " + quote(pkg.name));
     lines.push("source = " + quote(pkg.source));
     lines.push("ref = " + quote(pkg.ref));
+    if (pkg.version !== "") lines.push("version = " + quote(pkg.version));
     lines.push("commit = " + quote(pkg.commit));
     lines.push("subpath = " + quote(pkg.subpath));
     lines.push("checksum = " + quote(pkg.checksum));

@@ -99,6 +99,34 @@ describe("pengu add/remove/update", () => {
     expect(lock_commit(root, "core")).toBe(sub.commit);
   }, 60000);
 
+  test("add --version declara un rango y el lock fija el tag mayor", () => {
+    const { root, repo } = setup();
+    const latest = new_commit(repo, "v1.2.0");
+    const added = run_add(parse_args(["add", repo.url, "--version", "^1.0.0"]), root);
+    expect(added.exit_code).toBe(0);
+    expect(readFileSync(join(root, "pengu.toml"), "utf8")).toContain('version = "^1.0.0"');
+    expect(lock_commit(root, "dep")).toBe(latest);
+  }, 60000);
+
+  test("add rechaza combinar una ref del spec con --version", () => {
+    const { root, repo } = setup();
+    const before = readFileSync(join(root, "pengu.toml"), "utf8");
+    const result = run_add(parse_args(["add", repo.url + "#v1.0.0", "--version", "^1.0.0"]), root);
+    expect(result.exit_code).toBe(1);
+    expect(result.output).toContain("E0311");
+    expect(readFileSync(join(root, "pengu.toml"), "utf8")).toBe(before);
+  }, 60000);
+
+  test("--precise no se aplica a una dependencia por rango", () => {
+    const { root, repo } = setup();
+    expect(run_add(parse_args(["add", repo.url, "--version", "^1.0.0"]), root).exit_code).toBe(0);
+    const before = readFileSync(join(root, "pengu.toml"), "utf8");
+    const updated = run_update(parse_args(["update", "dep", "--precise", "v1.0.0"]), root);
+    expect(updated.exit_code).toBe(1);
+    expect(updated.output).toContain("E0311");
+    expect(readFileSync(join(root, "pengu.toml"), "utf8")).toBe(before);
+  }, 60000);
+
   test("remove elimina el bloque y deja el lock sin paquetes", () => {
     const { root, repo } = setup();
     expect(run_add(parse_args(["add", repo.url]), root).exit_code).toBe(0);

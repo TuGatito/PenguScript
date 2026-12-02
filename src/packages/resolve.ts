@@ -9,9 +9,17 @@ import { error as make_error } from "../diagnostics/diagnostic.ts";
 import { CODES } from "../diagnostics/codes.ts";
 import { sha256_text, tree_checksum } from "./checksum.ts";
 import type { LockPackage, PackageLock } from "./lock.ts";
-import { ensure_commit, ensure_mirror, extract_checkout, resolve_ref } from "./git.ts";
+import {
+  ensure_commit,
+  ensure_mirror,
+  extract_checkout,
+  list_tags,
+  resolve_ref,
+  resolve_tag_commit,
+} from "./git.ts";
 import { checkout_path, with_cache_lock } from "./cache.ts";
 import { canonical_id, parse_git_spec } from "./spec.ts";
+import { format_version, parse_requirement, parse_tag, select_version } from "../util/semver.ts";
 
 const MAX_DEPTH = 64;
 const MAX_PACKAGES = 512;
@@ -67,34 +75,70 @@ function resolve_one(
     );
   }
 
+  const range = dependency.version === "" ? undefined : parse_requirement(dependency.version);
+  if (range !== undefined && !range.ok) {
+    failure(CODES.dependency_spec, range.message, dependency.span, ...range.notes);
+  }
+  if (range !== undefined && requested_ref !== "") {
+    failure(
+      CODES.dependency_spec,
+      "la dependencia «" + alias + "» combina un rango «version» con la ref «" + requested_ref + "»",
+      dependency.span,
+      "usa solo uno de los dos: «version» para un rango semver o «ref» para un tag/commit exacto",
+    );
+  }
+
   const mirror = ensure_mirror(parsed.spec.source, context.cache);
   if (!mirror.ok) failure(CODES.dependency_fetch, mirror.message, dependency.span, mirror.stderr ?? "");
-  const commit = resolve_ref(mirror.value, parsed.spec.source, requested_ref);
-  if (!commit.ok) failure(CODES.dependency_fetch, commit.message, dependency.span, commit.stderr ?? "");
+
+  let commit_sha: string;
+  let lock_ref = requested_ref;
+  let lock_version = "";
+  if (range !== undefined) {
+    const tags = list_tags(mirror.value, parsed.spec.source);
+    if (!tags.ok) failure(CODES.dependency_fetch, tags.message, dependency.span, tags.stderr ?? "");
+    const candidates = tags.value.flatMap((tag) => {
+      const version = parse_tag(tag);
+      return version === undefined ? [] : [{ tag, version }];
+    });
+    const selection = select_version(candidates, range.requirement, dependency.version);
+    if (!selection.ok) {
+      failure(CODES.dependency_spec, selection.message, dependency.span, ...selection.notes);
+    }
+    const commit = resolve_tag_commit(mirror.value, parsed.spec.source, selection.tag);
+    if (!commit.ok) failure(CODES.dependency_fetch, commit.message, dependency.span, commit.stderr ?? "");
+    commit_sha = commit.value;
+    lock_ref = selection.tag;
+    lock_version = format_version(selection.version);
+  } else {
+    const commit = resolve_ref(mirror.value, parsed.spec.source, requested_ref);
+    if (!commit.ok) failure(CODES.dependency_fetch, commit.message, dependency.span, commit.stderr ?? "");
+    commit_sha = commit.value;
+  }
 
   const previous_commit = context.source_commits.get(parsed.spec.source);
-  if (previous_commit !== undefined && previous_commit !== commit.value) {
+  if (previous_commit !== undefined && previous_commit !== commit_sha) {
     failure(
       CODES.dependency_conflict,
       "el source «" + parsed.spec.source + "» se pidió en dos commits distintos",
       dependency.span,
       "commit anterior: " + previous_commit,
-      "commit nuevo: " + commit.value,
+      "commit nuevo: " + commit_sha,
     );
   }
-  context.source_commits.set(parsed.spec.source, commit.value);
+  context.source_commits.set(parsed.spec.source, commit_sha);
 
-  const id = canonical_id(parsed.spec.source, commit.value, parsed.spec.subpath);
+  const id = canonical_id(parsed.spec.source, commit_sha, parsed.spec.subpath);
   if (stack.includes(id)) {
     failure(CODES.dependency_conflict, "ciclo de paquetes: " + [...stack, id].join(" → "), dependency.span);
   }
   if (context.packages.has(id)) return id;
 
-  const checkout = checkout_path(commit.value, parsed.spec.subpath, context.cache);
+  const checkout = checkout_path(commit_sha, parsed.spec.subpath, context.cache);
   if (!existsSync(checkout)) {
-    const ensured = ensure_commit(mirror.value, parsed.spec.source, commit.value);
+    const ensured = ensure_commit(mirror.value, parsed.spec.source, commit_sha);
     if (!ensured.ok) failure(CODES.dependency_fetch, ensured.message, dependency.span, ensured.stderr ?? "");
-    const locked = with_cache_lock(id, context.cache, () => extract_checkout(mirror.value, commit.value, checkout));
+    const locked = with_cache_lock(id, context.cache, () => extract_checkout(mirror.value, commit_sha, checkout));
     if (!locked.ok) failure(CODES.dependency_fetch, locked.message, dependency.span);
     if (!locked.value.ok) failure(CODES.dependency_fetch, locked.value.message, dependency.span, locked.value.stderr ?? "");
   }
@@ -138,8 +182,9 @@ function resolve_one(
     id,
     name: package_manifest.manifest.package.name,
     source: parsed.spec.source,
-    ref: requested_ref,
-    commit: commit.value,
+    ref: lock_ref,
+    version: lock_version,
+    commit: commit_sha,
     subpath: parsed.spec.subpath,
     checksum: tree_checksum(package_root),
     kind: package_manifest.manifest.package.kind,

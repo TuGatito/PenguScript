@@ -53,11 +53,11 @@ Formato: `archivo:línea:columna: severidad[código]: mensaje`.
 | E0307 | `unknown_symbol` | El módulo importado no exporta ese símbolo. |
 | E0308 | `not_const_evaluable` | `define` con un valor que no se puede calcular en compilación. |
 | E0309 | `manifest_syntax` | `pengu.toml` no es TOML válido (clave duplicada, tabla repetida, cadena sin cerrar…). |
-| E0310 | `manifest_invalid` | El manifiesto no cumple el esquema: clave desconocida, tipo incorrecto, combinación bin/lib o nativa inválida, ruta `entry` fuera del paquete. |
-| E0311 | `dependency_spec` | Spec Git/GitHub no reconocido, ref inválido o subpath fuera del repositorio. |
+| E0310 | `manifest_invalid` | El manifiesto no cumple el esquema: clave desconocida, tipo incorrecto, combinación bin/lib o nativa inválida, ruta `entry` fuera del paquete, `ref` y `version` juntas o rango semver no soportado. |
+| E0311 | `dependency_spec` | Spec Git/GitHub no reconocido, ref inválido, subpath fuera del repositorio, rango semver sin coincidencias o tags ambiguos. |
 | E0312 | `dependency_lock` | Lock ausente con `--frozen`, manifiesto desincronizado, checksum distinto o lock corrupto. |
 | E0313 | `dependency_conflict` | Mismo source con commits distintos, alias con fuentes distintas en el mismo paquete o ciclo de paquetes. |
-| E0314 | `dependency_fetch` | Git no disponible, fallo de red/autenticación o límite de resolución superado. |
+| E0314 | `dependency_fetch` | Git no disponible, fallo de red/autenticación, tag que no apunta a un commit o límite de resolución superado. |
 | E0315 | `dependency_manifest` | El paquete descargado no tiene un `pengu.toml` válido en su subpath. |
 | E0316 | `template_unknown` | `--template` con un tipo que no existe; se listan las plantillas oficiales. |
 | E0317 | `package_not_installed` | `invoke` usa una dependencia cuyo checkout no está en la caché. |

@@ -11,6 +11,7 @@ import { CODES } from "../diagnostics/codes.ts";
 import type { Source, Span } from "../util/span.ts";
 import type { TomlTable } from "./toml.ts";
 import { is_table, parse_toml } from "./toml.ts";
+import { parse_requirement } from "../util/semver.ts";
 
 export type PackageType = "bin" | "lib";
 export type PackageKind = "pengu" | "cpp" | "js" | "hybrid";
@@ -49,6 +50,7 @@ export interface NativeInfo extends NativePaths {
 export interface DependencyInfo {
   readonly git: string;
   readonly ref: string;
+  readonly version: string;
   readonly subpath: string;
   readonly span: Span;
 }
@@ -69,7 +71,7 @@ export type ManifestParse =
 const TOP_LEVEL = new Set(["package", "targets", "native", "dependencies", "dev-dependencies"]);
 const PACKAGE_KEYS = new Set(["name", "version", "type", "kind", "entry", "description", "license"]);
 const TARGET_KEYS = new Set(["entry"]);
-const DEPENDENCY_KEYS = new Set(["git", "ref", "subpath"]);
+const DEPENDENCY_KEYS = new Set(["git", "ref", "version", "subpath"]);
 const NATIVE_ARRAY_KEYS = new Set([
   "include_dirs",
   "lib_dirs",
@@ -391,8 +393,23 @@ function parse_dependency_table(
   check_unknown(state, table, DEPENDENCY_KEYS, "la dependencia «" + alias + "»");
   const git = read_string(state, table, "git", true, "[" + alias + "]");
   const ref = read_string(state, table, "ref", false, "[" + alias + "]");
+  const version = read_string(state, table, "version", false, "[" + alias + "]");
   const subpath = read_string(state, table, "subpath", false, "[" + alias + "]");
   if (git === undefined) return undefined;
+  if (ref !== undefined && version !== undefined) {
+    report(
+      state,
+      "«ref» y «version» son exclusivas en la dependencia «" + alias + "»",
+      version.span,
+      "usa «ref» para un commit, rama o tag exacto, o «version» para un rango semver",
+    );
+  }
+  if (version !== undefined) {
+    const parsed_range = parse_requirement(version.value);
+    if (!parsed_range.ok) {
+      report(state, parsed_range.message, version.span, ...parsed_range.notes);
+    }
+  }
   if (subpath !== undefined && !safe_subpath(subpath.value)) {
     report(
       state,
@@ -405,6 +422,7 @@ function parse_dependency_table(
   return {
     git: git.value,
     ref: ref?.value ?? "",
+    version: version?.value ?? "",
     subpath: subpath?.value ?? ".",
     span: table.span,
   };

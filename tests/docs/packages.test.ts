@@ -20,8 +20,10 @@ describe("docs/packages.md", () => {
       "pengu install",
       "--frozen",
       "--force",
+      "--version",
       "PENGU_CACHE_DIR",
       "file://",
+      "^1.2.0",
     ]) {
       expect(text).toContain(needle);
     }
@@ -62,6 +64,7 @@ describe("docs/templates.md", () => {
     for (const needle of ["pengu new", "pengu add", "pengu install --frozen"]) expect(help).toContain(needle);
     for (const kind of TEMPLATE_KINDS) expect(new_help).toContain(kind);
     expect(install_help).toContain("--frozen");
+    expect(command_help("add")).toContain("--version");
   });
 
   test("README y cheatsheet tienen el recorrido de inicio", () => {

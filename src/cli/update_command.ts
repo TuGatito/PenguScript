@@ -101,6 +101,21 @@ export function run_update(args: ParsedArgs, cwd = process.cwd()): CommandResult
   if (location === undefined) {
     return { exit_code: 1, output: "error: no existe la dependencia «" + alias + "»" };
   }
+  const dependency =
+    location.table === "dependencies"
+      ? loaded.project.manifest.dependencies.get(alias)
+      : loaded.project.manifest.dev_dependencies.get(alias);
+  if (precise !== undefined && dependency !== undefined && dependency.version !== "") {
+    return {
+      exit_code: 1,
+      output:
+        "error[E0311]: «" +
+        alias +
+        "» se resuelve por rango («" +
+        dependency.version +
+        "»); --precise solo reescribe refs",
+    };
+  }
 
   let text = loaded.project.text;
   if (precise !== undefined) {

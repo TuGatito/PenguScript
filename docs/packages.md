@@ -72,9 +72,47 @@ git = "ssh://git@github.com/usuario/mi-test-lib"
 ref = "v0.3.0"
 ```
 
-Cada dependencia admite `git`, `ref` y `subpath`. `ref` es opcional; si falta se
-usa la rama por defecto. Las dependencias de desarrollo se resuelven igual,
-pero se separan en `[root.dev-requires]` del lock.
+Cada dependencia admite `git`, `ref`, `version` y `subpath`. `ref` y `version`
+son opcionales y **excluyentes**: si faltan las dos se usa la rama por defecto;
+con `ref` se pide un commit, rama o tag exacto; con `version` se pide un rango
+semver. Las dependencias de desarrollo se resuelven igual, pero se separan en
+`[root.dev-requires]` del lock.
+
+### Rangos semver
+
+```toml
+[package]
+name = "mi-app"
+version = "0.1.0"
+type = "bin"
+kind = "pengu"
+entry = "src/main.pengu"
+
+[dependencies.mi-lib]
+git = "https://github.com/usuario/mi-lib"
+version = "^1.2.0"
+```
+
+El rango se resuelve contra los tags del mirror Git, sin consultar ninguna API:
+se ignoran los tags que no son `vX.Y.Z` ni `X.Y.Z` (incluidas pre-releases y
+build metadata), y se elige la versión estable más alta que cumple el rango. El
+`ref` y el `version` del lock guardan el tag elegido y la versión normalizada.
+
+Formas admitidas, exactamente:
+
+| Rango | Significado |
+|---|---|
+| `*` | cualquier versión estable |
+| `1.2.3`, `=1.2.3` | exacta |
+| `^1.2.3` | mismo major; en `0.x`, mismo minor; en `0.0.x`, exacta |
+| `~1.2.3` | mismo major y minor, desde `1.2.3` |
+| `>1.2.3`, `>=1.2.3`, `<1.2.3`, `<=1.2.3` | un único comparador |
+
+No se admiten uniones (`||`), intersecciones (`>=1.2.3 <2.0.0`), rangos
+parciales (`1.2`, `1.x`), `!=`, espacios internos ni el prefijo `v` en el
+rango; se rechazan con E0310. Un rango sin ningún tag que lo cumpla, o dos tags
+distintos para la misma versión resuelta (`v1.2.0` y `1.2.0`), falla con E0311.
+Un tag que no apunta a un commit falla con E0314.
 
 ### Paquetes nativos
 
@@ -154,6 +192,7 @@ mi-lib = "https://github.com/usuario/mi-lib#<commit>:."
 name = "mi-lib"
 source = "https://github.com/usuario/mi-lib"
 ref = "v1.2.0"
+version = "1.2.0"
 commit = "<40 hex>"
 subpath = "."
 checksum = "sha256:<64 hex>"
@@ -163,16 +202,18 @@ kind = "pengu"
 El `manifest` es el SHA-256 del `pengu.toml` que produjo el lock. Cada paquete
 guarda su id canónico `source#commit:subpath`, el checksum del subárbol
 (excluyendo `.git`, `.pengu-cache`, `node_modules` y `pengu.lock`) y sus propios
-`requires`. `--frozen` falla con E0312 si falta el lock, si el manifiesto cambió
-o si un checkout no coincide con el checksum.
+`requires`. `version` solo aparece cuando la dependencia se declaró por rango
+semver; los locks anteriores sin ese campo siguen siendo válidos y se leen con
+versión vacía. `--frozen` falla con E0312 si falta el lock, si el manifiesto
+cambió o si un checkout no coincide con el checksum.
 
 ## Comandos
 
 | Comando | Qué hace |
 |---|---|
-| `pengu add <spec>` | Resuelve antes de escribir y añade o reemplaza `[dependencies.<alias>]` |
+| `pengu add <spec>` | Resuelve antes de escribir y añade o reemplaza `[dependencies.<alias>]`; `--version <rango>` declara semver |
 | `pengu remove <alias>` | Elimina la dependencia y recalcula el lock restante |
-| `pengu update [alias]` | Re-resuelve todas las refs o solo una; conserva los commits de las demás |
+| `pengu update [alias]` | Re-resuelve todas las refs y rangos o solo uno; conserva los commits de los demás |
 | `pengu install` | Resuelve, extrae checkouts y escribe `pengu.lock` |
 | `pengu install --frozen` | Verifica sin red y falla ante cualquier deriva |
 | `pengu install --force` | Reextrae los checkouts afectados y recalcula checksums |
@@ -195,6 +236,12 @@ file:///ruta/al/repo#v1.0.0
 `--subpath` elige un directorio dentro del repo y `--dev` usa
 `[dev-dependencies]`. Un spec con `http://`, `git://`, `ext::`, credenciales
 embebidas, `..` o una ref que empieza por `-` se rechaza con E0311.
+
+Para declarar un rango semver usa `pengu add usuario/mi-lib --version "^1.2.0"`;
+una ref en el spec (`#`/`@`) sigue siendo un tag, rama o commit exacto y no se
+puede combinar con `--version`. `pengu update <alias> --precise <ref>` solo
+reescribe dependencias por `ref`; para una dependencia por rango edita
+`version` en el manifiesto.
 
 ## Caché
 
@@ -232,7 +279,7 @@ Dos proyectos que piden el mismo commit reutilizan el mismo checkout.
 
 | Síntoma | Acción |
 |---|---|
-| E0311 | Revisa el spec, la ref y el subpath; usa `#ref` o `--name` |
+| E0311 | Revisa el spec, la ref/rango y el subpath; para semver comprueba que hay un tag estable que cumpla el rango y que no hay duplicados |
 | E0312 en `--frozen` | Ejecuta `pengu install` sin `--frozen` o `--force` para reparar |
 | E0313 | Unifica commits/aliases o rompe el ciclo de paquetes |
 | E0314 | Comprueba `git`, la red, las credenciales SSH y los límites de resolución |

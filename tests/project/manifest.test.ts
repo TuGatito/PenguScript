@@ -121,9 +121,57 @@ git = "https://github.com/usuario/mi-test.git"
 `);
     expect(manifest.dependencies.get("mi-util")?.git).toBe("github:usuario/mi-util");
     expect(manifest.dependencies.get("mi-util")?.ref).toBe("v1.0.0");
+    expect(manifest.dependencies.get("mi-util")?.version).toBe("");
     expect(manifest.dependencies.get("mi-util")?.subpath).toBe("packages/util");
     expect(manifest.dev_dependencies.get("mi-test")?.ref).toBe("");
+    expect(manifest.dev_dependencies.get("mi-test")?.version).toBe("");
     expect(manifest.dev_dependencies.get("mi-test")?.subpath).toBe(".");
+  });
+
+  test("acepta un rango semver y lo expone sin normalizar", () => {
+    const manifest = ok(`
+[package]
+name = "app"
+version = "0.1.0"
+entry = "src/main.pengu"
+
+[dependencies.mi-util]
+git = "github:usuario/mi-util"
+version = "^1.2.0"
+`);
+    expect(manifest.dependencies.get("mi-util")?.version).toBe("^1.2.0");
+    expect(manifest.dependencies.get("mi-util")?.ref).toBe("");
+  });
+
+  test("ref y version son exclusivas", () => {
+    const text = `
+[package]
+name = "app"
+version = "0.1.0"
+entry = "src/main.pengu"
+
+[dependencies.mi-util]
+git = "github:usuario/mi-util"
+ref = "v1.0.0"
+version = "^1.0.0"
+`;
+    expect(codes(text)).toContain(CODES.manifest_invalid);
+    expect(messages(text).join("\n")).toContain("exclusivas");
+  });
+
+  test("rechaza un rango semver no soportado", () => {
+    const text = `
+[package]
+name = "app"
+version = "0.1.0"
+entry = "src/main.pengu"
+
+[dependencies.mi-util]
+git = "github:usuario/mi-util"
+version = ">=1.2.0 <2.0.0"
+`;
+    expect(codes(text)).toContain(CODES.manifest_invalid);
+    expect(messages(text).join("\n")).toContain("rango de versión no válido");
   });
 
   test("el manifiesto del repositorio sigue siendo válido", () => {

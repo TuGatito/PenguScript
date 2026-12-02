@@ -84,8 +84,34 @@ export function has_commit(mirror: string, commit: string): boolean {
   return run_git(["--git-dir", mirror, "cat-file", "-e", commit + "^{commit}"]).ok;
 }
 
-export function resolve_ref(mirror: string, source: string, ref: string): GitStep<string> {
-  if (ref === "") {
+export function list_tags(mirror: string, source: string): GitStep<readonly string[]> {
+  const result = run_git(["--git-dir", mirror, "for-each-ref", "--format=%(refname:short)", "refs/tags"]);
+  if (!result.ok) {
+    return {
+      ok: false,
+      message: "no se pudieron listar los tags de «" + source + "»",
+      stderr: short_error(result.stderr),
+    };
+  }
+  const tags = result.stdout
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  return { ok: true, value: tags };
+}
+
+export function resolve_tag_commit(mirror: string, source: string, tag: string): GitStep<string> {
+  const result = run_git(["--git-dir", mirror, "rev-parse", "--verify", "--quiet", "refs/tags/" + tag + "^{commit}"]);
+  const sha = result.stdout.trim();
+  if (result.ok && /^[0-9a-f]{40}$/.test(sha)) return { ok: true, value: sha };
+  return {
+    ok: false,
+    message: "el tag «" + tag + "» de «" + source + "» no apunta a un commit válido",
+    stderr: short_error(result.stderr),
+  };
+}
+
+export function resolve_ref(mirror: string, source: string, ref: string): GitStep<string> {  if (ref === "") {
     const remote = run_git(["ls-remote", "--symref", source, "HEAD"]);
     if (!remote.ok) {
       return { ok: false, message: "no se pudo consultar HEAD de «" + source + "»", stderr: short_error(remote.stderr) };

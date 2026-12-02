@@ -81,6 +81,16 @@ describe("toml_edit", () => {
     expect(added_text).toContain('ref = "dev"');
   });
 
+  test("escribe version y no duplica ref al añadir un rango", () => {
+    const result = upsert_dependency("pengu.toml", BASE, "dependencies", "beta", {
+      git: "https://github.com/u/beta",
+      version: "^1.2.0",
+    });
+    const text = text_of(result);
+    expect(text).toContain('version = "^1.2.0"');
+    expect(text).not.toContain("[dependencies.beta]\nref =");
+  });
+
   test("rechaza la tabla [dependencies] con forma no soportada", () => {
     const text = '[package]\nname = "app"\nversion = "0.1.0"\nentry = "src/main.pengu"\n\n[dependencies]\n';
     const result = upsert_dependency("pengu.toml", text, "dependencies", "alfa", { git: "https://x/y" });

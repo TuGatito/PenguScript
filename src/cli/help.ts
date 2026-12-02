@@ -199,12 +199,15 @@ const COMMAND_HELP: Readonly<Record<CommandName, string>> = {
     `  Ejemplo: ${TOOL_NAME} audit`,
   ].join("\n"),
   add: [
-    `Uso: ${TOOL_NAME} add <spec> [--subpath <ruta>] [--dev] [--name <alias>]`,
+    `Uso: ${TOOL_NAME} add <spec> [--version <rango>] [--subpath <ruta>] [--dev] [--name <alias>]`,
     "",
     "  Resuelve el paquete antes de escribir; si falla, el manifiesto y el",
     "  lock quedan intactos.",
     "  Acepta usuario/repo, usuario/repo#ref, github:, https://, ssh:// y file://.",
+    "  --version declara un rango semver («^1.2.0», «~1.2.0», «>=1.2.0» o «*»)",
+    "  y es incompatible con una ref en el spec o en el manifiesto.",
     `  Ejemplo: ${TOOL_NAME} add usuario/mi-lib#v1.2.0 --name mi-lib`,
+    `  Ejemplo: ${TOOL_NAME} add usuario/mi-lib --version "^1.2.0"`,
   ].join("\n"),
   remove: [
     `Uso: ${TOOL_NAME} remove <alias> [--dev]`,

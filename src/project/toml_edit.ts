@@ -11,6 +11,7 @@ export type DependencyTable = "dependencies" | "dev-dependencies";
 export interface DependencyFields {
   readonly git: string;
   readonly ref?: string;
+  readonly version?: string;
   readonly subpath?: string;
 }
 
@@ -152,6 +153,7 @@ function is_dependency_header(header: Header, table: DependencyTable, alias: str
 function format_fields(fields: DependencyFields): string {
   const lines = ["git = " + quote(fields.git)];
   if (fields.ref !== undefined && fields.ref !== "") lines.push("ref = " + quote(fields.ref));
+  if (fields.version !== undefined && fields.version !== "") lines.push("version = " + quote(fields.version));
   if (fields.subpath !== undefined && fields.subpath !== ".") lines.push("subpath = " + quote(fields.subpath));
   return lines.join("\n") + "\n";
 }

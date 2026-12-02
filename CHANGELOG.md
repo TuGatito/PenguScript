@@ -4,6 +4,31 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 7: resolución semver de dependencias Git
+
+- **Campo `version`**: una dependencia Git puede declarar `version = "^1.2.0"`
+  en lugar de `ref`. Son excluyentes: usar los dos es E0310. Sin ninguno se
+  mantiene la rama por defecto.
+- **Rangos soportados**: `*`, exacto (`1.2.3`/`=1.2.3`), `^`, `~` y un único
+  comparador (`>`, `>=`, `<`, `<=`). No hay uniones, intersecciones, rangos
+  parciales, `!=` ni prefijo `v`; lo no soportado se rechaza con E0310 y notas
+  con las formas admitidas.
+- **Selección determinista**: se leen los tags del mirror Git local (sin API
+  externa), se ignoran los que no son `vX.Y.Z`/`X.Y.Z`, se excluyen pre-releases
+  y build metadata y se elige la versión estable mayor que cumple el rango. Dos
+  tags distintos para la misma versión son E0311; un tag que no apunta a un
+  commit es E0314.
+- **Lock compatible**: `lock_version` sigue en 1. Los paquetes resueltos por
+  rango añaden `version = "1.2.0"` y guardan el tag elegido en `ref`; los locks
+  anteriores sin `version` se leen con versión vacía y se reemiten igual.
+- **CLI**: `pengu add <spec> --version <rango>` escribe el campo nuevo;
+  `--precise` se rechaza con E0311 sobre dependencias por rango.
+- **Documentación y tests**: `docs/packages.md`, `docs/cheatsheet.md` y
+  `docs/errors.md` describen el contrato. `tests/util/semver.test.ts` cubre
+  el parser y `tests/packages/semver_git.test.ts` usa repositorios locales con
+  tags reales para mayor versión, prefijo `v`, pre-release, sin coincidencia,
+  rango inválido, `ref` intacta, lock reproducible, tag sin commit y duplicados.
+
 ## Fase 6: releases y CI multiplataforma
 
 - **Workflow de release**: `.github/workflows/release.yml` solo se dispara con

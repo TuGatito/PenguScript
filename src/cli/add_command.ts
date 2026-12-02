@@ -18,7 +18,10 @@ export interface CommandResult {
 export function run_add(args: ParsedArgs, cwd = process.cwd()): CommandResult {
   const raw = args.positionals[0];
   if (raw === undefined) {
-    return { exit_code: 2, output: "uso: pengu add <spec> [--subpath <ruta>] [--dev] [--name <alias>]" };
+    return { exit_code: 2, output: "uso: pengu add <spec> [--version <rango>] [--subpath <ruta>] [--dev] [--name <alias>]" };
+  }
+  if (args.flags.version === true) {
+    return { exit_code: 2, output: "error: --version necesita un rango semver, por ejemplo --version \"^1.2.0\"" };
   }
   const loaded = load_project(cwd);
   if (!loaded.ok) return { exit_code: 1, output: loaded.output };
@@ -31,10 +34,18 @@ export function run_add(args: ParsedArgs, cwd = process.cwd()): CommandResult {
     return { exit_code: 1, output: "error[E0311]: " + parsed_spec.message };
   }
   const spec = parsed_spec.spec;
+  const version = flag_string(args, "version");
+  if (version !== undefined && spec.ref !== "") {
+    return {
+      exit_code: 1,
+      output: "error[E0311]: el spec ya lleva la ref «" + spec.ref + "»; no la combines con --version",
+    };
+  }
   const table: DependencyTable = args.flags.dev === true ? "dev-dependencies" : "dependencies";
   const fields = {
     git: spec.source,
     ref: spec.ref === "" ? undefined : spec.ref,
+    version,
     subpath: spec.subpath === "." ? undefined : spec.subpath,
   };
 
@@ -68,8 +79,9 @@ export function run_add(args: ParsedArgs, cwd = process.cwd()): CommandResult {
     resolved.result.lock.root_dev_requires.get(spec.alias);
   const pkg = id === undefined ? undefined : resolved.result.lock.packages.get(id);
   const ref = pkg === undefined || pkg.ref === "" ? "(default)" : pkg.ref;
+  const shown_version = pkg === undefined || pkg.version === "" ? "" : pkg.version + " ";
   return {
     exit_code: 0,
-    output: "✓ " + spec.alias + " " + ref + " → " + (pkg?.commit.slice(0, 12) ?? "resuelto"),
+    output: "✓ " + spec.alias + " " + shown_version + ref + " → " + (pkg?.commit.slice(0, 12) ?? "resuelto"),
   };
 }
