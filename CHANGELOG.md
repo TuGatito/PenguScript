@@ -4,6 +4,24 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 6: `pengu test`
+
+- **Comando `pengu test`**: descubre archivos `*.test.pengu` de forma recursiva
+  bajo el directorio actual (o el directorio indicado) y ejecuta cada uno como
+  un programa completo con el backend C++.
+- **Descubrimiento explícito**: solo cuenta el sufijo `.test.pengu`; se
+  excluyen `.git`, `.pengu-cache`, `node_modules` y `dist`. Las rutas se
+  ejecutan en orden lexicográfico, sin paralelismo.
+- **Resultado**: imprime `✓`/`✗` por archivo y un resumen `N pass / M fail`.
+  Un error de compilación, un panic o una salida distinta de cero cuentan como
+  fallo. Sin archivos imprime `0 tests` y sale con 0.
+- **Documentación**: `docs/testing.md` describe la convención, las aserciones
+  de `std/test` y los límites; README y la cheatsheet enlazan la guía.
+- **Tests**: `tests/cli/test_command.test.ts` cubre éxito, aserción fallida,
+  error de compilación, orden de descubrimiento, directorios ignorados, ausencia
+  de pruebas y ayuda; el ejemplo de `docs/testing.md` se compila en
+  `tests/docs/snippets.test.ts`.
+
 ## Fase 5: auditoría del lock de paquetes
 
 - **`pengu audit`**: verifica `pengu.lock` contra `pengu.toml` y cada checkout

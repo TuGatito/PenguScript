@@ -75,6 +75,13 @@ ejecuta el `entry` del manifiesto.
 La referencia completa está en [docs/packages.md](docs/packages.md) y
 [docs/templates.md](docs/templates.md).
 
+### Pruebas
+
+`pengu test` descubre los archivos `*.test.pengu` del proyecto, ejecuta cada
+uno como un programa completo y resume el resultado con `N pass / M fail`. La
+convención de descubrimiento y las aserciones de `std/test` están en
+[docs/testing.md](docs/testing.md).
+
 ## Extensión de VS Code
 
 `editors/vscode/` incluye la extensión completa: resaltado de todo el lenguaje,
@@ -437,6 +444,7 @@ Estos enlaces describen objetos de JavaScript: compilar un archivo que invoque
 - [`docs/ffi.md`](docs/ffi.md): enlaces con C, ABI, `.d.pengu` y `pengu bindgen`.
 - [`docs/lsp.md`](docs/lsp.md): capacidades del servidor LSP y ajustes de la extensión.
 - [`docs/javascript.md`](docs/javascript.md): backend JavaScript (`--target js`), forma del código emitido y diferencias con C++20.
+- [`docs/testing.md`](docs/testing.md): `pengu test` y la convención `*.test.pengu`.
 - [`docs/cheatsheet.md`](docs/cheatsheet.md): chuleta del lenguaje, con las secciones de objetos del host y de funciones `async`.
 - `docs/errors.md`: catálogo de códigos de diagnóstico.
 - [`scratch/plan_typescript.md`](scratch/plan_typescript.md): plan por fases.

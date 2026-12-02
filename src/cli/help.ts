@@ -3,6 +3,7 @@ import { TOOL_NAME, version_line } from "../version.ts";
 export const COMMANDS = [
   "build",
   "run",
+  "test",
   "check",
   "fmt",
   "lsp",
@@ -36,6 +37,7 @@ export function main_help(): string {
     "Comandos:",
     "  build     Compila a un binario nativo (cpp) o a módulos JS (js).",
     "  run       Compila (con caché) y ejecuta un programa.",
+    "  test      Descubre y ejecuta archivos *.test.pengu.",
     "  check     Analiza sin generar código; reporta diagnósticos.",
     "  fmt       Formatea archivos .pengu.",
     "  lsp       Inicia el servidor de lenguaje (JSON-RPC por stdio).",
@@ -61,6 +63,7 @@ export function main_help(): string {
     `  ${TOOL_NAME} install --frozen`,
     `  ${TOOL_NAME} audit`,
     `  ${TOOL_NAME} run examples/01_hello/hello.pengu`,
+    `  ${TOOL_NAME} test`,
     `  ${TOOL_NAME} check examples/03_runes`,
     `  ${TOOL_NAME} fmt --check src/`,
   ].join("\n");
@@ -89,6 +92,15 @@ const COMMAND_HELP: Readonly<Record<CommandName, string>> = {
     "  --cc <compilador>  cc/gcc/clang para las fuentes C de [native].",
     "  --link <lib|obj>   Enlaza con una biblioteca o un objeto.",
     "  --int64 <bigint|number>  Enteros de 64 bits en JS (por defecto bigint).",
+  ].join("\n"),
+  test: [
+    `Uso: ${TOOL_NAME} test [directorio]`,
+    "",
+    "  Descubre *.test.pengu de forma recursiva y ejecuta cada uno como un",
+    "  programa completo con el backend C++. Excluye .git, .pengu-cache,",
+    "  node_modules y dist. Los archivos se ejecutan en orden y sin",
+    "  paralelismo; sale con 0 solo si todos pasan.",
+    "  Sin archivos de prueba imprime `0 tests` y sale con 0.",
   ].join("\n"),
   check: [
     `Uso: ${TOOL_NAME} check [archivo|dir] [opciones]`,

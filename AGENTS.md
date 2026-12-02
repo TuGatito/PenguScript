@@ -67,6 +67,7 @@ bun test tests/checker/...       # foco durante el desarrollo
 SHARD=0 SHARDS=4 bun run test:shard
 bun run src/main.ts check <archivo|dir>
 bun run src/main.ts run <archivo.pengu>
+bun run src/main.ts test
 bun run src/main.ts build <archivo.pengu> --target cpp|js
 bun run src/main.ts fmt --check <archivo|dir>
 ```

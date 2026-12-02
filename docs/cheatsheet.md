@@ -17,11 +17,16 @@ cd mi-app
 pengu add usuario/mi-lib#v1.2.0
 pengu install --frozen
 pengu run
+pengu test
 ```
 
 `pengu new` acepta `--template bin|pengu-lib|cpp-lib|js-lib|hybrid-lib`.
 Las dependencias viven en `pengu.toml` y se fijan en `pengu.lock`. Consulta
 [packages.md](packages.md) y [templates.md](templates.md).
+
+`pengu test` ejecuta los archivos `*.test.pengu` del proyecto; la convención,
+las aserciones de `std/test` y los códigos de salida están en
+[testing.md](testing.md).
 
 ## Whitespace
 ---

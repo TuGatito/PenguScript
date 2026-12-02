@@ -44,7 +44,7 @@ function extract_snippets(text: string, source: string): Snippet[] {
   return snippets;
 }
 
-const documents = ["README.md", "docs/cheatsheet.md"] as const;
+const documents = ["README.md", "docs/cheatsheet.md", "docs/testing.md"] as const;
 const snippets = documents.flatMap((path) =>
   extract_snippets(readFileSync(join(root, path), "utf8"), path),
 );
