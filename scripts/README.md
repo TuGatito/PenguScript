@@ -8,6 +8,8 @@ Utilidades para compilar e instalar PenguScript sin depender del shell que uses.
 | `vsix.sh` / `vsix.ps1` | Empaquetan la extensión de VS Code como `.vsix` y la instalan con el CLI `code`. |
 | `bench_backends.sh` | Compara el mismo bucle aritmético compilado a C++20 y a JavaScript (`--target js`). |
 | `embed_std.ts` | Regenera `std_bundle.ts` con las fuentes de `std/` (lo exige un test). |
+| `build_release.ts` | Construye un standalone por target (`--target linux-x64…`) reutilizando `embed_std.ts`. |
+| `release_contract.ts` | Valida el tag `vX.Y.Z` contra `VERSION` y concentra la matriz de releases. |
 | `fetch_dts.ts` | Copia los `.d.ts` de `typescript5` a `third_party/dts/` y firma `MANIFEST.json` (`--check` verifica). |
 | `gen_std_js.ts` | Regenera `std/js/*_generated.d.pengu` con `pengu ts-bindgen` (`--check` en la suite). |
 | `gen_stdlib_docs.ts` | Regenera `docs/stdlib_api.md` desde `std/` con el parser real (`--check` en la suite). |

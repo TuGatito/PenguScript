@@ -56,6 +56,16 @@ Los scripts no editan perfiles de shell: funcionan igual desde bash, zsh o fish.
 En Windows hay equivalentes `scripts\install.ps1` y `scripts\vsix.ps1`.
 Detalles en [scripts/README.md](scripts/README.md).
 
+### Releases
+
+Los tags `vX.Y.Z` publican binarios standalone para Linux x86-64/ARM64, macOS
+x86-64/ARM64 y Windows x86-64, con la biblioteca estándar embebida y checksums
+`SHA256SUMS`. La validación del tag contra `src/version.ts`, la matriz de
+artefactos, el build local con
+`bun run scripts/build_release.ts --target <target>` y los límites (sin firma
+ni notarización, binarios cruzados no ejecutados en CI) están en
+[docs/releases.md](docs/releases.md).
+
 ### Proyectos, plantillas y paquetes
 
 ```sh
@@ -468,6 +478,7 @@ Estos enlaces describen objetos de JavaScript: compilar un archivo que invoque
 - [`docs/ffi.md`](docs/ffi.md): enlaces con C, ABI, `.d.pengu` y `pengu bindgen`.
 - [`docs/lsp.md`](docs/lsp.md): capacidades del servidor LSP y ajustes de la extensión.
 - [`docs/javascript.md`](docs/javascript.md): backend JavaScript (`--target js`), forma del código emitido y diferencias con C++20.
+- [`docs/releases.md`](docs/releases.md): tags, artefactos standalone, CI multiplataforma y límites de publicación.
 - [`docs/testing.md`](docs/testing.md): `pengu test` y la convención `*.test.pengu`.
 - [`docs/api_docs.md`](docs/api_docs.md): `pengu doc`, la referencia Markdown de la API de un proyecto y sus límites.
 - [`docs/cheatsheet.md`](docs/cheatsheet.md): chuleta del lenguaje, con las secciones de objetos del host y de funciones `async`.

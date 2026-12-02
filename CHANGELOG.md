@@ -4,6 +4,32 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 6: releases y CI multiplataforma
+
+- **Workflow de release**: `.github/workflows/release.yml` solo se dispara con
+  tags `v*`, declara `contents: write` y valida que `vX.Y.Z` coincide con
+  `VERSION` de `src/version.ts` antes de construir. No se ejecuta en `main` ni
+  en PRs y no crea ni empuja tags.
+- **Binarios standalone**: `scripts/build_release.ts` reutiliza
+  `scripts/embed_std.ts` y compila con `bun build --compile` para
+  `linux-x64`, `linux-arm64`, `darwin-x64`, `darwin-arm64` y `windows-x64`.
+  Los artefactos se llaman `pengu-<VERSION>-<target>` (`.exe` en Windows), se
+  suben con `actions/upload-artifact` y se adjuntan al GitHub Release del tag
+  junto a `SHA256SUMS`.
+- **Contrato comprobado**: `scripts/release_contract.ts` concentra la regla del
+  tag, los targets y los nombres; `tests/release/release.test.ts` prueba la
+  validación tag/VERSION, la matriz, la estructura del workflow de release y los
+  jobs multiplataforma.
+- **CI multiplataforma**: macOS ejecuta typecheck, `test:docs` completo (el
+  runner trae `clang++`) y smoke de CLI; Windows ejecuta typecheck,
+  `test:docs:portable` y smoke de CLI. La suite completa y los snippets que
+  compilan C++ siguen en Linux: Windows no tiene el toolchain POSIX que exige
+  el runtime y no se finge paridad.
+- **Documentación**: `docs/releases.md` describe el proceso de tag, los
+  artefactos, el build local y los límites (sin firma ni notarización, binarios
+  cruzados no ejecutados en CI, solo `linux-x64` con humo nativo). README y
+  `scripts/README.md` enlazan el proceso.
+
 ## Fase 6: formato estable de comentarios y cierre de bloques
 
 - **Comentarios en su bloque**: `pengu fmt` usa la columna original del

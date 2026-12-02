@@ -1,0 +1,89 @@
+name: Release
+
+# Solo un tag `vX.Y.Z` dispara una release. Nunca se ejecuta en pushes a main
+# ni en pull requests, ni crea el tag: el tag lo empuja una persona.
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Validar tag y versión
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - name: El tag vX.Y.Z coincide con src/version.ts
+        run: bun run scripts/release_contract.ts --check-tag "${GITHUB_REF_NAME}"
+
+  build:
+    name: Binario ${{ matrix.target }}
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - linux-x64
+          - linux-arm64
+          - darwin-x64
+          - darwin-arm64
+          - windows-x64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - name: Construir el standalone con la std embebida
+        run: bun run scripts/build_release.ts --target ${{ matrix.target }} --out dist
+      - name: Humo del binario nativo
+        if: matrix.target == 'linux-x64'
+        run: |
+          BIN=$(ls dist/pengu-*-linux-x64)
+          "$BIN" --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pengu-${{ matrix.target }}
+          path: dist/pengu-*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publicar GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Checksums SHA-256
+        run: |
+          cd artifacts
+          sha256sum pengu-* | sort -k2 > SHA256SUMS
+      - name: Crear o actualizar el release del tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" artifacts/* --clobber
+          else
+            gh release create "$TAG" artifacts/* --title "$TAG" --generate-notes --verify-tag
+          fi

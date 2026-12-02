@@ -19,6 +19,44 @@ jobs:
       - run: bun run typecheck
       - run: bun run test:docs
 
+  quality-macos:
+    name: Typecheck y documentos (macOS, sin suite nativa)
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      # macOS trae clang++ en la imagen del runner: los snippets `<!-- compile -->`
+      # se compilan al backend C++ igual que en Linux.
+      - run: bun run test:docs
+      - name: CLI sin compilador nativo
+        run: |
+          bun run src/main.ts --version
+          bun run src/main.ts check examples/01_hello/main.pengu
+
+  quality-windows:
+    name: Typecheck y documentos portables (Windows, sin C++)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      # `test:docs` completo compila snippets a C++ y el runtime usa POSIX
+      # (`unistd.h`); Windows ejecuta la parte portable (versión y documentos).
+      - run: bun run test:docs:portable
+      - name: CLI sin compilador nativo
+        run: |
+          bun run src/main.ts --version
+          bun run src/main.ts check examples/01_hello/main.pengu
+
   tests:
     name: Tests (shard ${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
