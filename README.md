@@ -150,6 +150,8 @@ están en [editors/vscode/README.md](editors/vscode/README.md).
 | `pengu add <spec> [--subpath] [--dev] [--name]` | Resuelve antes de editar y añade o reemplaza una dependencia |
 | `pengu remove <alias> [--dev]` | Elimina una dependencia y recalcula el lock |
 | `pengu update [alias] [--precise <ref>]` | Re-resuelve todas las refs o solo una dependencia |
+| `pengu publish --registry <ruta>` | Publica la versión actual en un registro estático local |
+| `pengu yank <nombre>@<versión> --registry <ruta>` | Marca una versión del registro como no instalable |
 | `pengu doctor` | Toolchain y huella de la stdlib; avisa si el proyecto tiene otra (`--json`) |
 | `pengu clean` | Borra las cachés `.pengu-cache` |
 
@@ -204,6 +206,25 @@ requerimientos de cada paquete. `pengu install --frozen` falla si el
 manifiesto o un checkout derivan del lock; `--force` reextrae el paquete
 afectado. La caché vive en `PENGU_CACHE_DIR` si está definida, o en
 `${XDG_CACHE_HOME:-~/.cache}/pengu` en Linux. `pengu clean` no la borra.
+
+### Registro estático
+
+Sin servidor ni autenticación, un directorio con `index.json` actúa como
+registro local. Se configura una vez:
+
+```toml
+[registry]
+url = "file:///srv/pengu-registry"
+
+[dependencies.mi-lib]
+version = "^1.2.0"
+```
+
+`pengu publish --registry <ruta>` publica la versión actual desde un repositorio
+Git limpio y `pengu yank <nombre>@<versión> --registry <ruta>` retira una
+versión de la resolución. El contrato del índice, los checksums y los límites
+(sin servidor, firmas ni `unyank`) están en
+[docs/packages.md](docs/packages.md#registro-estático).
 
 ### Dependencias nativas
 

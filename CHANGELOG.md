@@ -4,6 +4,46 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 7: registro estático y `pengu publish`
+
+- **Índice estático**: un registro es un directorio con `index.json`
+  determinista (`schema = 1`, entradas ordenadas por nombre y versión), sin
+  scripts ni campos ejecutables. Cada entrada fija nombre, versión semver
+  estable, `source` Git, commit de 40 hex, tag opcional, subpath, checksum
+  `sha256:` y `yanked`.
+- **Configuración**: `[registry] url = "file:///ruta"` (o una ruta local) es
+  global al proyecto. Una dependencia con `version` y sin `git` se resuelve
+  contra ese índice; `ref` sin `git` y dependencias sin `git` ni `version` son
+  E0310.
+- **`pengu publish --registry <ruta>`**: exige repositorio Git limpio y remoto
+  `origin`; deriva fuente, commit, tag, subpath y checksum del árbol de `HEAD`,
+  y reescribe el índice de forma atómica. No crea tags, no hace push y no
+  ejecuta scripts. Republicar con el mismo checksum es idempotente; con otro es
+  E0324.
+- **`pengu yank <nombre>@<versión> --registry <ruta>`**: marca la entrada como
+  yanked de forma idempotente. La resolución ignora versiones yanked y falla con
+  E0322 si no queda ninguna candidata.
+- **Resolución**: se reutiliza el selector semver, se elige la mayor versión
+  válida, se descarga el commit, se verifica el checksum del subpath y se
+  escribe `source`, `commit`, `checksum`, `registry` y `version` en
+  `pengu.lock`. Un checksum manipulado es E0323 y no escribe el lock.
+- **Checksums reproducibles**: `tree_checksum` hashea rutas relativas, no
+  absolutas, y el índice temporal de Git queda fuera del checkout extraído. Dos
+  cachés o máquinas con el mismo contenido producen el mismo checksum; los
+  locks antiguos con checksums dependientes de la ruta se reparan con
+  `pengu install --force`.
+- **Códigos nuevos**: E0320 `registry_missing`, E0321 `registry_invalid`, E0322
+  `registry_package`, E0323 `registry_checksum`, E0324 `package_publish` y
+  E0325 `package_yank`, documentados en `docs/errors.md`.
+- **Documentación y tests**: `docs/packages.md` describe el contrato del índice,
+  la configuración, publicar, yank y los límites (sin servidor, autenticación,
+  firmas ni `unyank`). `tests/packages/registry.test.ts` cubre formato
+  determinista, idempotencia, conflicto, repo sucio, remoto ausente y CLI;
+  `tests/packages/registry_resolve.test.ts` publica versiones reales, resuelve
+  rangos, ignora yanked, detecta checksums manipulados, comprueba errores
+  claros y la reproducibilidad del lock; `tests/packages/checksum.test.ts`
+  verifica que el checksum no depende de la ruta.
+
 ## Fase 7: resolución semver de dependencias Git
 
 - **Campo `version`**: una dependencia Git puede declarar `version = "^1.2.0"`

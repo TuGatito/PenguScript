@@ -63,6 +63,12 @@ Formato: `archivo:línea:columna: severidad[código]: mensaje`.
 | E0317 | `package_not_installed` | `invoke` usa una dependencia cuyo checkout no está en la caché. |
 | E0318 | `native_path` | Ruta de `[native]` inexistente o extensión de `c_sources` no válida. |
 | E0319 | `package_subpath` | El subpath solicitado no existe en el commit o no contiene manifiesto. |
+| E0320 | `registry_missing` | Una dependencia por versión no tiene `[registry]` configurado o falta el `index.json` del registro local. |
+| E0321 | `registry_invalid` | Registro remoto no soportado, índice JSON malformado, entrada desconocida, versión duplicada o checksum/formato inválido. |
+| E0322 | `registry_package` | El paquete o la versión no existen en el registro, ninguna versión cumple el rango o todas las candidatas están yanked. |
+| E0323 | `registry_checksum` | El árbol descargado no coincide con el checksum del índice; el commit o el índice fueron manipulados. |
+| E0324 | `package_publish` | Repositorio sucio, sin `origin`, versión inestable o versión ya publicada con otro checksum. |
+| E0325 | `package_yank` | La versión que se intenta marcar como yanked no existe en el registro. |
 
 ## Símbolos (E04xx)
 

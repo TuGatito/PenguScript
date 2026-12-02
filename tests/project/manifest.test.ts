@@ -143,6 +143,52 @@ version = "^1.2.0"
     expect(manifest.dependencies.get("mi-util")?.ref).toBe("");
   });
 
+  test("acepta [registry] y dependencias por versión sin git", () => {
+    const manifest = ok(`
+[package]
+name = "app"
+version = "0.1.0"
+entry = "src/main.pengu"
+
+[registry]
+url = "file:///tmp/registro"
+
+[dependencies.mi-util]
+version = "^1.0.0"
+`);
+    expect(manifest.registry?.url).toBe("file:///tmp/registro");
+    expect(manifest.dependencies.get("mi-util")?.git).toBe("");
+    expect(manifest.dependencies.get("mi-util")?.version).toBe("^1.0.0");
+  });
+
+  test("una dependencia sin git ni version se rechaza", () => {
+    const text = `
+[package]
+name = "app"
+version = "0.1.0"
+entry = "src/main.pengu"
+
+[dependencies.mi-util]
+subpath = "."
+`;
+    expect(codes(text)).toContain(CODES.manifest_invalid);
+    expect(messages(text).join("\n")).toContain("necesita «git» o «version»");
+  });
+
+  test("ref sin git se rechaza porque el registro resuelve por rango", () => {
+    const text = `
+[package]
+name = "app"
+version = "0.1.0"
+entry = "src/main.pengu"
+
+[dependencies.mi-util]
+ref = "v1.0.0"
+`;
+    expect(codes(text)).toContain(CODES.manifest_invalid);
+    expect(messages(text).join("\n")).toContain("exige «git»");
+  });
+
   test("ref y version son exclusivas", () => {
     const text = `
 [package]

@@ -162,7 +162,8 @@ export function extract_checkout(mirror: string, commit: string, destination: st
   } catch (error) {
     return { ok: false, message: "no se pudo crear el directorio temporal: " + String(error) };
   }
-  const index = join(temporary, ".index");
+  // El índice vive fuera del árbol extraído: dentro contaminaría el checksum.
+  const index = temporary + ".index";
   try {
     const read = run_git(
       ["--git-dir", mirror, "--work-tree", temporary, "read-tree", commit],

@@ -41,6 +41,7 @@ function setup(): Fixture {
     subpath: ".",
     checksum: tree_checksum(checkout),
     kind: "pengu",
+    registry: "",
     requires: new Map(),
   };
   const lock: PackageLock = {

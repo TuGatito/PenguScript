@@ -25,6 +25,8 @@ export interface LockPackage {
   readonly subpath: string;
   readonly checksum: string;
   readonly kind: PackageKind;
+  /** Identificador del registro cuando la dependencia se resolvió por versión. */
+  readonly registry: string;
   readonly requires: ReadonlyMap<string, string>;
 }
 
@@ -40,7 +42,18 @@ export type LockParse =
   | { readonly ok: true; readonly lock: PackageLock }
   | { readonly ok: false; readonly diagnostics: readonly Diagnostic[] };
 
-const PACKAGE_KEYS = new Set(["name", "source", "ref", "version", "commit", "subpath", "checksum", "kind", "requires"]);
+const PACKAGE_KEYS = new Set([
+  "name",
+  "source",
+  "ref",
+  "version",
+  "commit",
+  "subpath",
+  "checksum",
+  "kind",
+  "registry",
+  "requires",
+]);
 const TOP_KEYS = new Set(["lock_version", "manifest", "root", "packages"]);
 const ROOT_KEYS = new Set(["requires", "dev-requires"]);
 const KINDS = new Set<PackageKind>(["pengu", "cpp", "js", "hybrid"]);
@@ -137,6 +150,7 @@ export function parse_lock(file: string, text: string): LockParse {
       const subpath = read_string(node, "subpath", true, diagnostics);
       const checksum = read_string(node, "checksum", true, diagnostics);
       const kind = read_string(node, "kind", true, diagnostics);
+      const registry = read_string(node, "registry", false, diagnostics);
       if (commit !== undefined && !HEX40.test(commit)) diagnostics.push(fail("commit inválido en «" + id + "»", node.span));
       if (version !== undefined && parse_version(version) === undefined) {
         diagnostics.push(fail("versión inválida en «" + id + "»: usa «1.2.3»", node.span));
@@ -160,6 +174,7 @@ export function parse_lock(file: string, text: string): LockParse {
         subpath,
         checksum,
         kind: kind as PackageKind,
+        registry: registry ?? "",
         requires: read_requires(table_of(node, "requires", diagnostics), diagnostics),
       });
     }
@@ -246,6 +261,7 @@ export function emit_lock(lock: PackageLock): string {
     lines.push("subpath = " + quote(pkg.subpath));
     lines.push("checksum = " + quote(pkg.checksum));
     lines.push("kind = " + quote(pkg.kind));
+    if (pkg.registry !== "") lines.push("registry = " + quote(pkg.registry));
     lines.push("");
     emit_requires(lines, "[packages." + quote(id) + ".requires]", pkg.requires);
   }

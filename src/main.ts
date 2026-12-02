@@ -13,6 +13,8 @@ import { run_audit } from "./cli/audit_command.ts";
 import { run_add } from "./cli/add_command.ts";
 import { run_remove } from "./cli/remove_command.ts";
 import { run_update } from "./cli/update_command.ts";
+import { run_publish } from "./cli/publish_command.ts";
+import { run_yank } from "./cli/yank_command.ts";
 import { run_clean } from "./cli/clean_command.ts";
 import { run_fmt } from "./cli/fmt_command.ts";
 import { run_lsp } from "./cli/lsp_command.ts";
@@ -161,6 +163,18 @@ function main(argv: readonly string[]): number {
     }
     case "update": {
       const result = run_update(args);
+      if (result.exit_code === 0) print(result.output);
+      else print_error(result.output);
+      return result.exit_code;
+    }
+    case "publish": {
+      const result = run_publish(args);
+      if (result.exit_code === 0) print(result.output);
+      else print_error(result.output);
+      return result.exit_code;
+    }
+    case "yank": {
+      const result = run_yank(args);
       if (result.exit_code === 0) print(result.output);
       else print_error(result.output);
       return result.exit_code;

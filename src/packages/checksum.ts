@@ -6,11 +6,10 @@ import { join } from "node:path";
 
 const EXCLUDED_DIRS = new Set([".git", ".pengu-cache", "node_modules"]);
 
-function hash_file(hash: ReturnType<typeof createHash>, path: string): void {
-  const text = path.replace(/\\/g, "/");
-  hash.update(Buffer.from(text, "utf8"));
+function hash_file(hash: ReturnType<typeof createHash>, relative: string, absolute: string): void {
+  hash.update(Buffer.from(relative, "utf8"));
   hash.update(Buffer.from([0]));
-  hash.update(readFileSync(path));
+  hash.update(readFileSync(absolute));
   hash.update(Buffer.from([0]));
 }
 
@@ -35,7 +34,7 @@ export function tree_checksum(directory: string): string {
   const files: string[] = [];
   walk(directory, "", files);
   const hash = createHash("sha256");
-  for (const relative of files) hash_file(hash, join(directory, relative));
+  for (const relative of files) hash_file(hash, relative, join(directory, relative));
   return "sha256:" + hash.digest("hex");
 }
 

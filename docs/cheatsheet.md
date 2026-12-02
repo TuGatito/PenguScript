@@ -23,8 +23,9 @@ pengu test
 `pengu new` acepta `--template bin|pengu-lib|cpp-lib|js-lib|hybrid-lib`.
 Las dependencias viven en `pengu.toml` y se fijan en `pengu.lock`; una
 dependencia puede pedir un `ref` exacto o un `version` semver (`^1.2.0`, `~1.2.0`,
-`>=1.2.0` o `*`), nunca ambos. Consulta
-[packages.md](packages.md) y [templates.md](templates.md).
+`>=1.2.0` o `*`), nunca ambos. Con `[registry] url = "file://..."` una
+dependencia puede declarar solo `version` y resolverse desde un índice local.
+Consulta [packages.md](packages.md) y [templates.md](templates.md).
 
 `pengu test` ejecuta los archivos `*.test.pengu` del proyecto; la convención,
 las aserciones de `std/test` y los códigos de salida están en

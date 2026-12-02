@@ -17,7 +17,10 @@ describe("docs/packages.md", () => {
       "pengu add",
       "pengu remove",
       "pengu update",
+      "pengu publish",
+      "pengu yank",
       "pengu install",
+      "--registry",
       "--frozen",
       "--force",
       "--version",
@@ -44,7 +47,7 @@ describe("docs/packages.md", () => {
 
   test("todos los códigos de paquetes están en docs/errors.md", () => {
     const text = read("../../docs/errors.md");
-    for (const code of Object.values(CODES).filter((value) => /^E03(09|1[0-9])$|^E08(1[0-2])$/.test(value))) {
+    for (const code of Object.values(CODES).filter((value) => /^E03(09|1[0-9]|2[0-5])$|^E08(1[0-2])$/.test(value))) {
       expect(text).toContain(code);
     }
   });

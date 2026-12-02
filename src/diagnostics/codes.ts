@@ -41,6 +41,12 @@ export const CODES = {
   package_not_installed: "E0317",
   package_subpath: "E0319",
   native_path: "E0318",
+  registry_missing: "E0320",
+  registry_invalid: "E0321",
+  registry_package: "E0322",
+  registry_checksum: "E0323",
+  package_publish: "E0324",
+  package_yank: "E0325",
 
   duplicate_symbol: "E0401",
   reserved_name: "E0402",

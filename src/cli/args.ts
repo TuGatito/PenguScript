@@ -32,6 +32,7 @@ const VALUE_FLAGS = new Set([
   "subpath",
   "precise",
   "version",
+  "registry",
 ]);
 
 // Estos flags aceptan valores que empiezan por `-` (`--link -lraylib`).

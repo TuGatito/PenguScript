@@ -1,8 +1,10 @@
 # Paquetes y dependencias
 
-PenguScript no usa un registro central: la fuente de verdad es un repositorio
-Git y el archivo `pengu.lock`. `pengu install` materializa los checkouts en una
-caché compartida; el proyecto no copia las dependencias a su árbol.
+PenguScript no exige un registro central: la fuente de verdad puede ser un
+repositorio Git o un **registro estático local** con un `index.json`, y el
+archivo `pengu.lock` fija el resultado. `pengu install` materializa los
+checkouts en una caché compartida; el proyecto no copia las dependencias a su
+árbol. No hay servidor, autenticación, firmas ni scripts de instalación.
 
 ## Inicio rápido
 
@@ -73,10 +75,53 @@ ref = "v0.3.0"
 ```
 
 Cada dependencia admite `git`, `ref`, `version` y `subpath`. `ref` y `version`
-son opcionales y **excluyentes**: si faltan las dos se usa la rama por defecto;
-con `ref` se pide un commit, rama o tag exacto; con `version` se pide un rango
-semver. Las dependencias de desarrollo se resuelven igual, pero se separan en
-`[root.dev-requires]` del lock.
+son **excluyentes**: con `ref` se pide un commit, rama o tag exacto; con
+`version` se pide un rango semver. `git` es obligatorio salvo que se use
+`version` con un registro configurado: en ese caso el nombre del alias es el
+nombre del paquete en el índice. Sin `git` ni `version` la dependencia es
+inválida, y `ref` sin `git` también. Las dependencias de desarrollo se resuelven
+igual, pero se separan en `[root.dev-requires]` del lock.
+
+### Registro
+
+El registro se configura una vez por proyecto, en la raíz del manifiesto:
+
+```toml
+[package]
+name = "mi-app"
+version = "0.1.0"
+type = "bin"
+kind = "pengu"
+entry = "src/main.pengu"
+
+[registry]
+url = "file:///srv/pengu-registry"
+```
+
+`url` acepta una URL `file://` o una ruta local (absoluta o relativa al
+`pengu.toml`). Los registros remotos (`https://`, `ssh://`), su escritura y su
+autenticación no están implementados: se rechazan con E0321. Una dependencia
+por versión sin `[registry]` falla con E0320.
+
+Con el registro configurado, una dependencia no declara `git`:
+
+```toml
+[package]
+name = "mi-app"
+version = "0.1.0"
+type = "bin"
+kind = "pengu"
+entry = "src/main.pengu"
+
+[registry]
+url = "file:///srv/pengu-registry"
+
+[dependencies.mi-lib]
+version = "^1.2.0"
+```
+
+El alias debe coincidir con el `name` de la entrada del índice. El `subpath`
+efectivo lo fija el registro; si el manifiesto declara otro distinto, E0322.
 
 ### Rangos semver
 
@@ -113,6 +158,97 @@ parciales (`1.2`, `1.x`), `!=`, espacios internos ni el prefijo `v` en el
 rango; se rechazan con E0310. Un rango sin ningún tag que lo cumpla, o dos tags
 distintos para la misma versión resuelta (`v1.2.0` y `1.2.0`), falla con E0311.
 Un tag que no apunta a un commit falla con E0314.
+
+### Registro estático
+
+Un registro es un directorio con un único archivo `index.json`. No contiene
+scripts, campos ejecutables ni binarios: solo metadatos y checksums. Su forma es
+estable y determinista (claves en el orden mostrado, entradas ordenadas por
+nombre y versión, sin rutas de caché ni timestamps):
+
+```json
+{
+  "schema": 1,
+  "packages": [
+    {
+      "name": "mi-lib",
+      "version": "1.2.0",
+      "source": "https://github.com/usuario/mi-lib",
+      "commit": "0123456789abcdef0123456789abcdef01234567",
+      "tag": "v1.2.0",
+      "subpath": ".",
+      "checksum": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+      "yanked": false
+    }
+  ]
+}
+```
+
+| Campo | Regla |
+|---|---|
+| `name` | minúsculas, números, `-` y `_`; igual al alias de la dependencia |
+| `version` | semver estable `X.Y.Z`; una versión no se puede repetir para el mismo nombre |
+| `source` | fuente Git canónica (`https://`, `ssh://` o `file://`) sin ref |
+| `commit` | SHA-1 completo de 40 hex; el commit que se descarga y verifica |
+| `tag` | opcional; tag que apuntaba al commit al publicar |
+| `subpath` | directorio del paquete dentro del repositorio (`"."` por defecto) |
+| `checksum` | `sha256:` del árbol del subpath, independiente de la ruta absoluta |
+| `yanked` | booleano; las versiones yanked se ignoran al resolver rangos |
+
+Reglas de resolución:
+
+- se leen todas las entradas del nombre pedido y se descartan las yanked;
+- se aplica el mismo selector semver que a los tags Git (`*`, exacto, `^`, `~` y
+  un comparador);
+- se elige la versión estable mayor que cumple el rango;
+- se descarga el commit, se extrae el subpath y se recalcula el checksum; si no
+  coincide con el índice, E0323 y no se escribe el lock;
+- el lock guarda `source`, `commit`, `checksum`, `registry` y `version`.
+
+Si no existe ninguna versión que cumpla, o todas las candidatas están yanked,
+el error es E0322 con la lista de versiones publicadas.
+
+#### Publicar
+
+```sh
+pengu publish --registry /srv/pengu-registry
+```
+
+`publish` publica la versión de `[package] version` del proyecto actual y exige:
+
+- que el proyecto esté dentro de un repositorio Git y que el árbol esté limpio
+  (`git status --porcelain` vacío, incluidos archivos sin seguimiento);
+- un remoto `origin` resoluble como fuente Git;
+- que `version` sea estable.
+
+La fuente se deriva de `origin`, el commit de `HEAD`, el subpath de la posición
+del `pengu.toml` dentro del repositorio y el tag de un tag `vX.Y.Z`/`X.Y.Z` que
+apunte a `HEAD` (si existe). El checksum se calcula materializando el árbol de
+`HEAD`, no el directorio de trabajo, así que archivos ignorados no lo alteran.
+El índice se reescribe de forma atómica. **No se crean tags, no se hace push y
+no se ejecuta ningún script.**
+
+Republicar la misma versión con el mismo checksum es idempotente y no cambia el
+índice. Con otro checksum es E0324: una versión publicada no se reemplaza; sube
+la versión en `pengu.toml`.
+
+#### Yank
+
+```sh
+pengu yank mi-lib@1.2.0 --registry /srv/pengu-registry
+```
+
+Marca la entrada como `yanked = true` y reescribe el índice de forma atómica.
+Es idempotente. No hay `unyank` en este corte: para rehabilitar una versión hay
+que editar el índice a mano o publicar una versión nueva.
+
+#### Límites de este corte
+
+- Solo registro local (`file://` o ruta); no hay servidor ni HTTPS de escritura.
+- No hay autenticación, firmas ni verificación de autoría.
+- `publish` no crea tags ni hace push; el remoto debe ser accesible después para
+  que otros proyectos puedan instalar.
+- No hay borrado de versiones ni `unyank`; `yank` es la única retirada.
 
 ### Paquetes nativos
 
@@ -197,15 +333,20 @@ commit = "<40 hex>"
 subpath = "."
 checksum = "sha256:<64 hex>"
 kind = "pengu"
+registry = "file:///srv/pengu-registry"
 ```
 
 El `manifest` es el SHA-256 del `pengu.toml` que produjo el lock. Cada paquete
 guarda su id canónico `source#commit:subpath`, el checksum del subárbol
 (excluyendo `.git`, `.pengu-cache`, `node_modules` y `pengu.lock`) y sus propios
-`requires`. `version` solo aparece cuando la dependencia se declaró por rango
-semver; los locks anteriores sin ese campo siguen siendo válidos y se leen con
-versión vacía. `--frozen` falla con E0312 si falta el lock, si el manifiesto
-cambió o si un checkout no coincide con el checksum.
+`requires`. El checksum usa rutas relativas, así que no depende de la ruta
+absoluta de la caché ni de la máquina. `version` solo aparece cuando la
+dependencia se declaró por rango semver; `registry` solo aparece cuando se
+resolvió desde un registro estático. Los locks anteriores sin esos campos siguen
+siendo válidos y se leen con versión y registro vacíos. Un lock creado por una
+versión anterior con checksums dependientes de la ruta absoluta se repara con
+`pengu install --force`. `--frozen` falla con E0312 si falta el lock, si el
+manifiesto cambió o si un checkout no coincide con el checksum.
 
 ## Comandos
 
@@ -214,6 +355,8 @@ cambió o si un checkout no coincide con el checksum.
 | `pengu add <spec>` | Resuelve antes de escribir y añade o reemplaza `[dependencies.<alias>]`; `--version <rango>` declara semver |
 | `pengu remove <alias>` | Elimina la dependencia y recalcula el lock restante |
 | `pengu update [alias]` | Re-resuelve todas las refs y rangos o solo uno; conserva los commits de los demás |
+| `pengu publish --registry <ruta>` | Publica la versión actual en un registro estático local |
+| `pengu yank <nombre>@<versión> --registry <ruta>` | Marca una versión como no instalable |
 | `pengu install` | Resuelve, extrae checkouts y escribe `pengu.lock` |
 | `pengu install --frozen` | Verifica sin red y falla ante cualquier deriva |
 | `pengu install --force` | Reextrae los checkouts afectados y recalcula checksums |
@@ -270,10 +413,14 @@ Dos proyectos que piden el mismo commit reutilizan el mismo checkout.
 
 - No hay scripts de instalación ni de build en los paquetes.
 - No se ejecuta código del paquete al resolver o instalar.
+- El índice del registro no admite campos ejecutables ni scripts; publicar solo
+  lee Git y escribe JSON.
 - Un paquete `cpp`/híbrido puede compilar C/C++ al construir el proyecto; es
   el mismo riesgo que cualquier build nativo y se documenta aquí.
 - Solo se aceptan `https://`, `ssh://` y `file://`; no hay autenticación
   interactiva (`GIT_TERMINAL_PROMPT=0`).
+- El registro local no está firmado: el checksum detecta manipulación del
+  contenido, no autentica al publicador.
 
 ## Solución de problemas
 
@@ -286,6 +433,12 @@ Dos proyectos que piden el mismo commit reutilizan el mismo checkout.
 | E0315 | El repo no tiene un `pengu.toml` válido en el subpath |
 | E0317 | Ejecuta `pengu install` para materializar el checkout |
 | E0319 | Corrige el `subpath`; no existe en ese commit |
+| E0320 | Configura `[registry].url` con una ruta local o `file://`, o publica el índice |
+| E0321 | Corrige el JSON del índice o usa un registro local; no hay servidores remotos |
+| E0322 | Revisa el nombre/alias, el rango semver y si todas las versiones están yanked |
+| E0323 | El commit o el índice no coinciden con el checksum; repubblica o corrige el índice |
+| E0324 | Limpia el repositorio, configura `origin` o sube la versión antes de publicar |
+| E0325 | El nombre/versión que intentas marcar como yanked no existe en el índice |
 | `dinámicas:` en `build` | Configura `LD_LIBRARY_PATH`/`PATH` o usa `pengu run` |
 
 Los detalles de cada código están en [errors.md](errors.md).

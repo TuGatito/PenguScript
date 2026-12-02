@@ -48,10 +48,16 @@ export interface NativeInfo extends NativePaths {
 }
 
 export interface DependencyInfo {
+  /** Vacío cuando la dependencia se resuelve por nombre y versión desde [registry]. */
   readonly git: string;
   readonly ref: string;
   readonly version: string;
   readonly subpath: string;
+  readonly span: Span;
+}
+
+export interface RegistryInfo {
+  readonly url: string;
   readonly span: Span;
 }
 
@@ -60,6 +66,7 @@ export interface Manifest {
   readonly package: PackageInfo;
   readonly targets: ReadonlyMap<ManifestTarget, TargetInfo>;
   readonly native: NativeInfo;
+  readonly registry: RegistryInfo | undefined;
   readonly dependencies: ReadonlyMap<string, DependencyInfo>;
   readonly dev_dependencies: ReadonlyMap<string, DependencyInfo>;
 }
@@ -68,10 +75,11 @@ export type ManifestParse =
   | { readonly ok: true; readonly manifest: Manifest; readonly source: Source }
   | { readonly ok: false; readonly source: Source; readonly diagnostics: readonly Diagnostic[] };
 
-const TOP_LEVEL = new Set(["package", "targets", "native", "dependencies", "dev-dependencies"]);
+const TOP_LEVEL = new Set(["package", "targets", "native", "registry", "dependencies", "dev-dependencies"]);
 const PACKAGE_KEYS = new Set(["name", "version", "type", "kind", "entry", "description", "license"]);
 const TARGET_KEYS = new Set(["entry"]);
 const DEPENDENCY_KEYS = new Set(["git", "ref", "version", "subpath"]);
+const REGISTRY_KEYS = new Set(["url"]);
 const NATIVE_ARRAY_KEYS = new Set([
   "include_dirs",
   "lib_dirs",
@@ -381,6 +389,23 @@ function parse_native(state: ManifestState, root: TomlTable, kind: PackageKind):
   return parse_native_layer(state, node, true, false);
 }
 
+function parse_registry(state: ManifestState, root: TomlTable): RegistryInfo | undefined {
+  const node = root.entries.get("registry");
+  if (node === undefined) return undefined;
+  if (!is_table(node)) {
+    report(state, "«registry» debe ser una tabla", node.span);
+    return undefined;
+  }
+  check_unknown(state, node, REGISTRY_KEYS, "la tabla [registry]");
+  const url = read_string(state, node, "url", true, "[registry]");
+  if (url === undefined) return undefined;
+  if (url.value.trim() === "") {
+    report(state, "«registry.url» no puede estar vacío", url.span, "usa una ruta local o una URL «file://»");
+    return undefined;
+  }
+  return { url: url.value, span: url.span };
+}
+
 function parse_dependency_table(
   state: ManifestState,
   alias: string,
@@ -391,11 +416,23 @@ function parse_dependency_table(
     return undefined;
   }
   check_unknown(state, table, DEPENDENCY_KEYS, "la dependencia «" + alias + "»");
-  const git = read_string(state, table, "git", true, "[" + alias + "]");
+  const git = read_string(state, table, "git", false, "[" + alias + "]");
   const ref = read_string(state, table, "ref", false, "[" + alias + "]");
   const version = read_string(state, table, "version", false, "[" + alias + "]");
   const subpath = read_string(state, table, "subpath", false, "[" + alias + "]");
-  if (git === undefined) return undefined;
+  if (ref !== undefined && git === undefined) {
+    report(state, "«ref» exige «git» en la dependencia «" + alias + "»", ref.span, "el registro resuelve por rango «version»");
+    return undefined;
+  }
+  if (git === undefined && version === undefined) {
+    report(
+      state,
+      "la dependencia «" + alias + "» necesita «git» o «version»",
+      table.span,
+      "usa «git» para un repositorio o «version» para resolverla desde [registry]",
+    );
+    return undefined;
+  }
   if (ref !== undefined && version !== undefined) {
     report(
       state,
@@ -420,7 +457,7 @@ function parse_dependency_table(
     return undefined;
   }
   return {
-    git: git.value,
+    git: git?.value ?? "",
     ref: ref?.value ?? "",
     version: version?.value ?? "",
     subpath: subpath?.value ?? ".",
@@ -514,6 +551,7 @@ export function parse_manifest(file: string, text: string): ManifestParse {
   const targets =
     targets_table === undefined ? new Map<ManifestTarget, TargetInfo>() : parse_targets(state, targets_table);
   const native = parse_native(state, root, pkg.kind);
+  const registry = parse_registry(state, root);
   const dependencies = parse_dependencies(state, root, "dependencies");
   const dev_dependencies = parse_dependencies(state, root, "dev-dependencies");
   validate_combinations(state, root, pkg, targets, dependencies, dev_dependencies);
@@ -530,6 +568,7 @@ export function parse_manifest(file: string, text: string): ManifestParse {
       package: pkg,
       targets,
       native,
+      registry,
       dependencies,
       dev_dependencies,
     },

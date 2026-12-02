@@ -33,6 +33,7 @@ function sample(): PackageLock {
           subpath: "paquetes/b",
           checksum: CHECKSUM_B,
           kind: "pengu",
+          registry: "",
           requires: new Map([["a", ID_A]]),
         },
       ],
@@ -48,6 +49,7 @@ function sample(): PackageLock {
           subpath: ".",
           checksum: CHECKSUM_A,
           kind: "cpp",
+          registry: "file:///tmp/registry",
           requires: new Map(),
         },
       ],
@@ -65,7 +67,10 @@ describe("pengu.lock", () => {
     expect(parsed.lock.root_requires.get("alfa")).toBe(ID_A);
     expect(parsed.lock.packages.get(ID_B)?.requires.get("a")).toBe(ID_A);
     expect(parsed.lock.packages.get(ID_A)?.version).toBe("1.0.0");
+    expect(parsed.lock.packages.get(ID_A)?.registry).toBe("file:///tmp/registry");
+    expect(parsed.lock.packages.get(ID_B)?.registry).toBe("");
     expect(text).toContain('version = "1.0.0"');
+    expect(text).toContain('registry = "file:///tmp/registry"');
   });
 
   test("un lock anterior sin version sigue siendo válido y se reemite igual", () => {
