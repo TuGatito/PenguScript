@@ -4,6 +4,37 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 3: `ThreadSafe` en capturas de hilos
+
+- **`thread` verifica capturas**: solo acepta una lambda directa o una función
+  de nivel superior sin argumentos. Una variable local con tipo función se
+  rechaza porque sus capturas no son inspeccionables.
+- **Regla estructural `ThreadSafe` (`E0609`)**: las capturas copiables deben ser
+  seguras para otro hilo. Se aceptan primitivas sin vistas, `string`, opcionales,
+  arrays, tuplas, rangos, contenedores puros de valores seguros, runes con
+  campos seguros (sin destructor propio ni `meld`) y omens con payloads seguros.
+- **Sincronización explícita**: `shared<atomic<T>>`, `shared<mutex>`,
+  `shared<shared_mutex>` y `shared<condition_variable>` son seguros.
+  `shared<T>` solo se acepta si `T` es una de esas primitivas;
+  `shared<vector<T>>`, `shared<rune>` y otros datos mutables compartidos dan
+  `E0609`. Capturar `atomic`/`mutex` directamente es `E0607` porque no son
+  copiables.
+- **Rechazos conservadores**: `raw<T>`, `function<...>`, `any`, `weak<T>`,
+  string views, tipos desconocidos y `File` dan `E0609` si son copiables.
+  `ref<T>`, `@`, `unique<T>` y runes con destructor propio se rechazan antes
+  con `E0607`. La captura por referencia y mover `unique<T>` quedan para fases
+  posteriores.
+- **`join`/`detach` exigen `mut`**: el binding de `std::thread` se modifica, así
+  que `mut t = thread(...); t.join()` es obligatorio.
+- **Límites**: no hay `Send`/`Sync`, no se analizan globales, cuerpos de
+  funciones de nivel superior ni bibliotecas nativas. `unsafe` no desactiva
+  `E0609`.
+- **Tests**: `tests/checker/thread_safety.test.ts` cubre capturas seguras,
+  `shared<atomic>`, rechazos de `shared<vector>`, `raw`, función, `string_view`,
+  `any`, `weak`, argumentos inválidos y `join` sin `mut`;
+  `tests/e2e/thread_safety.test.ts` ejecuta hilos con capturas de `int` y
+  `vector` en C++.
+
 ## Fase 2: captura de closures por copia
 
 - **Las closures capturan por copia**: una lambda que lee una variable exterior

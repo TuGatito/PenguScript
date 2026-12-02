@@ -24,7 +24,8 @@ import { declare, lookup } from "./scopes.ts";
 import type { CheckContext } from "./checker_context.ts";
 import { with_scope } from "./checker_context.ts";
 import { symbol_type_of } from "./external.ts";
-import { record_lambda_read, record_lambda_self } from "./closure_captures.ts";
+import { record_lambda_read, record_lambda_self, is_copyable } from "./closure_captures.ts";
+import { thread_unsafe_reason } from "./thread_safety.ts";
 import {
   add_borrow,
   ensure_not_iterating,
@@ -138,9 +139,123 @@ export function infer_expr(ctx: CheckContext, node: ExprNode): PenguType {
   return type;
 }
 
+function check_thread_new(
+  ctx: CheckContext,
+  node: Extract<ExprNode, { kind: "container_new" }>,
+): PenguType {
+  const result = named("thread");
+  if (node.type_args.length > 0) {
+    report_error(
+      ctx,
+      CODES.wrong_arity,
+      "«thread» no acepta argumentos de tipo",
+      node.span,
+    );
+    return result;
+  }
+  const argument = node.args[0];
+  if (node.args.length !== 1 || argument === undefined || argument.spread === true) {
+    report_error(
+      ctx,
+      CODES.wrong_arity,
+      "«thread» necesita exactamente una función sin argumentos",
+      node.span,
+      ["escribe «thread(() -> void ...)»"],
+    );
+    return result;
+  }
+  const value = infer_expr(ctx, argument.expr);
+  if (value.kind !== "function" || value.variadic || value.params.length > 0) {
+    report_error(
+      ctx,
+      CODES.thread_unsafe,
+      "el argumento de «thread» no es una función de cero parámetros",
+      argument.expr.span,
+      ["«thread» ejecuta la función sin argumentos; usa una lambda «() -> void»"],
+    );
+    return result;
+  }
+  if (argument.mutable) {
+    report_error(
+      ctx,
+      CODES.thread_unsafe,
+      "el argumento de «thread» no puede ser «mut»",
+      argument.span,
+    );
+    return result;
+  }
+
+  if (argument.expr.kind === "lambda") {
+    for (const capture of argument.expr.capture_list ?? []) {
+      const variable = lookup(ctx.scope, capture.name);
+      if (variable === undefined) {
+        report_error(
+          ctx,
+          CODES.thread_unsafe,
+          `no se pudo verificar la captura «${capture.name}» del hilo`,
+          argument.expr.span,
+        );
+        continue;
+      }
+      // Si no es copiable, la captura ya emitió E0607. Aquí solo se
+      // comprueba que la copia no comparta estado mutable.
+      if (!is_copyable(ctx.module.env, variable.type)) continue;
+      const reason = thread_unsafe_reason(ctx.module.env, variable.type);
+      if (reason !== undefined) {
+        report_error(
+          ctx,
+          CODES.thread_unsafe,
+          `la captura «${capture.name}» no es segura para un hilo`,
+          argument.expr.span,
+          [reason],
+        );
+      }
+    }
+    return result;
+  }
+
+  if (argument.expr.kind === "ident") {
+    if (!ctx.module.functions.has(argument.expr.name)) {
+      report_error(
+        ctx,
+        CODES.thread_unsafe,
+        "«thread» solo acepta una lambda directa o una función de nivel superior",
+        argument.expr.span,
+        ["una variable local con tipo función puede tener capturas no verificables"],
+      );
+    }
+    return result;
+  }
+
+  if (argument.expr.kind === "path") {
+    const first = argument.expr.segments[0];
+    const second = argument.expr.segments[1];
+    const imported = first === undefined ? undefined : ctx.external?.modules.get(first);
+    if (argument.expr.segments.length !== 2 || imported?.functions.get(second ?? "") === undefined) {
+      report_error(
+        ctx,
+        CODES.thread_unsafe,
+        "«thread» solo acepta una lambda directa o una función de nivel superior",
+        argument.expr.span,
+      );
+    }
+    return result;
+  }
+
+  report_error(
+    ctx,
+    CODES.thread_unsafe,
+    "«thread» solo acepta una lambda directa o una función de nivel superior",
+    argument.expr.span,
+    ["así el compilador puede verificar todas las capturas"],
+  );
+  return result;
+}
+
 function infer_expr_impl(ctx: CheckContext, node: ExprNode): PenguType {
   switch (node.kind) {
     case "container_new": {
+      if (node.name === "thread") return check_thread_new(ctx, node);
       const args = node.type_args.map((arg) => resolve_type_node(arg, ctx.module.env, ctx.sink));
       for (const arg of node.args) infer_expr(ctx, arg.expr);
       if (STRING_TYPES.has(node.name) && node.type_args.length === 0) return primitive(node.name);

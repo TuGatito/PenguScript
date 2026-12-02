@@ -80,6 +80,8 @@ describe("snippets ejecutables", () => {
     expect(text).not.toContain("thread(->");
     expect(text).not.toContain("\nt = thread(");
     expect(text).toContain("mut t = thread(() -> void");
+    expect(text).toContain("E0609");
+    expect(text).toContain("Concurrency and `ThreadSafe`");
   });
 
   test("la cheatsheet describe la captura de closures por copia", () => {

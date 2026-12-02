@@ -46,7 +46,7 @@ This guide is the source of truth for the language. These are the decisions the 
 | Generics | Sigils on functions, runes, omens, echoes, and seals. Inference from arguments; explicit instantiation when a sigil appears only in the return type. |
 | Generic types | Generic `omen`, `echo`, and `seal` are supported alongside generic `rune` and functions. |
 | Memory | `ref<T>` borrows; `unique<T>` moves; `shared<T>` counts; `weak<T>` observes and must be promoted with `.lock()`; `raw<T>` is `unsafe` only. Law of Exclusivity prevents aliasing mutation and iterator invalidation at compile time. |
-| Concurrency | `thread` exists but structural `ThreadSafe` verification is **not enforced in 0.1.0**; treat captures as experimental. `static mut` access requires `unsafe`. Safe global mutable state uses `const` with `atomic<T>`, `mutex`, or `shared_mutex`. |
+| Concurrency | `thread` verifica las capturas con una regla estructural `ThreadSafe` conservadora (`E0609`). Captura valores copiables y sin estado mutable compartido; `shared<T>` solo se acepta para primitivas de sincronización. `join`/`detach` exigen `mut`. `static mut` requiere `unsafe`. No hay `Send`/`Sync` ni análisis global. |
 | Unsafe casts | There is no `unsafe as` keyword. The same `as` operator is checked in safe code and unchecked inside an `unsafe` block or function. |
 | Module state | `const` is immutable and const-evaluable (or a non-reassignable synchronization primitive). `static mut` is `unsafe`-only mutable module-level state. There are no implicit globals. |
 | Characters | `char` has character literals (`'a'`, escapes). `string[i]` and `string_view[i]` return `char`. |
@@ -195,7 +195,7 @@ These are methods, not free functions: `x.sqrt()`, not `sqrt(x)`. They are what 
 | `mutex` | `std::mutex` | `<mutex>` | mutual exclusion lock |
 | `shared_mutex` | `std::shared_mutex` | `<shared_mutex>` | reader-writer lock |
 | `condition_variable` | `std::condition_variable` | `<condition_variable>` | |
-| `thread` | `std::thread` | `<thread>` | experimental in 0.1.0; no `ThreadSafe` checking |
+| `thread` | `std::thread` | `<thread>` | capturas verificadas con `ThreadSafe` (`E0609`); solo C++ |
 
 State in 0.1.0: `any` is implemented as `::pengu::Value`, a heterogeneous
 `Display` box (it can be printed and passed to variadics, but not extracted
@@ -764,7 +764,7 @@ rune Handler
 Rules:
 
 - `function<Sig>` is a first-class type; there is no separate `fn` declaration syntax. A named function is just a local holding a function literal.
-- **Captured by copy.** A closure captures the variables it reads from the enclosing scope by copying them when the closure is created. The closure owns that state, so returning it or storing it in a field does not by itself leave a dangling reference. A captured `raw<T>` remains unsafe to dereference, and a captured `shared<T>` can still race until `ThreadSafe` exists.
+- **Captured by copy.** A closure captures the variables it reads from the enclosing scope by copying them when the closure is created. The closure owns that state, so returning it or storing it in a field does not by itself leave a dangling reference. A captured `raw<T>` remains unsafe to dereference. For `thread`, a captured `shared<T>` is accepted only when `T` is a synchronization primitive; other shared mutable data is `E0609` (see **Concurrency and `ThreadSafe`**).
 - **Non-capturing literals emit `[]`.** A closure that captures nothing has no environment; C++ receives a stateless lambda.
 - **No reference capture in 0.1.0.** Capturing a `ref<T>`, `@`, non-copyable values such as `unique<T>`, a rune with a custom destructor, or containers holding them is **E0607**. Copy the value first, pass it as a parameter, or use `shared<T>` for shared ownership. Capture by reference and move-only function values are future work.
 - **Captured variables are read-only inside the closure.** Assigning to a captured variable, taking a reference to it, passing it as a `mut` argument, iterating it with `mut`, or mutating its copied value through a mutating method is **E0608**: the copy cannot mutate the original. Handles such as `shared<T>` and `raw<T>` can still update their target; `ref<T>` and `unique<T>` are already **E0607** when captured. Return a value, or share state explicitly with `shared<T>` and synchronization.
@@ -1245,7 +1245,7 @@ Rules:
 
 - **`raw<T>` operations require `unsafe`.** The type may appear in a signature, but creating, reading, writing, or doing arithmetic on a raw pointer outside `unsafe` is a compile error.
 - **`static mut` access requires `unsafe`.** Reading or writing a `static mut` variable in safe code is a compile error.
-- **Non-`ThreadSafe` transfers require `unsafe`** (target rule). **Not enforced in 0.1.0:** there is no `ThreadSafe` analysis, so this bullet is a design goal, not a compiler guarantee.
+- **A `ThreadSafe` transfer is required for `thread` captures.** A direct lambda or top-level function may be passed to `thread`; every captured value must be copiable and structurally thread-safe. Unsafe copyable captures such as `raw<T>`, `function<...>`, `any`, string views or `shared<vector<T>>` produce `E0609`, even inside `unsafe`. `ref<T>`, `@`, `unique<T>` and other non-copiable captures produce `E0607` first. See **Concurrency and `ThreadSafe`**.
 - **An unsafe function is unsafe to call.** Calling it from safe code requires wrapping the call in `unsafe` (or being inside another unsafe function).
 - **Keep `unsafe` blocks as small as possible.** The larger the block, the more code loses compiler guarantees.
 - **Justify every `unsafe` with a comment.** Inside an unsafe block, the compiler trusts the programmer — say why that trust is warranted.
@@ -1261,36 +1261,78 @@ Rules:
 - **Movimiento**: pasar un `unique<T>` a un parámetro por valor lo mueve, también a través de `campo` e `índice`; usar la raíz después da `E0601`.
 - **`unsafe`**: obligatorio para `*p` sobre `raw<T>`, para crear `raw<T>(ref(x))`, para leer o escribir `static mut`, para `get_unchecked` y para llamar a una función `unsafe`. Las conversiones estrechas dentro de `unsafe` siguen el mismo camino que `as`.
 
-### Concurrency (experimental in 0.1.0)
+### Concurrency and `ThreadSafe`
 
-**Real state:** `thread` maps to `std::thread`; `mut t = thread(...)` and
-`.join()` / `.detach()` work. The checker does **not** implement `ThreadSafe`,
-`Send` or `Sync`. Closures capture by copy, so they no longer alias stack
-locals; a captured `shared<T>` with mutable state can still race because the
-checker does not verify synchronization. Do not treat safe code as race-free in
-0.1.0; use `atomic<T>`, `mutex` or `shared_mutex` explicitly and inspect the
-generated C++.
+`thread` maps to `std::thread` in C++ and is not available in the JS backend.
+The checker applies a conservative structural `ThreadSafe` rule to the values
+captured by the thread function. It is not `Send`/`Sync`, has no keywords, and
+does not analyze module globals or native library internals.
 
-1. **Implemented — isolation of `static mut`:** Reading or writing a `static mut`
-   variable in safe code is a **compile error**; it may only be accessed inside
-   an `unsafe` block or `unsafe` function. For safe mutable module-level state,
-   declare `const` with `atomic<T>`, or wrap the state in a `mutex` or
-   `shared_mutex` (emitted as non-`const` `static`/`inline` C++20 synchronization
-   primitives so `.lock()` / `.fetch_add()` compile cleanly while PenguScript
-   forbids reassigning the binding).
-2. **Target — structural `ThreadSafe` verification (not implemented):** When
-   spawning a `thread` or passing data across threads, the compiler should
-   structurally verify that every captured or passed value is safe for
-   concurrent execution:
-   - **Safe (`ThreadSafe`):** Values passed by copy/move containing no `raw<T>`
-     or `ref<T>` (`int`, `string`, `vector<T>`, `rune`s of `ThreadSafe` fields,
-     `unique<T>` moved into the thread), `atomic<T>`, `mutex`, `shared_mutex`,
-     and `shared<T>` where `T` is immutable or synchronized.
-   - **Rejected in safe code (target):** Passing `raw<T>`, `ref<T>` borrowing a
-     local stack variable, or unsynchronized mutable containers/runes across a
-     thread boundary should be a **compile error** and require `unsafe`.
+**What is verified in 0.1.0:**
 
-This example has no shared mutable state and is compiled in CI:
+- `thread` takes exactly one zero-parameter function: a direct lambda or a
+  top-level function. A local variable of function type is rejected because its
+  captures cannot be inspected.
+- The lambda captures by copy (Phase 2). Each captured value must be copiable
+  and thread-safe. A non-copiable capture is already `E0607`; a copiable but
+  thread-unsafe capture is `E0609`.
+- Thread-safe by value: primitives except `*_view` string views, owned strings,
+  `optional<T>`, arrays, tuples, ranges, pure containers of thread-safe values
+  (`vector`, `map`, `set`, `unordered_map`, `unordered_set`, `deque`, `list`,
+  `pair`, `bitset`), runes whose own and inherited fields are safe (without a
+  custom destructor or `meld`), and omens with safe payloads.
+- Synchronization primitives participate through `shared<T>`:
+  `shared<atomic<T>>`, `shared<mutex>`, `shared<shared_mutex>` and
+  `shared<condition_variable>` are accepted. Capturing `atomic`, `mutex`,
+  `shared_mutex` or `condition_variable` directly is `E0607`: they are not
+  copyable.
+- `shared<T>` is accepted only when `T` is one of those synchronization
+  primitives. `shared<vector<int>>`, `shared<rune>` and other mutable shared
+  data are rejected with `E0609` until an immutable/synchronized wrapper
+  exists.
+- Rejected with `E0609`: `raw<T>`, `function<...>`, `any`, `weak<T>`, string
+  views, unknown/opaque named types, and `File` because copying the handle does
+  not create an independent resource. Non-copiable values such as `unique<T>`,
+  `ref<T>` and `@` are rejected earlier with `E0607`.
+- `join()` and `detach()` mutate the `std::thread`, so the binding must be
+  `mut`: `mut t = thread(...); t.join()`.
+
+Module globals are not part of this check. For shared global state use
+`const` with `atomic<T>`, or wrap it in `mutex`/`shared_mutex`; `static mut`
+still requires `unsafe`.
+
+```pengu
+invoke "std/io"
+
+worker = (steps: int) -> void
+  io::println("trabajo #{steps}")
+
+main = -> void
+  n = 41
+  mut t = thread(() -> void
+    io::println("#{n + 1}")
+  )
+  t.join()
+```
+
+```c++
+#include <iostream>
+#include <thread>
+
+void worker(int steps) {
+  std::cout << "trabajo " << steps << '\n';
+}
+
+int main() {
+  int n = 41;
+  std::thread t([n]() -> void {
+    std::cout << (n + 1) << '\n';
+  });
+  t.join();
+}
+```
+
+This example is compiled in CI:
 
 <!-- compile -->
 ```pengu
@@ -1306,21 +1348,10 @@ main = -> void
   t.join()
 ```
 
-```c++
-#include <iostream>
-#include <thread>
-
-void worker(int steps) {
-  std::cout << "trabajo " << steps << '\n';
-}
-
-int main() {
-  std::thread t([]() -> void {
-    worker(1000);
-  });
-  t.join();
-}
-```
+**Deliberately not implemented in 0.1.0:** capture by reference, moving a
+`unique<T>` into a thread, `Send`/`Sync` type names, a proof that
+`shared<rune>` is internally synchronized, and analysis of globals or foreign
+callbacks. These require explicit future phases.
 
 ### Choosing a type — quick reference
 

@@ -112,6 +112,7 @@ Formato: `archivo:línea:columna: severidad[código]: mensaje`.
 | E0606 | `borrow_across_await` | Un `ref<T>` local seguiría vivo después de un `await`. |
 | E0607 | `invalid_closure_capture` | Una closure intenta capturar `ref<T>`, `@`, un valor no copiable como `unique<T>` o una rune con destructor propio. La captura es por copia. |
 | E0608 | `captured_mutation` | Una closure intenta asignar a una variable capturada, tomar una referencia a ella, pasarla como argumento `mut`, recorrerla con `mut` o mutar su copia mediante un método mutante. La copia no puede mutar el original; los handles `shared`/`raw` sí pueden actualizar su destino. |
+| E0609 | `thread_unsafe` | Una captura copiable o el argumento de `thread` no es seguro para otro hilo: `raw<T>`, `function<...>`, `any`, `weak<T>`, string views, `shared<T>` no sincronizado, un tipo desconocido, o el argumento no es una lambda directa/función de nivel superior sin argumentos. `ref<T>`, `@`, `unique<T>` y otros valores no copiables se rechazan antes con `E0607`. |
 
 ## Runes y omens (E07xx)
 

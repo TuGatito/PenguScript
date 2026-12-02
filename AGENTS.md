@@ -99,7 +99,11 @@ fragmento, déjalo sin marca y no lo presentes como programa autónomo.
 - No deuda técnica: nada de `TODO` huérfano, código muerto, flags sin usar,
   ramas “temporales” o tests desactivados sin issue.
 - No prometas seguridad no implementada. En particular, a día de hoy:
-  - `ThreadSafe`/`Send`/`Sync` **no** existen en el checker;
+  - `thread` aplica una comprobación estructural conservadora de capturas
+    (`E0609`): valores copiables sin estado mutable compartido, y `shared<T>`
+    solo para `atomic`/`mutex`/`shared_mutex`/`condition_variable`. No existen
+    `Send`/`Sync` como nombres ni se analizan globales, cuerpos de funciones de
+    nivel superior o bibliotecas nativas;
   - las closures capturan **por copia**; capturar `ref<T>`, `@`, un valor no
     copiable o una rune con destructor propio es `E0607`, y mutar una captura
     es `E0608`. La captura por referencia y los valores move-only requieren una

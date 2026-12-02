@@ -370,6 +370,8 @@ export const MUTATING_MEMBERS = new Set([
   "reset",
   "flip",
   "shuffle",
+  "join",
+  "detach",
 ]);
 
 export function check_mut_receiver(
