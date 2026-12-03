@@ -502,6 +502,7 @@ Estos enlaces describen objetos de JavaScript: compilar un archivo que invoque
 - [`docs/releases.md`](docs/releases.md): tags, artefactos standalone, CI multiplataforma y límites de publicación.
 - [`docs/testing.md`](docs/testing.md): `pengu test` y la convención `*.test.pengu`.
 - [`docs/api_docs.md`](docs/api_docs.md): `pengu doc`, la referencia Markdown de la API de un proyecto y sus límites.
+- [`docs/libraries.md`](docs/libraries.md): política de librerías puras, bindings, híbridos y nombres mágicos.
 - [`docs/cheatsheet.md`](docs/cheatsheet.md): chuleta del lenguaje, con las secciones de objetos del host y de funciones `async`.
 - `docs/errors.md`: catálogo de códigos de diagnóstico.
 - [`scratch/plan_typescript.md`](scratch/plan_typescript.md): plan por fases.

@@ -4,6 +4,22 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 8: constitución del ecosistema de librerías
+
+- Añadida `docs/libraries.md` con la política de ecosistema: portar es una
+  inversión, no un objetivo; las librerías masivas o profesionales se enlazan,
+  no se reescriben mal.
+- Definidos los contratos de librería pura (`kind = "pengu"`), binding
+  (`cpp`/`js`/`hybrid`) e híbrido, con sus garantías, límites y documentación
+  obligatoria.
+- Creado el grimorio inicial de nombres mágicos para librerías puras y la regla
+  de que no pueden usar el nombre de la librería original.
+- Añadidas las reglas duras de admisión, calidad, benchmarks, unsafe interno,
+  callbacks y cadena de suministro.
+- Ampliado `AGENTS.md` con la esencia del lenguaje, cómo investigar, probar,
+  documentar y corregir errores, y cómo decidir entre una librería pura y un
+  binding.
+
 ## Fase 7: registro estático y `pengu publish`
 
 - **Índice estático**: un registro es un directorio con `index.json`
