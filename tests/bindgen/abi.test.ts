@@ -1,14 +1,21 @@
-// F6: paridad de ABI con C/C++ en un tipo que mezcla unión, bitfields y
-// arrays. El sondeo C++ imprime sizeof/alignof/offsetof y se compara con la
-// medición real de `pengu size`.
+// F6/F9: paridad de ABI con C/C++ en tipos que mezclan struct, unión,
+// bitfields, arrays, callbacks y punteros. La sonda C++ imprime
+// sizeof/alignof/offsetof y se compara con la medición real de `pengu size`
+// usando el mismo compilador. El fixture `bridge.h` también cruza una
+// llamada real con buffer `char*`, struct por valor y callback.
 
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { compile_file } from "../../src/driver/compile.ts";
 import { run_size } from "../../src/cli/size_command.ts";
+import { run_bindgen } from "../../src/cli/bindgen_command.ts";
+import { parse_args } from "../../src/cli/args.ts";
+import { find_clang } from "../../src/bindgen/clang_ast.ts";
+import { run_abi_probe, cpp_compiler } from "./abi_probe.ts";
+import { build_object, c_compiler } from "./native.ts";
 
 const C_SOURCE = [
   'extern "C" {',
@@ -67,17 +74,33 @@ interface SizeRow {
   readonly fields: readonly { readonly name: string; readonly offset?: number; readonly size: number; readonly width?: number }[];
 }
 
-function c_compiler(): string | undefined {
-  for (const candidate of ["c++", "g++", "clang++"]) {
-    const probe = spawnSync(candidate, ["--version"], { encoding: "utf8" });
-    if (probe.status === 0) return candidate;
+const HEADER = join(import.meta.dir, "..", "fixtures", "native", "bridge.h");
+
+// El binding generado se mide a partir de sus propias declaraciones de tipo.
+// Se conserva `realm bridge` para que los nombres coincidan con el `.d.pengu`;
+// se descartan `invoke`, `extern` y `define`, que no afectan al layout.
+function type_declarations(text: string): string {
+  const kept: string[] = [];
+  let in_type = false;
+  for (const line of text.split("\n")) {
+    if (line.trim() === "") {
+      if (in_type) kept.push(line);
+      continue;
+    }
+    if (!line.startsWith(" ")) {
+      in_type =
+        line === "realm bridge" ||
+        /^(rune|meld|omen|seal|opaque|alias|callback) /.test(line);
+    }
+    if (in_type) kept.push(line);
   }
-  return undefined;
+  kept.push("", "rune AbiPointerProbe", "  p: raw<void>", "", "main = -> void", "  pass", "");
+  return kept.join("\n");
 }
 
 describe("ABI de uniones, bitfields y arrays", () => {
   test("coincide con C++ y cruza llamadas por valor", () => {
-    const compiler = c_compiler();
+    const compiler = cpp_compiler();
     if (compiler === undefined) return;
 
     const dir = mkdtempSync(join(tmpdir(), "pengu-abi-"));
@@ -94,7 +117,7 @@ describe("ABI de uniones, bitfields y arrays", () => {
 
       const source = join(dir, "main.pengu");
       writeFileSync(source, PENGU);
-      const measured = run_size([source], { json: true });
+      const measured = run_size([source], { json: true, compiler });
       expect(measured.exit_code).toBe(0);
       const payload = JSON.parse(measured.output) as { types: SizeRow[] };
       const row = payload.types.find((item) => item.name === "main_realm::Mezcla");
@@ -120,6 +143,194 @@ describe("ABI de uniones, bitfields y arrays", () => {
       const ran = spawnSync(result.binary_path as string, [], { encoding: "utf8" });
       // 7*100 + 3*10 + 5 + 4 = 739
       expect(ran.stdout).toBe("739\np\n7\n");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+});
+
+const IMPLEMENTATION = [
+  '#include "bridge.h"',
+  "#include <string.h>",
+  "",
+  "int bridge_llenar(char *destino, int capacidad) {",
+  '  if (capacidad < 7) return -1;',
+  '  memcpy(destino, "puente", 7);',
+  "  return 6;",
+  "}",
+  "",
+  "int bridge_medir(const char *texto) {",
+  "  int n = 0;",
+  "  while (texto[n] != '\\0') n++;",
+  "  return n;",
+  "}",
+  "",
+  "BridgePoint bridge_punto(float x, float y) {",
+  "  BridgePoint p = {x, y};",
+  "  return p;",
+  "}",
+  "",
+  "int bridge_registrar(BridgeCallback callback, BridgeState *estado) {",
+  "  BridgeState local;",
+  "  if (estado == 0) {",
+  "    memset(&local, 0, sizeof local);",
+  "    estado = &local;",
+  "  }",
+  "  estado->activo = 1;",
+  "  estado->nivel = 5;",
+  "  callback(estado, 7);",
+  "  return (int)estado->activo + (int)estado->nivel;",
+  "}",
+  "",
+].join("\n");
+
+describe("ABI de un binding nativo", () => {
+  test("el binding generado conserva sizeof, alignof y offsetof de bridge.h", () => {
+    if (find_clang() === undefined) return;
+    const compiler = cpp_compiler();
+    if (compiler === undefined) return;
+
+    const dir = mkdtempSync(join(tmpdir(), "pengu-abi-bridge-"));
+    try {
+      const header = join(dir, "bridge.h");
+      copyFileSync(HEADER, header);
+      const binding = join(dir, "bridge.d.pengu");
+      const generated = run_bindgen(
+        parse_args(["bindgen", header, "--out", binding, "--realm", "bridge"]),
+      );
+      expect(generated.exit_code).toBe(0);
+
+      const text = readFileSync(binding, "utf8");
+      for (const needle of [
+        "rune BridgePoint\n  x: float\n  y: float",
+        "meld BridgeValue\n  entero: int\n  real: double",
+        "rune BridgeState\n  punto: BridgePoint\n  valor: BridgeValue\n  bits 1 activo: uint32_t\n  bits 3 nivel: uint32_t\n  etiqueta: array<char, 8>",
+        "callback BridgeCallback = (a0: raw<BridgeState>, a1: int) -> void",
+      ]) {
+        expect(text).toContain(needle);
+      }
+
+      const layout_source = join(dir, "layout.pengu");
+      writeFileSync(layout_source, type_declarations(text));
+      const measured = run_size([layout_source], { json: true, compiler });
+      expect(measured.exit_code).toBe(0);
+      const payload = JSON.parse(measured.output) as { types: SizeRow[] };
+      const row = (name: string): SizeRow => {
+        const found = payload.types.find((item) => item.name === `bridge::${name}`);
+        if (found === undefined) throw new Error(`pengu size no midió «bridge::${name}»`);
+        return found;
+      };
+
+      const probe = run_abi_probe({
+        compiler,
+        dir,
+        header,
+        queries: [
+          { type: "BridgePoint", fields: ["x", "y"] },
+          { type: "BridgeValue", fields: ["entero", "real"] },
+          { type: "BridgeState", fields: ["punto", "valor", "etiqueta"] },
+          { type: "BridgeCallback" },
+          { type: "void*", label: "pointer" },
+        ],
+      });
+
+      // Compara tamaño, alineación y cada desplazamiento medido en C++ con la
+      // fila que `pengu size` obtuvo del binding generado.
+      const compare = (name: string, label = name) => {
+        const measurement = probe.measurements.get(label);
+        if (measurement === undefined) throw new Error(`la sonda de ABI no midió «${label}»`);
+        const layout = row(name);
+        expect(layout.size).toBe(measurement.size);
+        expect(layout.align).toBe(measurement.align);
+        for (const [field, offset] of Object.entries(measurement.offsets)) {
+          const measured_field = layout.fields.find((item) => item.name === field);
+          expect(measured_field?.offset).toBe(offset);
+        }
+        return measurement;
+      };
+
+      compare("BridgePoint");
+      compare("BridgeValue");
+      compare("BridgeState");
+
+      // Los bitfields no admiten `offsetof`: la sonda compara el tamaño total
+      // y `pengu size` confirma los anchos declarados.
+      const state = row("BridgeState");
+      const width = (name: string) => state.fields.find((field) => field.name === name)?.width;
+      expect(width("activo")).toBe(1);
+      expect(width("nivel")).toBe(3);
+      expect(state.fields.find((field) => field.name === "activo")?.offset).toBeUndefined();
+
+      // La runa de sonda demuestra que `raw<void>` usa el mismo ancho y
+      // alineación que `void*` en este compilador y plataforma.
+      const pointer = compare("AbiPointerProbe", "pointer");
+      expect(pointer.size).toBeGreaterThan(0);
+      expect(row("AbiPointerProbe").fields.find((field) => field.name === "p")?.offset).toBe(0);
+
+      // El callback es un puntero a función: la sonda mide su tamaño real;
+      // el cruce de la llamada se prueba en el test siguiente.
+      const callback = probe.measurements.get("BridgeCallback");
+      if (callback === undefined) throw new Error("la sonda de ABI no midió «BridgeCallback»");
+      expect(callback.size).toBeGreaterThan(0);
+      expect(callback.align).toBeGreaterThan(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  test("callback, buffer char* y struct por valor cruzan con el binding generado", () => {
+    if (find_clang() === undefined) return;
+    const cc = c_compiler();
+    if (cc === undefined) return;
+
+    const dir = mkdtempSync(join(tmpdir(), "pengu-abi-cross-"));
+    try {
+      copyFileSync(HEADER, join(dir, "bridge.h"));
+      const binding = join(dir, "bridge.d.pengu");
+      const generated = run_bindgen(
+        parse_args(["bindgen", join(dir, "bridge.h"), "--out", binding, "--realm", "bridge"]),
+      );
+      expect(generated.exit_code).toBe(0);
+      const object = build_object(cc, dir, "bridge_impl", IMPLEMENTATION);
+
+      const source = join(dir, "main.pengu");
+      writeFileSync(
+        source,
+        [
+          'invoke "std/io"',
+          'invoke "std/ffi"',
+          'invoke "./bridge"',
+          "",
+          "aviso = (estado: raw<bridge::BridgeState>, codigo: int) -> void",
+          '  io::println("callback: #{codigo}")',
+          "",
+          "main = -> void",
+          "  p = bridge::bridge_punto(1.5, 2.5)",
+          '  io::println("punto: #{p.x} #{p.y}")',
+          '  mut texto = ffi::cstring("", 8)',
+          "  escritos = bridge::bridge_llenar(mut ref(texto), 8)",
+          '  io::println("buffer: #{escritos} #{texto.text()}")',
+          '  io::println("medir: #{bridge::bridge_medir("puente")}")',
+          '  io::println("registrar: #{bridge::bridge_registrar(aviso, nullptr)}")',
+          "",
+        ].join("\n"),
+      );
+
+      const result = compile_file(source, { link: [object] });
+      if (!result.ok) throw new Error(result.output);
+      if (result.binary_path === undefined) throw new Error("sin binario");
+      const ran = spawnSync(result.binary_path, [], { encoding: "utf8" });
+      expect(ran.status).toBe(0);
+      expect(ran.stdout).toBe(
+        [
+          "punto: 1.5 2.5",
+          "buffer: 6 puente",
+          "medir: 6",
+          "callback: 7",
+          "registrar: 6",
+          "",
+        ].join("\n"),
+      );
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

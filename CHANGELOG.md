@@ -6,6 +6,18 @@ sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 
 ## Fase 9: puentes confiables
 
+- Añadido `tests/bindgen/abi_probe.ts`, un generador determinista de sondas ABI:
+  declara tipos y campos, compila un programa C++ contra la cabecera real e
+  imprime `sizeof`, `alignof` y `offsetof` con el compilador que ejecuta la
+  prueba. No hay tamaños hardcodeados.
+- Ampliado `tests/bindgen/abi.test.ts` para medir el `.d.pengu` generado desde
+  `tests/fixtures/native/bridge.h` y compararlo con C++ usando el mismo
+  compilador: struct con array, unión, bitfields, callback y puntero. Un
+  segundo caso enlaza una implementación C del fixture y cruza `BridgePoint`
+  por valor, `char*`/`const char*` y un callback real.
+- Actualizado `docs/bindings.md` con el mecanismo de sonda, el requisito de
+  compilador y el límite honesto de los bitfields y de las plataformas no
+  probadas.
 - Añadida la tabla `[binding]` de `pengu.toml` para fijar el upstream de un
   binding nativo: `upstream`, `version`, `source` y `checksum`, con `vendored`
   opcional y `[binding.generated]` para los `.d.pengu` comprometidos. Solo se

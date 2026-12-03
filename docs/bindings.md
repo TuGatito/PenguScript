@@ -140,12 +140,25 @@ demuestra que el layout coincida con el compilador nativo.
 
 Patrón mínimo, ya usado por `tests/bindgen/abi.test.ts`:
 
-1. un programa C/C++ imprime `sizeof`, `alignof` y `offsetof` de los tipos
-   relevantes;
-2. un programa PenguScript declara los mismos tipos y llama a `pengu size
-   --fields` para medir bytes, alineación y desplazamientos;
-3. el test compara ambos resultados;
-4. además, se cruza una llamada real por valor en ambos sentidos.
+1. se declaran las consultas (`tipo`, campos no-bitfield) y
+   `tests/bindgen/abi_probe.ts` genera un programa C++ que incluye la cabecera
+   real y imprime `sizeof`, `alignof` y `offsetof` con el compilador que
+   ejecuta la prueba;
+2. un programa PenguScript declara los mismos tipos y `pengu size` los mide con
+   ese mismo compilador;
+3. el test compara ambos resultados; no hay tamaños ni desplazamientos
+   hardcodeados, así que un cambio de plataforma o compilador mueve los dos
+   lados a la vez;
+4. además, se cruza una llamada real por valor, por puntero y por callback en
+   ambos sentidos.
+
+El fixture `tests/fixtures/native/bridge.h` cubre struct con array, unión
+(`meld`), bitfields, callback y punteros (`char *`/`const char *`). La prueba
+genera el `.d.pengu` con `pengu bindgen`, mide sus declaraciones de tipo y las
+compara con la cabecera, y después enlaza una implementación C del fixture para
+comprobar el callback, el buffer `char *` y el struct por valor. Un bitfield no
+admite `offsetof`: su cobertura es el tamaño total del struct y los anchos que
+reporta `pengu size`.
 
 El fixture debe incluir, cuando el binding los use:
 
@@ -320,10 +333,15 @@ Además:
   simbólicos internos.
 - `pengu audit` no regenera enlaces; la deriva del generador se detecta con
   `pengu bindgen --check`.
-- Las sondas de ABI se escriben a mano por binding; no hay generación
-  automática de sondas para cualquier cabecera.
+- Las sondas de ABI se declaran a mano por binding; `abi_probe.ts` genera el
+  programa C++ de medición, pero no extrae consultas automáticamente de una
+  cabecera cualquiera.
+- Las sondas requieren un compilador C++ (`c++`, `g++` o `clang++`) y, para el
+  `.d.pengu`, clang. Si faltan, la suite omite la prueba: no se convierte una
+  máquina sin toolchain en una garantía de ABI.
 - El layout de bitfields es *implementation-defined* y solo está verificado en
-  GCC/Clang LP64.
+  GCC/Clang LP64. La sonda lo comprueba en la plataforma que ejecuta la prueba;
+  no extrapola ese resultado a MSVC.
 - `ts-bindgen` comparte la reproducibilidad y `--check`, pero su contrato es de
   objetos del host JavaScript, no de ABI de C.
 - No hay firma criptográfica de binarios nativos ni verificación de símbolos de
@@ -342,4 +360,6 @@ implementada, se dice.
 - [`docs/packages.md`](packages.md): manifiesto, lock, checksums y registro.
 - [`docs/errors.md`](errors.md): códigos de diagnóstico estables.
 - `tests/bindgen/reproducibility.test.ts`: reproducibilidad y `--check`.
-- `tests/bindgen/abi.test.ts`: sondas `sizeof`/`alignof`/`offsetof`.
+- `tests/bindgen/abi.test.ts`: sondas `sizeof`/`alignof`/`offsetof` y cruce de
+  callback, buffer y struct.
+- `tests/bindgen/abi_probe.ts`: generador de la sonda C++ contra una cabecera.
