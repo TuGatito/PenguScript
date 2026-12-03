@@ -166,12 +166,18 @@ La regla completa está en `docs/libraries.md`. Resumen operativo:
   declarativo cuando no hay fuente vendorizada.
 - No promete seguridad sobre el código nativo.
 - No usa scripts de instalación.
+- Un binding opcional es un paquete independiente: una familia pura no lo
+  declara como dependencia y el nativo solo entra si el proyecto declara el
+  binding.
 
 ### Nombres
 
-- Puras: `tinta` (HTTP), `bruma` (JSON), `sello` (criptografía), `eco` (logs),
-  `umbral` (routing), `vela` (configuración), `faro` (observabilidad).
-- Bindings: nombre upstream.
+- Puras de F10: `bruma` (JSON/TOML/CSV), `sello` (criptografía), `eco` (logs),
+  `vela` (configuración).
+- Puras de F11: `tinta` (HTTP), `umbral` (routing), `faro` (observabilidad).
+- Bindings: nombre upstream. Las capacidades oficiales usan el sufijo
+  documentado `familia-capacidad` (`bruma-yaml`, `sello-tls`, `sello-aes`,
+  `sello-sign`) y nunca se presentan como puras.
 - Híbridos: nombre mágico si la API pública es pura; nombre upstream si la API
   pública expone el binding. La documentación debe decirlo sin ambigüedad.
 

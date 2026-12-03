@@ -1,8 +1,10 @@
 # Librerías y bindings de PenguScript
 
-Estado: **F8, constitución del ecosistema**. Este documento define qué se
-considera una librería pura, un binding y una capa híbrida, cómo se nombran y
-qué debe demostrar cada una antes de publicarse.
+Estado: **F10.0, contrato de familias oficiales**. F8 fijó la constitución del
+ecosistema: qué es una librería pura, un binding y una capa híbrida. F10.0
+clasifica las familias oficiales de la fase 10, su inclusión condicional y el
+contrato de API que deberán cumplir. **Las librerías de F10 todavía no están
+implementadas**: este documento es el contrato, no el anuncio de una entrega.
 
 No es una lista de deseos. Es el contrato que deben cumplir las librerías
 oficiales y la guía que deben seguir las de terceros.
@@ -143,13 +145,13 @@ y una revisión humana, no una validación lingüística automática.
 
 | Nombre | Dominio propuesto | Estado |
 | --- | --- | --- |
-| `tinta` | HTTP / cliente y servidor | Propuesto |
-| `bruma` | JSON / serialización | Propuesto |
-| `sello` | Criptografía / firmas | Propuesto |
-| `eco` | Logs / eventos | Propuesto |
-| `umbral` | Routing / middleware | Propuesto |
-| `vela` | Configuración | Propuesto |
-| `faro` | Observabilidad / métricas | Propuesto |
+| `bruma` | JSON / TOML / CSV / serialización | Aprobado para F10 |
+| `sello` | Criptografía / entropía / UUID | Aprobado para F10 |
+| `eco` | Logs / eventos | Aprobado para F10 |
+| `vela` | Configuración | Aprobado para F10 |
+| `tinta` | HTTP / cliente y servidor | Reservado para F11 |
+| `umbral` | Routing / middleware | Reservado para F11 |
+| `faro` | Observabilidad / métricas | Reservado para F11 |
 
 Los nombres se reservan solo cuando hay un mantenedor, un alcance y un plan de
 tests. Una propuesta de nombre no es una librería.
@@ -202,29 +204,433 @@ Checklist para aceptar una librería en el ecosistema:
 - [ ] `pengu audit` limpio.
 - [ ] CI verde.
 
-## 9. Roadmap
+## 9. Fase 10 — familias de paquetes oficiales
+
+F10 entrega cuatro familias oficiales en este orden: **bruma → sello → eco →
+vela**. `tinta`, `umbral` y `faro` no forman parte de F10: pasan a F11.
+
+Esta sección es el contrato de F10.0. No implementa ninguna librería, no añade
+código nativo y no crea diagnósticos nuevos. Cada API descrita aquí se
+implementará en su corte correspondiente y no se anunciará como disponible
+hasta que exista, tenga tests y pase la auditoría.
+
+### 9.1 Tres capas que no se mezclan
+
+| Capa | Ubicación | `kind` | Código nativo | Presencia | Ejemplos |
+| --- | --- | --- | --- | --- | --- |
+| Núcleo estándar | `std/` | no aplica | Solo runtime del compilador; nunca un upstream de terceros | Siempre embebido | `std/json`, `std/log`, `std/crypto` |
+| Paquete oficial puro | Paquete separado | `pengu` | Ninguno | Opt-in | `bruma`, `sello`, `eco`, `vela` |
+| Binding oficial | Paquete separado | `cpp`, `js` o `hybrid` | Upstream fijado y opcional | Opt-in | `bruma-yaml`, `sello-tls`, `sello-aes`, `sello-sign` |
+
+El núcleo estándar no es el lugar para una librería de terceros. Un paquete
+oficial puro no declara `[native]`, no expone `unsafe`, `raw<T>` ni `extern` en
+su API y no depende de un binding. Un binding conserva la naturaleza nativa y
+se documenta como tal.
+
+La biblioteca estándar actual está embebida y no tiene *tree-shaking*. Por eso
+las familias oficiales son paquetes separados: el usuario declara solo la
+familia pura que necesita y, si la necesita, la capacidad nativa concreta. Un
+paquete puro no arrastra el nativo de sus bindings.
+
+### 9.2 Inclusión condicional
+
+- El paquete puro (`bruma`, `sello`, `eco`, `vela`) no contiene `[native]`,
+  `c_sources`, `static_libs`, `shared_libs` ni `links` de terceros.
+- Cada capacidad nativa es un paquete de binding independiente. Instalar o
+  declarar `sello` no instala `sello-tls`, `sello-aes` ni `sello-sign`.
+- El código nativo de un binding solo entra en el plan de compilación si ese
+  paquete de binding figura en el grafo de dependencias del proyecto. No hay
+  *features* opcionales ni activación implícita por invocar un símbolo.
+- Una familia pura no puede depender de un binding. La dependencia va en el
+  sentido contrario: el binding puede usar los tipos y errores de la familia,
+  nunca al revés.
+- En `--target js` se ignora `[native]`; el núcleo puro debe funcionar en ambos
+  targets. Un binding `js` solo se usa con JavaScript y uno `cpp` solo con C++.
+- `pengu audit` verifica versión, checksum, árbol vendorizado y `.d.pengu`
+  generados. Un binding sin esa metadata no cumple este contrato.
+- Los nombres de las capacidades nativas son `familia-capacidad`
+  (`bruma-yaml`, `sello-tls`, `sello-aes`, `sello-sign`). Es una excepción
+  explícita y documentada a la regla de “el binding conserva el nombre del
+  upstream”: el sufijo identifica la familia, el paquete sigue siendo un
+  binding, y su README debe decir en la primera línea qué upstream envuelve.
+
+No se promete que un binding declarado pero no usado quede fuera del enlace:
+hoy el plan nativo recorre el grafo de dependencias completo. La garantía es
+más simple y verificable: **si el paquete de binding no está en el grafo, no
+hay código nativo suyo**.
+
+Las primitivas mínimas del runtime que necesita un paquete puro —por ejemplo,
+entropía del sistema o borrado seguro— no son un binding: viven en el runtime
+del compilador, se auditan con el núcleo y no arrastran un upstream. La
+inclusión condicional se aplica al código nativo de terceros.
+
+### 9.3 Política de licencias
+
+Solo se aceptan estas licencias, tanto en paquetes puros como en bindings:
+
+| Licencia | SPDX | Estado |
+| --- | --- | --- |
+| MIT | `MIT` | Permitida |
+| BSD de 2 cláusulas | `BSD-2-Clause` | Permitida |
+| BSD de 3 cláusulas | `BSD-3-Clause` | Permitida |
+| Apache 2.0 | `Apache-2.0` | Permitida |
+| ISC | `ISC` | Permitida |
+
+Se rechazan GPL, AGPL, LGPL, MPL, SSPL, Commons Clause, licencias ausentes y
+cualquier copyleft fuerte o cláusula de campo de uso. La lista anterior es
+cerrada: una licencia que no aparezca en ella no se admite sin una decisión
+explícita que modifique este documento.
+
+Todo binding debe incluir:
+
+- `license` con el identificador SPDX en `pengu.toml`;
+- el texto de `LICENSE` del upstream y un `NOTICE` cuando la licencia lo exija
+  (Apache 2.0);
+- `upstream`, `version`, `source` y `checksum` en `[binding]`, sin ramas ni
+  comodines;
+- el árbol vendorizado, si existe, con su licencia y su checksum verificable;
+- los `.d.pengu` generados con su checksum en `[binding.generated]`;
+- `pengu audit` limpio y la atribución visible en el README del paquete.
+
+La licencia del upstream no se copia al núcleo estándar. Un binding sigue
+siendo un binding aunque su licencia sea compatible.
+
+### 9.4 Familias y decisiones de F10
+
+| Familia | Rol | Núcleo puro | Bindings opcionales de F10 |
+| --- | --- | --- | --- |
+| `bruma` | Serialización y configuración de documentos | JSON, TOML y CSV | `bruma-yaml` (libyaml, MIT) |
+| `sello` | Criptografía, entropía e identificadores | SHA-256/512/SHA3-256, HMAC, HKDF, PBKDF2, comparación en tiempo constante, zeroize, bytes aleatorios y UUID v4/v7 | `sello-tls`, `sello-aes`, `sello-sign` |
+| `eco` | Logs y eventos estructurados | Niveles, registros, campos, sinks y logger explícito | Ninguno en F10 |
+| `vela` | Configuración por capas | Capas, precedencia, rutas, accesos tipados y procedencia | Ninguno en F10; usa `bruma-yaml` si se necesita YAML |
+
+`tinta` (HTTP), `umbral` (routing) y `faro` (observabilidad) se reservan para
+F11. No se implementan, no se documentan como disponibles y no se incluyen en
+la matriz de entrega de F10.
+
+#### Decisión sobre YAML en `bruma`
+
+YAML no se implementa como parser puro en F10. El núcleo puro de `bruma` cubre
+JSON, TOML y CSV; YAML queda en el binding opcional `bruma-yaml`, sobre
+libyaml (MIT). La razón es de seguridad y de coste: YAML 1.1/1.2 incluye
+anclas, alias, etiquetas, claves de fusión, tipado implícito, múltiples
+documentos y una superficie adversarial enorme. Un port apresurado sería una
+caja negra peor que un binding honesto. `bruma-yaml` debe aplicar límites de
+profundidad, número de nodos, alias y tamaño, rechazar etiquetas desconocidas
+y documentar que su semántica es la de libyaml, no una promesa de YAML puro.
+
+### 9.5 Matriz de cobertura
+
+| Capacidad | `std` 0.1.0 | F10 | F11 |
+| --- | --- | --- | --- |
+| JSON | `std/json` con `Value`, `parse`, `stringify` y `pretty` | `bruma` con modelo unificado y límites explícitos | — |
+| TOML | No existe | `bruma` (TOML 1.0) | — |
+| CSV | No existe | `bruma` (RFC 4180) | — |
+| YAML | No existe | Solo binding opcional `bruma-yaml` | — |
+| SHA-256 | `std/crypto::sha256` | `sello` con `Algorithm` y `Digest` | — |
+| SHA-512 y SHA3-256 | No existen | `sello` | — |
+| HMAC, HKDF y PBKDF2 | No existen | `sello` | — |
+| Comparación en tiempo constante y zeroize | No existen | `sello` | — |
+| Entropía criptográfica | No existe; `std/random` no es CSPRNG | `sello` | — |
+| UUID v4/v7 | No existe; `std/uuid` solo está previsto | `sello` | — |
+| Logs estructurados | `std/log` con niveles y texto | `eco` con campos, sinks y logger explícito | — |
+| Configuración por capas | No existe | `vela` | — |
+| HTTP | No existe | — | `tinta` |
+| Routing y middleware | No existe | — | `umbral` |
+| Observabilidad y métricas | No existe | — | `faro` |
+
+`std/json`, `std/crypto` y `std/log` siguen siendo válidos. F10 no los elimina
+ni cambia su contrato: `bruma`, `sello` y `eco` son paquetes nuevos con una API
+propia. Cualquier migración del núcleo a una familia se decide en F12, no en
+F10.
+
+### 9.6 Contrato de API por librería
+
+Las firmas son el contrato de F10.0. Se escribirán en el lenguaje cuando se
+implementen; aquí fijan tipos, métodos, errores y límites para que la
+implementación no invente una API distinta.
+
+#### 9.6.1 `bruma` — serialización
+
+Realm `bruma`, paquete `kind = "pengu"`. JSON, TOML y CSV son puros; YAML no.
+
+| Tipo | Forma | Métodos y constructores |
+| --- | --- | --- |
+| `Value` | `omen` con `Null`, `Bool(bool)`, `Int(int)`, `Float(double)`, `Text(string)`, `Datetime(string)`, `Array(vector<Value>)` y `Object(vector<Member>)` | `is_null`, `as_bool`, `as_int`, `as_float`, `as_number`, `as_text`, `as_datetime`, `as_array`, `as_object`, `get(string)`, `at(int)`, `length`, `type_name` |
+| `Member` | `rune { key: string, value: Value }` | `key()`, `value()` |
+| `ParseOptions` | `rune { max_depth: int, max_bytes: size_t, reject_duplicate_keys: bool }` | `default()` con profundidad 128, 8 MiB y duplicados rechazados |
+| `CsvOptions` | `rune { delimiter: char, quote: char, has_header: bool, allow_ragged: bool }` | `default()` y `rfc4180()` |
+| `Table` | `rune { header: vector<string>, rows: vector<vector<string>> }` | `row_count`, `column_count`, `column_index(string)`, `cell(int, int)`, `row(int)`, `to_object_rows()` |
+| `ErrorKind` | `omen` con `Syntax`, `UnexpectedEnd`, `InvalidUtf8`, `DuplicateKey`, `DepthLimit`, `SizeLimit`, `UnsupportedFeature`, `InvalidNumber`, `CsvShape` | `name()` |
+| `Error` | `rune { kind: ErrorKind, message: string, line: int, column: int, path: string }` | `kind()`, `message()`, `line()`, `column()`, `path()`, `to_string()` |
+
+Funciones del núcleo puro:
+
+| Firma | Contrato |
+| --- | --- |
+| `parse_json(text: string, options: ParseOptions = ParseOptions::default()) -> Result<Value, Error>` | RFC 8259; números enteros como `Int`, con fracción o exponente como `Float`; rechaza UTF-8 inválido y claves duplicadas por defecto |
+| `stringify_json(value: Value, pretty: bool = false) -> string` | Salida determinista; orden de `Object` preservado; `Datetime` se emite como texto RFC 3339 y no conserva el tipo al releer |
+| `parse_toml(text: string, options: ParseOptions = ParseOptions::default()) -> Result<Value, Error>` | TOML 1.0; fechas y horas como `Datetime` canónico; tablas y claves duplicadas rechazadas |
+| `stringify_toml(value: Value) -> Result<string, Error>` | Solo emite valores representables en TOML; `Null` es `UnsupportedFeature` |
+| `parse_csv(text: string, options: CsvOptions = CsvOptions::default()) -> Result<Table, Error>` | RFC 4180; comillas, comas y saltos embebidos; filas irregulares rechazadas salvo `allow_ragged` |
+| `stringify_csv(table: Table, options: CsvOptions = CsvOptions::default()) -> string` | Escapa comillas y delimitadores; salida determinista |
+| `parse(text: string, format: Format, options: ParseOptions = ParseOptions::default()) -> Result<Value, Error>` | Despacho explícito para JSON/TOML; CSV usa `parse_csv` |
+| `null_value()`, `bool_value(bool)`, `int_value(int)`, `float_value(double)`, `text_value(string)`, `datetime_value(string)`, `array_value(vector<Value>)`, `object_value(vector<Member>)` | Constructores sin estado global |
+
+`Format` es un `omen` con `Json` y `Toml`; CSV tiene su propia API y no se
+mezcla con `Value`. No hay autodetección por extensión en `bruma`; la
+autodetección pertenece a `vela`.
+
+Contrato de `bruma-yaml` (binding, no núcleo puro):
+
+| Elemento | Contrato |
+| --- | --- |
+| Paquete | `bruma-yaml`, `kind = "cpp"`, realm `bruma_yaml` |
+| Upstream | libyaml 0.2.x, licencia MIT; versión y checksum exactos en `[binding]` |
+| API | `parse(text: string, options: YamlOptions = YamlOptions::safe()) -> Result<bruma::Value, bruma::Error>`, `parse_all(text: string, options: YamlOptions = YamlOptions::safe()) -> Result<vector<bruma::Value>, bruma::Error>`, `stringify(value: bruma::Value) -> Result<string, bruma::Error>` |
+| Límites | YAML 1.1 de libyaml; un documento por `parse`; alias y profundidad acotados; etiquetas personalizadas rechazadas; sin resolución de objetos del host |
+| Seguridad | El binding documenta que libyaml es código nativo; no promete memoria segura ni semántica YAML 1.2 completa |
+
+#### 9.6.2 `sello` — criptografía
+
+Realm `sello`. El paquete `sello` es puro y no contiene código nativo. Las
+operaciones que necesitan el sistema operativo (entropía y borrado seguro) usan
+primitivas auditadas del runtime, no un binding de terceros. La API pública no
+expone `unsafe` ni `raw<T>`.
+
+| Tipo | Forma | Métodos |
+| --- | --- | --- |
+| `Algorithm` | `omen` con `Sha256`, `Sha512`, `Sha3_256` | `name()`, `digest_size()` |
+| `Digest` | `rune { algorithm: Algorithm, bytes: vector<uint8_t> }` | `algorithm`, `bytes`, `len`, `is_empty`, `to_hex`, `to_base64`, `equals_ct(Digest)`, `from_hex(Algorithm, string) -> Result<Digest, Error>` |
+| `Secret` | `rune { bytes: vector<uint8_t> }` | `from_bytes(vector<uint8_t>)`, `len`, `is_empty`, `constant_time_eq(Secret)`, `copy_to(mut vector<uint8_t>)`, `mut zeroize()` |
+| `Uuid` | `rune { bytes: array<uint8_t, 16> }` | `parse(string) -> Result<Uuid, Error>`, `to_string`, `version`, `variant`, `is_nil`, `bytes` |
+| `UuidV7Generator` | `rune { last_millis: int64, counter: uint16 }` | `next() -> Result<Uuid, Error>`; mantiene monotonía dentro del mismo milisegundo sin estado global |
+| `ErrorKind` | `omen` con `InvalidLength`, `InvalidKey`, `InvalidIterations`, `InvalidOutputLength`, `InvalidEncoding`, `EntropyUnavailable`, `InvalidUuid`, `BackendUnavailable`, `BackendFailure` | `name()` |
+| `Error` | `rune { kind: ErrorKind, message: string }` | `kind()`, `message()` |
+
+Funciones del núcleo puro:
+
+| Firma | Contrato |
+| --- | --- |
+| `hash(algorithm: Algorithm, data: vector<uint8_t>) -> Digest` | Sin asignación dinámica oculta; acepta datos vacíos |
+| `sha256`, `sha512`, `sha3_256` | Atajos de `hash` con el algoritmo fijo |
+| `hmac(algorithm: Algorithm, key: vector<uint8_t>, message: vector<uint8_t>) -> Result<Digest, Error>` | Clave vacía permitida; error de longitud solo si el algoritmo no la admite |
+| `hkdf(algorithm: Algorithm, ikm: vector<uint8_t>, salt: vector<uint8_t>, info: vector<uint8_t>, length: int) -> Result<vector<uint8_t>, Error>` | RFC 5869; `length` acotado a `255 * digest_size` |
+| `pbkdf2(algorithm: Algorithm, password: vector<uint8_t>, salt: vector<uint8_t>, iterations: int, length: int) -> Result<vector<uint8_t>, Error>` | RFC 8018; `iterations >= 1` y `length >= 1`; los valores fuera de rango son error, sin límite superior silencioso |
+| `constant_time_eq(a: vector<uint8_t>, b: vector<uint8_t>) -> bool` | Compara longitudes y contenido sin cortocircuito dependiente de los datos |
+| `random_bytes(length: int) -> Result<vector<uint8_t>, Error>` | CSPRNG del sistema; sin fallback a `std/random`; error si la entropía no está disponible |
+| `random_secret(length: int) -> Result<Secret, Error>` | Igual que `random_bytes`, pero devuelve `Secret` |
+| `uuid_v4() -> Result<Uuid, Error>` | RFC 9562, versión 4, bits de variante correctos |
+| `uuid_v7() -> Result<Uuid, Error>` | RFC 9562, versión 7, tiempo Unix en milisegundos y entropía |
+| `uuid_v7_at(unix_millis: int64) -> Result<Uuid, Error>` | Igual que `uuid_v7`, con tiempo explícito; no usa reloj global |
+| `uuid_parse(text: string) -> Result<Uuid, Error>` | Acepta la forma canónica con guiones; rechaza longitudes y caracteres inválidos |
+| `mut zeroize(data: mut vector<uint8_t>)` | Borrado que no se elimina por optimización; no promete borrar copias ya hechas |
+| `mut zeroize_secret(secret: mut Secret)` | Borra el buffer del secreto y lo deja vacío |
+
+Bindings opcionales de `sello` (todos `kind = "cpp"`, nunca puros):
+
+| Paquete | Upstream y licencia | API F10 | Límite explícito |
+| --- | --- | --- | --- |
+| `sello-tls` | OpenSSL 3.x, Apache-2.0 | `TlsConfig`, `TlsStream`, `Certificate`, `PrivateKey`; `connect`, `accept`, `read`, `write`, `close`, `peer_certificate`, `set_alpn` | TLS sobre OpenSSL; no sustituye a la validación de certificados del usuario; no promete seguridad del código nativo |
+| `sello-aes` | OpenSSL 3.x EVP, Apache-2.0 | `AesKey`, `AesGcm`; `seal(nonce, aad, plaintext)`, `open(nonce, aad, ciphertext)` con AES-256-GCM | Solo AEAD; no se exponen ECB, CBC sin autenticación ni modos obsoletos |
+| `sello-sign` | libsodium 1.0.x, ISC | `SigningKey`, `VerifyKey`, `Signature`; `generate_keypair`, `sign`, `verify` | Solo Ed25519; no se inventan formatos de firma ni se reescribe la criptografía |
+
+Reglas de seguridad de `sello`:
+
+- Las implementaciones puras de hash, HMAC, HKDF y PBKDF2 se contrastan con
+  vectores publicados; no se acepta “parece que funciona”.
+- La comparación en tiempo constante no se implementa con `==` de vectores.
+- `zeroize` usa una primitiva que impide el borrado muerto; aun así, no puede
+  borrar copias que el usuario haya hecho antes.
+- No hay generador pseudoaleatorio propio, semilla global ni estado compartido.
+- Los errores nunca incluyen claves, contraseñas, sales ni material secreto.
+- La garantía es de corrección funcional y de disciplina de implementación; no
+  se promete inmunidad formal a canales laterales.
+- TLS, AES y firmas no se implementan a mano en el paquete puro.
+
+#### 9.6.3 `eco` — logs y eventos
+
+Realm `eco`, paquete `kind = "pengu"`. No hay logger global: el usuario crea y
+pasa un `Logger`. El núcleo es síncrono y no abre hilos.
+
+| Tipo | Forma | Métodos |
+| --- | --- | --- |
+| `Level` | `omen` con `Trace`, `Debug`, `Info`, `Warn`, `Error`, `Fatal` | `name()`, `severity()`, `from_text(string) -> Level?` |
+| `FieldValue` | `omen` con `Null`, `Bool(bool)`, `Int(int)`, `Float(double)`, `Text(string)`, `Redacted(string)`, `List(vector<FieldValue>)` | `type_name()` |
+| `Field` | `rune { key: string, value: FieldValue }` | `key()`, `value()` |
+| `Record` | `rune { timestamp_millis: int64, level: Level, target: string, message: string, fields: vector<Field> }` | `field(string) -> FieldValue?`, `has(string)`, `with_field(Field)` |
+| `Sink` | `rune { name: string, write: function<(ref<Record>) -> bool>, flush: function<() -> bool> }` | `name()`, `write(ref<Record>)`, `flush()` |
+| `Logger` | `rune { min_level: Level, target: string, fields: vector<Field>, sinks: vector<Sink> }` | `with_field`, `with_fields`, `with_target`, `child`, `enabled(Level)`, `log(Level, string, vector<Field>) -> bool`, `trace`, `debug`, `info`, `warn`, `error`, `fatal`, `flush() -> bool` |
+| `ErrorKind` | `omen` con `SinkFailed`, `InvalidLevel`, `InvalidField`, `Io` | `name()` |
+| `Error` | `rune { kind: ErrorKind, message: string, sink: string }` | `kind()`, `message()`, `sink()` |
+
+Funciones:
+
+| Firma | Contrato |
+| --- | --- |
+| `field(key: string, value: FieldValue) -> Field` | Constructor; clave vacía es `InvalidField` |
+| `redacted(label: string) -> FieldValue` | Marca explícita; no inspecciona ni adivina secretos |
+| `logger(target: string, sinks: vector<Sink>) -> Logger` | Nivel mínimo `Info`; sin estado global |
+| `console_sink() -> Sink` | Escribe una línea de texto estable |
+| `text_sink(write: function<(string) -> bool>) -> Sink` | Formato de texto documentado |
+| `json_sink(write: function<(string) -> bool>) -> Sink` | Un objeto JSON por registro, con claves ordenadas |
+| `file_sink(path: string) -> Result<Sink, Error>` | Abre en modo append; el error de E/S se conserva |
+| `format_text(record: ref<Record>) -> string` | Determinista y sin ANSI por defecto |
+| `format_json(record: ref<Record>) -> string` | JSON válido y determinista; `Redacted` se emite como texto marcado |
+
+Contrato y límites:
+
+- `log` devuelve `false` si algún sink falla; no silencia errores.
+- Los campos conservan el orden de inserción y las claves duplicadas se
+  rechazan en el constructor del logger.
+- No hay buffering asíncrono, rotación, sampling, syslog, journald ni envío de
+  red en F10.
+- `redacted` es una marca del usuario, no un detector de secretos. La
+  documentación dirá que nunca se deben registrar claves.
+- `eco` no depende de `bruma` para no arrastrar un parser; su formato JSON es
+  propio y estable.
+
+#### 9.6.4 `vela` — configuración
+
+Realm `vela`, paquete `kind = "pengu"`. Depende de `bruma` para el modelo de
+documentos y de `bruma-yaml` solo si el proyecto necesita YAML. No hay lectura
+implícita de entorno ni configuración global.
+
+| Tipo | Forma | Métodos |
+| --- | --- | --- |
+| `Source` | `omen` con `Defaults`, `File(string)`, `Environment(string)` | `name()` |
+| `Layer` | `rune { source: Source, value: bruma::Value, priority: int }` | `source()`, `value()`, `priority()` |
+| `Config` | `rune { layers: vector<Layer> }` | `get(string) -> bruma::Value?`, `has(string)`, `keys(string)`, `get_string`, `get_int`, `get_float`, `get_bool`, `get_list`, `get_table`, `require_string`, `require_int`, `require_bool`, `provenance(string) -> Source?`, `to_value()` |
+| `LoadOptions` | `rune { env_prefix: string, parse_env_scalars: bool, required: bool }` | `default()` |
+| `ErrorKind` | `omen` con `Missing`, `TypeMismatch`, `Parse`, `DuplicateLayer`, `InvalidPath`, `UnsupportedFormat`, `Io` | `name()` |
+| `Error` | `rune { kind: ErrorKind, path: string, message: string }` | `kind()`, `path()`, `message()` |
+
+Funciones:
+
+| Firma | Contrato |
+| --- | --- |
+| `defaults(value: bruma::Value) -> Layer` | Prioridad 0; capa base |
+| `from_text(text: string, format: bruma::Format, source: Source = Source::Defaults) -> Result<Layer, Error>` | Parsea con `bruma`; conserva el error de parseo |
+| `file(path: string) -> Result<Layer, Error>` | Extensión `.json`, `.toml` o `.yaml`; `.yaml` exige `bruma-yaml` |
+| `environment(prefix: string, options: LoadOptions = LoadOptions::default()) -> Layer` | Lee variables con prefijo; `__` separa niveles; no lee nada si el prefijo está vacío |
+| `load(layers: vector<Layer>, options: LoadOptions = LoadOptions::default()) -> Result<Config, Error>` | Ordena por prioridad y luego por orden de declaración; la última capa gana |
+| `merge(base: Config, layer: Layer) -> Result<Config, Error>` | Devuelve una configuración nueva; no muta la anterior |
+| `parse_path(path: string) -> Result<vector<string>, Error>` | Segmentos por `.`, índices `[n]`, escape `\.`; sin evaluación dinámica |
+| `format_path(segments: vector<string>) -> string` | Inversa de `parse_path` |
+| `type_name(value: bruma::Value) -> string` | Nombre estable para mensajes de error |
+
+Contrato y límites:
+
+- La precedencia es explícita: `Defaults` < `File` < `Environment`, y dentro de
+  la misma prioridad gana la última capa declarada. `provenance` dice de dónde
+  salió el valor efectivo.
+- Los accesos son estrictos: `get_int` no convierte texto a número salvo que la
+  capa de entorno se haya construido con `parse_env_scalars = true`.
+- Una ruta inexistente devuelve `Missing` en `require_*`; `get` devuelve `null`.
+- No hay includes, interpolación, recarga en caliente, fuentes remotas,
+  gestor de secretos, esquema DSL ni lectura implícita de variables.
+- `vela` no serializa ni reescribe archivos: solo lee y compone capas.
+
+### 9.7 Criterios de completez y aceptación
+
+Una familia no está completa por compilar. Se acepta cuando cumple todo lo que
+aplique a su naturaleza:
+
+| Familia | Pruebas mínimas | Completez |
+| --- | --- | --- |
+| `bruma` | Vectores RFC 8259, TOML 1.0, RFC 4180; ida y vuelta; UTF-8 inválido; anidamiento y tamaño límite; claves duplicadas; números extremos; CSV irregular; casos adversariales sin pánico | JSON/TOML/CSV completos; `bruma-yaml` separado, con límites y auditoría; API docs, ejemplos y benchmarks |
+| `sello` | FIPS 180-4 (SHA-2), FIPS 202 (SHA-3), RFC 4231 (HMAC), RFC 5869 (HKDF), RFC 8018 (PBKDF2), RFC 9562 (UUID); comparación constante; zeroize; fallo de entropía; vectores cruzados con una implementación de referencia | Núcleo puro completo; TLS/AES/firma solo como bindings opcionales; ninguna promesa de canal lateral no probada |
+| `eco` | Niveles y filtros; campos y orden; sinks de texto/JSON/archivo; fallo de sink; concurrencia no requerida; formato determinista | Logger explícito, sinks, campos y errores; sin estado global; API docs y ejemplos |
+| `vela` | Precedencia; procedencia; rutas y escapes; entorno con prefijo; tipos estrictos; errores de parseo; YAML opcional ausente | Capas, accesos tipados y errores completos; sin fuentes remotas ni recarga |
+
+Criterios transversales:
+
+- [ ] El paquete puro no declara `[native]` ni expone `unsafe`/`raw`/`extern`.
+- [ ] Cada binding fija upstream, versión y checksum; incluye LICENSE/NOTICE y
+  SPDX; `pengu audit` pasa.
+- [ ] Tests unitarios, de conformidad, adversariales y e2e según el riesgo.
+- [ ] Benchmarks reproducibles cuando se prometa rendimiento.
+- [ ] `pengu doc` genera la API sin intervención manual.
+- [ ] Ejemplos ejecutables y README con el problema, no solo la sintaxis.
+- [ ] Paridad JavaScript o divergencia documentada en `docs/javascript.md`.
+- [ ] Sin `TODO` huérfano, sin tests desactivados y sin errores silenciados.
+- [ ] `docs/libraries.md`, `CHANGELOG.md` y la documentación de la familia
+  actualizados en el mismo corte.
+- [ ] CI en Linux, macOS y Windows con los límites de cada binding declarados.
+
+### 9.8 Orden de ejecución F10.0–F10.7
+
+| Corte | Entrega | Puerta de salida |
+| --- | --- | --- |
+| F10.0 | Este contrato, el test de documentación y los enlaces de README/AGENTS | Sin implementación, sin nativos, sin diagnósticos nuevos |
+| F10.1 | `bruma` puro: JSON, TOML y CSV | Vectores, límites, ida y vuelta y API docs |
+| F10.2 | `bruma-yaml` como binding opcional | libyaml fijado, LICENSE/NOTICE, límites y auditoría |
+| F10.3 | `sello` puro: hashes, HMAC, HKDF, PBKDF2, comparación, zeroize, entropía y UUID | Vectores, fallo de entropía, cero estado global |
+| F10.4 | `sello-tls`, `sello-aes` y `sello-sign` como bindings opcionales | Upstream, versión, checksum, ABI, ciclo de vida y auditoría |
+| F10.5 | `eco` puro | Niveles, campos, sinks, errores y formato determinista |
+| F10.6 | `vela` puro | Capas, precedencia, procedencia, entorno y tipos |
+| F10.7 | Integración de las cuatro familias | Ejemplos, benchmarks, paridad/divergencia JS, `pengu audit` y CI |
+
+No se empieza un corte si el anterior no ha cerrado su puerta. F10.0 no
+implementa F10.1 ni crea paquetes vacíos.
+
+### 9.9 No objetivos de F10
+
+- No se implementan `tinta`, `umbral` ni `faro`; pertenecen a F11.
+- No se añade sintaxis, palabra clave ni diagnóstico nuevo para estas
+  librerías.
+- No se implementan TLS, AES ni firmas en código puro.
+- No se implementa un parser YAML puro ni XML.
+- No se añade un runtime asíncrono, buffering, rotación, syslog, journald,
+  métricas, sampling ni envío de red.
+- No se añade configuración remota, recarga en caliente, includes,
+  interpolación ni gestor de secretos.
+- No se elimina ni se cambia el contrato de `std/json`, `std/crypto` o
+  `std/log`.
+- No se permite `unsafe`, `raw<T>` ni `extern` en la API pública de un paquete
+  puro.
+- No se usa `std/random` como fuente criptográfica.
+- No se promete seguridad sobre libyaml, OpenSSL, libsodium ni ningún código
+  nativo.
+- No se toca el registro, las firmas de paquetes ni el protocolo de publicación.
+
+## 10. Roadmap
 
 - **F8 — Constitución del ecosistema**: este documento, `AGENTS.md`, grimorio,
   plantilla de librería y guardarraíles de revisión.
 - **F9 — Puentes confiables**: bindgen/ts-bindgen reproducibles, ABI,
   callbacks, buffers, versiones fijadas y pruebas de raylib/WebUI.
-- **F10 — Grimorio nativo**: tres librerías puras con tests, benchmarks, API
-  docs y sin `unsafe` público.
-- **F11 — Bindings profesionales**: tres bindings con ciclo de vida, callbacks,
-  errores y plataformas documentadas.
+- **F10 — Familias oficiales**: contrato F10.0 y entregas F10.1–F10.7 de
+  `bruma` (JSON/TOML/CSV + `bruma-yaml`), `sello` (núcleo puro + `sello-tls`,
+  `sello-aes`, `sello-sign`), `eco` y `vela`, en ese orden.
+- **F11 — Red y observabilidad**: `tinta` (HTTP), `umbral` (routing) y `faro`
+  (observabilidad), con sus bindings si la decisión de cada librería lo exige.
 - **F12 — Puerta 1.0**: test/doc/audit/semver/registro, CI multiplataforma,
   política de versiones y deprecación, FFI documentada y benchmarks
   reproducibles.
 
-## 10. Decisiones abiertas
+## 11. Decisiones abiertas
 
-- ¿El grimorio debe ser una lista cerrada o una revisión con aviso?
-- ¿Se permite `unsafe` interno en librerías puras? ¿Con qué auditoría?
-- ¿Cuáles son las tres primeras librerías puras?
-- ¿Cuáles son los tres primeros bindings profesionales?
+Resueltas por F10.0:
+
+- Las familias oficiales se separan en núcleo estándar, paquetes puros y
+  bindings opcionales.
+- F10 = `bruma`, `sello`, `eco`, `vela`; `tinta`, `umbral` y `faro` pasan a F11.
+- `bruma` cubre JSON/TOML/CSV en puro y YAML mediante `bruma-yaml`.
+- `sello` separa el núcleo puro de `sello-tls`, `sello-aes` y `sello-sign`.
+- Las licencias permitidas son MIT, BSD-2-Clause, BSD-3-Clause, Apache-2.0 e
+  ISC.
+
+Siguen abiertas:
+
 - ¿El registro remoto y las firmas entran en 1.0 o después?
+- ¿`std/json`, `std/crypto` y `std/log` migran a sus familias en F12 o se
+  mantienen como capas compatibles?
+- ¿Qué capacidades exactas de `tinta`, `umbral` y `faro` son puras y cuáles
+  exigen binding en F11?
+- ¿La política de deprecación de paquetes oficiales se fija en F11 o F12?
 
-## 11. Reglas duras
+## 12. Reglas duras
 
 - No se porta solo porque la librería exista.
 - No se presenta un binding como librería pura.
@@ -234,3 +640,9 @@ Checklist para aceptar una librería en el ecosistema:
 - No se promete seguridad sobre código nativo.
 - No se ejecutan scripts de instalación.
 - No se acepta squatting de nombres en el grimorio.
+- No se mezcla código nativo en un paquete puro ni se hace que una familia
+  pura dependa de un binding.
+- No se acepta una licencia fuera de la lista de F10.0.
+- No se anuncia una API de F10 como disponible antes de su corte y sus tests.
+- No se promete inmunidad a canales laterales que no esté implementada y
+  probada.

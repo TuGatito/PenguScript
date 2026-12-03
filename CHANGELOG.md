@@ -4,6 +4,34 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 10: familias de paquetes oficiales
+
+- **F10.0 — contrato**: ampliado `docs/libraries.md` con la separación entre
+  núcleo estándar, paquetes oficiales puros y bindings opcionales; la inclusión
+  condicional del código nativo; la política cerrada de licencias (MIT,
+  BSD-2-Clause, BSD-3-Clause, Apache-2.0 e ISC); la matriz de cobertura frente a
+  `std` 0.1.0 y F11; el contrato de tipos, métodos y errores de `bruma`,
+  `sello`, `eco` y `vela`; los criterios de completez; el orden F10.0–F10.7 y
+  los no objetivos.
+- F10 queda formada por `bruma`, `sello`, `eco` y `vela`, en ese orden.
+  `tinta`, `umbral` y `faro` pasan a F11.
+- `bruma` cubre JSON, TOML y CSV en el núcleo puro; YAML queda como binding
+  opcional `bruma-yaml` sobre libyaml (MIT), con límites de profundidad, alias,
+  tamaño y etiquetas.
+- `sello` separa el núcleo puro (SHA-256/512/SHA3-256, HMAC, HKDF, PBKDF2,
+  comparación en tiempo constante, zeroize, entropía y UUID v4/v7) de los
+  bindings opcionales `sello-tls`, `sello-aes` y `sello-sign`. Ningún binding
+  se presenta como librería pura.
+- Añadido `tests/docs/libraries.test.ts` para comprobar las decisiones
+  anteriores, el orden de la fase, la existencia de las secciones de API y
+  completez y que cualquier código de diagnóstico citado exista en
+  `docs/errors.md`.
+- Actualizados `README.md` y `AGENTS.md` con la distinción de familias y la
+  regla de que una familia pura no arrastra bindings.
+- Este corte es solo documentación y contrato: no implementa `bruma`, `sello`,
+  `eco` ni `vela`; no añade código nativo, dependencias, paquetes ni
+  diagnósticos nuevos.
+
 ## Fase 9: puentes confiables
 
 - **`ts-bindgen` reproducible**: añadido

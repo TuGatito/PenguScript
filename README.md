@@ -85,6 +85,19 @@ ejecuta el `entry` del manifiesto.
 La referencia completa está en [docs/packages.md](docs/packages.md) y
 [docs/templates.md](docs/templates.md).
 
+### Familias oficiales
+
+La biblioteca estándar (`std/`) es el núcleo siempre presente. Las familias
+oficiales de la fase 10 —`bruma`, `sello`, `eco` y `vela`— se instalan como
+paquetes separados y sus núcleos son puros. Los bindings opcionales
+(`bruma-yaml`, `sello-tls`, `sello-aes`, `sello-sign`) son paquetes
+independientes: solo añaden código nativo si se declaran como dependencia. El
+contrato de F10.0, la matriz de cobertura y el orden de entrega están en
+[docs/libraries.md](docs/libraries.md#9-fase-10--familias-de-paquetes-oficiales).
+
+`tinta`, `umbral` y `faro` pertenecen a F11 y todavía no forman parte de esta
+entrega.
+
 ### Pruebas
 
 `pengu test` descubre los archivos `*.test.pengu` del proyecto, ejecuta cada
@@ -505,7 +518,7 @@ Estos enlaces describen objetos de JavaScript: compilar un archivo que invoque
 - [`docs/releases.md`](docs/releases.md): tags, artefactos standalone, CI multiplataforma y límites de publicación.
 - [`docs/testing.md`](docs/testing.md): `pengu test` y la convención `*.test.pengu`.
 - [`docs/api_docs.md`](docs/api_docs.md): `pengu doc`, la referencia Markdown de la API de un proyecto y sus límites.
-- [`docs/libraries.md`](docs/libraries.md): política de librerías puras, bindings, híbridos y nombres mágicos.
+- [`docs/libraries.md`](docs/libraries.md): política de librerías puras, bindings, híbridos, nombres mágicos y contrato de las familias oficiales F10.
 - [`docs/cheatsheet.md`](docs/cheatsheet.md): chuleta del lenguaje, con las secciones de objetos del host y de funciones `async`.
 - `docs/errors.md`: catálogo de códigos de diagnóstico.
 - [`scratch/plan_typescript.md`](scratch/plan_typescript.md): plan por fases.
