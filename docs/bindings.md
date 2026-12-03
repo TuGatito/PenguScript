@@ -35,44 +35,83 @@ Un binding que oculta su frontera nativa no es confiable, aunque compile.
 
 ## 2. Identidad y fijación del upstream
 
-Todo binding debe declarar, en su README y en su manifiesto cuando el campo
-exista:
+Todo binding declara su upstream en la tabla `[binding]` de `pengu.toml`. La
+tabla solo se admite en paquetes `kind = "cpp"`, `"js"` o `"hybrid"`; un
+paquete `"pengu"` que la declare es E0310.
 
-- **nombre upstream exacto** (`raylib`, `raygui`, `sqlite`, `webui`…), sin
-  rebautizarlo como librería pura;
-- **versión o tag** del upstream que se enlaza;
-- **checksum** del tarball, cabecera o artefacto cuando el upstream lo publique;
-- **origen** (URL, commit o paquete del sistema) y **subpath** si aplica;
-- **plataformas y compiladores** probados;
-- **flags** necesarios (`-DRAYGUI_IMPLEMENTATION`, `-I`, `--link`…).
+```toml
+[package]
+name = "bridge"
+version = "0.1.0"
+type = "lib"
+kind = "cpp"
+entry = "src/lib.pengu"
 
-El paquete debe usar `kind = "cpp"`, `"js"` o `"hybrid"`; nunca `"pengu"`. Una
-dependencia Git se fija con `ref` o `version` en `pengu.toml`, y `pengu.lock`
-guarda el commit y el checksum del árbol del paquete. Eso protege el contenido
-del binding, no la cabecera ni la biblioteca nativa del sistema.
+[binding]
+upstream = "bridge"
+version = "1.2.3"
+source = "https://example.com/bridge-1.2.3.tar.gz"
+checksum = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+vendored = "vendor/bridge"   # opcional
 
-### Estado real y límite conocido
+[binding.generated]
+"bindings/bridge/bridge.d.pengu" = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+```
 
-Hoy el manifiesto **no tiene** una tabla `[binding]` ni campos para versión o
-checksum del upstream. `pengu audit` verifica el lock y los checkouts de
-dependencias, no la cabecera nativa. El checksum del registro cubre el árbol del
-paquete publicado, no el upstream que ese paquete enlaza.
+Campos obligatorios de `[binding]`:
 
-Por tanto, la fijación del upstream es una **convención documentada**:
+- **`upstream`**: nombre exacto del upstream (`raylib`, `raygui`, `sqlite`,
+  `webui`…), sin rebautizarlo como librería pura;
+- **`version`**: versión o tag del upstream que se enlaza;
+- **`source`**: URL, commit o paquete del que procede;
+- **`checksum`**: SHA-256 en formato `sha256:<64 hex>`.
 
-1. se escribe en el README del binding;
-2. se fija la dependencia del propio binding en `pengu.toml`/`pengu.lock`;
-3. el `.d.pengu` generado se compromete y se valida con `--check` en CI;
-4. no se inventa un campo de manifiesto que el compilador todavía no valida.
+Campos opcionales:
 
-Cuando exista un formato validado para versión/checksum del upstream, este
-documento y `docs/packages.md` deben actualizarse juntos.
+- **`vendored`**: directorio relativo con la fuente upstream copiada en el
+  paquete. No se admiten rutas absolutas ni `..`, y el directorio debe ser real,
+  no un enlace simbólico.
+
+`[binding.generated]` es obligatorio y declara al menos un `.d.pengu`
+comprometido. Cada clave es una ruta relativa terminada en `.d.pengu` y cada
+valor su SHA-256.
+
+### Qué verifica `pengu audit` y qué es declarativo
+
+- **Con `vendored`**, `checksum` es el checksum del **árbol vendorizado**, con
+  el mismo algoritmo determinista que `pengu.lock`. `pengu audit` recalcula el
+  árbol y falla con E0326 si cambió. Esto fija exactamente la fuente que se
+  compila, no solo una URL.
+- **Sin `vendored`**, `checksum` es el checksum publicado del artefacto
+  upstream. `pengu audit` **no descarga** la fuente y no puede verificarlo:
+  valida el formato y lo reporta como **declarativo**. La honestidad del valor
+  depende del binding; el audit no la convierte en una garantía.
+- **`[binding.generated]`** se verifica siempre que la tabla exista: el archivo
+  debe existir, ser un archivo regular (no un enlace) y coincidir byte a byte
+  con su SHA-256. Si falta o cambió, E0326 con el esperado y el actual.
+- `pengu audit` **no regenera** los enlaces: para eso está
+  `pengu bindgen --check`. Tampoco inspecciona la cabecera, el ABI, los símbolos
+  de una `.so`/`.dll` ni las flags de compilación.
+
+El lock del paquete sigue protegiendo el contenido del binding (incluido su
+`pengu.toml`, la fuente vendorizada y los `.d.pengu`); `[binding]` añade la
+fijación del upstream. Un paquete `kind = "cpp"` que no declare `[binding]` no
+se considera un binding auditado: el compilador no puede adivinar si es un
+binding o una librería nativa propia.
+
+Para actualizar un binding: regenera el `.d.pengu`, recalcula su SHA-256
+(`sha256sum <archivo>`), actualiza `[binding.generated]`, ejecuta `pengu install`
+para refrescar el hash del manifiesto en el lock y termina con `pengu audit` y
+`pengu bindgen --check`. Si el árbol vendorizado cambió, `pengu audit` muestra
+el valor `actual:` que debe fijarse en `checksum`.
+
 
 ## 3. `.d.pengu` reproducible y `bindgen --check`
 
 El archivo generado es parte del contrato, no un artefacto desechable:
 
 - se genera desde una cabecera concreta y se **compromete en el repositorio**;
+- su SHA-256 se declara en `[binding.generated]` y `pengu audit` lo verifica;
 - dos ejecuciones con la misma cabecera, clang, plataforma, `--realm`,
   `--link`, `--base` y `--base-module` deben producir **bytes idénticos**;
 - el archivo lleva la cabecera de origen y una línea
@@ -253,7 +292,10 @@ bun test tests/bindgen/abi.test.ts
 pengu check examples/<binding>/main.pengu
 pengu run examples/<binding>/main.pengu
 
-# 5. Cierre de fase.
+# 5. Metadata del upstream, árbol vendorizado y .d.pengu generados.
+pengu audit
+
+# 6. Cierre de fase.
 bun run typecheck
 bun run test:docs
 bun run test
@@ -269,8 +311,15 @@ Además:
 
 ## 11. Límites actuales
 
-- No hay campos de manifiesto para versión/checksum del upstream; ver §2.
-- `pengu audit` no inspecciona cabeceras nativas ni ABI.
+- `pengu audit` verifica `[binding]`, el árbol `vendored` y los `.d.pengu`
+  declarados; no inspecciona cabeceras nativas, ABI ni símbolos.
+- Sin `vendored`, el checksum del upstream es declarativo: no se descarga ni se
+  verifica contra el artefacto remoto.
+- El checksum del árbol usa el mismo recorrido que `pengu.lock`: excluye
+  `.git`, `.pengu-cache`, `node_modules` y `pengu.lock`, y no sigue enlaces
+  simbólicos internos.
+- `pengu audit` no regenera enlaces; la deriva del generador se detecta con
+  `pengu bindgen --check`.
 - Las sondas de ABI se escriben a mano por binding; no hay generación
   automática de sondas para cualquier cabecera.
 - El layout de bitfields es *implementation-defined* y solo está verificado en

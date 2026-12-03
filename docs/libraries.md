@@ -74,7 +74,8 @@ Un binding usa `kind = "cpp"`, `"js"` o `"hybrid"` y cumple:
 
 - Conserva el nombre del upstream (`raylib`, `raygui`, `webui`, `sqlite`,
   `libcurl`, etc.). No se disfraza de librería pura.
-- Declara la versión y el checksum del upstream que envuelve.
+- Declara la versión y el checksum del upstream que envuelve en `[binding]`
+  (ver [`docs/bindings.md`](bindings.md)).
 - Documenta:
   - propiedad y vida de la memoria;
   - nulabilidad y errores nativos;

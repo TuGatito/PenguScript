@@ -286,6 +286,42 @@ arquitecturas base son `x86_64` y `aarch64` (se aceptan `x64`, `amd64` y
 Cuando el target es `js`, `[native]` se ignora por completo y no se exige
 compilador de C.
 
+### Metadatos de binding
+
+Un binding nativo declara la tabla `[binding]` (solo `cpp`, `js` o `hybrid`) y
+fija su upstream y los `.d.pengu` generados:
+
+```toml
+[package]
+name = "bridge"
+version = "0.1.0"
+type = "lib"
+kind = "cpp"
+entry = "src/lib.pengu"
+
+[binding]
+upstream = "bridge"
+version = "1.2.3"
+source = "https://example.com/bridge-1.2.3.tar.gz"
+checksum = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+vendored = "vendor/bridge"   # opcional
+
+[binding.generated]
+"bindings/bridge/bridge.d.pengu" = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+```
+
+- `upstream`, `version`, `source` y `checksum` son obligatorios.
+- `vendored` es un directorio relativo; si existe, `checksum` se verifica como
+  checksum del árbol con el mismo algoritmo que `pengu.lock`.
+- Sin `vendored`, `checksum` es declarativo: `pengu audit` no descarga el
+  upstream y solo valida su formato.
+- `[binding.generated]` exige al menos un `.d.pengu` relativo y verifica su
+  existencia, tipo regular y SHA-256.
+
+Un paquete `kind = "cpp"` sin `[binding]` puede seguir siendo una librería
+nativa propia; el audit no puede adivinar la intención. Un binding que no
+declare la tabla no cumple el contrato de [`docs/bindings.md`](bindings.md).
+
 ### Paquetes híbridos
 
 ```toml
@@ -360,7 +396,7 @@ manifiesto cambió o si un checkout no coincide con el checksum.
 | `pengu install` | Resuelve, extrae checkouts y escribe `pengu.lock` |
 | `pengu install --frozen` | Verifica sin red y falla ante cualquier deriva |
 | `pengu install --force` | Reextrae los checkouts afectados y recalcula checksums |
-| `pengu audit` | Verifica `pengu.lock` contra `pengu.toml` y los checksums cacheados, sin red ni escrituras |
+| `pengu audit` | Verifica `pengu.lock` contra `pengu.toml`, los checksums cacheados y, si existe, `[binding]` (árbol vendorizado y `.d.pengu` generados), sin red ni escrituras |
 
 Especificaciones aceptadas:
 
@@ -439,6 +475,7 @@ Dos proyectos que piden el mismo commit reutilizan el mismo checkout.
 | E0323 | El commit o el índice no coinciden con el checksum; repubblica o corrige el índice |
 | E0324 | Limpia el repositorio, configura `origin` o sube la versión antes de publicar |
 | E0325 | El nombre/versión que intentas marcar como yanked no existe en el índice |
+| E0326 | Revisa `[binding]`: árbol vendorizado manipulado/ausente, `.d.pengu` ausente o checksum distinto; regenera o corrige la metadata |
 | `dinámicas:` en `build` | Configura `LD_LIBRARY_PATH`/`PATH` o usa `pengu run` |
 
 Los detalles de cada código están en [errors.md](errors.md).

@@ -61,12 +61,36 @@ export interface RegistryInfo {
   readonly span: Span;
 }
 
+export interface GeneratedBindingFile {
+  /** Ruta relativa al `pengu.toml`, siempre terminada en `.d.pengu`. */
+  readonly path: string;
+  readonly checksum: string;
+  readonly span: Span;
+}
+
+export interface BindingInfo {
+  readonly upstream: string;
+  readonly version: string;
+  readonly source: string;
+  /**
+   * Con `vendored`, checksum del árbol vendorizado (mismo algoritmo que
+   * `pengu.lock`). Sin `vendored`, checksum declarativo del artefacto upstream:
+   * `pengu audit` no lo descarga y por tanto no puede verificarlo.
+   */
+  readonly checksum: string;
+  /** Directorio relativo con la fuente upstream vendorizada, si existe. */
+  readonly vendored: string;
+  readonly generated: readonly GeneratedBindingFile[];
+  readonly span: Span;
+}
+
 export interface Manifest {
   readonly file: string;
   readonly package: PackageInfo;
   readonly targets: ReadonlyMap<ManifestTarget, TargetInfo>;
   readonly native: NativeInfo;
   readonly registry: RegistryInfo | undefined;
+  readonly binding: BindingInfo | undefined;
   readonly dependencies: ReadonlyMap<string, DependencyInfo>;
   readonly dev_dependencies: ReadonlyMap<string, DependencyInfo>;
 }
@@ -75,11 +99,12 @@ export type ManifestParse =
   | { readonly ok: true; readonly manifest: Manifest; readonly source: Source }
   | { readonly ok: false; readonly source: Source; readonly diagnostics: readonly Diagnostic[] };
 
-const TOP_LEVEL = new Set(["package", "targets", "native", "registry", "dependencies", "dev-dependencies"]);
+const TOP_LEVEL = new Set(["package", "targets", "native", "registry", "binding", "dependencies", "dev-dependencies"]);
 const PACKAGE_KEYS = new Set(["name", "version", "type", "kind", "entry", "description", "license"]);
 const TARGET_KEYS = new Set(["entry"]);
 const DEPENDENCY_KEYS = new Set(["git", "ref", "version", "subpath"]);
 const REGISTRY_KEYS = new Set(["url"]);
+const BINDING_KEYS = new Set(["upstream", "version", "source", "checksum", "vendored", "generated"]);
 const NATIVE_ARRAY_KEYS = new Set([
   "include_dirs",
   "lib_dirs",
@@ -93,6 +118,7 @@ const ARCH_NAMES = new Set(["x86_64", "x64", "amd64", "aarch64", "arm64"]);
 
 const PACKAGE_NAME = /^[a-z][a-z0-9_-]*$/;
 const VERSION = /^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?$/;
+const SHA256_CHECKSUM = /^sha256:[0-9a-f]{64}$/;
 
 export function is_package_name(value: string): boolean {
   return PACKAGE_NAME.test(value);
@@ -406,6 +432,111 @@ function parse_registry(state: ManifestState, root: TomlTable): RegistryInfo | u
   return { url: url.value, span: url.span };
 }
 
+function parse_binding_generated(state: ManifestState, table: TomlTable): readonly GeneratedBindingFile[] {
+  const generated: GeneratedBindingFile[] = [];
+  if (table.entries.size === 0) {
+    report(
+      state,
+      "«[binding.generated]» no declara ningún archivo",
+      table.span,
+      "un binding debe fijar al menos un .d.pengu generado y su checksum",
+    );
+    return generated;
+  }
+  for (const [path, node] of table.entries) {
+    if (!safe_relative(path) || !path.endsWith(".d.pengu")) {
+      report(
+        state,
+        "ruta generada no válida «" + path + "»",
+        node.span,
+        "usa una ruta relativa dentro del paquete y terminada en «.d.pengu»",
+      );
+      continue;
+    }
+    if (is_table(node) || node.kind !== "string") {
+      report(state, "el checksum de «" + path + "» debe ser una cadena", node.span);
+      continue;
+    }
+    if (!SHA256_CHECKSUM.test(node.value)) {
+      report(
+        state,
+        "checksum no válido para «" + path + "»",
+        node.span,
+        "usa «sha256:» seguido de 64 dígitos hexadecimales en minúscula",
+      );
+      continue;
+    }
+    generated.push({ path, checksum: node.value, span: node.span });
+  }
+  return generated;
+}
+
+function parse_binding(state: ManifestState, root: TomlTable, kind: PackageKind): BindingInfo | undefined {
+  const node = root.entries.get("binding");
+  if (node === undefined) return undefined;
+  if (kind === "pengu") {
+    report(
+      state,
+      "«[binding]» no se admite en un paquete «pengu»",
+      node.span,
+      "un binding conserva el upstream y usa «kind = \"cpp\"», «\"js\"» o «\"hybrid\"»",
+    );
+    return undefined;
+  }
+  if (!is_table(node)) {
+    report(state, "«binding» debe ser una tabla", node.span);
+    return undefined;
+  }
+  check_unknown(state, node, BINDING_KEYS, "la tabla [binding]");
+  const upstream = read_string(state, node, "upstream", true, "[binding]");
+  const version = read_string(state, node, "version", true, "[binding]");
+  const source = read_string(state, node, "source", true, "[binding]");
+  const checksum = read_string(state, node, "checksum", true, "[binding]");
+  const vendored = read_string(state, node, "vendored", false, "[binding]");
+  const generated_table = read_table(state, node, "generated", true, "[binding]");
+  const generated = generated_table === undefined ? [] : parse_binding_generated(state, generated_table);
+
+  for (const [label, field] of [
+    ["upstream", upstream],
+    ["version", version],
+    ["source", source],
+  ] as const) {
+    if (field !== undefined && field.value.trim() === "") {
+      report(state, "«" + label + "» no puede estar vacío", field.span);
+    }
+  }
+  if (checksum !== undefined && !SHA256_CHECKSUM.test(checksum.value)) {
+    report(
+      state,
+      "«checksum» no es un SHA-256 válido",
+      checksum.span,
+      "usa «sha256:» seguido de 64 dígitos hexadecimales en minúscula",
+    );
+  }
+  if (vendored !== undefined) {
+    if (vendored.value.trim() === "" || !safe_relative(vendored.value)) {
+      report(
+        state,
+        "«vendored» debe ser un directorio relativo dentro del paquete",
+        vendored.span,
+        "no uses rutas absolutas, «..» ni un directorio vacío",
+      );
+    }
+  }
+  if (upstream === undefined || version === undefined || source === undefined || checksum === undefined) {
+    return undefined;
+  }
+  return {
+    upstream: upstream.value,
+    version: version.value,
+    source: source.value,
+    checksum: checksum.value,
+    vendored: vendored?.value ?? "",
+    generated,
+    span: node.span,
+  };
+}
+
 function parse_dependency_table(
   state: ManifestState,
   alias: string,
@@ -552,6 +683,7 @@ export function parse_manifest(file: string, text: string): ManifestParse {
     targets_table === undefined ? new Map<ManifestTarget, TargetInfo>() : parse_targets(state, targets_table);
   const native = parse_native(state, root, pkg.kind);
   const registry = parse_registry(state, root);
+  const binding = parse_binding(state, root, pkg.kind);
   const dependencies = parse_dependencies(state, root, "dependencies");
   const dev_dependencies = parse_dependencies(state, root, "dev-dependencies");
   validate_combinations(state, root, pkg, targets, dependencies, dev_dependencies);
@@ -569,6 +701,7 @@ export function parse_manifest(file: string, text: string): ManifestParse {
       targets,
       native,
       registry,
+      binding,
       dependencies,
       dev_dependencies,
     },

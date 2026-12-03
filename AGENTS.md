@@ -161,7 +161,9 @@ La regla completa está en `docs/libraries.md`. Resumen operativo:
 - Nunca se presenta como librería pura.
 - Documenta propiedad de memoria, nulabilidad, hilos, callbacks, errores
   nativos, partes `unsafe` y plataformas.
-- Fija la versión/checksum del upstream.
+- Fija la versión/checksum del upstream en `[binding]`; `pengu audit` verifica
+  el árbol vendorizado y los `.d.pengu` generados, y distingue el checksum
+  declarativo cuando no hay fuente vendorizada.
 - No promete seguridad sobre el código nativo.
 - No usa scripts de instalación.
 
@@ -297,7 +299,8 @@ la fase está cerrada.
 - Los callbacks solo aceptan funciones de nivel superior o `const`; las
   closures con capturas se rechazan.
 - Documenta ownership, nullabilidad, hilos, callbacks, errores y plataformas.
-- Fija versión/checksum del upstream y verifica el ABI.
+- Fija versión/checksum del upstream en `[binding]`, verifica con `pengu
+  audit` y comprueba el ABI.
 - No hay scripts de instalación.
 - No prometas seguridad sobre el código nativo; la promesa es sobre la parte
   PenguScript y la frontera documentada. El contrato operativo y sus límites

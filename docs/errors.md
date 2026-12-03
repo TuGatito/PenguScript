@@ -69,6 +69,7 @@ Formato: `archivo:línea:columna: severidad[código]: mensaje`.
 | E0323 | `registry_checksum` | El árbol descargado no coincide con el checksum del índice; el commit o el índice fueron manipulados. |
 | E0324 | `package_publish` | Repositorio sucio, sin `origin`, versión inestable o versión ya publicada con otro checksum. |
 | E0325 | `package_yank` | La versión que se intenta marcar como yanked no existe en el registro. |
+| E0326 | `binding_integrity` | `[binding]` no coincide con el disco: árbol vendorizado ausente o manipulado, `.d.pengu` ausente o con otro checksum. |
 
 ## Símbolos (E04xx)
 

@@ -399,4 +399,97 @@ git = "github:usuario/demo"
     const diagnostic = result.diagnostics.find((item) => item.message.includes("versión"));
     expect(diagnostic?.span.start.line).toBe(3);
   });
+
+  test("acepta la metadata de un binding nativo y sus archivos generados", () => {
+    const checksum = "sha256:" + "a".repeat(64);
+    const manifest = ok(`
+[package]
+name = "bridge"
+version = "0.1.0"
+type = "lib"
+kind = "cpp"
+entry = "src/lib.pengu"
+
+[binding]
+upstream = "bridge"
+version = "1.2.3"
+source = "https://example.com/bridge-1.2.3.tar.gz"
+checksum = "${checksum}"
+vendored = "vendor/bridge"
+
+[binding.generated]
+"bindings/bridge.d.pengu" = "${checksum}"
+`);
+    expect(manifest.binding?.upstream).toBe("bridge");
+    expect(manifest.binding?.version).toBe("1.2.3");
+    expect(manifest.binding?.source).toBe("https://example.com/bridge-1.2.3.tar.gz");
+    expect(manifest.binding?.checksum).toBe(checksum);
+    expect(manifest.binding?.vendored).toBe("vendor/bridge");
+    expect(manifest.binding?.generated).toHaveLength(1);
+    expect(manifest.binding?.generated[0]?.path).toBe("bindings/bridge.d.pengu");
+    expect(manifest.binding?.generated[0]?.checksum).toBe(checksum);
+  });
+
+  test("rechaza metadata de binding incompleta o en un paquete puro", () => {
+    const checksum = "sha256:" + "b".repeat(64);
+    const incomplete = `
+[package]
+name = "bridge"
+version = "0.1.0"
+type = "lib"
+kind = "cpp"
+entry = "src/lib.pengu"
+
+[binding]
+upstream = "bridge"
+version = "1.2.3"
+source = "https://example.com/bridge-1.2.3.tar.gz"
+checksum = "${checksum}"
+`;
+    expect(messages(incomplete).join("\n")).toContain("generated");
+
+    const pure = `
+[package]
+name = "bridge"
+version = "0.1.0"
+entry = "src/main.pengu"
+
+[binding]
+upstream = "bridge"
+version = "1.2.3"
+source = "https://example.com/bridge-1.2.3.tar.gz"
+checksum = "${checksum}"
+
+[binding.generated]
+"bindings/bridge.d.pengu" = "${checksum}"
+`;
+    expect(messages(pure).join("\n")).toContain("no se admite");
+    expect(codes(pure)).toContain(CODES.manifest_invalid);
+  });
+
+  test("rechaza rutas y checksums inválidos en [binding]", () => {
+    const checksum = "sha256:" + "c".repeat(64);
+    const base = (generated: string, vendored = "") => `
+[package]
+name = "bridge"
+version = "0.1.0"
+type = "lib"
+kind = "cpp"
+entry = "src/lib.pengu"
+
+[binding]
+upstream = "bridge"
+version = "1.2.3"
+source = "https://example.com/bridge-1.2.3.tar.gz"
+checksum = "${checksum}"
+${vendored === "" ? "" : `vendored = "${vendored}"`}
+
+[binding.generated]
+${generated}
+`;
+    expect(codes(base(`"bindings/bridge.txt" = "${checksum}"`))).toContain(CODES.manifest_invalid);
+    expect(codes(base(`"../bridge.d.pengu" = "${checksum}"`))).toContain(CODES.manifest_invalid);
+    expect(codes(base(`"bindings/bridge.d.pengu" = "sha256:no"`))).toContain(CODES.manifest_invalid);
+    expect(codes(base(`"bindings/bridge.d.pengu" = "${checksum}"`, "../fuera"))).toContain(CODES.manifest_invalid);
+  });
 });

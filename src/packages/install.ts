@@ -15,6 +15,7 @@ import { parse_lock, write_lock_file } from "./lock.ts";
 import type { LockPackage, PackageLock } from "./lock.ts";
 import { resolve_graph } from "./resolve.ts";
 import { sha256_text, tree_checksum } from "./checksum.ts";
+import { audit_binding } from "./binding_audit.ts";
 
 export interface InstallOptions {
   readonly frozen: boolean;
@@ -173,9 +174,24 @@ export function audit_project(cwd: string, options: AuditOptions = {}): InstallO
     const invalid = verify_checkout(pkg, cache);
     if (invalid !== undefined) return { ok: false, output: render_diagnostics([invalid], new Map()) };
   }
+
+  let binding_summary: string | undefined;
+  if (parsed.manifest.binding !== undefined) {
+    const binding = audit_binding(root, parsed.manifest.binding);
+    if (binding.diagnostics.length > 0) {
+      return {
+        ok: false,
+        output: render_diagnostics(binding.diagnostics, new Map([[manifest_path, parsed.source]])),
+      };
+    }
+    binding_summary = binding.summary;
+  }
+
+  const lines = ["✓ lock íntegro (" + parsed_lock.lock.packages.size + " paquete(s))"];
+  if (binding_summary !== undefined) lines.push("✓ " + binding_summary);
   return {
     ok: true,
-    output: "✓ lock íntegro (" + parsed_lock.lock.packages.size + " paquete(s))",
+    output: lines.join("\n"),
   };
 }
 

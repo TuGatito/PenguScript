@@ -41,3 +41,7 @@ export function tree_checksum(directory: string): string {
 export function sha256_text(text: string): string {
   return "sha256:" + createHash("sha256").update(text, "utf8").digest("hex");
 }
+
+export function sha256_file(path: string): string {
+  return "sha256:" + createHash("sha256").update(readFileSync(path)).digest("hex");
+}

@@ -6,6 +6,22 @@ sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 
 ## Fase 9: puentes confiables
 
+- Añadida la tabla `[binding]` de `pengu.toml` para fijar el upstream de un
+  binding nativo: `upstream`, `version`, `source` y `checksum`, con `vendored`
+  opcional y `[binding.generated]` para los `.d.pengu` comprometidos. Solo se
+  admite en paquetes `cpp`, `js` o `hybrid`.
+- `pengu audit` verifica la metadata: si hay `vendored`, recalcula el checksum
+  del árbol con el mismo algoritmo que `pengu.lock`; los `.d.pengu` declarados
+  deben existir, ser archivos regulares y coincidir byte a byte. Sin `vendored`
+  el checksum del upstream es declarativo y el audit lo dice, sin descargar
+  nada. Los fallos usan E0326 `binding_integrity`.
+- Añadido `tests/packages/binding_audit.test.ts`: metadata limpia, `.d.pengu`
+  manipulado, árbol upstream cambiado, archivo o árbol ausente, metadata
+  incompleta, checksum declarativo y un proyecto sin `[binding]` que conserva
+  la auditoría de paquetes.
+- Actualizados `docs/bindings.md`, `docs/packages.md`, `docs/errors.md`,
+  `docs/libraries.md` y `AGENTS.md` con el contrato, los límites honestos y el
+  flujo de actualización.
 - Añadido `docs/bindings.md` con el contrato de confianza de un binding:
   nombre/versión/checksum del upstream, reproducibilidad de `.d.pengu` y
   `pengu bindgen --check`, sondas de ABI (`sizeof`/`alignof`/`offsetof`),
@@ -17,10 +33,10 @@ sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
   array y constantes): ejecuta bindgen dos veces y exige bytes idénticos, y
   manipula el `.d.pengu` para comprobar que `--check` detecta la deriva sin
   reescribirlo.
-- Documentado el límite actual: el manifiesto no tiene campos para versión y
-  checksum del upstream; `pengu audit` valida lock, checkouts y checksums del
-  paquete, no la cabecera nativa. La fijación del upstream sigue siendo una
-  convención documentada, sin inventar un formato de metadatos especulativo.
+- El primer corte documentó que el manifiesto no tenía campos para versión y
+  checksum del upstream y que `pengu audit` solo validaba lock, checkouts y
+  checksums del paquete; este corte añade `[binding]` y su auditoría sin
+  convertir el checksum remoto en una garantía falsa.
 - Enlazado el contrato desde `docs/libraries.md`, el índice de `README.md` y
   `AGENTS.md`.
 

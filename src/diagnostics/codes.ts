@@ -47,6 +47,7 @@ export const CODES = {
   registry_checksum: "E0323",
   package_publish: "E0324",
   package_yank: "E0325",
+  binding_integrity: "E0326",
 
   duplicate_symbol: "E0401",
   reserved_name: "E0402",

@@ -198,8 +198,9 @@ const COMMAND_HELP: Readonly<Record<CommandName, string>> = {
   audit: [
     `Uso: ${TOOL_NAME} audit`,
     "",
-    "  Verifica que pengu.lock coincide con pengu.toml y que cada checkout",
-    "  de la caché conserva su checksum. No descarga ni escribe nada.",
+    "  Verifica que pengu.lock coincide con pengu.toml, que cada checkout",
+    "  de la caché conserva su checksum y, si existe [binding], que el árbol",
+    "  vendorizado y los .d.pengu generados coinciden. No descarga ni escribe.",
     `  Ejemplo: ${TOOL_NAME} audit`,
   ].join("\n"),
   add: [
