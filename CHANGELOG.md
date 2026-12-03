@@ -6,6 +6,18 @@ sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 
 ## Fase 9: puentes confiables
 
+- **Bindings satélite**: retirados los duplicados `bindings/raylib`,
+  `bindings/raygui`, `examples/17_raylib` y `examples/18_raygui`. raylib,
+  raymath, rcamera, rlgl y raygui viven en el repositorio `raylib-penguscript`;
+  WebUI, en `webui-penguscript`. Cada satélite mantiene sus ejemplos, su
+  documentación y su `scripts/verify.sh`.
+- **Tests**: retirados `tests/bindgen/committed.test.ts`,
+  `tests/bindgen/raylib_e2e.test.ts` y `tests/bindgen/native_examples.test.ts`,
+  que dependían de los enlaces comprometidos en este repositorio. Permanecen
+  `raylib_layout.test.ts` y `raylib_literals.test.ts`, que prueban el generador
+  contra una raylib instalada sin usar copias locales.
+- **Docs**: README, `docs/ffi.md` y `docs/cheatsheet.md` generan los enlaces en
+  el proyecto consumidor y remiten a los satélites en lugar de a `bindings/`.
 - Añadido `tests/bindgen/abi_probe.ts`, un generador determinista de sondas ABI:
   declara tipos y campos, compila un programa C++ contra la cabecera real e
   imprime `sizeof`, `alignof` y `offsetof` con el compilador que ejecuta la

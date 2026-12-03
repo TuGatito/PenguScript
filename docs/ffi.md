@@ -172,26 +172,21 @@ Flujo completo con raylib y raygui:
 
 ```bash
 pengu bindgen /usr/include/raylib.h --realm raylib --link raylib \
-  --out bindings/raylib/raylib.d.pengu
+  --out raylib.d.pengu
 
 pengu bindgen ../raylib-pengu/include/raygui.h -I ../raylib-pengu/include \
   --base /usr/include/raylib.h --base-realm raylib \
   --base-module ../raylib/raylib.d --realm raygui --link raylib \
-  --out bindings/raygui/raygui.d.pengu
+  --out raygui.d.pengu
 ```
 
-`examples/17_raylib` abre una ventana con `InitWindow`, `DrawText` y
-`DrawCircle`; `examples/18_raygui` usa `GuiButton` y `GuiLabel`. El segundo
-necesita el objeto de raygui con su implementación:
-
-```bash
-cc -c -DRAYGUI_IMPLEMENTATION -I ../raylib-pengu/include raygui.h -o raygui.o
-pengu run examples/18_raygui/main.pengu --link raygui.o
-```
-
-`tests/bindgen/committed.test.ts` regenera los enlaces comprometidos y
-comprueba que siguen al día; `tests/bindgen/raylib_e2e.test.ts` usa los
-enlaces reales (`Fade`, `CheckCollisionPointRec`, `GetRandomValue`).
+Los bindings completos de raylib y raygui, con sus ejemplos y su verificación,
+viven en el repositorio satélite `raylib-penguscript`; los de WebUI, en
+`webui-penguscript`. Este repositorio no conserva copias de esos `.d.pengu`:
+solo mantiene los fixtures de bindgen. Las pruebas
+`tests/bindgen/raylib_layout.test.ts` y `tests/bindgen/raylib_literals.test.ts`
+siguen comprobando el generador contra una raylib instalada, sin depender de
+enlaces comprometidos aquí.
 
 ## Diagnóstico
 

@@ -8,8 +8,8 @@ import { spawnSync } from "node:child_process";
 import { compile_file } from "../../src/driver/compile.ts";
 
 const examples_root = join(import.meta.dir, "..", "..", "examples");
-// Los ejemplos con `native.txt` necesitan bibliotecas nativas (raylib) y se
-// validan en `tests/bindgen/native_examples.test.ts`: aquí no se ejecutan.
+// Los ejemplos con `native.txt` necesitan bibliotecas nativas y no se ejecutan
+// en esta suite: cada binding satélite valida los suyos.
 const directories = readdirSync(examples_root)
   .filter((name) => !name.startsWith("."))
   .filter((name) => !existsSync(join(examples_root, name, "native.txt")))

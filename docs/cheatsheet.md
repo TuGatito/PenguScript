@@ -1035,15 +1035,15 @@ Flujo con `pengu bindgen`:
 ```bash
 # 1. Genera el módulo de declaraciones desde la cabecera.
 pengu bindgen /usr/include/raylib.h --realm raylib --link raylib \
-  --out bindings/raylib/raylib.d.pengu
+  --out raylib.d.pengu
 
 # 2. Importa el módulo y usa la API con nombres de C.
-#    invoke "../../bindings/raylib/raylib.d"
+#    invoke "raylib.d"
 #    raylib::InitWindow(800, 450, "hola")
 
-# 3. Comprueba que el archivo comprometido sigue al día.
+# 3. Comprueba que el archivo generado sigue al día.
 pengu bindgen /usr/include/raylib.h --realm raylib --link raylib \
-  --out bindings/raylib/raylib.d.pengu --check
+  --out raylib.d.pengu --check
 ```
 
 `bindgen` traduce funciones, records, enums, alias, callbacks y macros
