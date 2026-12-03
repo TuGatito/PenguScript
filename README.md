@@ -497,6 +497,7 @@ Estos enlaces describen objetos de JavaScript: compilar un archivo que invoque
 - [`docs/stdlib_api.md`](docs/stdlib_api.md): referencia generada desde el código (firmas exactas).
 - [`docs/stdlib_js.md`](docs/stdlib_js.md): catálogo del navegador (`std/js/`), también generado.
 - [`docs/ffi.md`](docs/ffi.md): enlaces con C, ABI, `.d.pengu` y `pengu bindgen`.
+- [`docs/bindings.md`](docs/bindings.md): contrato de confianza de un binding: upstream fijado, reproducibilidad, ABI, callbacks, buffers y límites.
 - [`docs/lsp.md`](docs/lsp.md): capacidades del servidor LSP y ajustes de la extensión.
 - [`docs/javascript.md`](docs/javascript.md): backend JavaScript (`--target js`), forma del código emitido y diferencias con C++20.
 - [`docs/releases.md`](docs/releases.md): tags, artefactos standalone, CI multiplataforma y límites de publicación.

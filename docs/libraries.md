@@ -89,7 +89,9 @@ Un binding usa `kind = "cpp"`, `"js"` o `"hybrid"` y cumple:
 - Tiene tests de ciclo de vida, callbacks, buffers, errores y plataformas.
 
 Un binding honesto es preferible a un port malo. Un binding que oculta su
-naturaleza no es aceptable.
+naturaleza no es aceptable. El contrato operativo de esta sección —fijación del
+upstream, reproducibilidad, ABI, propiedad, callbacks y límites— está en
+[`docs/bindings.md`](bindings.md).
 
 ### 3.3 Híbrido
 

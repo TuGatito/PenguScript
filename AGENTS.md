@@ -32,9 +32,9 @@ Antes de cambiar algo, lee lo que ya existe:
 2. `docs/errors.md` — catálogo de códigos estables. No inventes códigos.
 3. `docs/libraries.md` — constitución del ecosistema: librerías puras,
    bindings, híbridos, nombres mágicos y criterios de admisión.
-4. `docs/ffi.md`, `docs/javascript.md`, `docs/packages.md`, `docs/lsp.md`,
-   `docs/testing.md`, `docs/api_docs.md`, `docs/releases.md`,
-   `docs/templates.md` — contratos de cada superficie.
+4. `docs/ffi.md`, `docs/bindings.md`, `docs/javascript.md`,
+   `docs/packages.md`, `docs/lsp.md`, `docs/testing.md`, `docs/api_docs.md`,
+   `docs/releases.md`, `docs/templates.md` — contratos de cada superficie.
 5. `src/version.ts` — fuente única de `VERSION` y `LANGUAGE_VERSION`.
 6. `CHANGELOG.md` — historia y formato de cambios.
 
@@ -300,7 +300,8 @@ la fase está cerrada.
 - Fija versión/checksum del upstream y verifica el ABI.
 - No hay scripts de instalación.
 - No prometas seguridad sobre el código nativo; la promesa es sobre la parte
-  PenguScript y la frontera documentada.
+  PenguScript y la frontera documentada. El contrato operativo y sus límites
+  están en `docs/bindings.md`.
 
 ## 14. Definición de “listo para librerías satélite / 1.0”
 

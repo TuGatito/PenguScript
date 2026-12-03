@@ -4,6 +4,26 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 9: puentes confiables
+
+- Añadido `docs/bindings.md` con el contrato de confianza de un binding:
+  nombre/versión/checksum del upstream, reproducibilidad de `.d.pengu` y
+  `pengu bindgen --check`, sondas de ABI (`sizeof`/`alignof`/`offsetof`),
+  propiedad y vida de punteros, nulabilidad, callbacks y capturas, buffers
+  `char*`/`ffi::CString`, frontera `unsafe` explícita, ausencia de scripts de
+  instalación, plataformas documentadas y límites de la promesa de seguridad.
+- Añadido `tests/bindgen/reproducibility.test.ts` con el fixture
+  `tests/fixtures/native/bridge.h` (callback, buffer, unión, struct, bitfields,
+  array y constantes): ejecuta bindgen dos veces y exige bytes idénticos, y
+  manipula el `.d.pengu` para comprobar que `--check` detecta la deriva sin
+  reescribirlo.
+- Documentado el límite actual: el manifiesto no tiene campos para versión y
+  checksum del upstream; `pengu audit` valida lock, checkouts y checksums del
+  paquete, no la cabecera nativa. La fijación del upstream sigue siendo una
+  convención documentada, sin inventar un formato de metadatos especulativo.
+- Enlazado el contrato desde `docs/libraries.md`, el índice de `README.md` y
+  `AGENTS.md`.
+
 ## Fase 8: constitución del ecosistema de librerías
 
 - Añadida `docs/libraries.md` con la política de ecosistema: portar es una
