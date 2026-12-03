@@ -130,7 +130,16 @@ que `--check` detecta la deriva sin reescribirlo.
 
 `pengu ts-bindgen` sigue la misma regla para el catálogo del navegador: salida
 determinista y `--check`. Su frontera no es ABI de C, sino objetos del host
-JavaScript; los límites están en `docs/javascript.md`.
+JavaScript; los límites están en `docs/javascript.md`. La reproducibilidad se
+prueba en `tests/tsbindgen/reproducibility.test.ts`: dos procesos con distinto
+directorio de trabajo, `TZ` y `LANG` generan el fixture
+`tests/fixtures/tsbindgen/browser_subset.d.ts` y el catálogo real
+`lib.dom.d.ts` byte a byte; el archivo solo nombra el `.d.ts` de origen (sin
+rutas absolutas ni fechas), el texto ya está en el formato canónico del
+formatter y `--check` detecta la deriva con E0906 sin reescribirlo (E0905 si
+falta). El fixture cubre herencia, índices, namespaces, globales, `declare`,
+alias y tipos omitidos; el catálogo del DOM cubre los 1 123 tipos del
+navegador.
 
 ## 4. Sondas de ABI
 

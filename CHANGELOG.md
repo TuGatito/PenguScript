@@ -6,6 +6,15 @@ sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 
 ## Fase 9: puentes confiables
 
+- **`ts-bindgen` reproducible**: añadido
+  `tests/tsbindgen/reproducibility.test.ts`, que ejecuta el CLI en dos procesos
+  con distinto directorio de trabajo, `TZ` y `LANG` y exige bytes idénticos en
+  el fixture `tests/fixtures/tsbindgen/browser_subset.d.ts` y en el catálogo
+  real `lib.dom.d.ts`. Comprueba que la cabecera solo nombra el `.d.ts` de
+  origen (sin rutas absolutas ni fechas), que el texto ya está en el formato
+  canónico del formatter, que el catálogo del DOM parsea sin diagnósticos y que
+  `--check` acepta el archivo al día y detecta la deriva con E0906 sin
+  reescribirlo (E0905 si falta). Sin cambios de sintaxis ni de CLI.
 - **Bindings satélite**: retirados los duplicados `bindings/raylib`,
   `bindings/raygui`, `examples/17_raylib` y `examples/18_raygui`. raylib,
   raymath, rcamera, rlgl y raygui viven en el repositorio `raylib-penguscript`;

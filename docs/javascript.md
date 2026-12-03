@@ -145,7 +145,11 @@ Catálogo actual: `types`, `number`, `string`, `boolean`, `array`, `object`,
 `fetch`, `storage`, `performance`, `math` y `url`.
 
 Además hay tres módulos **generados** con `pengu ts-bindgen`, que no se editan
-a mano (`bun run gen:std-js` los regenera y `--check` falla si están viejos):
+a mano (`bun run gen:std-js` los regenera y `--check` falla si están viejos).
+La reproducibilidad byte a byte se prueba en
+`tests/tsbindgen/reproducibility.test.ts`, que ejecuta el CLI dos veces desde
+directorios, zonas horarias y locales distintos y comprueba que no aparecen
+rutas absolutas ni fechas:
 
 | Módulo | Tipos | Para qué |
 |--------|-------|----------|
