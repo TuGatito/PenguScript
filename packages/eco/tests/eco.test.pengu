@@ -1,0 +1,220 @@
+invoke "std/fs"
+invoke "std/int"
+invoke "std/string"
+invoke "std/test"
+invoke "std/time"
+invoke "std/vector"
+invoke "../src/eco"
+
+fixed_millis = -> int64_t
+  int64_t::try_from(1700000000123).value()
+
+sample_record = -> eco::Record
+  eco::Record(fixed_millis(), eco::Level::Warn, "api", "hola \"mundo\"", vector<eco::Field>[eco::field("b", eco::int_value(2)), eco::field("a", eco::text_value("x"))])
+
+field_int = (valor: eco::FieldValue?) -> int
+  if valor.is_none()
+    return -1
+  valor.value().as_int().value_or(-1)
+
+field_text = (valor: eco::FieldValue?) -> string
+  if valor.is_none()
+    return ""
+  valor.value().as_text().value_or("")
+
+main = ->
+  -- Niveles, gravedad y lectura de texto.
+  test::equal<string>(eco::Level::Trace.name(), "trace")
+  test::equal<string>(eco::Level::Debug.name(), "debug")
+  test::equal<string>(eco::Level::Info.name(), "info")
+  test::equal<string>(eco::Level::Warn.name(), "warn")
+  test::equal<string>(eco::Level::Error.name(), "error")
+  test::equal<string>(eco::Level::Fatal.name(), "fatal")
+  test::equal<string>(eco::Level::Off.name(), "off")
+  test::equal<int>(eco::Level::Trace.severity(), 0)
+  test::equal<int>(eco::Level::Fatal.severity(), 5)
+  test::equal<int>(eco::Level::Off.severity(), 6)
+  test::is_none(eco::level_from_text("nope"))
+  test::equal<string>(eco::level_from_text(" WARN ").value().name(), "warn")
+  test::equal<string>(eco::Format::Text.name(), "text")
+  test::equal<string>(eco::Format::Json.name(), "json")
+
+  -- Formato de texto: orden de inserción, mensaje escapado y milisegundos.
+  r = sample_record()
+  texto = eco::format_text(ref(r))
+  esperado_texto = time::format_datetime(fixed_millis()) + ".123 WARN api: \"hola \\\"mundo\\\"\" b=2 a=\"x\""
+  test::equal<string>(texto, esperado_texto)
+
+  -- Formato JSON: claves de campos ordenadas y deterministas.
+  esperado_json = "{\"timestamp_millis\":1700000000123,\"level\":\"warn\",\"target\":\"api\",\"message\":\"hola \\\"mundo\\\"\",\"fields\":{\"a\":\"x\",\"b\":2}}"
+  test::equal<string>(eco::format_json(ref(r)), esperado_json)
+
+  -- Campos: orden, reemplazo por clave y validación.
+  test::equal<string>(r.fields[0].key(), "b")
+  test::equal<string>(r.fields[1].key(), "a")
+  test::equal<int>(field_int(r.field("b")), 2)
+  test::equal<string>(field_text(r.field("a")), "x")
+  test::is_none(r.field("falta"))
+  test::is_true(r.has("a"))
+  con_reemplazo = r.with_field(eco::field("b", eco::int_value(9)))
+  test::equal<int>(field_int(con_reemplazo.field("b")), 9)
+  test::equal<size_t>(con_reemplazo.fields.size(), size_t::from(2))
+  test::is_true(eco::field("ok", eco::null_value()).is_valid())
+  test::is_false(eco::field("", eco::null_value()).is_valid())
+  test::equal<string>(eco::field("", eco::null_value()).error().value().kind().name(), "invalid_field")
+  test::is_none(eco::validate_fields(vector<eco::Field>[eco::field("x", eco::int_value(1))]))
+  test::is_some(eco::validate_fields(vector<eco::Field>[eco::field("", eco::int_value(1))]))
+
+  -- Filtros: `log` no falla al filtrar; solo escribe lo permitido.
+  mut log = eco::logger("api", vector<eco::Sink>[eco::memory_sink()])
+  log.set_level(eco::Level::Warn)
+  test::equal<string>(log.level().name(), "warn")
+  test::is_false(log.enabled(eco::Level::Info))
+  test::is_true(log.enabled(eco::Level::Warn))
+  test::is_true(log.info("filtrado"))
+  test::equal<int>(log.memory_count(), 0)
+  test::is_true(log.warn("visible"))
+  test::equal<int>(log.memory_count(), 1)
+
+  -- Campos del logger, `with`, `with_fields` y logger hijo.
+  log = log.with(eco::field("servicio", eco::text_value("api")))
+  log = log.with_fields(vector<eco::Field>[eco::field("entorno", eco::text_value("prod"))])
+  test::equal<size_t>(log.fields().size(), size_t::from(2))
+  test::equal<string>(log.fields()[0].key(), "servicio")
+  mut hijo = log.child("worker")
+  hijo.set_level(eco::Level::Trace)
+  hijo.clear_memory()
+  test::equal<string>(hijo.target(), "api.worker")
+  test::equal<string>(hijo.child("cola").target(), "api.worker.cola")
+  test::is_true(hijo.info("evento", vector<eco::Field>[eco::field("id", eco::int_value(7))]))
+  test::equal<int>(hijo.memory_count(), 1)
+  rec = hijo.memory_records()[0]
+  test::equal<string>(rec.target, "api.worker")
+  test::equal<string>(rec.level.name(), "info")
+  test::equal<string>(rec.message, "evento")
+  test::equal<string>(field_text(rec.field("servicio")), "api")
+  test::equal<string>(field_text(rec.field("entorno")), "prod")
+  test::equal<int>(field_int(rec.field("id")), 7)
+
+  -- Duplicados en el logger: la primera clave gana, sin duplicar el campo.
+  log = log.with_field(eco::field("servicio", eco::text_value("otra")))
+  test::equal<size_t>(log.fields().size(), size_t::from(2))
+  test::equal<string>(field_text(log.fields()[0].value()), "api")
+
+  -- Sinks de texto y JSON con callbacks verificados.
+  text_esperado = eco::format_text(ref(r))
+  guarda_texto = (linea: string) -> bool
+    test::equal<string>(linea, text_esperado)
+    true
+  sink_texto = eco::text_sink(guarda_texto)
+  test::equal<string>(sink_texto.name(), "text")
+  test::is_true(sink_texto.write(ref(r)))
+
+  json_esperado = eco::format_json(ref(r))
+  guarda_json = (linea: string) -> bool
+    test::equal<string>(linea, json_esperado)
+    true
+  sink_json = eco::json_sink(guarda_json)
+  test::is_true(sink_json.write(ref(r)))
+  sink_formato = eco::format_sink(eco::Format::Json, guarda_json)
+  test::is_true(sink_formato.write(ref(r)))
+
+  -- Redacted y listas: texto marcado y JSON válido.
+  secreto = eco::Record(fixed_millis(), eco::Level::Info, "seguridad", "alta", vector<eco::Field>[eco::field("token", eco::redacted("api-key")), eco::field("roles", eco::list_value(vector<eco::FieldValue>[eco::text_value("a"), eco::int_value(2), eco::null_value()]))])
+  secreto_texto = eco::format_text(ref(secreto))
+  test::is_true(secreto_texto.contains("token=[redacted:api-key]"))
+  test::is_true(secreto_texto.contains("roles=[\"a\", 2, null]"))
+  secreto_json = eco::format_json(ref(secreto))
+  test::is_true(secreto_json.contains("\"token\":\"<redacted:api-key>\""))
+  test::is_true(secreto_json.contains("\"roles\":[\"a\",2,null]"))
+
+  -- JSON: escapes de control, comillas, barras y Unicode.
+  escape = eco::Record(fixed_millis(), eco::Level::Info, "escape", "línea\n\"x\"\t\\", vector<eco::Field>[eco::field("control", eco::text_value("\u{0001}"))])
+  escape_json = eco::format_json(ref(escape))
+  test::is_true(escape_json.contains("línea\\n\\\"x\\\"\\t\\\\"))
+  test::is_true(escape_json.contains("\"control\":\"\\u0001\""))
+
+  -- Sink de archivo: append, contenido y error de apertura.
+  ruta = "eco-test.log"
+  fs::remove_if_exists(ruta)
+  archivo = eco::file_sink(ruta)
+  test::is_true(archivo.is_ok())
+  test::is_true(archivo.value().write(ref(r)))
+  test::is_true(archivo.value().write(ref(r)))
+  contenido = fs::read_to_string(ruta)
+  test::is_some(contenido)
+  lineas = fs::read_lines(ruta)
+  test::is_some(lineas)
+  test::equal<size_t>(lineas.value().size(), size_t::from(2))
+  test::is_true(contenido.value().contains("WARN api"))
+  fs::remove(ruta)
+  fallo_archivo = eco::file_sink("/ruta/que/no/existe/eco.log")
+  test::is_true(fallo_archivo.is_err())
+  test::equal<string>(fallo_archivo.error().kind().name(), "io")
+  test::is_true(fallo_archivo.error().sink().contains("eco.log"))
+
+  -- Multi-sink: todos los sinks se intentan aunque uno falle.
+  falla = (linea: string) -> bool
+    false
+  segundo = (linea: string) -> bool
+    test::is_true(linea.contains("multi"))
+    true
+  multi_rec = eco::Record(fixed_millis(), eco::Level::Info, "multi", "multi", vector<eco::Field>[])
+  multi = eco::multi_sink(vector<eco::Sink>[eco::text_sink(falla), eco::text_sink(segundo)])
+  test::equal<string>(multi.name(), "multi")
+  test::is_false(multi.write(ref(multi_rec)))
+  test::is_true(multi.flush())
+
+  mut multi_log = eco::logger("multi", vector<eco::Sink>[multi])
+  test::is_false(multi_log.info("multi evento"))
+  test::equal<int>(multi_log.memory_count(), 0)
+
+  mut memoria_multi = eco::logger("multi", vector<eco::Sink>[eco::multi_sink(vector<eco::Sink>[eco::memory_sink(), eco::text_sink(segundo)])])
+  test::is_true(memoria_multi.info("multi memoria"))
+  test::equal<int>(memoria_multi.memory_count(), 1)
+  test::is_true(memoria_multi.memory_text().contains("multi memoria"))
+  test::is_true(memoria_multi.memory_json_text().contains("\"level\":\"info\""))
+
+  -- Filtro Off, flush y close idempotente.
+  mut cerrado = eco::logger("cierre", vector<eco::Sink>[eco::memory_sink()])
+  cerrado.set_level(eco::Level::Off)
+  test::is_false(cerrado.enabled(eco::Level::Fatal))
+  test::is_true(cerrado.fatal("no"))
+  test::equal<int>(cerrado.memory_count(), 0)
+  cerrado.set_level(eco::Level::Trace)
+  test::is_true(cerrado.trace("sí"))
+  test::equal<int>(cerrado.memory_count(), 1)
+  test::is_true(cerrado.flush())
+  test::is_true(cerrado.close())
+  test::is_true(cerrado.close())
+  test::is_true(cerrado.is_closed())
+  test::is_true(cerrado.info("después"))
+  test::equal<int>(cerrado.memory_count(), 1)
+  cerrado.clear_memory()
+  test::equal<int>(cerrado.memory_count(), 0)
+
+  -- set_sink y add_sink.
+  mut cambiante = eco::logger("cambio", vector<eco::Sink>[])
+  test::is_true(cambiante.info("sin sinks"))
+  test::equal<int>(cambiante.memory_count(), 0)
+  cambiante.add_sink(eco::memory_sink())
+  test::equal<int>(cambiante.sink_count(), 1)
+  test::is_true(cambiante.info("con memoria"))
+  test::equal<int>(cambiante.memory_count(), 1)
+  cambiante.set_sink(eco::text_sink(segundo))
+  test::equal<int>(cambiante.sink_count(), 1)
+  test::is_true(cambiante.info("multi evento"))
+  test::equal<int>(cambiante.memory_count(), 1)
+
+  -- Un campo inválido hace que `log` devuelva false y no escriba.
+  test::is_false(cambiante.log(eco::Level::Info, "inválido", vector<eco::Field>[eco::field("", eco::null_value())]))
+  test::equal<int>(cambiante.memory_count(), 1)
+
+  -- Flush que falla se propaga.
+  escritor = (registro: ref<eco::Record>) -> bool
+    true
+  falla_flush = () -> bool
+    false
+  sink_roto = eco::Sink("roto", escritor, falla_flush, false)
+  mut con_fallo = eco::logger("roto", vector<eco::Sink>[sink_roto])
+  test::is_false(con_fallo.flush())

@@ -1,0 +1,420 @@
+realm eco
+
+-- Tipos públicos de `eco`: niveles, campos, registros, errores y sinks.
+--
+-- No hay estado global ni logger implícito. Un `Logger` se construye, se pasa
+-- y se muta explícitamente; los sinks reciben un `ref<Record>` y devuelven
+-- `bool` para que un fallo de escritura no se silencie.
+
+invoke "std/assert"
+invoke "std/string"
+
+omen Level
+  Trace
+  Debug
+  Info
+  Warn
+  Error
+  Fatal
+  Off
+
+enchanting Level
+  name = -> string
+    match @
+      when Trace then "trace"
+      when Debug then "debug"
+      when Info then "info"
+      when Warn then "warn"
+      when Error then "error"
+      when Fatal then "fatal"
+      when Off then "off"
+
+      -- Orden creciente de gravedad. `Off` no es un evento: desactiva el logger.
+  severity = -> int
+    match @
+      when Trace then 0
+      when Debug then 1
+      when Info then 2
+      when Warn then 3
+      when Error then 4
+      when Fatal then 5
+      when Off then 6
+
+level_from_text = (texto: string) -> Level?
+  normalizado = texto.trim().to_lower()
+  if normalizado == "trace"
+    return Level::Trace
+  if normalizado == "debug"
+    return Level::Debug
+  if normalizado == "info"
+    return Level::Info
+  if normalizado == "warn"
+    return Level::Warn
+  if normalizado == "error"
+    return Level::Error
+  if normalizado == "fatal"
+    return Level::Fatal
+  if normalizado == "off"
+    return Level::Off
+  none
+
+omen ErrorKind
+  SinkFailed
+  InvalidLevel
+  InvalidField
+  Io
+
+enchanting ErrorKind
+  name = -> string
+    match @
+      when SinkFailed then "sink_failed"
+      when InvalidLevel then "invalid_level"
+      when InvalidField then "invalid_field"
+      when Io then "io"
+
+rune Error
+  _kind: ErrorKind
+  _message: string
+  _sink: string
+
+  constructor(kind: ErrorKind, message: string, sink: string)
+    @_kind = kind
+    @_message = message
+    @_sink = sink
+
+enchanting Error
+  kind = -> ErrorKind
+    @_kind
+
+  message = -> string
+    @_message
+
+  sink = -> string
+    @_sink
+
+  to_string = -> string
+    if @_sink.is_empty()
+      "#{@_kind.name()}: #{@_message}"
+    else
+      "#{@_kind.name()} en «#{@_sink}»: #{@_message}"
+
+omen FieldValue
+  Null
+  Bool(bool)
+  Int(int)
+  Float(double)
+  Text(string)
+  Redacted(string)
+  List(vector<FieldValue>)
+
+enchanting FieldValue
+  type_name = -> string
+    match @
+      when Null then "null"
+      when Bool(_) then "bool"
+      when Int(_) then "int"
+      when Float(_) then "float"
+      when Text(_) then "text"
+      when Redacted(_) then "redacted"
+      when List(_) then "list"
+
+  is_redacted = -> bool
+    mut salida = false
+    match @
+      when Redacted(_) then
+        salida = true
+      else
+        salida = false
+    salida
+
+  as_bool = -> bool?
+    mut salida: bool? = none
+    match @
+      when Bool(dato) then
+        salida = dato
+      else
+        salida = none
+    salida
+
+  as_int = -> int?
+    mut salida: int? = none
+    match @
+      when Int(dato) then
+        salida = dato
+      else
+        salida = none
+    salida
+
+  as_float = -> double?
+    mut salida: double? = none
+    match @
+      when Float(dato) then
+        salida = dato
+      when Int(dato) then
+        salida = dato as double
+      else
+        salida = none
+    salida
+
+  as_text = -> string?
+    mut salida: string? = none
+    match @
+      when Text(dato) then
+        salida = dato
+      else
+        salida = none
+    salida
+
+  as_redacted = -> string?
+    mut salida: string? = none
+    match @
+      when Redacted(dato) then
+        salida = dato
+      else
+        salida = none
+    salida
+
+  as_list = -> vector<FieldValue>?
+    mut salida: vector<FieldValue>? = none
+    match @
+      when List(datos) then
+        salida = datos
+      else
+        salida = none
+    salida
+
+rune Field
+  _key: string
+  _value: FieldValue
+
+  constructor(key: string, value: FieldValue)
+    @_key = key
+    @_value = value
+
+enchanting Field
+  key = -> string
+    @_key
+
+  value = -> FieldValue
+    @_value
+
+  is_valid = -> bool
+    not @_key.is_empty()
+
+  error = -> eco::Error?
+    if @_key.is_empty()
+      return eco::Error(ErrorKind::InvalidField, "la clave de un campo no puede estar vacía", "")
+    none
+
+field = (key: string, value: FieldValue) -> Field
+  Field(key, value)
+
+null_value = -> FieldValue
+  FieldValue::Null
+
+bool_value = (valor: bool) -> FieldValue
+  FieldValue::Bool(valor)
+
+int_value = (valor: int) -> FieldValue
+  FieldValue::Int(valor)
+
+float_value = (valor: double) -> FieldValue
+  FieldValue::Float(valor)
+
+text_value = (valor: string) -> FieldValue
+  FieldValue::Text(valor)
+
+redacted = (label: string) -> FieldValue
+  FieldValue::Redacted(label)
+
+list_value = (valores: vector<FieldValue>) -> FieldValue
+  FieldValue::List(valores)
+
+validate_fields = (campos: vector<Field>) -> eco::Error?
+  for campo in campos
+    fallo = campo.error()
+    if fallo.is_some()
+      return fallo
+  none
+
+append_field = (campos: vector<Field>, campo: Field) -> vector<Field>
+  if not campo.is_valid()
+    return campos
+  for actual in campos
+    if actual.key() == campo.key()
+      return campos
+  mut salida = vector<Field>[]
+  for actual in campos
+    salida.push(actual)
+  salida.push(campo)
+  salida
+
+append_fields = (campos: vector<Field>, nuevos: vector<Field>) -> vector<Field>
+  mut salida = vector<Field>[]
+  for actual in campos
+    salida.push(actual)
+  for nuevo in nuevos
+    salida = append_field(salida, nuevo)
+  salida
+
+merge_field = (campos: vector<Field>, campo: Field) -> vector<Field>
+  if not campo.is_valid()
+    return campos
+  mut salida = vector<Field>[]
+  mut reemplazado = false
+  for actual in campos
+    if actual.key() == campo.key()
+      salida.push(campo)
+      reemplazado = true
+    else
+      salida.push(actual)
+  if not reemplazado
+    salida.push(campo)
+  salida
+
+merge_fields = (campos: vector<Field>, nuevos: vector<Field>) -> vector<Field>
+  mut salida = vector<Field>[]
+  for actual in campos
+    salida.push(actual)
+  for nuevo in nuevos
+    salida = merge_field(salida, nuevo)
+  salida
+
+rune Record
+  timestamp_millis: int64_t
+  level: Level
+  target: string
+  message: string
+  fields: vector<Field>
+
+  constructor(timestamp_millis: int64_t, level: Level, target: string, message: string, fields: vector<Field>)
+    @timestamp_millis = timestamp_millis
+    @level = level
+    @target = target
+    @message = message
+    @fields = fields
+
+enchanting Record
+  field = (clave: string) -> FieldValue?
+    for campo in @fields
+      if campo.key() == clave
+        return campo.value()
+    none
+
+  has = (clave: string) -> bool
+    for campo in @fields
+      if campo.key() == clave
+        return true
+    false
+
+  with_field = (campo: Field) -> Record
+    mut salida = vector<Field>[]
+    mut reemplazado = false
+    for actual in @fields
+      if actual.key() == campo.key()
+        salida.push(campo)
+        reemplazado = true
+      else
+        salida.push(actual)
+    if not reemplazado
+      salida.push(campo)
+    Record(@timestamp_millis, @level, @target, @message, salida)
+
+  with_fields = (campos: vector<Field>) -> Record
+    mut salida = vector<Field>[]
+    for actual in @fields
+      salida.push(actual)
+    for nuevo in campos
+      if not nuevo.is_valid()
+        continue
+      mut siguiente = vector<Field>[]
+      mut reemplazado = false
+      for actual in salida
+        if actual.key() == nuevo.key()
+          siguiente.push(nuevo)
+          reemplazado = true
+        else
+          siguiente.push(actual)
+      if not reemplazado
+        siguiente.push(nuevo)
+      salida = siguiente
+    Record(@timestamp_millis, @level, @target, @message, salida)
+
+omen Format
+  Text
+  Json
+
+enchanting Format
+  name = -> string
+    match @
+      when Text then "text"
+      when Json then "json"
+
+omen SinkWriter
+  Callback(function<(ref<Record>) -> bool>)
+
+omen SinkFlusher
+  Callback(function<() -> bool>)
+
+rune Sink
+  _name: string
+  _write: SinkWriter
+  _flush: SinkFlusher
+  _memory: bool
+
+  constructor(name: string, write: function<(ref<Record>) -> bool>, flush: function<() -> bool>, memory: bool)
+    @_name = name
+    @_write = SinkWriter::Callback(write)
+    @_flush = SinkFlusher::Callback(flush)
+    @_memory = memory
+
+enchanting Sink
+  name = -> string
+    @_name
+
+  write = (registro: ref<Record>) -> bool
+    match @_write
+      when Callback(f) then
+        f(registro)
+
+  flush = -> bool
+    match @_flush
+      when Callback(f) then
+        f()
+
+    -- Un sink de memoria no guarda datos por sí mismo: el `Logger` reconoce
+    -- la marca y conserva los registros. Así no hay `shared<T>`, estado global
+    -- ni una divergencia C++/JavaScript.
+  captures_memory = -> bool
+    @_memory
+
+rune SinkResult
+  _value: Sink?
+  _error: eco::Error?
+
+  constructor(value: Sink?, error: eco::Error?)
+    @_value = value
+    @_error = error
+
+enchanting SinkResult
+  is_ok = -> bool
+    @_error.is_none()
+
+  is_err = -> bool
+    @_error.is_some()
+
+  value = -> Sink
+    if @_error.is_some()
+      assert::fail("SinkResult::value sobre un error")
+    @_value.value()
+
+  error = -> eco::Error
+    if @_value.is_some()
+      assert::fail("SinkResult::error sobre un valor")
+    @_error.value()
+
+ok_sink = (sink: Sink) -> SinkResult
+  SinkResult(sink, none)
+
+err_sink = (fallo: eco::Error) -> SinkResult
+  SinkResult( none, fallo)

@@ -1,0 +1,174 @@
+realm eco
+
+-- `Logger` explícito de `eco`. No hay logger global, no hay hilos y no hay
+-- buffering asíncrono.
+--
+-- Los métodos de registro son `mut` porque un sink de memoria conserva los
+-- registros en el propio logger. Un logger sin sinks de memoria no cambia de
+-- estado al registrar, pero la API es uniforme para no tener dos variantes.
+
+invoke "std/int"
+invoke "std/string"
+invoke "std/time"
+invoke "std/vector"
+
+default_sinks = -> vector<Sink>
+  vector<Sink>[stderr_sink()]
+
+rune Logger
+  _min_level: Level
+  _target: string
+  _fields: vector<Field>
+  _sinks: vector<Sink>
+  _memory_records: vector<Record>
+  _closed: bool
+
+  constructor(min_level: Level, target: string, fields: vector<Field>, sinks: vector<Sink>, memory_records: vector<Record>, closed: bool)
+    @_min_level = min_level
+    @_target = target
+    @_fields = fields
+    @_sinks = sinks
+    @_memory_records = memory_records
+    @_closed = closed
+
+enchanting Logger
+  level = -> Level
+    @_min_level
+
+  target = -> string
+    @_target
+
+  fields = -> vector<Field>
+    @_fields
+
+  sink_count = -> int
+    int::try_from(@_sinks.size()).value_or(0)
+
+  is_closed = -> bool
+    @_closed
+
+  enabled = (nivel: Level) -> bool
+    if @_closed
+      return false
+    if nivel == Level::Off
+      return false
+    if @_min_level == Level::Off
+      return false
+    nivel.severity() >= @_min_level.severity()
+
+  with_field = (campo: Field) -> Logger
+    Logger(@_min_level, @_target, append_field(@_fields, campo), @_sinks, @_memory_records, @_closed)
+
+  with = (campo: Field) -> Logger
+    @with_field(campo)
+
+  with_fields = (campos: vector<Field>) -> Logger
+    Logger(@_min_level, @_target, append_fields(@_fields, campos), @_sinks, @_memory_records, @_closed)
+
+  with_target = (objetivo: string) -> Logger
+    Logger(@_min_level, objetivo, @_fields, @_sinks, @_memory_records, @_closed)
+
+  child = (nombre: string) -> Logger
+    if nombre.is_empty()
+      return @with_target(@_target)
+    if @_target.is_empty()
+      return @with_target(nombre)
+    @with_target(@_target + "." + nombre)
+
+  mut set_level = (nivel: Level) -> void
+    @_min_level = nivel
+
+  mut set_sink = (sink: Sink) -> void
+    @_sinks = vector<Sink>[sink]
+
+  mut add_sink = (sink: Sink) -> void
+    @_sinks.push(sink)
+
+  mut log = (nivel: Level, mensaje: string, campos: vector<Field>) -> bool
+    @log_at(nivel, int64_t::try_from(time::now_millis()).value_or(0), mensaje, campos)
+
+  mut log_at = (nivel: Level, timestamp_millis: int64_t, mensaje: string, campos: vector<Field>) -> bool
+    if not @enabled(nivel)
+      return true
+    mut fallo = validate_fields(@_fields)
+    if fallo.is_some()
+      return false
+    fallo = validate_fields(campos)
+    if fallo.is_some()
+      return false
+    registro = Record(timestamp_millis, nivel, @_target, mensaje, merge_fields(@_fields, campos))
+    mut capturar_memoria = false
+    mut correcto = true
+    for sink in @_sinks
+      if sink.captures_memory()
+        capturar_memoria = true
+      if not sink.write(ref(registro))
+        correcto = false
+    if capturar_memoria
+      @_memory_records.push(registro)
+    correcto
+
+  mut trace = (mensaje: string, campos: vector<Field> = vector<Field>[]) -> bool
+    @log(Level::Trace, mensaje, campos)
+
+  mut debug = (mensaje: string, campos: vector<Field> = vector<Field>[]) -> bool
+    @log(Level::Debug, mensaje, campos)
+
+  mut info = (mensaje: string, campos: vector<Field> = vector<Field>[]) -> bool
+    @log(Level::Info, mensaje, campos)
+
+  mut warn = (mensaje: string, campos: vector<Field> = vector<Field>[]) -> bool
+    @log(Level::Warn, mensaje, campos)
+
+  mut error = (mensaje: string, campos: vector<Field> = vector<Field>[]) -> bool
+    @log(Level::Error, mensaje, campos)
+
+  mut fatal = (mensaje: string, campos: vector<Field> = vector<Field>[]) -> bool
+    @log(Level::Fatal, mensaje, campos)
+
+  flush = -> bool
+    mut correcto = true
+    for sink in @_sinks
+      if not sink.flush()
+        correcto = false
+    correcto
+
+  mut close = -> bool
+    if @_closed
+      return true
+    correcto = @flush()
+    @_closed = true
+    correcto
+
+  memory_records = -> vector<Record>
+    mut salida = vector<Record>[]
+    for registro in @_memory_records
+      salida.push(registro)
+    salida
+
+  memory_count = -> int
+    int::try_from(@_memory_records.size()).value_or(0)
+
+  memory_lines = -> vector<string>
+    mut salida = vector<string>[]
+    for registro in @_memory_records
+      salida.push(format_text(ref(registro)))
+    salida
+
+  memory_json_lines = -> vector<string>
+    mut salida = vector<string>[]
+    for registro in @_memory_records
+      salida.push(format_json(ref(registro)))
+    salida
+
+  memory_text = -> string
+    @memory_lines().join("\n")
+
+  memory_json_text = -> string
+    @memory_json_lines().join("\n")
+
+  mut clear_memory = -> void
+    @_memory_records = vector<Record>[]
+
+logger = (objetivo: string, sinks: vector<Sink> = default_sinks()) -> Logger
+  Logger(Level::Info, objetivo, vector<Field>[], sinks, vector<Record>[], false)

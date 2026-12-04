@@ -1,7 +1,7 @@
 # Librerías y bindings de PenguScript
 
-Estado: **F10.4 en curso: `sello-tls` (cliente), `sello-aes` y
-`sello-sign` implementados; el servidor TLS, `eco` y `vela` pendientes**.
+Estado: **F10.5 completado: `eco` implementado; el servidor TLS y `vela`
+siguen pendientes**.
 F8 fijó la constitución
 del ecosistema: qué es una librería pura, un binding y una capa híbrida. F10.0
 clasifica las familias oficiales de la fase 10, su inclusión condicional y el
@@ -19,7 +19,9 @@ auditoría declarativa. `sello-tls` existe como binding `kind = "cpp"` en
 `packages/sello-tls` con el cliente TLS bloqueante sobre OpenSSL 3, CA del
 sistema o archivo PEM, SNI, verificación de nombre, TLS 1.2/1.3, ALPN opcional
 y auditoría declarativa; el servidor TLS (`accept`, `PrivateKey`) queda fuera
-de este corte.
+de este corte. `eco` existe como paquete `kind = "pengu"` en `packages/eco` con
+niveles, registros, campos, sinks de texto/JSON/archivo/memoria/multi y logger
+explícito.
 
 No es una lista de deseos. Es el contrato que deben cumplir las librerías
 oficiales y la guía que deben seguir las de terceros.
@@ -556,7 +558,7 @@ pasa un `Logger`. El núcleo es síncrono y no abre hilos.
 
 | Tipo | Forma | Métodos |
 | --- | --- | --- |
-| `Level` | `omen` con `Trace`, `Debug`, `Info`, `Warn`, `Error`, `Fatal` | `name()`, `severity()`, `from_text(string) -> Level?` |
+| `Level` | `omen` con `Trace`, `Debug`, `Info`, `Warn`, `Error`, `Fatal` y `Off` | `name()`, `severity()`, `level_from_text(string) -> Level?`; `Off` desactiva el logger y nunca produce un `Record` |
 | `FieldValue` | `omen` con `Null`, `Bool(bool)`, `Int(int)`, `Float(double)`, `Text(string)`, `Redacted(string)`, `List(vector<FieldValue>)` | `type_name()` |
 | `Field` | `rune { key: string, value: FieldValue }` | `key()`, `value()` |
 | `Record` | `rune { timestamp_millis: int64, level: Level, target: string, message: string, fields: vector<Field> }` | `field(string) -> FieldValue?`, `has(string)`, `with_field(Field)` |
@@ -590,6 +592,27 @@ Contrato y límites:
   documentación dirá que nunca se deben registrar claves.
 - `eco` no depende de `bruma` para no arrastrar un parser; su formato JSON es
   propio y estable.
+
+Implementación F10.5: `packages/eco` es `kind = "pengu"`, no declara
+`[native]`, no expone `unsafe`, `raw<T>` ni `extern` y no depende de ningún
+binding. La API entrega `Level` (con `Off`), `FieldValue`, `Field`, `Record`,
+`Sink`, `Logger`, `Format`, `ErrorKind`/`Error` y los constructores del
+contrato, además del sink de memoria y `multi_sink`. Los sinks de texto y JSON
+reciben callbacks; `stderr_sink` es el valor por defecto de `logger`; el sink
+de archivo abre en append y conserva el fallo de E/S. `log` devuelve `true`
+cuando filtra y `false` solo ante un campo inválido o un sink que falla;
+`multi_sink` intenta todos sus sinks. El formato de texto conserva el orden de
+inserción de los campos y usa `YYYY-MM-DD HH:MM:SS.mmm`, y el JSON ordena las
+claves de `fields` y usa milisegundos Unix. `redacted` es una marca explícita,
+no un detector de secretos. El paquete no depende de `bruma`: su escape y su
+orden son propios. Por la limitación conocida del codegen de C++ con métodos
+de omen que reciben argumentos, `Level::from_text` se expone como
+`level_from_text`; los métodos de registro son `mut` porque el sink de memoria
+conserva los registros en el `Logger` (sin `shared<T>` ni estado global). La
+suite cubre niveles, filtros, `Off`, orden y duplicados, logger hijo,
+texto/JSON, escapes, `Redacted`, listas, archivo, memoria, multi-sink, fallo de
+sink, flush/close idempotente y paridad C++/JavaScript; `tests/packages/eco.test.ts`
+ejecuta la suite, el ejemplo, la auditoría y comprueba que el paquete es puro.
 
 #### 9.6.4 `vela` — configuración
 
@@ -668,7 +691,7 @@ Criterios transversales:
 | F10.2 | `bruma-yaml` como binding opcional | **Completado**: libyaml 0.2.5 fijado, LICENSE/NOTICE, límites y auditoría |
 | F10.3 | `sello` puro: hashes, HMAC, HKDF, PBKDF2, comparación, zeroize, entropía y UUID | **Completado**: vectores FIPS/RFC, fallo de entropía, cero estado global, paridad C++/JS |
 | F10.4 | `sello-tls`, `sello-aes` y `sello-sign` como bindings opcionales | **En curso**: cliente TLS, AES y firmas entregados con OpenSSL, vectores NIST/RFC 8032, handshake local, ABI, ciclo de vida y auditoría; servidor TLS (`accept`, `PrivateKey`) pendiente |
-| F10.5 | `eco` puro | Niveles, campos, sinks, errores y formato determinista |
+| F10.5 | `eco` puro | **Completado**: niveles, campos, sinks, errores, formato determinista y paridad C++/JS |
 | F10.6 | `vela` puro | Capas, precedencia, procedencia, entorno y tipos |
 | F10.7 | Integración de las cuatro familias | Ejemplos, benchmarks, paridad/divergencia JS, `pengu audit` y CI |
 

@@ -93,6 +93,11 @@ paquetes separados y sus núcleos son puros. `bruma` ya está disponible en
 [`packages/bruma`](packages/bruma): JSON, TOML y CSV sin código nativo.
 `bruma-yaml` está disponible en [`packages/bruma-yaml`](packages/bruma-yaml)
 como binding C++ opcional sobre libyaml 0.2.5, con límites y auditoría.
+`sello` está disponible en [`packages/sello`](packages/sello) con hashes,
+HMAC, KDF, entropía y UUID puros. `eco` está disponible en
+[`packages/eco`](packages/eco) con logs estructurados: niveles, campos, logger
+explícito y sinks de texto, JSON, archivo, memoria y multi-sink, con paridad
+C++/JavaScript.
 `sello-aes` está disponible en [`packages/sello-aes`](packages/sello-aes) como
 binding C++ opcional de AES-256-GCM sobre EVP de OpenSSL 3, con vectores NIST.
 `sello-sign` está disponible en [`packages/sello-sign`](packages/sello-sign)

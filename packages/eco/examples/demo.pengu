@@ -1,0 +1,24 @@
+invoke "std/io"
+invoke "std/int"
+invoke "std/vector"
+invoke "../src/eco"
+
+fixed = -> int64_t
+  int64_t::try_from(1700000000123).value()
+
+main = ->
+  mut app = eco::logger("checkout", vector<eco::Sink>[eco::memory_sink()])
+  app = app.with_field(eco::field("servicio", eco::text_value("api")))
+  app = app.with_field(eco::field("token", eco::redacted("api-key")))
+
+  mut pagos = app.child("pagos")
+  pagos.set_level(eco::Level::Trace)
+  pagos.clear_memory()
+
+  pagos.log_at(eco::Level::Info, fixed(), "pago aceptado", vector<eco::Field>[eco::field("pedido", eco::int_value(42)), eco::field("importe", eco::float_value(19.5))])
+  pagos.log_at(eco::Level::Warn, fixed() + int64_t::try_from(1).value(), "reintento", vector<eco::Field>[eco::field("intento", eco::int_value(2))])
+
+  io::println("nivel=#{pagos.level().name()} registros=#{pagos.memory_count()}")
+  for registro in pagos.memory_records()
+    io::println("texto=#{eco::format_text(ref(registro))}")
+    io::println("json=#{eco::format_json(ref(registro))}")

@@ -1,0 +1,144 @@
+realm eco
+
+-- Formatos deterministas de `eco`: una línea de texto y un objeto JSON por
+-- registro. El paquete no depende de `bruma` ni de un parser: el escape y el
+-- orden son parte del contrato estable de `eco`.
+--
+-- El texto conserva el orden de inserción de los campos. El JSON ordena las
+-- claves para que dos registros equivalentes produzcan la misma cadena.
+
+invoke "std/double"
+invoke "std/format"
+invoke "std/math"
+invoke "std/string"
+invoke "std/time"
+invoke "std/vector"
+
+json_escape = (texto: string) -> string
+  mut salida = ""
+  for caracter in texto.chars()
+    mut codigo = caracter as int
+    if codigo < 0
+      codigo += 256
+    if caracter == '"'
+      salida += "\\\""
+    else if caracter == '\\'
+      salida += "\\\\"
+    else if caracter == '\n'
+      salida += "\\n"
+    else if caracter == '\r'
+      salida += "\\r"
+    else if caracter == '\t'
+      salida += "\\t"
+    else if codigo < 32
+      salida += "\\u" + format::pad_left_with(format::radix(codigo, 16), size_t::from(4), '0')
+    else
+      salida += "#{caracter}"
+  salida
+
+format_double = (numero: double) -> string
+  if numero.is_nan() or numero.is_infinite()
+    return "null"
+  if numero == 0.0
+    return "0.0"
+  absoluto = math::abs(numero)
+  if absoluto >= 1000000000000000.0 or absoluto < 0.0001
+    bruto = format::scientific(numero, 15)
+    partes = bruto.split("e")
+    mut mantisa = partes[0].trim_end_matches('0').trim_end_matches('.')
+    if mantisa.is_empty()
+      mantisa = "0"
+    return mantisa + "e" + partes[1]
+  mut bruto = format::fixed(numero, 15).trim_end_matches('0').trim_end_matches('.')
+  if bruto == "-0"
+    return "0.0"
+  if not bruto.contains(".")
+    bruto += ".0"
+  bruto
+
+redacted_json = (label: string) -> string
+  if label.is_empty()
+    "\"<redacted>\""
+  else
+    "\"<redacted:#{json_escape(label)}>\""
+
+redacted_text = (label: string) -> string
+  if label.is_empty()
+    "[redacted]"
+  else
+    "[redacted:#{label}]"
+
+field_value_json = (valor: FieldValue) -> string
+  match valor
+    when Null then "null"
+    when Bool(dato) then if dato then "true" else "false"
+    when Int(dato) then "#{dato}"
+    when Float(dato) then format_double(dato)
+    when Text(dato) then "\"#{json_escape(dato)}\""
+    when Redacted(dato) then redacted_json(dato)
+    when List(datos) then
+      mut partes = vector<string>[]
+      for item in datos
+        partes.push(field_value_json(item))
+      "[" + partes.join(",") + "]"
+
+field_value_text = (valor: FieldValue) -> string
+  match valor
+    when Null then "null"
+    when Bool(dato) then if dato then "true" else "false"
+    when Int(dato) then "#{dato}"
+    when Float(dato) then format_double(dato)
+    when Text(dato) then "\"#{json_escape(dato)}\""
+    when Redacted(dato) then redacted_text(dato)
+    when List(datos) then
+      mut partes = vector<string>[]
+      for item in datos
+        partes.push(field_value_text(item))
+      "[" + partes.join(", ") + "]"
+
+sorted_fields = (campos: vector<Field>) -> vector<Field>
+  mut salida = vector<Field>[]
+  for campo in campos
+    mut siguiente = vector<Field>[]
+    mut insertado = false
+    for actual in salida
+      if not insertado and campo.key() < actual.key()
+        siguiente.push(campo)
+        insertado = true
+      siguiente.push(actual)
+    if not insertado
+      siguiente.push(campo)
+    salida = siguiente
+  salida
+
+timestamp_text = (millis: int64_t) -> string
+  divisor = int64_t::try_from(1000).value()
+  mut resto = int::try_from(millis % divisor).value_or(0)
+  if resto < 0
+    resto += 1000
+  time::format_datetime(millis) + "." + format::pad_left_with("#{resto}", size_t::from(3), '0')
+
+format_text = (registro: ref<Record>) -> string
+  mut salida = timestamp_text(registro.timestamp_millis)
+  salida += " " + registro.level.name().to_upper()
+  salida += " " + registro.target
+  salida += ": \"" + json_escape(registro.message) + "\""
+  for campo in registro.fields
+    salida += " " + json_escape(campo.key()) + "=" + field_value_text(campo.value())
+  salida
+
+format_json = (registro: ref<Record>) -> string
+  mut partes = vector<string>[]
+  partes.push("\"timestamp_millis\":" + "#{registro.timestamp_millis}")
+  partes.push("\"level\":\"#{registro.level.name()}\"")
+  partes.push("\"target\":\"#{json_escape(registro.target)}\"")
+  partes.push("\"message\":\"#{json_escape(registro.message)}\"")
+  mut campos = vector<string>[]
+  mut vistos = vector<string>[]
+  for campo in sorted_fields(registro.fields)
+    if vistos.contains(campo.key())
+      continue
+    vistos.push(campo.key())
+    campos.push("\"#{json_escape(campo.key())}\":" + field_value_json(campo.value()))
+  partes.push("\"fields\":{" + campos.join(",") + "}")
+  "{" + partes.join(",") + "}"

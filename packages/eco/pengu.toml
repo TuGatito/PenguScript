@@ -1,0 +1,8 @@
+[package]
+name = "eco"
+version = "0.1.0"
+type = "lib"
+kind = "pengu"
+entry = "src/eco.pengu"
+description = "Logs estructurados con niveles, campos, sinks y logger explícito en PenguScript puro"
+license = "MIT"

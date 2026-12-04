@@ -6,6 +6,39 @@ sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 
 ## Fase 10: familias de paquetes oficiales
 
+- **F10.5 — `eco` puro**: añadido `packages/eco`, un paquete
+  `kind = "pengu"` para logs estructurados sin código nativo, sin `[native]`,
+  sin `unsafe`/`raw<T>`/`extern` públicos y sin dependencias de bindings. No
+  hay logger global: cada aplicación crea un `Logger` y lo pasa.
+- La API de `packages/eco` expone `Level` (`Trace`, `Debug`, `Info`, `Warn`,
+  `Error`, `Fatal`, `Off`), `FieldValue` (`Null`, `Bool`, `Int`, `Float`,
+  `Text`, `Redacted`, `List`), `Field`, `Record`, `Sink`, `Logger`, `Format`,
+  `ErrorKind`/`Error` y `SinkResult`, con `logger`, `field`, `redacted`,
+  `level_from_text`, `stderr_sink`, `console_sink`, `text_sink`, `json_sink`,
+  `format_sink`, `file_sink`, `memory_sink` y `multi_sink`.
+- `Logger` ofrece `with_field`/`with`/`with_fields`, `with_target`, `child`,
+  `enabled`, `log`, `log_at`, `trace`/`debug`/`info`/`warn`/`error`/`fatal`,
+  `flush`, `close` idempotente, `set_level`, `level`, `set_sink`, `add_sink`
+  y la lectura del buffer de memoria (`memory_records`, `memory_lines`,
+  `memory_json_lines`, `memory_text`, `memory_json_text`, `memory_count`,
+  `clear_memory`). Los métodos de registro son `mut` porque el sink de memoria
+  conserva los registros en el propio logger, sin `shared<T>` ni estado global.
+- El formato de texto conserva el orden de inserción de los campos y usa
+  `YYYY-MM-DD HH:MM:SS.mmm`; el JSON ordena las claves de `fields`, escapa
+  comillas, barras y controles y usa milisegundos Unix. `Redacted(label)` se
+  emite como `[redacted:label]` en texto y `"<redacted:label>"` en JSON.
+  `log` devuelve `true` al filtrar y `false` solo si un campo es inválido o un
+  sink falla; `multi_sink` intenta todos sus sinks.
+- `packages/eco` incluye README, LICENSE MIT, ejemplo ejecutable, benchmark,
+  API generada con `pengu doc` y una suite que cubre niveles, filtros, `Off`,
+  orden y duplicados, logger hijo, texto/JSON, escapes, `Redacted`, listas,
+  archivo, memoria, multi-sink, fallo de sink, flush/close idempotente y
+  paridad C++/JavaScript. `tests/packages/eco.test.ts` ejecuta la suite en
+  ambos backends, el ejemplo, la auditoría y las comprobaciones de paquete
+  puro. La única diferencia de forma es `level_from_text` en lugar de
+  `Level::from_text`, por la emisión de métodos de omen con argumentos en C++;
+  la semántica es la del contrato F10.0.
+
 - **F10.4 — `sello-tls` (binding de cliente TLS)**: añadido
   `packages/sello-tls`, un paquete `kind = "cpp"` que envuelve libssl de
   OpenSSL 3 (Apache-2.0) con `links = ["ssl", "crypto", "pthread"]`. Fija

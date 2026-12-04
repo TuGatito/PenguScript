@@ -231,8 +231,10 @@ opcional de YAML sobre libyaml, `sello-tls` (cliente TLS sobre OpenSSL),
 OpenSSL). No hay paridad JavaScript de esos paquetes ni se promete: `[native]`
 se ignora en el target JS, pero el paquete `cpp` no entra en el grafo de un
 programa JavaScript. Las familias puras `bruma` (JSON, TOML
-y CSV) y `sello` (hashes, HMAC, KDF, entropía y UUID) sí mantienen paridad
-C++/JavaScript.
+y CSV), `sello` (hashes, HMAC, KDF, entropía y UUID) y `eco` (logs
+estructurados, campos, sinks y logger explícito) sí mantienen paridad
+C++/JavaScript. `eco` no usa `shared<T>`: el sink de memoria conserva los
+registros en el propio `Logger` y sus métodos de registro son `mut`.
 
 ## Opciones
 

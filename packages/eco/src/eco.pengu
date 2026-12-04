@@ -1,0 +1,12 @@
+realm eco
+
+-- API pública de `eco`: logs estructurados puros.
+--
+-- El paquete no declara `[native]`, no expone `unsafe`, `raw<T>` ni `extern`
+-- y no depende de ningún binding. Tampoco hay logger global: cada aplicación
+-- crea el suyo y lo pasa explícitamente.
+
+invoke "./types"
+invoke "./format"
+invoke "./sink"
+invoke "./logger"

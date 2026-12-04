@@ -1,0 +1,35 @@
+invoke "std/io"
+invoke "std/int"
+invoke "std/time"
+invoke "std/vector"
+invoke "../src/eco"
+
+fixed = -> int64_t
+  int64_t::try_from(1700000000123).value()
+
+main = ->
+  mut memoria = eco::logger("bench", vector<eco::Sink>[eco::memory_sink()])
+  mut filtrado = eco::logger("bench", vector<eco::Sink>[eco::memory_sink()])
+  filtrado.set_level(eco::Level::Warn)
+  campos = vector<eco::Field>[eco::field("id", eco::int_value(7)), eco::field("ok", eco::bool_value( true))]
+  mut total = 0
+
+  mut inicio = time::monotonic_millis()
+  mut i = 0
+  while i < 2000
+    if memoria.log_at(eco::Level::Info, fixed(), "evento", campos)
+      total += 1
+    i += 1
+  mut fin = time::monotonic_millis()
+  io::println("log-memoria: 2000 vueltas en #{fin - inicio} ms")
+
+  mut inicio = time::monotonic_millis()
+  i = 0
+  while i < 2000
+    if filtrado.trace("oculto")
+      total += 1
+    i += 1
+  mut fin = time::monotonic_millis()
+  io::println("log-filtrado: 2000 vueltas en #{fin - inicio} ms")
+
+  io::println("registros=#{memoria.memory_count()} checksum=#{total}")

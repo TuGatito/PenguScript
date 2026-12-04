@@ -1,0 +1,81 @@
+realm eco
+
+-- Sinks de `eco`. Todos son síncronos y reciben un `ref<Record>`.
+--
+-- `memory_sink` no guarda datos en el sink: devuelve una marca que el `Logger`
+-- reconoce y conserva los registros en su propio vector. Esa decisión evita
+-- `shared<T>`, que hoy no se emite en JavaScript, y mantiene la paridad.
+
+invoke "std/fs"
+invoke "std/io"
+invoke "std/string"
+invoke "std/vector"
+
+stderr_sink = -> Sink
+  writer = (registro: ref<Record>) -> bool
+    io::eprintln(format_text(registro))
+    true
+  flusher = () -> bool
+    io::flush()
+    true
+  Sink("stderr", writer, flusher, false)
+
+console_sink = -> Sink
+  stderr_sink()
+
+text_sink = (write: function<(string) -> bool>) -> Sink
+  writer = (registro: ref<Record>) -> bool
+    write(format_text(registro))
+  flusher = () -> bool
+    true
+  Sink("text", writer, flusher, false)
+
+json_sink = (write: function<(string) -> bool>) -> Sink
+  writer = (registro: ref<Record>) -> bool
+    write(format_json(registro))
+  flusher = () -> bool
+    true
+  Sink("json", writer, flusher, false)
+
+format_sink = (formato: Format, write: function<(string) -> bool>) -> Sink
+  match formato
+    when Text then text_sink(write)
+    when Json then json_sink(write)
+
+file_sink = (ruta: string) -> SinkResult
+  if ruta.is_empty()
+    return err_sink(eco::Error(ErrorKind::Io, "la ruta del archivo no puede estar vacía", ""))
+  if not fs::append_string(ruta, "")
+    return err_sink(eco::Error(ErrorKind::Io, "no se pudo abrir «#{ruta}» en modo append", ruta))
+  nombre = "file:#{ruta}"
+  writer = (registro: ref<Record>) -> bool
+    fs::append_line(ruta, format_text(registro))
+  flusher = () -> bool
+    true
+  ok_sink(Sink(nombre, writer, flusher, false))
+
+memory_sink = -> Sink
+  writer = (_registro: ref<Record>) -> bool
+    true
+  flusher = () -> bool
+    true
+  Sink("memory", writer, flusher, true)
+
+multi_sink = (sinks: vector<Sink>) -> Sink
+  mut captura_memoria = false
+  for sink in sinks
+    if sink.captures_memory()
+      captura_memoria = true
+  writer = (registro: ref<Record>) -> bool
+    mut correcto = true
+    for sink in sinks
+      if not sink.write(registro)
+        correcto = false
+    correcto
+  flusher = () -> bool
+    mut correcto = true
+    for sink in sinks
+      if not sink.flush()
+        correcto = false
+    correcto
+  Sink("multi", writer, flusher, captura_memoria)
