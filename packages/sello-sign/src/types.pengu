@@ -1,0 +1,297 @@
+realm sello_sign
+
+-- Tipos públicos de `sello-sign`: semilla privada, clave pública, firma,
+-- errores y resultados.
+--
+-- El codegen de C++ emite los métodos dentro de la definición de cada rune y
+-- los declara antes de las funciones libres del mismo módulo. Por eso estos
+-- tipos solo usan funciones de módulos invocados (std/ y sello) y las
+-- operaciones que cruzan la frontera nativa viven en `ops.pengu`.
+
+invoke "std/assert"
+invoke "std/encoding"
+invoke "std/int"
+invoke "std/optional"
+invoke "std/string"
+invoke "std/vector"
+invoke "../../sello/src/sello"
+
+omen SignErrorKind
+  InvalidSeed
+  InvalidPublicKey
+  InvalidSignature
+  InvalidHex
+  EntropyUnavailable
+  BackendFailure
+
+enchanting SignErrorKind
+  name = -> string
+    match @
+      when InvalidSeed then "invalid_seed"
+      when InvalidPublicKey then "invalid_public_key"
+      when InvalidSignature then "invalid_signature"
+      when InvalidHex then "invalid_hex"
+      when EntropyUnavailable then "entropy_unavailable"
+      when BackendFailure then "backend_failure"
+
+rune SignError
+  _kind: SignErrorKind
+  _message: string
+
+  constructor(kind: SignErrorKind, message: string)
+    @_kind = kind
+    @_message = message
+
+enchanting SignError
+  kind = -> SignErrorKind
+    @_kind
+
+  message = -> string
+    @_message
+
+  to_string = -> string
+    "#{@_kind.name()}: #{@_message}"
+
+rune SigningKey
+  _seed: array<uint8_t, 32>
+
+  constructor(seed: array<uint8_t, 32>)
+    @_seed = seed
+
+enchanting SigningKey
+  bytes = -> array<uint8_t, 32>
+    @_seed
+
+  len = -> int
+    32
+
+  is_empty = -> bool
+    false
+
+  to_hex = -> string
+    mut salida: vector<byte> = []
+    mut i = 0
+    while i < 32
+      salida.push(@_seed[i])
+      i += 1
+    encoding::hex_bytes(salida)
+
+  -- Sobrescribe la copia local de la semilla con ceros mediante la primitiva
+  -- de borrado de `sello`. No puede borrar copias que el runtime, OpenSSL o el
+  -- llamador ya hayan hecho.
+  mut zeroize = -> void
+    mut copia: vector<byte> = []
+    mut i = 0
+    while i < 32
+      copia.push(@_seed[i])
+      i += 1
+    sello::zeroize( mut copia)
+    i = 0
+    while i < 32
+      @_seed[i] = copia[i]
+      i += 1
+
+rune VerifyKey
+  _public_key: array<uint8_t, 32>
+
+  constructor(public_key: array<uint8_t, 32>)
+    @_public_key = public_key
+
+enchanting VerifyKey
+  bytes = -> array<uint8_t, 32>
+    @_public_key
+
+  len = -> int
+    32
+
+  is_empty = -> bool
+    false
+
+  to_hex = -> string
+    mut salida: vector<byte> = []
+    mut i = 0
+    while i < 32
+      salida.push(@_public_key[i])
+      i += 1
+    encoding::hex_bytes(salida)
+
+rune Signature
+  _bytes: array<uint8_t, 64>
+
+  constructor(bytes: array<uint8_t, 64>)
+    @_bytes = bytes
+
+enchanting Signature
+  bytes = -> array<uint8_t, 64>
+    @_bytes
+
+  len = -> int
+    64
+
+  is_empty = -> bool
+    false
+
+  to_hex = -> string
+    mut salida: vector<byte> = []
+    mut i = 0
+    while i < 64
+      salida.push(@_bytes[i])
+      i += 1
+    encoding::hex_bytes(salida)
+
+rune Keypair
+  _seed: array<uint8_t, 32>
+  _public_key: array<uint8_t, 32>
+
+  constructor(seed: array<uint8_t, 32>, public_key: array<uint8_t, 32>)
+    @_seed = seed
+    @_public_key = public_key
+
+enchanting Keypair
+  signing_key = -> SigningKey
+    SigningKey(@_seed)
+
+  verify_key = -> VerifyKey
+    VerifyKey(@_public_key)
+
+rune SigningKeyResult
+  _key: array<uint8_t, 32>
+  _error: SignError?
+  _ok: bool
+
+  constructor(key: array<uint8_t, 32>, error: SignError?, ok: bool)
+    @_key = key
+    @_error = error
+    @_ok = ok
+
+enchanting SigningKeyResult
+  is_ok = -> bool
+    @_ok
+
+  is_err = -> bool
+    not @_ok
+
+  value = -> SigningKey
+    if not @_ok
+      assert::fail("SigningKeyResult::value sobre un error")
+    SigningKey(@_key)
+
+  error = -> SignError
+    if @_ok
+      assert::fail("SigningKeyResult::error sobre un valor")
+    @_error.value()
+
+rune VerifyKeyResult
+  _key: array<uint8_t, 32>
+  _error: SignError?
+  _ok: bool
+
+  constructor(key: array<uint8_t, 32>, error: SignError?, ok: bool)
+    @_key = key
+    @_error = error
+    @_ok = ok
+
+enchanting VerifyKeyResult
+  is_ok = -> bool
+    @_ok
+
+  is_err = -> bool
+    not @_ok
+
+  value = -> VerifyKey
+    if not @_ok
+      assert::fail("VerifyKeyResult::value sobre un error")
+    VerifyKey(@_key)
+
+  error = -> SignError
+    if @_ok
+      assert::fail("VerifyKeyResult::error sobre un valor")
+    @_error.value()
+
+rune SignatureResult
+  _signature: array<uint8_t, 64>
+  _error: SignError?
+  _ok: bool
+
+  constructor(signature: array<uint8_t, 64>, error: SignError?, ok: bool)
+    @_signature = signature
+    @_error = error
+    @_ok = ok
+
+enchanting SignatureResult
+  is_ok = -> bool
+    @_ok
+
+  is_err = -> bool
+    not @_ok
+
+  value = -> Signature
+    if not @_ok
+      assert::fail("SignatureResult::value sobre un error")
+    Signature(@_signature)
+
+  error = -> SignError
+    if @_ok
+      assert::fail("SignatureResult::error sobre un valor")
+    @_error.value()
+
+rune KeypairResult
+  _seed: array<uint8_t, 32>
+  _public_key: array<uint8_t, 32>
+  _error: SignError?
+  _ok: bool
+
+  constructor(seed: array<uint8_t, 32>, public_key: array<uint8_t, 32>, error: SignError?, ok: bool)
+    @_seed = seed
+    @_public_key = public_key
+    @_error = error
+    @_ok = ok
+
+enchanting KeypairResult
+  is_ok = -> bool
+    @_ok
+
+  is_err = -> bool
+    not @_ok
+
+  value = -> Keypair
+    if not @_ok
+      assert::fail("KeypairResult::value sobre un error")
+    Keypair(@_seed, @_public_key)
+
+  error = -> SignError
+    if @_ok
+      assert::fail("KeypairResult::error sobre un valor")
+    @_error.value()
+
+rune VerifyResult
+  _valid: bool
+  _error: SignError?
+  _ok: bool
+
+  constructor(valid: bool, error: SignError?, ok: bool)
+    @_valid = valid
+    @_error = error
+    @_ok = ok
+
+enchanting VerifyResult
+  -- La operación terminó sin un fallo de backend o de longitud.
+  is_ok = -> bool
+    @_ok
+
+  -- La firma es criptográficamente válida para el mensaje y la clave.
+  is_valid = -> bool
+    @_ok and @_valid
+
+  -- La operación terminó y la firma no es válida: mensaje, firma o clave
+  -- alterados. No es un error de la biblioteca.
+  is_invalid = -> bool
+    @_ok and not @_valid
+
+  is_err = -> bool
+    not @_ok
+
+  error = -> SignError
+    if @_ok
+      assert::fail("VerifyResult::error sobre un resultado válido")
+    @_error.value()

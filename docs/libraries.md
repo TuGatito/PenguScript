@@ -1,7 +1,7 @@
 # Librerías y bindings de PenguScript
 
-Estado: **F10.4 en curso: `sello-aes` implementado; `sello-tls` y
-`sello-sign` pendientes; `eco` y `vela` pendientes**. F8 fijó la constitución
+Estado: **F10.4 en curso: `sello-aes` y `sello-sign` implementados;
+`sello-tls` pendiente; `eco` y `vela` pendientes**. F8 fijó la constitución
 del ecosistema: qué es una librería pura, un binding y una capa híbrida. F10.0
 clasifica las familias oficiales de la fase 10, su inclusión condicional y el
 contrato de API. `bruma` existe como paquete `kind = "pengu"` en
@@ -12,7 +12,9 @@ límites, árbol vendorizado y auditoría. `sello` existe como paquete
 PBKDF2, comparación constante, borrado, entropía y UUID v4/v7. `sello-aes`
 existe como binding `kind = "cpp"` en `packages/sello-aes` sobre EVP de
 OpenSSL 3 (Apache-2.0), sin vendorizar, con vectores NIST y auditoría
-declarativa; `sello-tls` y `sello-sign` todavía no existen.
+declarativa. `sello-sign` existe como binding `kind = "cpp"` en
+`packages/sello-sign` sobre Ed25519 de OpenSSL 3, con vectores RFC 8032 y
+auditoría declarativa; `sello-tls` todavía no existe.
 
 No es una lista de deseos. Es el contrato que deben cumplir las librerías
 oficiales y la guía que deben seguir las de terceros.
@@ -448,7 +450,7 @@ Bindings opcionales de `sello` (todos `kind = "cpp"`, nunca puros):
 | --- | --- | --- | --- |
 | `sello-tls` | OpenSSL 3.x, Apache-2.0 | `TlsConfig`, `TlsStream`, `Certificate`, `PrivateKey`; `connect`, `accept`, `read`, `write`, `close`, `peer_certificate`, `set_alpn` | TLS sobre OpenSSL; no sustituye a la validación de certificados del usuario; no promete seguridad del código nativo |
 | `sello-aes` | OpenSSL 3.x EVP, Apache-2.0 | `AesKey`, `AesGcm`; `seal(nonce, aad, plaintext)`, `open(nonce, aad, ciphertext)` con AES-256-GCM | Solo AEAD; no se exponen ECB, CBC sin autenticación ni modos obsoletos |
-| `sello-sign` | libsodium 1.0.x, ISC | `SigningKey`, `VerifyKey`, `Signature`; `generate_keypair`, `sign`, `verify` | Solo Ed25519; no se inventan formatos de firma ni se reescribe la criptografía |
+| `sello-sign` | OpenSSL 3.x EVP Ed25519, Apache-2.0 | `SigningKey`, `VerifyKey`, `Signature`; `generate_keypair`, `sign`, `verify` | Solo Ed25519 puro; no se inventan formatos de firma ni se reescribe la criptografía |
 
 Reglas de seguridad de `sello`:
 
@@ -493,6 +495,25 @@ vectores NIST CAVS `gcmEncryptExtIV256.rsp`, plaintext vacío y de 1 MiB,
 AAD, nonce/clave/tag/AAD alterados, ciphertext truncado, longitudes inválidas,
 ABI del struct de estado y la frontera nativa. No hay paridad JavaScript:
 `--target js` responde E0812.
+
+Implementación F10.4 (segundo corte): `packages/sello-sign` es `kind = "cpp"` y
+envuelve Ed25519 de OpenSSL 3 (Apache-2.0) con `links = ["crypto"]`. El
+contrato F10.0 preveía libsodium 1.0.x (ISC), pero este corte usa el mismo
+upstream ya fijado y auditado por `sello-aes`: Ed25519 vive en la misma API EVP,
+no se añade un segundo árbol criptográfico ni se vendoriza libsodium, y
+`pengu audit` conserva el checksum declarativo de OpenSSL 3.0.0. La API expone
+`SigningKey` (semilla de 32 bytes), `VerifyKey` (32), `Signature` (64),
+`Keypair`, `keypair_from_seed`, `generate_keypair`, `public_key`,
+`sign`/`verify` y errores propios (`invalid_seed`, `invalid_public_key`,
+`invalid_signature`, `invalid_hex`, `entropy_unavailable`, `backend_failure`).
+Las firmas son Ed25519 detached y deterministas (RFC 8032), sin prehash,
+contexto ni ASN.1. `generate_keypair` toma la entropía de `sello`; la semilla es
+el único secreto y `SigningKey::zeroize()` solo borra la copia local. La API no
+expone `raw<T>`, `unsafe` ni `extern` y no modifica el núcleo puro. La suite
+cubre los vectores 1–3 de RFC 8032 §7.1, mensaje vacío y de 1 MiB, firma
+determinista, mensaje/firma alterados, clave incorrecta, longitudes inválidas,
+generación y derivación de claves, ABI del struct de estado y la frontera
+nativa. No hay paridad JavaScript: `--target js` responde E0812.
 
 #### 9.6.3 `eco` — logs y eventos
 
@@ -612,7 +633,7 @@ Criterios transversales:
 | F10.1 | `bruma` puro: JSON, TOML y CSV | **Completado**: vectores, límites, ida y vuelta y API docs |
 | F10.2 | `bruma-yaml` como binding opcional | **Completado**: libyaml 0.2.5 fijado, LICENSE/NOTICE, límites y auditoría |
 | F10.3 | `sello` puro: hashes, HMAC, HKDF, PBKDF2, comparación, zeroize, entropía y UUID | **Completado**: vectores FIPS/RFC, fallo de entropía, cero estado global, paridad C++/JS |
-| F10.4 | `sello-tls`, `sello-aes` y `sello-sign` como bindings opcionales | **En curso**: `sello-aes` entregado con OpenSSL, vectores NIST, ABI, ciclo de vida y auditoría; `sello-tls` y `sello-sign` pendientes |
+| F10.4 | `sello-tls`, `sello-aes` y `sello-sign` como bindings opcionales | **En curso**: `sello-aes` y `sello-sign` entregados con OpenSSL, vectores NIST/RFC 8032, ABI, ciclo de vida y auditoría; `sello-tls` pendiente |
 | F10.5 | `eco` puro | Niveles, campos, sinks, errores y formato determinista |
 | F10.6 | `vela` puro | Capas, precedencia, procedencia, entorno y tipos |
 | F10.7 | Integración de las cuatro familias | Ejemplos, benchmarks, paridad/divergencia JS, `pengu audit` y CI |

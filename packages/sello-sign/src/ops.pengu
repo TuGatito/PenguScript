@@ -1,0 +1,239 @@
+realm sello_sign
+
+-- Operaciones de `sello-sign`: construcción validada de semillas, claves y
+-- firmas, generación de pares y firma/verificación Ed25519. La memoria de
+-- salida la posee el shim; PenguScript solo copia texto y nunca libera punteros
+-- nativos.
+
+invoke "std/encoding"
+invoke "std/ffi"
+invoke "std/int"
+invoke "std/optional"
+invoke "std/vector"
+invoke "../../sello/src/sello"
+invoke "../bindings/sello_sign/sello_sign"
+invoke "./types"
+
+const SIGN_INVALID_SEED = 1
+const SIGN_INVALID_PUBLIC_KEY = 2
+const SIGN_INVALID_SIGNATURE = 3
+const SIGN_VERIFICATION_FAILED = 4
+
+const PUBLIC_HEX_BYTES = 65
+const SIGNATURE_HEX_BYTES = 129
+
+const ZERO_SEED: array<uint8_t, 32> = array<uint8_t, 32>[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+const ZERO_PUBLIC_KEY: array<uint8_t, 32> = array<uint8_t, 32>[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+const ZERO_SIGNATURE: array<uint8_t, 64> = array<uint8_t, 64>[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+-- Versión mayor de la cabecera de OpenSSL con la que se compiló el shim.
+backend_major = -> int
+  sello_sign_native::sello_sign_backend_major()
+
+-- Texto de versión de OpenSSL en tiempo de ejecución.
+backend_version = -> string
+  sello_sign_native::sello_sign_backend_version()
+
+_error_message = (kind: int) -> string
+  if kind == SIGN_INVALID_SEED
+    "la semilla Ed25519 debe tener 32 bytes"
+  else if kind == SIGN_INVALID_PUBLIC_KEY
+    "la clave pública Ed25519 debe tener 32 bytes"
+  else if kind == SIGN_INVALID_SIGNATURE
+    "la firma Ed25519 debe tener 64 bytes"
+  else
+    "OpenSSL rechazó la operación Ed25519"
+
+_error_kind = (kind: int) -> SignErrorKind
+  if kind == SIGN_INVALID_SEED
+    SignErrorKind::InvalidSeed
+  else if kind == SIGN_INVALID_PUBLIC_KEY
+    SignErrorKind::InvalidPublicKey
+  else if kind == SIGN_INVALID_SIGNATURE
+    SignErrorKind::InvalidSignature
+  else
+    SignErrorKind::BackendFailure
+
+_error_from_status = (kind: int) -> SignError
+  SignError(_error_kind(kind), _error_message(kind))
+
+_vector32 = (datos: array<uint8_t, 32>) -> vector<byte>
+  mut salida: vector<byte> = []
+  mut i = 0
+  while i < 32
+    salida.push(datos[i])
+    i += 1
+  salida
+
+_signature_vector = (datos: array<uint8_t, 64>) -> vector<byte>
+  mut salida: vector<byte> = []
+  mut i = 0
+  while i < 64
+    salida.push(datos[i])
+    i += 1
+  salida
+
+_seed_array = (datos: vector<byte>) -> array<uint8_t, 32>
+  mut salida = ZERO_SEED
+  mut i = 0
+  while i < 32
+    salida[i] = datos[i]
+    i += 1
+  salida
+
+_public_array = (datos: vector<byte>) -> array<uint8_t, 32>
+  mut salida = ZERO_PUBLIC_KEY
+  mut i = 0
+  while i < 32
+    salida[i] = datos[i]
+    i += 1
+  salida
+
+_signature_array = (datos: vector<byte>) -> array<uint8_t, 64>
+  mut salida = ZERO_SIGNATURE
+  mut i = 0
+  while i < 64
+    salida[i] = datos[i]
+    i += 1
+  salida
+
+_ok_signing_key = (seed: array<uint8_t, 32>) -> SigningKeyResult
+  SigningKeyResult(seed, none, true)
+
+_err_signing_key = (tipo: SignErrorKind, mensaje: string) -> SigningKeyResult
+  SigningKeyResult(ZERO_SEED, SignError(tipo, mensaje), false)
+
+-- Construye una semilla Ed25519 desde 32 bytes exactos.
+signing_key_from_bytes = (datos: vector<byte>) -> SigningKeyResult
+  if int::try_from(datos.size()).value_or(0) != 32
+    return _err_signing_key(SignErrorKind::InvalidSeed, "la semilla Ed25519 debe tener 32 bytes")
+  _ok_signing_key(_seed_array(datos))
+
+-- Construye una semilla Ed25519 desde 64 dígitos hexadecimales.
+signing_key_from_hex = (texto: string) -> SigningKeyResult
+  datos = encoding::hex_to_bytes(texto)
+  if datos.is_none()
+    return _err_signing_key(SignErrorKind::InvalidHex, "la semilla Ed25519 no es hexadecimal válida")
+  signing_key_from_bytes(datos.value())
+
+_ok_verify_key = (public_key: array<uint8_t, 32>) -> VerifyKeyResult
+  VerifyKeyResult(public_key, none, true)
+
+_err_verify_key = (tipo: SignErrorKind, mensaje: string) -> VerifyKeyResult
+  VerifyKeyResult(ZERO_PUBLIC_KEY, SignError(tipo, mensaje), false)
+
+-- Construye una clave pública Ed25519 desde 32 bytes exactos. No comprueba
+-- que el punto sea válido: cualquier clave de 32 bytes se rechaza o acepta en
+-- `verify`, dentro de OpenSSL.
+verify_key_from_bytes = (datos: vector<byte>) -> VerifyKeyResult
+  if int::try_from(datos.size()).value_or(0) != 32
+    return _err_verify_key(SignErrorKind::InvalidPublicKey, "la clave pública Ed25519 debe tener 32 bytes")
+  _ok_verify_key(_public_array(datos))
+
+verify_key_from_hex = (texto: string) -> VerifyKeyResult
+  datos = encoding::hex_to_bytes(texto)
+  if datos.is_none()
+    return _err_verify_key(SignErrorKind::InvalidHex, "la clave pública Ed25519 no es hexadecimal válida")
+  verify_key_from_bytes(datos.value())
+
+_ok_signature = (bytes: array<uint8_t, 64>) -> SignatureResult
+  SignatureResult(bytes, none, true)
+
+_err_signature = (tipo: SignErrorKind, mensaje: string) -> SignatureResult
+  SignatureResult(ZERO_SIGNATURE, SignError(tipo, mensaje), false)
+
+_err_signature_from_error = (error: SignError) -> SignatureResult
+  SignatureResult(ZERO_SIGNATURE, error, false)
+
+-- Construye una firma Ed25519 desde 64 bytes exactos.
+signature_from_bytes = (datos: vector<byte>) -> SignatureResult
+  if int::try_from(datos.size()).value_or(0) != 64
+    return _err_signature(SignErrorKind::InvalidSignature, "la firma Ed25519 debe tener 64 bytes")
+  _ok_signature(_signature_array(datos))
+
+signature_from_hex = (texto: string) -> SignatureResult
+  datos = encoding::hex_to_bytes(texto)
+  if datos.is_none()
+    return _err_signature(SignErrorKind::InvalidHex, "la firma Ed25519 no es hexadecimal válida")
+  signature_from_bytes(datos.value())
+
+_ok_keypair = (seed: array<uint8_t, 32>, public_key: array<uint8_t, 32>) -> KeypairResult
+  KeypairResult(seed, public_key, none, true)
+
+_err_keypair = (error: SignError) -> KeypairResult
+  KeypairResult(ZERO_SEED, ZERO_PUBLIC_KEY, error, false)
+
+_keypair_from_seed_array = (semilla: array<uint8_t, 32>) -> KeypairResult
+  semilla_texto = encoding::bytes_text_raw(_vector32(semilla))
+  mut buffer = ffi::cstring("", PUBLIC_HEX_BYTES)
+  estado = sello_sign_native::sello_sign_public_from_seed(semilla_texto, #semilla_texto, mut ref(buffer), PUBLIC_HEX_BYTES)
+  if estado.ok == 0
+    return _err_keypair(_error_from_status(estado.kind))
+  decodificado = encoding::hex_to_bytes(buffer.text())
+  if decodificado.is_none()
+    return _err_keypair(SignError(SignErrorKind::BackendFailure, "OpenSSL devolvió una clave pública hexadecimal inválida"))
+  public_key = decodificado.value()
+  if int::try_from(public_key.size()).value_or(0) != 32
+    return _err_keypair(SignError(SignErrorKind::BackendFailure, "OpenSSL devolvió una clave pública de tamaño inesperado"))
+  _ok_keypair(semilla, _public_array(public_key))
+
+-- Deriva el par Ed25519 de una semilla de 32 bytes. Es determinista: la misma
+-- semilla produce siempre la misma clave pública.
+keypair_from_seed = (datos: vector<byte>) -> KeypairResult
+  if int::try_from(datos.size()).value_or(0) != 32
+    return _err_keypair(SignError(SignErrorKind::InvalidSeed, "la semilla Ed25519 debe tener 32 bytes"))
+  _keypair_from_seed_array(_seed_array(datos))
+
+-- Deriva la clave pública de una semilla existente.
+public_key = (clave: SigningKey) -> VerifyKeyResult
+  resultado = _keypair_from_seed_array(clave.bytes())
+  if resultado.is_err()
+    return _err_verify_key(resultado.error().kind(), resultado.error().message())
+  _ok_verify_key(resultado.value().verify_key().bytes())
+
+-- Genera un par nuevo con 32 bytes de entropía del sistema de `sello`.
+-- No hay PRNG propio ni estado global.
+generate_keypair = -> KeypairResult
+  semilla = sello::random_bytes(32)
+  if semilla.is_err()
+    return _err_keypair(SignError(SignErrorKind::EntropyUnavailable, "no hay entropía para generar una clave Ed25519"))
+  datos = semilla.value()
+  if int::try_from(datos.size()).value_or(0) != 32
+    return _err_keypair(SignError(SignErrorKind::BackendFailure, "la fuente de entropía devolvió un tamaño inesperado"))
+  _keypair_from_seed_array(_seed_array(datos))
+
+sign_with_key = (mensaje: vector<byte>, clave: SigningKey) -> SignatureResult
+  semilla_texto = encoding::bytes_text_raw(_vector32(clave.bytes()))
+  mensaje_texto = encoding::bytes_text_raw(mensaje)
+  mut buffer = ffi::cstring("", SIGNATURE_HEX_BYTES)
+  estado = sello_sign_native::sello_sign_create(semilla_texto, #semilla_texto, mensaje_texto, #mensaje_texto, mut ref(buffer), SIGNATURE_HEX_BYTES)
+  if estado.ok == 0
+    return _err_signature_from_error(_error_from_status(estado.kind))
+  decodificado = encoding::hex_to_bytes(buffer.text())
+  if decodificado.is_none()
+    return _err_signature_from_error(SignError(SignErrorKind::BackendFailure, "OpenSSL devolvió una firma hexadecimal inválida"))
+  firma = decodificado.value()
+  if int::try_from(firma.size()).value_or(0) != 64
+    return _err_signature_from_error(SignError(SignErrorKind::BackendFailure, "OpenSSL devolvió una firma de tamaño inesperado"))
+  _ok_signature(_signature_array(firma))
+
+verify_with_key = (mensaje: vector<byte>, firma: Signature, clave: VerifyKey) -> VerifyResult
+  public_key_texto = encoding::bytes_text_raw(_vector32(clave.bytes()))
+  firma_texto = encoding::bytes_text_raw(_signature_vector(firma.bytes()))
+  mensaje_texto = encoding::bytes_text_raw(mensaje)
+  estado = sello_sign_native::sello_sign_verify(public_key_texto, #public_key_texto, firma_texto, #firma_texto, mensaje_texto, #mensaje_texto)
+  if estado.ok == 0
+    return VerifyResult( false, _error_from_status(estado.kind), false)
+  if estado.kind == SIGN_VERIFICATION_FAILED
+    return VerifyResult( false, none, true)
+  VerifyResult( true, none, true)
+
+-- Firma un mensaje completo. Ed25519 es determinista: el mismo mensaje y la
+-- misma semilla producen la misma firma.
+sign = (mensaje: vector<byte>, clave: SigningKey) -> SignatureResult
+  sign_with_key(mensaje, clave)
+
+-- Verifica una firma detached. Una firma alterada, un mensaje distinto o una
+-- clave incorrecta producen `is_invalid()`; no son un error de backend.
+verify = (mensaje: vector<byte>, firma: Signature, clave: VerifyKey) -> VerifyResult
+  verify_with_key(mensaje, firma, clave)

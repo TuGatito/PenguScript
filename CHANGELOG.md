@@ -6,6 +6,35 @@ sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 
 ## Fase 10: familias de paquetes oficiales
 
+- **F10.4 — `sello-sign` (binding opcional)**: añadido
+  `packages/sello-sign`, un paquete `kind = "cpp"` que envuelve Ed25519 (RFC
+  8032) con EVP de OpenSSL 3 (Apache-2.0). Fija `upstream = "openssl"`, versión
+  3.0.0 de referencia, fuente y checksum publicado en `[binding]`; no vendoriza
+  el árbol y enlaza la biblioteca del sistema con `links = ["crypto"]`, así que
+  `pengu audit` reporta el checksum como declarativo. El contrato F10.0
+  preveía libsodium; se usa OpenSSL porque `sello-aes` ya lo fija y audita y
+  Ed25519 vive en la misma API EVP, sin un segundo árbol criptográfico. La
+  decisión queda registrada en `docs/libraries.md`. Incluye `LICENSE`
+  Apache-2.0, `NOTICE`, `native/` (cabecera y shim), `.d.pengu` generado por
+  `pengu bindgen`, README, ejemplo, benchmark y API generada con `pengu doc`.
+- La API de `packages/sello-sign` expone `SigningKey` (semilla de 32 bytes),
+  `VerifyKey` (32), `Signature` (64), `Keypair`, `keypair_from_seed`,
+  `generate_keypair`, `public_key`, `sign`/`verify`, constructores desde
+  bytes/hexadecimal y `SignErrorKind` (`invalid_seed`, `invalid_public_key`,
+  `invalid_signature`, `invalid_hex`, `entropy_unavailable`,
+  `backend_failure`). Las firmas son Ed25519 detached y deterministas, sin
+  prehash, contexto ni ASN.1. `generate_keypair` usa la entropía de `sello`; la
+  semilla es el único secreto y `SigningKey::zeroize()` solo borra la copia
+  local. No se expone `raw<T>`, `unsafe` ni `extern` y `sello` puro no depende
+  del binding.
+- `packages/sello-sign` cubre los vectores 1–3 de RFC 8032 §7.1, ida y vuelta,
+  mensaje vacío y de 1 MiB, firma determinista, mensaje/firma alterados, clave
+  incorrecta, longitudes inválidas, hexadecimal inválido, generación y
+  derivación de claves, borrado, ABI del struct de estado y la frontera nativa.
+  `tests/packages/sello_sign.test.ts` ejecuta la suite, el ejemplo, la
+  auditoría, `pengu bindgen --check`, el rechazo E0812 en `--target js` y
+  compila el shim con `-Wall -Wextra -Werror`. No hay paridad JavaScript.
+
 - **F10.4 — `sello-aes` (binding opcional, primer corte)**: añadido
   `packages/sello-aes`, un paquete `kind = "cpp"` que envuelve AES-256-GCM con
   EVP de OpenSSL 3 (Apache-2.0). Fija `upstream = "openssl"`, versión 3.0.0 de
@@ -28,8 +57,9 @@ sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
   el ejemplo, la auditoría, `pengu bindgen --check`, el rechazo E0812 en
   `--target js` y compila el shim con `-Wall -Wextra -Werror`. Documenta que
   reutilizar un nonce rompe GCM y que no hay promesa de seguridad sobre
-  OpenSSL; no hay TLS ni firmas todavía (`sello-tls` y `sello-sign` siguen
-  pendientes).
+  OpenSSL. En ese primer corte no había TLS ni firmas (`sello-tls` y
+  `sello-sign` seguían pendientes); `sello-sign` se añade en la entrada
+  siguiente.
 
 - **F10.3 — `sello` puro**: añadido `packages/sello`, un paquete
   `kind = "pengu"` con `Algorithm`, `Digest`, `Secret`, `Uuid`, `ErrorKind`,

@@ -1,0 +1,214 @@
+invoke "std/encoding"
+invoke "std/ffi"
+invoke "std/int"
+invoke "std/optional"
+invoke "std/string"
+invoke "std/test"
+invoke "std/vector"
+invoke "../src/lib"
+invoke "../bindings/sello_sign/sello_sign"
+
+-- Vectores RFC 8032 §§7.1 (Ed25519) y casos adversariales del binding. Todo se
+-- ejecuta contra OpenSSL real.
+
+bytes_de_hex = (texto: string) -> vector<byte>
+  if texto.is_empty()
+    vector<byte>[]
+  else
+    encoding::hex_to_bytes(texto).value()
+
+repeticion = (valor: int, cantidad: int) -> vector<byte>
+  mut salida: vector<byte> = []
+  mut i = 0
+  while i < cantidad
+    salida.push(uint8_t::try_from(valor).value())
+    i += 1
+  salida
+
+patron = (cantidad: int) -> vector<byte>
+  mut salida: vector<byte> = []
+  mut i = 0
+  while i < cantidad
+    salida.push(uint8_t::try_from(i % 256).value())
+    i += 1
+  salida
+
+vector_de_32 = (datos: array<uint8_t, 32>) -> vector<byte>
+  mut salida: vector<byte> = []
+  mut i = 0
+  while i < 32
+    salida.push(datos[i])
+    i += 1
+  salida
+
+vector_de_64 = (datos: array<uint8_t, 64>) -> vector<byte>
+  mut salida: vector<byte> = []
+  mut i = 0
+  while i < 64
+    salida.push(datos[i])
+    i += 1
+  salida
+
+alterar_firma = (firma: sello_sign::Signature) -> sello_sign::Signature
+  original = vector_de_64(firma.bytes())
+  mut alterada: vector<byte> = []
+  mut i = 0
+  while i < 64
+    if i == 0
+      alterada.push(uint8_t::try_from((int::try_from(original[i]).value_or(0) ^ 1)).value())
+    else
+      alterada.push(original[i])
+    i += 1
+  sello_sign::signature_from_bytes(alterada).value()
+
+rfc8032 = (semilla_hex: string, publica_hex: string, mensaje_hex: string, firma_hex: string) -> void
+  semilla = bytes_de_hex(semilla_hex)
+  mensaje = bytes_de_hex(mensaje_hex)
+  par = sello_sign::keypair_from_seed(semilla)
+  test::is_true(par.is_ok())
+  test::equal<string>(par.value().verify_key().to_hex(), publica_hex)
+  test::equal<string>(par.value().signing_key().to_hex(), semilla_hex)
+
+  firma = sello_sign::sign(mensaje, par.value().signing_key())
+  test::is_true(firma.is_ok())
+  test::equal<string>(firma.value().to_hex(), firma_hex)
+
+  repetida = sello_sign::sign(mensaje, par.value().signing_key())
+  test::is_true(repetida.is_ok())
+  test::equal<string>(repetida.value().to_hex(), firma_hex)
+
+  valida = sello_sign::verify(mensaje, firma.value(), par.value().verify_key())
+  test::is_true(valida.is_ok())
+  test::is_true(valida.is_valid())
+  test::is_true( not valida.is_invalid())
+
+  firma_alterada = alterar_firma(firma.value())
+  rota = sello_sign::verify(mensaje, firma_alterada, par.value().verify_key())
+  test::is_true(rota.is_ok())
+  test::is_true(rota.is_invalid())
+
+  mut mensaje_alterado: vector<byte> = []
+  for valor in mensaje
+    mensaje_alterado.push(valor)
+  mensaje_alterado.push(uint8_t::try_from(0).value())
+  distinto = sello_sign::verify(mensaje_alterado, firma.value(), par.value().verify_key())
+  test::is_true(distinto.is_ok())
+  test::is_true(distinto.is_invalid())
+
+main = ->
+  -- El binding exige OpenSSL 3 o posterior y reporta la versión real.
+  test::is_true(sello_sign::backend_major() >= 3)
+  test::is_true(sello_sign::backend_version().starts_with("OpenSSL "))
+
+  -- RFC 8032 §7.1, vector 1: mensaje vacío.
+  rfc8032("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60", "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a", "", "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b")
+
+  -- RFC 8032 §7.1, vector 2: mensaje de 1 byte.
+  rfc8032("4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb", "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c", "72", "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00")
+
+  -- RFC 8032 §7.1, vector 3: mensaje de 2 bytes.
+  rfc8032("c5aa8df43f9f837bedb7442f31dcb7b166d38535076f094b85ce3a2e0b4458f7", "fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025", "af82", "6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a")
+
+  -- Ida y vuelta con un mensaje de 1000 bytes que incluye ceros.
+  semilla = bytes_de_hex("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
+  par = sello_sign::keypair_from_seed(semilla)
+  test::is_true(par.is_ok())
+  clave = par.value().signing_key()
+  publica = par.value().verify_key()
+  test::equal<int>(clave.len(), 32)
+  test::equal<int>(publica.len(), 32)
+  datos = patron(1000)
+  firma = sello_sign::sign(datos, clave)
+  test::is_true(firma.is_ok())
+  test::equal<int>(firma.value().len(), 64)
+  valida = sello_sign::verify(datos, firma.value(), publica)
+  test::is_true(valida.is_ok())
+  test::is_true(valida.is_valid())
+
+  -- La derivación de la clave pública coincide con el par.
+  derivada = sello_sign::public_key(clave)
+  test::is_true(derivada.is_ok())
+  test::equal<string>(derivada.value().to_hex(), publica.to_hex())
+
+  -- Clave incorrecta: la firma es inválida, no un error de backend.
+  otra = sello_sign::generate_keypair()
+  test::is_true(otra.is_ok())
+  ajena = sello_sign::verify(datos, firma.value(), otra.value().verify_key())
+  test::is_true(ajena.is_ok())
+  test::is_true(ajena.is_invalid())
+
+  -- Mensaje grande: 1 MiB, firma determinista y verificación.
+  grande = patron(1048576)
+  firma_grande = sello_sign::sign(grande, clave)
+  test::is_true(firma_grande.is_ok())
+  firma_grande_b = sello_sign::sign(grande, clave)
+  test::is_true(firma_grande_b.is_ok())
+  test::equal<string>(firma_grande.value().to_hex(), firma_grande_b.value().to_hex())
+  vuelta_grande = sello_sign::verify(grande, firma_grande.value(), publica)
+  test::is_true(vuelta_grande.is_ok())
+  test::is_true(vuelta_grande.is_valid())
+
+  mut grande_alterado: vector<byte> = []
+  for valor in grande
+    grande_alterado.push(valor)
+  grande_alterado[1048575] = uint8_t::try_from(0).value()
+  grande_roto = sello_sign::verify(grande_alterado, firma_grande.value(), publica)
+  test::is_true(grande_roto.is_ok())
+  test::is_true(grande_roto.is_invalid())
+
+  -- Longitudes exactas exigidas por los constructores.
+  test::equal<string>(sello_sign::signing_key_from_bytes(repeticion(0, 0)).error().kind().name(), "invalid_seed")
+  test::equal<string>(sello_sign::signing_key_from_bytes(repeticion(0, 31)).error().kind().name(), "invalid_seed")
+  test::equal<string>(sello_sign::signing_key_from_bytes(repeticion(0, 33)).error().kind().name(), "invalid_seed")
+  test::equal<string>(sello_sign::verify_key_from_bytes(repeticion(0, 31)).error().kind().name(), "invalid_public_key")
+  test::equal<string>(sello_sign::verify_key_from_bytes(repeticion(0, 33)).error().kind().name(), "invalid_public_key")
+  test::equal<string>(sello_sign::signature_from_bytes(repeticion(0, 63)).error().kind().name(), "invalid_signature")
+  test::equal<string>(sello_sign::signature_from_bytes(repeticion(0, 65)).error().kind().name(), "invalid_signature")
+  test::equal<string>(sello_sign::signing_key_from_hex("zz").error().kind().name(), "invalid_hex")
+  test::equal<string>(sello_sign::verify_key_from_hex("0").error().kind().name(), "invalid_hex")
+  test::equal<string>(sello_sign::signature_from_hex("gg").error().kind().name(), "invalid_hex")
+  test::equal<string>(sello_sign::signing_key_from_hex("00").error().kind().name(), "invalid_seed")
+  test::equal<string>(sello_sign::keypair_from_seed(repeticion(0, 31)).error().kind().name(), "invalid_seed")
+
+  -- La frontera nativa también rechaza longitudes que el tipo no permite.
+  mut salida_publica = ffi::cstring("", 65)
+  test::equal<int>(sello_sign_native::sello_sign_public_from_seed("corta", 5, mut ref(salida_publica), 65).kind, 1)
+  mut firma_salida = ffi::cstring("", 129)
+  test::equal<int>(sello_sign_native::sello_sign_create("corta", 5, "", 0, mut ref(firma_salida), 129).kind, 1)
+  test::equal<int>(sello_sign_native::sello_sign_verify("", 0, "", 0, "", 0).kind, 2)
+  treinta_y_dos = encoding::bytes_text_raw(repeticion(0, 32))
+  test::equal<int>(sello_sign_native::sello_sign_verify(treinta_y_dos, 32, "", 0, "", 0).kind, 3)
+
+  -- Generación de claves: dos pares distintos, firmas válidas y borrado.
+  par_a = sello_sign::generate_keypair()
+  par_b = sello_sign::generate_keypair()
+  test::is_true(par_a.is_ok())
+  test::is_true(par_b.is_ok())
+  test::is_true(par_a.value().signing_key().to_hex() != par_b.value().signing_key().to_hex())
+  test::is_true(par_a.value().verify_key().to_hex() != par_b.value().verify_key().to_hex())
+  mensaje = encoding::bytes("clave generada")
+  firma_a = sello_sign::sign(mensaje, par_a.value().signing_key())
+  test::is_true(firma_a.is_ok())
+  test::is_true(sello_sign::verify(mensaje, firma_a.value(), par_a.value().verify_key()).is_valid())
+  test::is_true(sello_sign::verify(mensaje, firma_a.value(), par_b.value().verify_key()).is_invalid())
+
+  -- Constructor hexadecimal y borrado de la copia local de la semilla.
+  mut borrable = sello_sign::signing_key_from_hex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60").value()
+  test::equal<string>(borrable.to_hex(), "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
+  borrable.zeroize()
+  mut j = 0
+  while j < 32
+    test::equal<uint8_t>(borrable.bytes()[j], uint8_t::try_from(0).value())
+    j += 1
+
+  -- Firma desde bytes y hexadecimal, y clave pública desde bytes.
+  firma_vector = vector_de_64(firma_a.value().bytes())
+  desde_bytes = sello_sign::signature_from_bytes(firma_vector)
+  test::is_true(desde_bytes.is_ok())
+  test::equal<string>(desde_bytes.value().to_hex(), firma_a.value().to_hex())
+  desde_hex = sello_sign::signature_from_hex(firma_a.value().to_hex())
+  test::is_true(desde_hex.is_ok())
+  test::equal<string>(desde_hex.value().to_hex(), firma_a.value().to_hex())
+  clave_bytes = sello_sign::verify_key_from_bytes(vector_de_32(par_a.value().verify_key().bytes()))
+  test::is_true(clave_bytes.is_ok())
+  test::equal<string>(clave_bytes.value().to_hex(), par_a.value().verify_key().to_hex())

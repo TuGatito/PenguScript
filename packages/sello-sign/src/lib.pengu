@@ -1,0 +1,16 @@
+realm sello_sign
+
+-- API pública del binding opcional `sello-sign`.
+--
+-- Ed25519 (RFC 8032) sobre EVP de OpenSSL 3 (Apache-2.0) a través de
+-- `native/src/sello_sign.c`. El paquete conserva la frontera nativa: no promete
+-- memoria segura, no expone `raw<T>` ni `unsafe` y no sustituye a la API pura
+-- de `sello`. Solo hay Ed25519 puro: sin prehash, sin contexto y sin envoltorio
+-- ASN.1.
+--
+-- Las firmas Ed25519 son deterministas: la misma semilla y el mismo mensaje
+-- producen la misma firma. La semilla es el secreto; la clave pública y la
+-- firma no lo son.
+
+invoke "./types"
+invoke "./ops"

@@ -1,0 +1,19 @@
+-- Enlaces generados por «pengu bindgen» desde sello_sign.h.
+-- Plataforma: linux x64 (LP64).
+-- No edites este archivo a mano: vuelve a ejecutar bindgen.
+
+realm sello_sign_native
+
+invoke "std/ffi"
+
+rune sello_sign_status
+  ok: int
+  kind: int
+  needed: size_t
+
+extern "C"
+  sello_sign_backend_major = () -> int
+  sello_sign_backend_version = () -> string
+  sello_sign_public_from_seed = (seed: string, seed_len: size_t, mut out: ref<ffi::CString>, cap: size_t) -> sello_sign_status
+  sello_sign_create = (seed: string, seed_len: size_t, message: string, message_len: size_t, mut out: ref<ffi::CString>, cap: size_t) -> sello_sign_status
+  sello_sign_verify = (public_key: string, public_key_len: size_t, signature: string, signature_len: size_t, message: string, message_len: size_t) -> sello_sign_status

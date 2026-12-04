@@ -1,0 +1,56 @@
+invoke "std/encoding"
+invoke "std/int"
+invoke "std/io"
+invoke "std/optional"
+invoke "std/string"
+invoke "std/time"
+invoke "../src/lib"
+
+patron = (cantidad: int) -> vector<byte>
+  mut salida: vector<byte> = []
+  mut i = 0
+  while i < cantidad
+    salida.push(uint8_t::try_from(i % 256).value())
+    i += 1
+  salida
+
+run = -> void
+  semilla = encoding::hex_to_bytes("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60").value()
+  par = sello_sign::keypair_from_seed(semilla)
+  if par.is_err()
+    io::eprintln("clave: #{par.error().to_string()}")
+    return
+
+  datos = patron(65536)
+  referencia = sello_sign::sign(datos, par.value().signing_key())
+  if referencia.is_err()
+    io::eprintln("firma de referencia: #{referencia.error().to_string()}")
+    return
+
+  mut vueltas = 500
+  mut inicio = time::monotonic_millis()
+  mut i = 0
+  mut total = 0
+  while i < vueltas
+    firma = sello_sign::sign(datos, par.value().signing_key())
+    if firma.is_ok()
+      total += firma.value().len()
+    i += 1
+  mut fin = time::monotonic_millis()
+  io::println("ed25519 sign: #{vueltas} x 64 KiB en #{fin - inicio} ms (#{total} bytes)")
+
+  inicio = time::monotonic_millis()
+  i = 0
+  total = 0
+  while i < vueltas
+    valida = sello_sign::verify(datos, referencia.value(), par.value().verify_key())
+    if valida.is_valid()
+      total += 1
+    i += 1
+  fin = time::monotonic_millis()
+  io::println("ed25519 verify: #{vueltas} x 64 KiB en #{fin - inicio} ms (#{total} válidas)")
+
+  io::println("openssl: " + sello_sign::backend_version())
+
+main = ->
+  run()

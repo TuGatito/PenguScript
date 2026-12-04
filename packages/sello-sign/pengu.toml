@@ -1,0 +1,22 @@
+[package]
+name = "sello-sign"
+version = "0.1.0"
+type = "lib"
+kind = "cpp"
+entry = "src/lib.pengu"
+description = "Binding opcional de firmas Ed25519 para sello sobre OpenSSL 3 (Apache-2.0)"
+license = "Apache-2.0"
+
+[native]
+include_dirs = ["native/include"]
+links = ["crypto"]
+c_sources = ["native/src/sello_sign.c"]
+
+[binding]
+upstream = "openssl"
+version = "3.0.0"
+source = "https://www.openssl.org/source/openssl-3.0.0.tar.gz"
+checksum = "sha256:59eedfcb46c25214c9bd37ed6078297b4df01d012267fe9e9eee31f61bc70536"
+
+[binding.generated]
+"bindings/sello_sign/sello_sign.d.pengu" = "sha256:c8716234b5c3660ed917d34bedd60aedd9c827d1be62da997729bdc3faaf7ed7"

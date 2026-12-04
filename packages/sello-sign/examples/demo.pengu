@@ -1,0 +1,38 @@
+invoke "std/encoding"
+invoke "std/io"
+invoke "std/optional"
+invoke "std/string"
+invoke "../src/lib"
+
+run = -> void
+  semilla = encoding::hex_to_bytes("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60").value()
+  par = sello_sign::keypair_from_seed(semilla)
+  if par.is_err()
+    io::eprintln("clave: #{par.error().to_string()}")
+    return
+
+  firma = sello_sign::sign(encoding::bytes(""), par.value().signing_key())
+  if firma.is_err()
+    io::eprintln("firma: #{firma.error().to_string()}")
+    return
+
+  io::println("openssl: " + sello_sign::backend_version())
+  io::println("public: " + par.value().verify_key().to_hex())
+  io::println("signature: " + firma.value().to_hex())
+
+  valida = sello_sign::verify(encoding::bytes(""), firma.value(), par.value().verify_key())
+  if valida.is_valid()
+    io::println("verify: ok")
+  else if valida.is_err()
+    io::println("verify: " + valida.error().to_string())
+  else
+    io::println("verify: invalid_signature")
+
+  manipulada = sello_sign::verify(encoding::bytes("x"), firma.value(), par.value().verify_key())
+  if manipulada.is_invalid()
+    io::println("tamper: invalid_signature")
+  else
+    io::println("tamper: inesperado")
+
+main = ->
+  run()

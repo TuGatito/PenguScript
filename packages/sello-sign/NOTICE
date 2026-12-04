@@ -1,0 +1,28 @@
+sello-sign
+==========
+
+Este paquete es un binding opcional de PenguScript sobre OpenSSL.
+
+Upstream: OpenSSL
+Versión de referencia: 3.0.0 (API EVP; se requiere OpenSSL >= 3.0)
+Licencia: Apache-2.0 (texto en LICENSE)
+Fuente:   https://www.openssl.org/source/openssl-3.0.0.tar.gz
+Tarball:  sha256:59eedfcb46c25214c9bd37ed6078297b4df01d012267fe9e9eee31f61bc70536
+Autor:    The OpenSSL Project Authors
+
+El paquete no vendoriza el árbol de OpenSSL: enlaza la biblioteca del sistema
+con `links = ["crypto"]`. La versión y el checksum de `[binding]` fijan la
+referencia mínima de la API EVP; `pengu audit` los reporta como declarativos
+porque no hay árbol vendorizado. La versión realmente enlazada se consulta en
+tiempo de ejecución con `sello_sign::backend_version()`.
+
+El shim `native/src/sello_sign.c`, la cabecera `native/include/sello_sign.h` y
+la capa PenguScript de `src/` son código de PenguScript bajo Apache-2.0.
+Los límites de seguridad y la frontera nativa se documentan en README.md.
+
+Ed25519 está definido en RFC 8032. La decisión de enlazar OpenSSL en lugar de
+libsodium está documentada en docs/libraries.md: OpenSSL ya es la dependencia
+nativa auditada por `sello-aes` y evita un segundo árbol criptográfico.
+
+This product includes software developed by the OpenSSL Project for use in
+the OpenSSL Toolkit (https://www.openssl.org/).
