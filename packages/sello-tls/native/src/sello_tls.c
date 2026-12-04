@@ -159,7 +159,8 @@ static int build_alpn(const char *alpn, unsigned char **out,
   *out_len = 0;
   length = strlen(alpn);
   if (length == 0) return 1;
-  wire = (unsigned char *)malloc(length);
+  /* Cada coma se sustituye por un prefijo de longitud: cabe en length + 1. */
+  wire = (unsigned char *)malloc(length + 1);
   if (wire == NULL) return 0;
   cursor = alpn;
   while (*cursor != '\0') {
