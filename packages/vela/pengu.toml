@@ -1,0 +1,8 @@
+[package]
+name = "vela"
+version = "0.1.0"
+type = "lib"
+kind = "pengu"
+entry = "src/vela.pengu"
+description = "Configuración por capas, entorno y accesos tipados en PenguScript puro"
+license = "MIT"

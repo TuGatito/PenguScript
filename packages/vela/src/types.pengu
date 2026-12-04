@@ -1,0 +1,458 @@
+realm vela
+
+-- Tipos públicos de `vela`: fuentes, capas, errores, opciones y resultados.
+--
+-- No hay lectura implícita de entorno ni configuración global. Una capa se
+-- construye con una fuente explícita y se compone con `load` o `merge`.
+
+invoke "std/assert"
+invoke "std/optional"
+invoke "std/string"
+invoke "../../bruma/src/bruma"
+
+omen Source
+  Defaults
+  File(string)
+  Env(string)
+  Json(string)
+  Toml(string)
+  Args
+
+enchanting Source
+  name = -> string
+    match @
+      when Defaults then "defaults"
+      when File(_) then "file"
+      when Env(_) then "env"
+      when Json(_) then "json"
+      when Toml(_) then "toml"
+      when Args then "args"
+
+  label = -> string
+    match @
+      when Defaults then ""
+      when File(ruta) then ruta
+      when Env(prefijo) then prefijo
+      when Json(nombre) then nombre
+      when Toml(nombre) then nombre
+      when Args then ""
+
+source_name = (source: Source) -> string
+  source.name()
+
+source_label = (source: Source) -> string
+  source.label()
+
+source_defaults = -> Source
+  Source::Defaults
+
+source_file = (ruta: string) -> Source
+  Source::File(ruta)
+
+source_env = (prefijo: string) -> Source
+  Source::Env(prefijo)
+
+source_json = (nombre: string) -> Source
+  Source::Json(nombre)
+
+source_toml = (nombre: string) -> Source
+  Source::Toml(nombre)
+
+source_args = -> Source
+  Source::Args
+
+omen ConfigErrorKind
+  Missing
+  TypeMismatch
+  Parse
+  DuplicateLayer
+  InvalidPath
+  UnsupportedFormat
+  Io
+
+enchanting ConfigErrorKind
+  name = -> string
+    match @
+      when Missing then "missing"
+      when TypeMismatch then "type_mismatch"
+      when Parse then "parse"
+      when DuplicateLayer then "duplicate_layer"
+      when InvalidPath then "invalid_path"
+      when UnsupportedFormat then "unsupported_format"
+      when Io then "io"
+
+rune ConfigError
+  _kind: ConfigErrorKind
+  _path: string
+  _message: string
+
+  constructor(kind: ConfigErrorKind, path: string, message: string)
+    @_kind = kind
+    @_path = path
+    @_message = message
+
+enchanting ConfigError
+  kind = -> ConfigErrorKind
+    @_kind
+
+  path = -> string
+    @_path
+
+  message = -> string
+    @_message
+
+  to_string = -> string
+    if @_path.is_empty()
+      "#{@_kind.name()}: #{@_message}"
+    else
+      "#{@_kind.name()} en «#{@_path}»: #{@_message}"
+
+rune Layer
+  _source: Source
+  _value: bruma::Value
+  _priority: int
+
+  constructor(source: Source, value: bruma::Value, priority: int)
+    @_source = source
+    @_value = value
+    @_priority = priority
+
+enchanting Layer
+  source = -> Source
+    @_source
+
+  value = -> bruma::Value
+    @_value
+
+  priority = -> int
+    @_priority
+
+rune LoadOptions
+  env_prefix: string
+  parse_env_scalars: bool
+  required: bool
+
+enchanting LoadOptions
+  default = -> LoadOptions
+    LoadOptions("", false, false)
+
+const DEFAULT_LOAD_OPTIONS: LoadOptions = LoadOptions("", false, false)
+
+default_load_options = -> LoadOptions
+  DEFAULT_LOAD_OPTIONS
+
+  -- Resultados concretos: el error siempre es `vela::ConfigError`. Evitan un
+  -- genérico sin restricciones y mantienen métodos directos en C++ y JS.
+rune PathResult
+  _value: vector<string>?
+  _error: ConfigError?
+
+  constructor(value: vector<string>?, error: ConfigError?)
+    @_value = value
+    @_error = error
+
+enchanting PathResult
+  is_ok = -> bool
+    @_error.is_none()
+
+  is_err = -> bool
+    @_error.is_some()
+
+  value = -> vector<string>
+    if @_error.is_some()
+      assert::fail("PathResult::value sobre un error")
+    @_value.value()
+
+  error = -> ConfigError
+    if @_value.is_some()
+      assert::fail("PathResult::error sobre un valor")
+    @_error.value()
+
+  value_or = (respaldo: vector<string>) -> vector<string>
+    if @_value.is_some()
+      return @_value.value()
+    respaldo
+
+rune LayerResult
+  _value: Layer?
+  _error: ConfigError?
+
+  constructor(value: Layer?, error: ConfigError?)
+    @_value = value
+    @_error = error
+
+enchanting LayerResult
+  is_ok = -> bool
+    @_error.is_none()
+
+  is_err = -> bool
+    @_error.is_some()
+
+  value = -> Layer
+    if @_error.is_some()
+      assert::fail("LayerResult::value sobre un error")
+    @_value.value()
+
+  error = -> ConfigError
+    if @_value.is_some()
+      assert::fail("LayerResult::error sobre un valor")
+    @_error.value()
+
+rune ValueResult
+  _value: bruma::Value?
+  _error: ConfigError?
+
+  constructor(value: bruma::Value?, error: ConfigError?)
+    @_value = value
+    @_error = error
+
+enchanting ValueResult
+  is_ok = -> bool
+    @_error.is_none()
+
+  is_err = -> bool
+    @_error.is_some()
+
+  value = -> bruma::Value
+    if @_error.is_some()
+      assert::fail("ValueResult::value sobre un error")
+    @_value.value()
+
+  error = -> ConfigError
+    if @_value.is_some()
+      assert::fail("ValueResult::error sobre un valor")
+    @_error.value()
+
+  value_or = (respaldo: bruma::Value) -> bruma::Value
+    if @_value.is_some()
+      return @_value.value()
+    respaldo
+
+rune TextResult
+  _value: string?
+  _error: ConfigError?
+
+  constructor(value: string?, error: ConfigError?)
+    @_value = value
+    @_error = error
+
+enchanting TextResult
+  is_ok = -> bool
+    @_error.is_none()
+
+  is_err = -> bool
+    @_error.is_some()
+
+  value = -> string
+    if @_error.is_some()
+      assert::fail("TextResult::value sobre un error")
+    @_value.value()
+
+  error = -> ConfigError
+    if @_value.is_some()
+      assert::fail("TextResult::error sobre un valor")
+    @_error.value()
+
+  value_or = (respaldo: string) -> string
+    if @_value.is_some()
+      return @_value.value()
+    respaldo
+
+rune IntResult
+  _value: int?
+  _error: ConfigError?
+
+  constructor(value: int?, error: ConfigError?)
+    @_value = value
+    @_error = error
+
+enchanting IntResult
+  is_ok = -> bool
+    @_error.is_none()
+
+  is_err = -> bool
+    @_error.is_some()
+
+  value = -> int
+    if @_error.is_some()
+      assert::fail("IntResult::value sobre un error")
+    @_value.value()
+
+  error = -> ConfigError
+    if @_value.is_some()
+      assert::fail("IntResult::error sobre un valor")
+    @_error.value()
+
+  value_or = (respaldo: int) -> int
+    if @_value.is_some()
+      return @_value.value()
+    respaldo
+
+rune FloatResult
+  _value: double?
+  _error: ConfigError?
+
+  constructor(value: double?, error: ConfigError?)
+    @_value = value
+    @_error = error
+
+enchanting FloatResult
+  is_ok = -> bool
+    @_error.is_none()
+
+  is_err = -> bool
+    @_error.is_some()
+
+  value = -> double
+    if @_error.is_some()
+      assert::fail("FloatResult::value sobre un error")
+    @_value.value()
+
+  error = -> ConfigError
+    if @_value.is_some()
+      assert::fail("FloatResult::error sobre un valor")
+    @_error.value()
+
+  value_or = (respaldo: double) -> double
+    if @_value.is_some()
+      return @_value.value()
+    respaldo
+
+rune BoolResult
+  _value: bool?
+  _error: ConfigError?
+
+  constructor(value: bool?, error: ConfigError?)
+    @_value = value
+    @_error = error
+
+enchanting BoolResult
+  is_ok = -> bool
+    @_error.is_none()
+
+  is_err = -> bool
+    @_error.is_some()
+
+  value = -> bool
+    if @_error.is_some()
+      assert::fail("BoolResult::value sobre un error")
+    @_value.value()
+
+  error = -> ConfigError
+    if @_value.is_some()
+      assert::fail("BoolResult::error sobre un valor")
+    @_error.value()
+
+  value_or = (respaldo: bool) -> bool
+    if @_value.is_some()
+      return @_value.value()
+    respaldo
+
+rune ListResult
+  _value: vector<bruma::Value>?
+  _error: ConfigError?
+
+  constructor(value: vector<bruma::Value>?, error: ConfigError?)
+    @_value = value
+    @_error = error
+
+enchanting ListResult
+  is_ok = -> bool
+    @_error.is_none()
+
+  is_err = -> bool
+    @_error.is_some()
+
+  value = -> vector<bruma::Value>
+    if @_error.is_some()
+      assert::fail("ListResult::value sobre un error")
+    @_value.value()
+
+  error = -> ConfigError
+    if @_value.is_some()
+      assert::fail("ListResult::error sobre un valor")
+    @_error.value()
+
+  value_or = (respaldo: vector<bruma::Value>) -> vector<bruma::Value>
+    if @_value.is_some()
+      return @_value.value()
+    respaldo
+
+rune MembersResult
+  _value: vector<bruma::Member>?
+  _error: ConfigError?
+
+  constructor(value: vector<bruma::Member>?, error: ConfigError?)
+    @_value = value
+    @_error = error
+
+enchanting MembersResult
+  is_ok = -> bool
+    @_error.is_none()
+
+  is_err = -> bool
+    @_error.is_some()
+
+  value = -> vector<bruma::Member>
+    if @_error.is_some()
+      assert::fail("MembersResult::value sobre un error")
+    @_value.value()
+
+  error = -> ConfigError
+    if @_value.is_some()
+      assert::fail("MembersResult::error sobre un valor")
+    @_error.value()
+
+ok_path = (valor: vector<string>) -> PathResult
+  PathResult(valor, none)
+
+err_path = (fallo: ConfigError) -> PathResult
+  PathResult( none, fallo)
+
+ok_layer = (valor: Layer) -> LayerResult
+  LayerResult(valor, none)
+
+err_layer = (fallo: ConfigError) -> LayerResult
+  LayerResult( none, fallo)
+
+ok_bruma_value = (valor: bruma::Value) -> ValueResult
+  ValueResult(valor, none)
+
+err_bruma_value = (fallo: ConfigError) -> ValueResult
+  ValueResult( none, fallo)
+
+ok_text = (valor: string) -> TextResult
+  TextResult(valor, none)
+
+err_text = (fallo: ConfigError) -> TextResult
+  TextResult( none, fallo)
+
+ok_int = (valor: int) -> IntResult
+  IntResult(valor, none)
+
+err_int = (fallo: ConfigError) -> IntResult
+  IntResult( none, fallo)
+
+ok_float = (valor: double) -> FloatResult
+  FloatResult(valor, none)
+
+err_float = (fallo: ConfigError) -> FloatResult
+  FloatResult( none, fallo)
+
+ok_bool = (valor: bool) -> BoolResult
+  BoolResult(valor, none)
+
+err_bool = (fallo: ConfigError) -> BoolResult
+  BoolResult( none, fallo)
+
+ok_list = (valor: vector<bruma::Value>) -> ListResult
+  ListResult(valor, none)
+
+err_list = (fallo: ConfigError) -> ListResult
+  ListResult( none, fallo)
+
+ok_members = (valor: vector<bruma::Member>) -> MembersResult
+  MembersResult(valor, none)
+
+err_members = (fallo: ConfigError) -> MembersResult
+  MembersResult( none, fallo)

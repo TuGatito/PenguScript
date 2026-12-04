@@ -1,0 +1,45 @@
+invoke "std/int"
+invoke "std/io"
+invoke "std/time"
+invoke "std/vector"
+invoke "../../bruma/src/bruma"
+invoke "../src/vela"
+
+iteraciones = 2000
+
+main = ->
+  base = vela::defaults(bruma::parse_json("{\"servidor\":{\"puerto\":80,\"host\":\"local\"},\"modo\":\"dev\"}").value())
+  archivo = vela::from_json("{\"servidor\":{\"puerto\":9000}}", "bench.json").value()
+  argumentos = vela::from_args(vector<string>["--servidor.puerto=6000", "--debug"]).value()
+  config = vela::load(vector<vela::Layer>[base, archivo, argumentos]).value()
+
+  mut total = 0
+  mut inicio = time::monotonic_millis()
+  mut i = 0
+  while i < iteraciones
+    total += config.require_int("servidor.puerto").value()
+    total += config.get_int("servidor.puerto").value()
+    i += 1
+  mut fin = time::monotonic_millis()
+  io::println("accesos: #{iteraciones} vueltas en #{fin - inicio} ms")
+
+  mut lectura = 0
+  inicio = time::monotonic_millis()
+  i = 0
+  while i < 200
+    mut actual = config
+    actual = vela::merge(actual, vela::from_json("{\"contador\":#{i}}", "capa").value()).value()
+    lectura += actual.require_int("contador").value()
+    i += 1
+  fin = time::monotonic_millis()
+  io::println("merge: 200 vueltas en #{fin - inicio} ms")
+
+  inicio = time::monotonic_millis()
+  i = 0
+  while i < 200
+    texto = config.to_string()
+    lectura += int::try_from(#texto).value_or(0)
+    i += 1
+  fin = time::monotonic_millis()
+  io::println("redaccion: 200 vueltas en #{fin - inicio} ms")
+  io::println("checksum=#{total + lectura}")

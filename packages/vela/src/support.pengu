@@ -1,0 +1,79 @@
+realm vela
+
+-- Utilidades internas de configuracion: orden estable, fusion profunda y
+-- redaccion de secretos. Viven en un modulo anterior a `config.pengu` porque
+-- el codegen de C++ emite los metodos dentro del struct y necesitan una
+-- declaracion previa.
+
+invoke "std/int"
+invoke "std/string"
+invoke "std/vector"
+invoke "../../bruma/src/bruma"
+
+sort_layers = (layers: vector<Layer>) -> vector<Layer>
+  mut salida = vector<Layer>[]
+  for capa in layers
+    salida.push(capa)
+  mut actual = size_t::from(1)
+  while actual < #salida
+    mut posicion = actual
+    while posicion > size_t::from(0) and salida[posicion - size_t::from(1)].priority() > salida[posicion].priority()
+      mut temporal = salida[posicion]
+      salida[posicion] = salida[posicion - size_t::from(1)]
+      salida[posicion - size_t::from(1)] = temporal
+      posicion -= size_t::from(1)
+    actual += size_t::from(1)
+  salida
+
+merge_values = (base: bruma::Value, encima: bruma::Value) -> bruma::Value
+  miembros_base = bruma::as_object(base)
+  miembros_encima = bruma::as_object(encima)
+  if miembros_base.is_none() or miembros_encima.is_none()
+    return encima
+  mut salida = vector<bruma::Member>[]
+  mut usadas = vector<string>[]
+  for item in miembros_base.value()
+    usadas.push(item.key())
+    reemplazo = bruma::get(encima, item.key())
+    if reemplazo.is_some()
+      salida.push(bruma::member(item.key(), merge_values(item.value(), reemplazo.value())))
+    else
+      salida.push(item)
+  for item in miembros_encima.value()
+    if not usadas.contains(item.key())
+      salida.push(item)
+  bruma::object_value(salida)
+
+type_error = (ruta: string, esperado: string, valor: bruma::Value) -> ConfigError
+  ConfigError(ConfigErrorKind::TypeMismatch, ruta, "se esperaba #{esperado} en «#{ruta}», se encontró #{bruma::type_name(valor)}")
+
+sensitive_key = (clave: string) -> bool
+  normal = clave.to_lower()
+  if normal.contains("password") or normal.contains("passwd") or normal.contains("passphrase")
+    return true
+  if normal.contains("secret") or normal.contains("token") or normal.contains("credential")
+    return true
+  if normal.contains("authorization") or normal.contains("private_key") or normal.contains("private-key")
+    return true
+  if normal.contains("api_key") or normal.contains("apikey") or normal.contains("access_key")
+    return true
+  if normal.contains("cookie") or normal.contains("session")
+    return true
+  false
+
+redact_value = (valor: bruma::Value, sensible: bool) -> bruma::Value
+  if sensible
+    return bruma::text_value("[redacted]")
+  miembros = bruma::as_object(valor)
+  if miembros.is_some()
+    mut salida = vector<bruma::Member>[]
+    for item in miembros.value()
+      salida.push(bruma::member(item.key(), redact_value(item.value(), sensitive_key(item.key()))))
+    return bruma::object_value(salida)
+  elementos = bruma::as_array(valor)
+  if elementos.is_some()
+    mut salida = vector<bruma::Value>[]
+    for item in elementos.value()
+      salida.push(redact_value(item, false))
+    return bruma::array_value(salida)
+  valor

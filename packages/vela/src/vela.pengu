@@ -1,0 +1,13 @@
+realm vela
+
+-- API pública de `vela`: configuración por capas en PenguScript puro.
+--
+-- El paquete no declara `[native]`, no expone `unsafe`, `raw<T>` ni `extern`
+-- y no depende de ningún binding. Usa `bruma` para el modelo de documentos y
+-- deja YAML al binding opcional `bruma-yaml`, nunca al núcleo puro.
+
+invoke "./types"
+invoke "./path"
+invoke "./layers"
+invoke "./support"
+invoke "./config"

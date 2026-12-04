@@ -1,0 +1,182 @@
+realm vela
+
+-- Construcción de capas: valores por defecto, documentos, archivos, entorno
+-- y argumentos. Ninguna función lee el entorno si no se le pasan nombres
+-- explícitos; `from_args` recibe su vector de argumentos, sin `os::args()`
+-- implícito.
+
+invoke "std/fs"
+invoke "std/int"
+invoke "std/os"
+invoke "std/string"
+invoke "std/vector"
+invoke "../../bruma/src/bruma"
+
+priority_for = (source: Source) -> int
+  match source
+    when Defaults then 0
+    when File(_) then 10
+    when Json(_) then 10
+    when Toml(_) then 10
+    when Env(_) then 20
+    when Args then 30
+
+defaults = (value: bruma::Value) -> Layer
+  Layer(Source::Defaults, value, 0)
+
+layer = (source: Source, value: bruma::Value) -> Layer
+  Layer(source, value, priority_for(source))
+
+source_description = (source: Source) -> string
+  etiqueta = source.label()
+  if etiqueta.is_empty()
+    return "<texto>"
+  etiqueta
+
+parse_layer = (texto: string, formato: bruma::Format, source: Source) -> LayerResult
+  documento = bruma::parse(texto, formato)
+  if documento.is_err()
+    return err_layer(ConfigError(ConfigErrorKind::Parse, source_description(source), documento.error().to_string()))
+  ok_layer(layer(source, documento.value()))
+
+from_text = (texto: string, formato: bruma::Format, source: Source = Source::Defaults) -> LayerResult
+  parse_layer(texto, formato, source)
+
+from_json = (texto: string, nombre: string = "<json>") -> LayerResult
+  parse_layer(texto, bruma::Format::Json, Source::Json(nombre))
+
+from_toml = (texto: string, nombre: string = "<toml>") -> LayerResult
+  parse_layer(texto, bruma::Format::Toml, Source::Toml(nombre))
+
+from_file = (ruta: string) -> LayerResult
+  if ruta.is_empty()
+    return err_layer(ConfigError(ConfigErrorKind::Io, ruta, "la ruta del archivo no puede estar vacía"))
+  punto = ruta.rfind(".")
+  if punto.is_none()
+    return err_layer(ConfigError(ConfigErrorKind::UnsupportedFormat, ruta, "el archivo no tiene una extensión reconocible; usa .json o .toml"))
+  posicion = punto.value()
+  extension = ruta.substr(posicion + size_t::from(1), #ruta - posicion - size_t::from(1)).to_lower()
+  if extension == "yaml" or extension == "yml"
+    return err_layer(ConfigError(ConfigErrorKind::UnsupportedFormat, ruta, "vela puro no incluye YAML; usa el binding bruma-yaml y pasa el valor con layer o defaults"))
+  if extension != "json" and extension != "toml"
+    return err_layer(ConfigError(ConfigErrorKind::UnsupportedFormat, ruta, "solo se admiten archivos .json y .toml"))
+  contenido = fs::read_to_string(ruta)
+  if contenido.is_none()
+    return err_layer(ConfigError(ConfigErrorKind::Io, ruta, "no se pudo leer el archivo"))
+  if extension == "json"
+    parse_layer(contenido.value(), bruma::Format::Json, Source::File(ruta))
+  else
+    parse_layer(contenido.value(), bruma::Format::Toml, Source::File(ruta))
+
+no_names = -> vector<string>
+  vector<string>[]
+
+rune EnvValue
+  name: string
+  value: string
+
+  constructor(name: string, value: string)
+    @name = name
+    @value = value
+
+env_segments = (sufijo: string) -> vector<string>
+  mut salida = vector<string>[]
+  for parte in sufijo.split("__")
+    limpia = parte.trim().to_lower()
+    if limpia.is_empty()
+      return vector<string>[]
+    salida.push(limpia)
+  salida
+
+parse_scalar = (texto: string, activo: bool) -> bruma::Value
+  if not activo
+    return bruma::text_value(texto)
+  limpio = texto.trim()
+  if limpio.is_empty()
+    return bruma::text_value(texto)
+  normal = limpio.to_lower()
+  if normal == "true"
+    return bruma::bool_value( true)
+  if normal == "false"
+    return bruma::bool_value( false)
+  numero_entero = limpio.to_int()
+  if numero_entero.is_some()
+    return bruma::int_value(numero_entero.value())
+  numero_float = limpio.to_double()
+  if numero_float.is_some()
+    return bruma::float_value(numero_float.value())
+  bruma::text_value(texto)
+
+from_env_values = (prefix: string, values: vector<EnvValue>, options: LoadOptions = DEFAULT_LOAD_OPTIONS) -> Layer
+  mut prefijo = prefix
+  if prefijo.is_empty()
+    prefijo = options.env_prefix
+  mut raiz = bruma::empty_object()
+  if prefijo.is_empty()
+    return Layer(Source::Env(""), raiz, priority_for(Source::Env("")))
+  for entrada in values
+    nombre = entrada.name
+    if not nombre.starts_with(prefijo)
+      continue
+    sufijo = nombre.substr(#prefijo, #nombre - #prefijo)
+    if sufijo.is_empty()
+      continue
+    segmentos = env_segments(sufijo)
+    if segmentos.is_empty()
+      continue
+    hoja = parse_scalar(entrada.value, options.parse_env_scalars)
+    raiz = put_path(raiz, segmentos, hoja)
+  Layer(Source::Env(prefijo), raiz, priority_for(Source::Env(prefijo)))
+
+from_env = (prefix: string, names: vector<string> = no_names(), options: LoadOptions = DEFAULT_LOAD_OPTIONS) -> Layer
+  mut prefijo = prefix
+  if prefijo.is_empty()
+    prefijo = options.env_prefix
+  mut valores = vector<EnvValue>[]
+  if not prefijo.is_empty()
+    for nombre in names
+      valor = os::get_env(nombre)
+      if valor.is_some()
+        valores.push(EnvValue(nombre, valor.value()))
+  from_env_values(prefijo, valores, options)
+
+from_args = (arguments: vector<string>) -> LayerResult
+  mut raiz = bruma::empty_object()
+  mut i: size_t = 0
+  while i < #arguments
+    argumento = arguments[i]
+    if argumento == "--"
+      break
+    if not argumento.starts_with("--")
+      i += size_t::from(1)
+      continue
+    cuerpo = argumento.substr(size_t::from(2), #argumento - size_t::from(2))
+    if cuerpo.is_empty()
+      return err_layer(ConfigError(ConfigErrorKind::InvalidPath, argumento, "el argumento no contiene una clave"))
+    mut clave = cuerpo
+    mut valor = "true"
+    igual = cuerpo.find("=")
+    if igual.is_some()
+      posicion = igual.value()
+      clave = cuerpo.substr(0, posicion)
+      valor = cuerpo.substr(posicion + size_t::from(1), #cuerpo - posicion - size_t::from(1))
+      i += size_t::from(1)
+    else if clave.starts_with("no-") and #clave > 3
+      clave = clave.substr(size_t::from(3), #clave - size_t::from(3))
+      valor = "false"
+      i += size_t::from(1)
+    else
+      siguiente = i + size_t::from(1)
+      if siguiente < #arguments and not arguments[siguiente].starts_with("--") and arguments[siguiente] != "-"
+        valor = arguments[siguiente]
+        i += size_t::from(2)
+      else
+        i += size_t::from(1)
+    if clave.is_empty()
+      return err_layer(ConfigError(ConfigErrorKind::InvalidPath, argumento, "la clave del argumento está vacía"))
+    ruta = parse_path(clave)
+    if ruta.is_err()
+      return err_layer(ConfigError(ConfigErrorKind::InvalidPath, clave, ruta.error().message()))
+    hoja = parse_scalar(valor, true)
+    raiz = put_path(raiz, ruta.value(), hoja)
+  ok_layer(Layer(Source::Args, raiz, priority_for(Source::Args)))

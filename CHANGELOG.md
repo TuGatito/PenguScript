@@ -6,6 +6,44 @@ sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 
 ## Fase 10: familias de paquetes oficiales
 
+- **F10.6 — `vela` puro**: añadido `packages/vela`, un paquete
+  `kind = "pengu"` para configuración por capas sin código nativo, sin
+  `[native]`, sin `unsafe`/`raw<T>`/`extern` públicos y sin dependencias de
+  bindings. Usa `bruma` para el modelo de documentos y deja YAML al binding
+  opcional `bruma-yaml`.
+- La API de `packages/vela` expone `Source` (`Defaults`, `File`, `Env`, `Json`,
+  `Toml`, `Args`), `Layer`, `Config`, `LoadOptions`, `EnvValue`,
+  `ConfigErrorKind`/`ConfigError` y resultados concretos para rutas, capas,
+  configuraciones y accesos tipados. Incluye `defaults`, `layer`, `from_text`,
+  `from_json`, `from_toml`, `from_file`, `from_env`, `from_env_values`,
+  `from_args`, `load`, `merge`, `get*`, `require*`, `default`, `has`, `keys`,
+  `provenance`, `validate`, `parse_path`, `format_path` y `type_name`.
+- La precedencia es `Defaults < File/Json/Toml < Env < Args`, con orden estable
+  dentro de la misma prioridad y `provenance` para la fuente efectiva. La
+  fusión es profunda para objetos; los arrays se reemplazan completos. Las
+  rutas admiten índices `[n]` y escapes `\.`; los accesos `get*` son estrictos
+  y los `require_*` devuelven `Missing` o `TypeMismatch` en español.
+- El entorno es explícito: `from_env(prefix, names, options)` lee solo los
+  nombres indicados porque el núcleo estándar actual solo ofrece
+  `os::get_env`, no la enumeración completa del entorno. `from_env_values`
+  permite inyectar pares de forma determinista. `__` separa niveles y
+  `parse_env_scalars` controla la conversión de texto a escalares.
+- `to_string` redacta valores por nombre de clave (`password`, `secret`,
+  `token`, credenciales, claves privadas, cookies y sesiones) para logs y
+  depuración; no es un detector de secretos. `from_file` acepta `.json` y
+  `.toml`; `.yaml` devuelve `unsupported_format` y exige el binding
+  `bruma-yaml`.
+- `packages/vela` incluye README, LICENSE MIT, ejemplo ejecutable, benchmark,
+  API generada con `pengu doc`, `pengu.lock` y una suite que cubre precedencia,
+  procedencia, ausencias, tipos estrictos, listas, tablas, rutas y escapes,
+  entorno, argumentos, archivos, `merge`/`validate` sin mutación y redacción de
+  secretos. `tests/packages/vela.test.ts` ejecuta la suite en C++ y JavaScript,
+  el ejemplo con paridad, la auditoría y las comprobaciones de paquete puro.
+  Los constructores de `Source` se ofrecen también como funciones
+  (`source_file`, `source_args`, etc.) por la limitación del codegen de C++ con
+  métodos sobre variantes de omen recién construidas; la semántica es la del
+  contrato.
+
 - **F10.5 — `eco` puro**: añadido `packages/eco`, un paquete
   `kind = "pengu"` para logs estructurados sin código nativo, sin `[native]`,
   sin `unsafe`/`raw<T>`/`extern` públicos y sin dependencias de bindings. No

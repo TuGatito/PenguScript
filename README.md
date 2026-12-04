@@ -97,6 +97,9 @@ como binding C++ opcional sobre libyaml 0.2.5, con límites y auditoría.
 HMAC, KDF, entropía y UUID puros. `eco` está disponible en
 [`packages/eco`](packages/eco) con logs estructurados: niveles, campos, logger
 explícito y sinks de texto, JSON, archivo, memoria y multi-sink, con paridad
+C++/JavaScript. `vela` está disponible en [`packages/vela`](packages/vela) con
+configuración por capas, precedencia explícita, procedencia, entorno con
+nombres declarados, argumentos y accesos tipados, también con paridad
 C++/JavaScript.
 `sello-aes` está disponible en [`packages/sello-aes`](packages/sello-aes) como
 binding C++ opcional de AES-256-GCM sobre EVP de OpenSSL 3, con vectores NIST.

@@ -1,0 +1,297 @@
+realm vela
+
+-- Configuración compuesta: ordenación estable por prioridad, fusión profunda
+-- de objetos, accesos estrictos y procedencia del valor efectivo.
+--
+-- `load` y `merge` devuelven configuraciones nuevas. Ningún método muta la
+-- configuración recibida ni consulta el entorno por su cuenta.
+--
+-- Los métodos viven en el mismo archivo que `Config`; las utilidades comunes
+-- están en `support.pengu`, que se emite antes en C++. Así los métodos pueden
+-- llamarlas sin depender de una declaración posterior.
+
+invoke "std/int"
+invoke "std/string"
+invoke "std/vector"
+invoke "../../bruma/src/bruma"
+
+rune Config
+  layers: vector<Layer>
+
+  constructor(layers: vector<Layer>)
+    @layers = layers
+
+rune ConfigResult
+  _value: Config?
+  _error: ConfigError?
+
+  constructor(value: Config?, error: ConfigError?)
+    @_value = value
+    @_error = error
+
+enchanting ConfigResult
+  is_ok = -> bool
+    @_error.is_none()
+
+  is_err = -> bool
+    @_error.is_some()
+
+  value = -> Config
+    if @_error.is_some()
+      assert::fail("ConfigResult::value sobre un error")
+    @_value.value()
+
+  error = -> ConfigError
+    if @_value.is_some()
+      assert::fail("ConfigResult::error sobre un valor")
+    @_error.value()
+
+ok_config = (valor: Config) -> ConfigResult
+  ConfigResult(valor, none)
+
+err_config = (fallo: ConfigError) -> ConfigResult
+  ConfigResult( none, fallo)
+
+enchanting Config
+  to_value = -> bruma::Value
+    mut valor = bruma::empty_object()
+    for capa in sort_layers(@layers)
+      if bruma::as_object(capa.value()).is_some()
+        valor = merge_values(valor, capa.value())
+      else
+        valor = capa.value()
+    valor
+
+  get = (ruta: string) -> bruma::Value?
+    camino = parse_path(ruta)
+    if camino.is_err()
+      return none
+    lookup(@to_value(), camino.value())
+
+  has = (ruta: string) -> bool
+    @get(ruta).is_some()
+
+  keys = (ruta: string = "") -> vector<string>
+    camino = parse_path(ruta)
+    if camino.is_err()
+      return vector<string>[]
+    valor = lookup(@to_value(), camino.value())
+    if valor.is_none()
+      return vector<string>[]
+    miembros = bruma::as_object(valor.value())
+    if miembros.is_none()
+      return vector<string>[]
+    mut salida = vector<string>[]
+    for item in miembros.value()
+      salida.push(item.key())
+    salida
+
+  get_string = (ruta: string) -> string?
+    valor = @get(ruta)
+    if valor.is_none()
+      return none
+    bruma::as_text(valor.value())
+
+  get_int = (ruta: string) -> int?
+    valor = @get(ruta)
+    if valor.is_none()
+      return none
+    bruma::as_int(valor.value())
+
+  get_float = (ruta: string) -> double?
+    valor = @get(ruta)
+    if valor.is_none()
+      return none
+    bruma::as_float(valor.value())
+
+  get_bool = (ruta: string) -> bool?
+    valor = @get(ruta)
+    if valor.is_none()
+      return none
+    bruma::as_bool(valor.value())
+
+  get_list = (ruta: string) -> vector<bruma::Value>?
+    valor = @get(ruta)
+    if valor.is_none()
+      return none
+    bruma::as_array(valor.value())
+
+  get_table = (ruta: string) -> vector<bruma::Member>?
+    valor = @get(ruta)
+    if valor.is_none()
+      return none
+    bruma::as_object(valor.value())
+
+  require = (ruta: string) -> ValueResult
+    camino = parse_path(ruta)
+    if camino.is_err()
+      return err_bruma_value(ConfigError(ConfigErrorKind::InvalidPath, ruta, camino.error().message()))
+    valor = lookup(@to_value(), camino.value())
+    if valor.is_none()
+      return err_bruma_value(ConfigError(ConfigErrorKind::Missing, ruta, "falta la clave requerida «#{ruta}»"))
+    ok_bruma_value(valor.value())
+
+  require_string = (ruta: string) -> TextResult
+    valor = @require(ruta)
+    if valor.is_err()
+      return err_text(valor.error())
+    texto = bruma::as_text(valor.value())
+    if texto.is_none()
+      return err_text(type_error(ruta, "text", valor.value()))
+    ok_text(texto.value())
+
+  require_int = (ruta: string) -> IntResult
+    valor = @require(ruta)
+    if valor.is_err()
+      return err_int(valor.error())
+    entero = bruma::as_int(valor.value())
+    if entero.is_none()
+      return err_int(type_error(ruta, "int", valor.value()))
+    ok_int(entero.value())
+
+  require_float = (ruta: string) -> FloatResult
+    valor = @require(ruta)
+    if valor.is_err()
+      return err_float(valor.error())
+    numero = bruma::as_float(valor.value())
+    if numero.is_none()
+      return err_float(type_error(ruta, "float", valor.value()))
+    ok_float(numero.value())
+
+  require_bool = (ruta: string) -> BoolResult
+    valor = @require(ruta)
+    if valor.is_err()
+      return err_bool(valor.error())
+    booleano = bruma::as_bool(valor.value())
+    if booleano.is_none()
+      return err_bool(type_error(ruta, "bool", valor.value()))
+    ok_bool(booleano.value())
+
+  require_list = (ruta: string) -> ListResult
+    valor = @require(ruta)
+    if valor.is_err()
+      return err_list(valor.error())
+    lista = bruma::as_array(valor.value())
+    if lista.is_none()
+      return err_list(type_error(ruta, "array", valor.value()))
+    ok_list(lista.value())
+
+  require_table = (ruta: string) -> MembersResult
+    valor = @require(ruta)
+    if valor.is_err()
+      return err_members(valor.error())
+    tabla = bruma::as_object(valor.value())
+    if tabla.is_none()
+      return err_members(type_error(ruta, "object", valor.value()))
+    ok_members(tabla.value())
+
+  default = (ruta: string, respaldo: bruma::Value) -> bruma::Value
+    @get(ruta).value_or(respaldo)
+
+  provenance = (ruta: string) -> Source?
+    camino = parse_path(ruta)
+    if camino.is_err()
+      return none
+    ordenadas = sort_layers(@layers)
+    mut i = #ordenadas
+    while i > 0
+      i -= size_t::from(1)
+      capa = ordenadas[i]
+      if lookup(capa.value(), camino.value()).is_some()
+        return capa.source()
+    none
+
+  to_redacted_value = -> bruma::Value
+    redact_value(@to_value(), false)
+
+  to_string = -> string
+    bruma::compact(@to_redacted_value())
+
+load = (layers: vector<Layer>, options: LoadOptions = DEFAULT_LOAD_OPTIONS) -> ConfigResult
+  if options.required and layers.is_empty()
+    return err_config(ConfigError(ConfigErrorKind::Missing, "$", "se requiere al menos una capa de configuración"))
+  ordenadas = sort_layers(layers)
+  for capa in ordenadas
+    if bruma::as_object(capa.value()).is_none()
+      mut etiqueta = capa.source().label()
+      if etiqueta.is_empty()
+        etiqueta = capa.source().name()
+      return err_config(ConfigError(ConfigErrorKind::TypeMismatch, etiqueta, "la capa de configuración debe ser un objeto"))
+  mut valor = bruma::empty_object()
+  for capa in ordenadas
+    valor = merge_values(valor, capa.value())
+  ok_config(Config(ordenadas))
+
+merge = (base: Config, capa: Layer) -> ConfigResult
+  mut capas = vector<Layer>[]
+  for actual in base.layers
+    capas.push(actual)
+  capas.push(capa)
+  load(capas)
+
+get = (config: Config, ruta: string) -> bruma::Value?
+  config.get(ruta)
+
+get_string = (config: Config, ruta: string) -> string?
+  config.get_string(ruta)
+
+get_int = (config: Config, ruta: string) -> int?
+  config.get_int(ruta)
+
+get_float = (config: Config, ruta: string) -> double?
+  config.get_float(ruta)
+
+get_bool = (config: Config, ruta: string) -> bool?
+  config.get_bool(ruta)
+
+get_list = (config: Config, ruta: string) -> vector<bruma::Value>?
+  config.get_list(ruta)
+
+get_table = (config: Config, ruta: string) -> vector<bruma::Member>?
+  config.get_table(ruta)
+
+require = (config: Config, ruta: string) -> ValueResult
+  config.require(ruta)
+
+require_string = (config: Config, ruta: string) -> TextResult
+  config.require_string(ruta)
+
+require_int = (config: Config, ruta: string) -> IntResult
+  config.require_int(ruta)
+
+require_float = (config: Config, ruta: string) -> FloatResult
+  config.require_float(ruta)
+
+require_bool = (config: Config, ruta: string) -> BoolResult
+  config.require_bool(ruta)
+
+require_list = (config: Config, ruta: string) -> ListResult
+  config.require_list(ruta)
+
+require_table = (config: Config, ruta: string) -> MembersResult
+  config.require_table(ruta)
+
+default = (config: Config, ruta: string, respaldo: bruma::Value) -> bruma::Value
+  config.default(ruta, respaldo)
+
+has = (config: Config, ruta: string) -> bool
+  config.has(ruta)
+
+keys = (config: Config, ruta: string = "") -> vector<string>
+  config.keys(ruta)
+
+provenance = (config: Config, ruta: string) -> Source?
+  config.provenance(ruta)
+
+validate = (config: Config, required: vector<string> = no_names()) -> ConfigResult
+  for ruta in required
+    resultado = config.require(ruta)
+    if resultado.is_err()
+      return err_config(resultado.error())
+  ok_config(config)
+
+type_name = (valor: bruma::Value) -> string
+  bruma::type_name(valor)
+
+to_string = (config: Config) -> string
+  config.to_string()

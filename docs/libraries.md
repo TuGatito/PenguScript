@@ -1,7 +1,7 @@
 # Librerías y bindings de PenguScript
 
-Estado: **F10.5 completado: `eco` implementado; el servidor TLS y `vela`
-siguen pendientes**.
+Estado: **F10.6 completado: `vela` implementado; el servidor TLS sigue
+pendiente**.
 F8 fijó la constitución
 del ecosistema: qué es una librería pura, un binding y una capa híbrida. F10.0
 clasifica las familias oficiales de la fase 10, su inclusión condicional y el
@@ -21,7 +21,9 @@ sistema o archivo PEM, SNI, verificación de nombre, TLS 1.2/1.3, ALPN opcional
 y auditoría declarativa; el servidor TLS (`accept`, `PrivateKey`) queda fuera
 de este corte. `eco` existe como paquete `kind = "pengu"` en `packages/eco` con
 niveles, registros, campos, sinks de texto/JSON/archivo/memoria/multi y logger
-explícito.
+explícito. `vela` existe como paquete `kind = "pengu"` en `packages/vela` con
+capas, precedencia explícita, procedencia, entorno con nombres declarados,
+argumentos, rutas escapadas y accesos tipados.
 
 No es una lista de deseos. Es el contrato que deben cumplir las librerías
 oficiales y la guía que deben seguir las de terceros.
@@ -620,40 +622,85 @@ Realm `vela`, paquete `kind = "pengu"`. Depende de `bruma` para el modelo de
 documentos y de `bruma-yaml` solo si el proyecto necesita YAML. No hay lectura
 implícita de entorno ni configuración global.
 
-| Tipo | Forma | Métodos |
+| Tipo | Forma | Métodos y constructores |
 | --- | --- | --- |
-| `Source` | `omen` con `Defaults`, `File(string)`, `Environment(string)` | `name()` |
+| `Source` | `omen` con `Defaults`, `File(string)`, `Env(string)`, `Json(string)`, `Toml(string)` y `Args` | `name()`, `label()`; helpers `source_name`, `source_label`, `source_defaults`, `source_file`, `source_env`, `source_json`, `source_toml`, `source_args` |
 | `Layer` | `rune { source: Source, value: bruma::Value, priority: int }` | `source()`, `value()`, `priority()` |
-| `Config` | `rune { layers: vector<Layer> }` | `get(string) -> bruma::Value?`, `has(string)`, `keys(string)`, `get_string`, `get_int`, `get_float`, `get_bool`, `get_list`, `get_table`, `require_string`, `require_int`, `require_bool`, `provenance(string) -> Source?`, `to_value()` |
+| `Config` | `rune { layers: vector<Layer> }` | `get`, `has`, `keys`, `get_string`, `get_int`, `get_float`, `get_bool`, `get_list`, `get_table`, `require`, `require_string`, `require_int`, `require_float`, `require_bool`, `require_list`, `require_table`, `default`, `provenance`, `to_value`, `to_redacted_value`, `to_string` |
 | `LoadOptions` | `rune { env_prefix: string, parse_env_scalars: bool, required: bool }` | `default()` |
-| `ErrorKind` | `omen` con `Missing`, `TypeMismatch`, `Parse`, `DuplicateLayer`, `InvalidPath`, `UnsupportedFormat`, `Io` | `name()` |
-| `Error` | `rune { kind: ErrorKind, path: string, message: string }` | `kind()`, `path()`, `message()` |
+| `ConfigErrorKind` | `omen` con `Missing`, `TypeMismatch`, `Parse`, `DuplicateLayer`, `InvalidPath`, `UnsupportedFormat`, `Io` | `name()` |
+| `ConfigError` | `rune { kind: ConfigErrorKind, path: string, message: string }` | `kind()`, `path()`, `message()`, `to_string()` |
+| Resultados | `PathResult`, `LayerResult`, `ConfigResult`, `ValueResult`, `TextResult`, `IntResult`, `FloatResult`, `BoolResult`, `ListResult`, `MembersResult` | `is_ok()`, `is_err()`, `value()`, `error()`; `value_or` cuando aplica |
 
 Funciones:
 
 | Firma | Contrato |
 | --- | --- |
 | `defaults(value: bruma::Value) -> Layer` | Prioridad 0; capa base |
-| `from_text(text: string, format: bruma::Format, source: Source = Source::Defaults) -> Result<Layer, Error>` | Parsea con `bruma`; conserva el error de parseo |
-| `file(path: string) -> Result<Layer, Error>` | Extensión `.json`, `.toml` o `.yaml`; `.yaml` exige `bruma-yaml` |
-| `environment(prefix: string, options: LoadOptions = LoadOptions::default()) -> Layer` | Lee variables con prefijo; `__` separa niveles; no lee nada si el prefijo está vacío |
-| `load(layers: vector<Layer>, options: LoadOptions = LoadOptions::default()) -> Result<Config, Error>` | Ordena por prioridad y luego por orden de declaración; la última capa gana |
-| `merge(base: Config, layer: Layer) -> Result<Config, Error>` | Devuelve una configuración nueva; no muta la anterior |
-| `parse_path(path: string) -> Result<vector<string>, Error>` | Segmentos por `.`, índices `[n]`, escape `\.`; sin evaluación dinámica |
+| `layer(source: Source, value: bruma::Value) -> Layer` | Prioridad derivada de la fuente explícita |
+| `from_text(text: string, format: bruma::Format, source: Source = Source::Defaults) -> LayerResult` | Parsea con `bruma`; conserva el error de parseo |
+| `from_json(text: string, nombre: string = "<json>") -> LayerResult` | Fuente `Json(nombre)`, prioridad de documento |
+| `from_toml(text: string, nombre: string = "<toml>") -> LayerResult` | Fuente `Toml(nombre)`, prioridad de documento |
+| `from_file(path: string) -> LayerResult` | Extensión `.json` o `.toml`; `.yaml`/`.yml` es `UnsupportedFormat` y exige `bruma-yaml` por separado |
+| `from_env(prefix: string, names: vector<string> = [], options: LoadOptions = LoadOptions::default()) -> Layer` | Lee solo los nombres indicados; `__` separa niveles; no lee nada si el prefijo está vacío |
+| `from_env_values(prefix: string, values: vector<EnvValue>, options: LoadOptions = LoadOptions::default()) -> Layer` | Igual que `from_env` con pares inyectados; determinista y sin globals |
+| `from_args(arguments: vector<string>) -> LayerResult` | Acepta `--clave=valor`, `--clave valor`, `--clave` como `true`, `--no-clave` como `false` y `--` como fin |
+| `load(layers: vector<Layer>, options: LoadOptions = LoadOptions::default()) -> ConfigResult` | Ordena por prioridad y luego por declaración; la última capa gana |
+| `merge(base: Config, layer: Layer) -> ConfigResult` | Devuelve una configuración nueva; no muta la anterior |
+| `get(config: Config, path: string) -> bruma::Value?` | Acceso estricto; `none` si falta o la ruta es inválida |
+| `get_string`, `get_int`, `get_float`, `get_bool`, `get_list`, `get_table` | Opcionales; no convierten texto a número salvo entorno con `parse_env_scalars` |
+| `require(config: Config, path: string) -> ValueResult` | `Missing` si falta; `InvalidPath` si la ruta no se puede analizar |
+| `require_string`, `require_int`, `require_float`, `require_bool`, `require_list`, `require_table` | Resultado tipado con `Missing` o `TypeMismatch` |
+| `default(config: Config, path: string, fallback: bruma::Value) -> bruma::Value` | Valor efectivo o respaldo |
+| `has(config: Config, path: string) -> bool` | Existencia, incluso si el valor es `null` |
+| `keys(config: Config, path: string = "") -> vector<string>` | Claves de un objeto; vacío si falta o no es objeto |
+| `provenance(config: Config, path: string) -> Source?` | Fuente de la capa efectiva |
+| `validate(config: Config, required: vector<string> = []) -> ConfigResult` | Comprueba que las rutas requeridas existan |
+| `parse_path(path: string) -> PathResult` | Segmentos por `.`, índices `[n]`, escape `\.`; sin evaluación dinámica |
 | `format_path(segments: vector<string>) -> string` | Inversa de `parse_path` |
 | `type_name(value: bruma::Value) -> string` | Nombre estable para mensajes de error |
 
 Contrato y límites:
 
-- La precedencia es explícita: `Defaults` < `File` < `Environment`, y dentro de
-  la misma prioridad gana la última capa declarada. `provenance` dice de dónde
-  salió el valor efectivo.
-- Los accesos son estrictos: `get_int` no convierte texto a número salvo que la
-  capa de entorno se haya construido con `parse_env_scalars = true`.
-- Una ruta inexistente devuelve `Missing` en `require_*`; `get` devuelve `null`.
+- La precedencia es explícita: `Defaults` < `File`/`Json`/`Toml` < `Env` <
+  `Args`, y dentro de la misma prioridad gana la última capa declarada.
+  `provenance` dice de dónde salió el valor efectivo.
+- La fusión es profunda para objetos. Un array de una capa superior reemplaza
+  al array completo; no se concatena.
+- Los accesos son estrictos: `get_int` no convierte texto a número salvo que
+  la capa de entorno se haya construido con `parse_env_scalars = true`. Los
+  argumentos interpretan escalares de forma explícita.
+- Una ruta inexistente devuelve `none` en `get*` y `Missing` en `require*`.
+- `from_env` exige la lista de nombres porque el núcleo estándar solo expone
+  `os::get_env`, no la enumeración del entorno. La alternativa es
+  `from_env_values`; no se ejecuta un shell ni se lee el entorno de forma
+  implícita.
+- `to_string` redacta por nombre de clave (`password`, `secret`, `token`,
+  `credential`, claves privadas, cookies y sesiones) para logs y depuración.
+  No es un detector de secretos; `to_value` y los `get*` devuelven el valor
+  real.
 - No hay includes, interpolación, recarga en caliente, fuentes remotas,
   gestor de secretos, esquema DSL ni lectura implícita de variables.
 - `vela` no serializa ni reescribe archivos: solo lee y compone capas.
+
+Implementación F10.6: `packages/vela` es `kind = "pengu"`, no declara
+`[native]`, no expone `unsafe`, `raw<T>` ni `extern` y no depende de ningún
+binding. Usa `bruma` mediante una importación relativa del monorepo y deja YAML
+a `bruma-yaml`. La API entrega `Source`, `Layer`, `Config`, `LoadOptions`,
+`EnvValue`, `ConfigErrorKind`/`ConfigError` y los resultados concretos, además
+de `defaults`, `layer`, `from_text`, `from_json`, `from_toml`, `from_file`,
+`from_env`, `from_env_values`, `from_args`, `load`, `merge`, `get*`, `require*`,
+`default`, `has`, `keys`, `provenance`, `validate`, `parse_path`, `format_path`
+y `type_name`. La suite cubre precedencia y orden estable, procedencia,
+ausencias, tipos estrictos, listas, tablas, rutas y escapes, entorno con
+prefijo y escalares, argumentos, carga JSON/TOML, errores de archivo,
+`load`/`merge`/`validate` sin mutación y redacción de secretos, con paridad
+C++/JavaScript. `tests/packages/vela.test.ts` ejecuta la suite en ambos
+backends, el ejemplo, la auditoría y las comprobaciones de paquete puro. La
+única diferencia de forma es que los constructores de `Source` se exponen
+también como funciones (`source_file`, `source_args`, etc.) porque el codegen
+de C++ no emite métodos sobre una variante de omen recién construida; la
+semántica es la del contrato.
 
 ### 9.7 Criterios de completez y aceptación
 
@@ -692,7 +739,7 @@ Criterios transversales:
 | F10.3 | `sello` puro: hashes, HMAC, HKDF, PBKDF2, comparación, zeroize, entropía y UUID | **Completado**: vectores FIPS/RFC, fallo de entropía, cero estado global, paridad C++/JS |
 | F10.4 | `sello-tls`, `sello-aes` y `sello-sign` como bindings opcionales | **En curso**: cliente TLS, AES y firmas entregados con OpenSSL, vectores NIST/RFC 8032, handshake local, ABI, ciclo de vida y auditoría; servidor TLS (`accept`, `PrivateKey`) pendiente |
 | F10.5 | `eco` puro | **Completado**: niveles, campos, sinks, errores, formato determinista y paridad C++/JS |
-| F10.6 | `vela` puro | Capas, precedencia, procedencia, entorno y tipos |
+| F10.6 | `vela` puro | **Completado**: capas, precedencia, procedencia, entorno explícito y tipos con paridad C++/JS |
 | F10.7 | Integración de las cuatro familias | Ejemplos, benchmarks, paridad/divergencia JS, `pengu audit` y CI |
 
 No se empieza un corte si el anterior no ha cerrado su puerta. F10.0 no

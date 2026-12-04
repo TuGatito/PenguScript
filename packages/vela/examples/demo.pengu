@@ -1,0 +1,25 @@
+invoke "std/io"
+invoke "std/vector"
+invoke "../../bruma/src/bruma"
+invoke "../src/vela"
+
+main = ->
+  base = vela::defaults(bruma::parse_json("{\"servidor\":{\"puerto\":80,\"host\":\"local\",\"timeout\":30},\"modo\":\"dev\",\"token\":\"default-secret\"}").value())
+  archivo = vela::from_json("{\"servidor\":{\"puerto\":9000,\"host\":\"archivo\"},\"modo\":\"prod\",\"token\":\"file-secret\"}", "app.json").value()
+  entorno = vela::from_env_values("APP_", vector<vela::EnvValue>[vela::EnvValue("APP_SERVIDOR__PUERTO", "7000"), vela::EnvValue("APP_SERVIDOR__HOST", "env")], vela::LoadOptions("", true, false))
+  argumentos = vela::from_args(vector<string>["--servidor.puerto=6000", "--debug"]).value()
+
+  config = vela::load(vector<vela::Layer>[base, archivo, entorno, argumentos]).value()
+  puerto = config.require_int("servidor.puerto").value()
+  servidor_host = config.require_string("servidor.host").value()
+  origen = config.provenance("servidor.puerto").value().name()
+
+  io::println("puerto=#{puerto} host=#{servidor_host} origen=#{origen}")
+  io::println("modo=#{config.get_string("modo").value()} token=#{bruma::as_text(bruma::get(config.to_redacted_value(), "token").value()).value()}")
+  io::println("config=#{config.to_string()}")
+
+  validada = vela::validate(config, vector<string>["servidor.puerto", "modo", "servidor.timeout"])
+  if validada.is_ok()
+    io::println("validada=si")
+  else
+    io::println("validada=no #{validada.error().to_string()}")

@@ -1,0 +1,233 @@
+invoke "std/fs"
+invoke "std/int"
+invoke "std/os"
+invoke "std/string"
+invoke "std/test"
+invoke "std/vector"
+invoke "../../bruma/src/bruma"
+invoke "../src/vela"
+
+json_file = -> string
+  "{\"servidor\":{\"puerto\":8080,\"host\":\"archivo\"},\"lista\":[1,2,3],\"token\":\"file-secret\",\"db\":{\"password\":\"pw-file\",\"usuario\":\"app\"}}"
+
+toml_file = -> string
+  "[servidor]\npuerto = 9100\nhost = \"toml\"\n\n[db]\nusuario = \"app\"\n"
+
+base_value = -> bruma::Value
+  bruma::parse_json("{\"servidor\":{\"puerto\":80,\"host\":\"default\",\"timeout\":30},\"modo\":\"dev\",\"token\":\"default-secret\",\"lista\":[1,2,3]}").value()
+
+args_layer = -> vela::Layer
+  vela::from_args(vector<string>["--servidor.puerto=7000", "--modo=prod", "--debug=false", "--items[1]=x"]).value()
+
+env_layer = -> vela::Layer
+  vela::from_env_values("APP_", vector<vela::EnvValue>[vela::EnvValue("APP_SERVIDOR__PUERTO", "9000"), vela::EnvValue("APP_SERVIDOR__HOST", "env"), vela::EnvValue("APP_DEBUG", "true")], vela::LoadOptions("", true, false))
+
+full_config = -> vela::Config
+  vela::load(vector<vela::Layer>[args_layer(), vela::defaults(base_value()), env_layer(), vela::from_json(json_file(), "archivo.json").value()]).value()
+
+main = ->
+  -- Fuentes y nombres estables.
+  test::equal<string>(vela::source_name(vela::source_defaults()), "defaults")
+  test::equal<string>(vela::source_name(vela::source_file("a.json")), "file")
+  test::equal<string>(vela::source_name(vela::source_env("APP_")), "env")
+  test::equal<string>(vela::source_name(vela::source_json("x")), "json")
+  test::equal<string>(vela::source_name(vela::source_toml("x")), "toml")
+  test::equal<string>(vela::source_name(vela::source_args()), "args")
+  test::equal<string>(vela::source_label(vela::source_file("a.json")), "a.json")
+  test::equal<string>(vela::type_name(bruma::int_value(1)), "int")
+  test::equal<string>(vela::type_name(bruma::float_value(1.5)), "float")
+  test::equal<string>(vela::type_name(bruma::text_value("x")), "text")
+  test::equal<string>(vela::type_name(bruma::empty_array()), "array")
+  test::equal<string>(vela::type_name(bruma::empty_object()), "object")
+
+  -- Prioridad: defaults < archivo < entorno < argumentos.
+  config = full_config()
+  test::equal<int>(config.get_int("servidor.puerto").value(), 7000)
+  test::equal<string>(config.get_string("servidor.host").value(), "env")
+  test::equal<string>(config.get_string("modo").value(), "prod")
+  test::equal<int>(config.get_int("servidor.timeout").value(), 30)
+  test::equal<string>(config.get_string("db.usuario").value(), "app")
+  test::equal<string>(config.get_string("db.password").value(), "pw-file")
+  test::equal<bool>(config.get_bool("debug").value(), false)
+  test::equal<string>(config.provenance("servidor.puerto").value().name(), "args")
+  test::equal<string>(config.provenance("servidor.host").value().name(), "env")
+  test::equal<string>(config.provenance("servidor.timeout").value().name(), "defaults")
+  test::equal<string>(config.provenance("db.usuario").value().name(), "json")
+  test::is_none(config.provenance("no.existe"))
+
+  -- Dentro de la misma prioridad gana la última capa declarada.
+  primera = vela::from_json("{\"puerto\":1}", "primera").value()
+  segunda = vela::from_json("{\"puerto\":2}", "segunda").value()
+  test::equal<int>(vela::load(vector<vela::Layer>[primera, segunda]).value().get_int("puerto").value(), 2)
+  test::equal<int>(vela::load(vector<vela::Layer>[segunda, primera]).value().get_int("puerto").value(), 1)
+
+  -- Ausentes, opcionales y valores por defecto.
+  test::is_none(config.get("no.existe"))
+  test::is_none(config.get_int("no.existe"))
+  test::is_false(config.has("no.existe"))
+  test::is_true(config.has("servidor.puerto"))
+  test::equal<string>(config.require("no.existe").error().kind().name(), "missing")
+  test::is_true(config.require("no.existe").error().message().contains("falta la clave requerida"))
+  test::equal<string>(config.require_string("no.existe").error().kind().name(), "missing")
+  test::equal<string>(config.get_string("no.existe").value_or("respaldo"), "respaldo")
+  test::equal<int>(bruma::as_int(config.default("no.existe", bruma::int_value(42))).value(), 42)
+  test::equal<int>(bruma::as_int(vela::default(config, "no.existe", bruma::int_value(43))).value(), 43)
+  test::equal<int>(bruma::as_int(vela::default(config, "servidor.puerto", bruma::int_value(43))).value(), 7000)
+
+  -- Accesos tipados estrictos: no hay conversión silenciosa de texto.
+  test::is_none(config.get_int("servidor.host"))
+  test::is_none(config.get_string("servidor.puerto"))
+  test::is_none(config.get_bool("servidor.puerto"))
+  test::is_none(config.get_list("servidor.puerto"))
+  test::is_none(config.get_table("lista"))
+  test::equal<string>(config.require_int("servidor.host").error().kind().name(), "type_mismatch")
+  test::is_true(config.require_int("servidor.host").error().message().contains("se esperaba int"))
+  test::is_true(config.require_int("servidor.host").error().message().contains("text"))
+  test::equal<string>(config.require_string("servidor.puerto").error().kind().name(), "type_mismatch")
+  test::equal<string>(config.require_bool("servidor.puerto").error().kind().name(), "type_mismatch")
+  test::equal<string>(config.require_list("servidor").error().kind().name(), "type_mismatch")
+  test::equal<string>(config.require_table("lista").error().kind().name(), "type_mismatch")
+  test::equal<double>(config.require_float("servidor.puerto").value(), 7000.0)
+  test::equal<double>(config.get_float("servidor.puerto").value(), 7000.0)
+  test::equal<size_t>(config.require_table("servidor").value().size(), size_t::from(3))
+
+  -- Listas y tablas.
+  lista = config.get_list("lista").value()
+  test::equal<size_t>(lista.size(), size_t::from(3))
+  test::equal<int>(bruma::as_int(lista[1]).value(), 2)
+  test::equal<size_t>(config.require_list("lista").value().size(), size_t::from(3))
+  test::equal<int>(config.get_int("lista[0]").value(), 1)
+  test::equal<string>(config.get_string("items[1]").value(), "x")
+  test::equal<size_t>(config.get_list("items").value().size(), size_t::from(2))
+  test::is_true(bruma::is_null(config.get_list("items").value()[0]))
+
+  -- Claves y rutas: escapes, índices y formato canónico.
+  test::equal<string>(config.keys("servidor").join(","), "puerto,host,timeout")
+  test::equal<size_t>(config.keys("no.existe").size(), size_t::from(0))
+  escaped = vela::from_json("{\"a.b\":{\"c\":1},\"arr\":[{\"x\":2}]}", "escapes").value()
+  test::equal<size_t>(vela::parse_path("a\\.b.c").value().size(), size_t::from(2))
+  test::equal<string>(vela::format_path(vela::parse_path("a\\.b.c").value()), "a\\.b.c")
+  test::equal<string>(vela::format_path(vela::parse_path("arr[0].x").value()), "arr[0].x")
+  test::equal<int>(vela::load(vector<vela::Layer>[escaped]).value().get_int("a\\.b.c").value(), 1)
+  test::equal<int>(vela::load(vector<vela::Layer>[escaped]).value().get_int("arr[0].x").value(), 2)
+  test::equal<size_t>(vela::parse_path("").value().size(), size_t::from(0))
+  test::equal<string>(vela::parse_path("a..b").error().kind().name(), "invalid_path")
+  test::equal<string>(vela::parse_path("a.").error().kind().name(), "invalid_path")
+  test::equal<string>(vela::parse_path(".a").error().kind().name(), "invalid_path")
+  test::equal<string>(vela::parse_path("a[").error().kind().name(), "invalid_path")
+  test::equal<string>(vela::parse_path("a[-1]").error().kind().name(), "invalid_path")
+  test::equal<string>(vela::parse_path("a[0]b").error().kind().name(), "invalid_path")
+  test::equal<string>(vela::parse_path("a\\").error().kind().name(), "invalid_path")
+
+  -- Entorno: prefijo, separador `__`, escalares opcionales y sin prefijo.
+  env_bruto = vela::from_env_values("X_", vector<vela::EnvValue>[vela::EnvValue("X_A", "1"), vela::EnvValue("X_B", "true"), vela::EnvValue("X_C", "hola")], vela::LoadOptions("", false, false))
+  env_escalar = vela::from_env_values("X_", vector<vela::EnvValue>[vela::EnvValue("X_A", "1"), vela::EnvValue("X_B", "true"), vela::EnvValue("X_C", "hola")], vela::LoadOptions("", true, false))
+  env_bruto_config = vela::load(vector<vela::Layer>[env_bruto]).value()
+  env_escalar_config = vela::load(vector<vela::Layer>[env_escalar]).value()
+  test::equal<string>(env_bruto_config.get_string("a").value(), "1")
+  test::is_none(env_bruto_config.get_int("a"))
+  test::equal<int>(env_escalar_config.get_int("a").value(), 1)
+  test::equal<bool>(env_escalar_config.get_bool("b").value(), true)
+  test::equal<string>(env_escalar_config.get_string("c").value(), "hola")
+  test::equal<string>(vela::load(vector<vela::Layer>[env_escalar]).value().provenance("a").value().name(), "env")
+  vacio = vela::load(vector<vela::Layer>[vela::from_env("", vector<string>[])]).value()
+  test::is_none(vacio.get("a"))
+  test::equal<size_t>(vacio.keys("").size(), size_t::from(0))
+  ajeno = vela::load(vector<vela::Layer>[vela::from_env_values("APP_", vector<vela::EnvValue>[vela::EnvValue("OTRA", "1")], vela::LoadOptions::default())]).value()
+  test::is_none(ajeno.get("otra"))
+
+  test::is_true(os::set_env("VELA_TEST_ALPHA", "5"))
+  test::is_true(os::set_env("VELA_TEST_SERVER__PORT", "6"))
+  real_env = vela::load(vector<vela::Layer>[vela::from_env("VELA_TEST_", vector<string>["VELA_TEST_ALPHA", "VELA_TEST_SERVER__PORT"], vela::LoadOptions("", true, false))]).value()
+  test::equal<int>(real_env.get_int("alpha").value(), 5)
+  test::equal<int>(real_env.get_int("server.port").value(), 6)
+  real_env_prefix = vela::load(vector<vela::Layer>[vela::from_env("", vector<string>["VELA_TEST_ALPHA"], vela::LoadOptions("VELA_TEST_", true, false))]).value()
+  test::equal<int>(real_env_prefix.get_int("alpha").value(), 5)
+  os::set_env("VELA_TEST_ALPHA", "")
+  os::set_env("VELA_TEST_SERVER__PORT", "")
+
+  -- Argumentos: formas soportadas, rutas, escalares y errores.
+  args_layer_value = vela::from_args(vector<string>["programa", "--puerto", "8080", "--debug", "--no-cache", "--n=-3", "--items[0]=a", "--", "--ignorado=1"]).value()
+  args_config = vela::load(vector<vela::Layer>[args_layer_value]).value()
+  test::equal<int>(args_config.get_int("puerto").value(), 8080)
+  test::equal<bool>(args_config.get_bool("debug").value(), true)
+  test::equal<bool>(args_config.get_bool("cache").value(), false)
+  test::equal<int>(args_config.get_int("n").value(), -3)
+  test::equal<string>(args_config.get_string("items[0]").value(), "a")
+  test::is_none(args_config.get("ignorado"))
+  test::equal<string>(args_layer_value.source().name(), "args")
+  test::equal<string>(args_config.provenance("puerto").value().name(), "args")
+  ultimo = vela::load(vector<vela::Layer>[vela::from_args(vector<string>["--n=1", "--n=2"]).value()]).value()
+  test::equal<int>(ultimo.get_int("n").value(), 2)
+  test::equal<string>(vela::from_args(vector<string>["--a..b=1"]).error().kind().name(), "invalid_path")
+  test::equal<string>(vela::from_args(vector<string>["--=1"]).error().kind().name(), "invalid_path")
+
+  -- Carga de archivos JSON y TOML con procedencia `file`.
+  test::is_true(fs::write_string("vela-test.json", json_file()))
+  test::is_true(fs::write_string("vela-test.toml", toml_file()))
+  desde_json = vela::from_file("vela-test.json")
+  desde_toml = vela::from_file("vela-test.toml")
+  test::is_true(desde_json.is_ok())
+  test::is_true(desde_toml.is_ok())
+  test::equal<string>(desde_json.value().source().name(), "file")
+  json_config = vela::load(vector<vela::Layer>[desde_json.value()]).value()
+  toml_config = vela::load(vector<vela::Layer>[desde_toml.value()]).value()
+  test::equal<int>(json_config.get_int("servidor.puerto").value(), 8080)
+  test::equal<int>(toml_config.get_int("servidor.puerto").value(), 9100)
+  test::equal<string>(toml_config.get_string("servidor.host").value(), "toml")
+  fs::remove("vela-test.json")
+  fs::remove("vela-test.toml")
+
+  test::equal<string>(vela::from_file("no-existe.json").error().kind().name(), "io")
+  test::equal<string>(vela::from_file("archivo.yaml").error().kind().name(), "unsupported_format")
+  test::equal<string>(vela::from_file("archivo.txt").error().kind().name(), "unsupported_format")
+  test::equal<string>(vela::from_file("sin-extension").error().kind().name(), "unsupported_format")
+  test::equal<string>(vela::from_json("{", "roto.json").error().kind().name(), "parse")
+  test::equal<string>(vela::from_toml("x =", "roto.toml").error().kind().name(), "parse")
+
+  -- `from_text` conserva la fuente indicada y `layer` construye una capa
+  -- manual con la prioridad de su fuente.
+  texto_layer = vela::from_text("{\"x\":1}", bruma::Format::Json, vela::source_json("texto")).value()
+  texto_config = vela::load(vector<vela::Layer>[texto_layer]).value()
+  test::equal<int>(texto_config.get_int("x").value(), 1)
+  test::equal<string>(texto_config.provenance("x").value().name(), "json")
+  manual = vela::layer(vela::source_file("manual.json"), bruma::parse_json("{\"y\":2}").value())
+  test::equal<int>(vela::load(vector<vela::Layer>[manual]).value().get_int("y").value(), 2)
+  test::equal<string>(vela::source_name(manual.source()), "file")
+
+  -- `load`, `merge` y validación no mutan la configuración base.
+  base = vela::load(vector<vela::Layer>[vela::defaults(base_value())]).value()
+  test::equal<int>(base.get_int("servidor.puerto").value(), 80)
+  test::equal<size_t>(base.layers.size(), size_t::from(1))
+  fusion = vela::merge(base, vela::from_json("{\"servidor\":{\"puerto\":90}}", "merge").value()).value()
+  test::equal<int>(fusion.get_int("servidor.puerto").value(), 90)
+  test::equal<int>(base.get_int("servidor.puerto").value(), 80)
+  test::equal<size_t>(base.layers.size(), size_t::from(1))
+  test::equal<size_t>(fusion.layers.size(), size_t::from(2))
+  test::equal<string>(vela::merge(base, vela::defaults(bruma::int_value(1))).error().kind().name(), "type_mismatch")
+
+  test::equal<string>(vela::load(vector<vela::Layer>[], vela::LoadOptions("", false, true)).error().kind().name(), "missing")
+  test::is_true(vela::load(vector<vela::Layer>[]).is_ok())
+  test::equal<string>(vela::load(vector<vela::Layer>[vela::defaults(bruma::int_value(1))]).error().kind().name(), "type_mismatch")
+  test::is_true(vela::validate(fusion, vector<string>["servidor.puerto", "modo"]).is_ok())
+  test::is_true(vela::validate(fusion).is_ok())
+  test::is_true(vela::validate(fusion, vector<string>[]).is_ok())
+  test::equal<string>(vela::validate(fusion, vector<string>["servidor.puerto", "falta"]).error().kind().name(), "missing")
+  test::equal<string>(vela::validate(fusion, vector<string>["falta"]).error().path(), "falta")
+
+  -- Secretos: los accesos devuelven el valor; el volcado lo redacta.
+  test::equal<string>(config.get_string("token").value(), "file-secret")
+  test::equal<string>(config.get_string("db.password").value(), "pw-file")
+  volcado = config.to_string()
+  test::is_true(volcado.contains("[redacted]"))
+  test::is_false(volcado.contains("default-secret"))
+  test::is_false(volcado.contains("pw-file"))
+  redactado = config.to_redacted_value()
+  test::equal<string>(bruma::as_text(bruma::get(redactado, "token").value()).value(), "[redacted]")
+
+  -- Error: mensaje estable con tipo, ruta y detalle.
+  fallo = config.require_int("servidor.host").error()
+  test::equal<string>(fallo.kind().name(), "type_mismatch")
+  test::equal<string>(fallo.path(), "servidor.host")
+  test::is_true(fallo.to_string().contains("type_mismatch"))
+  test::is_true(fallo.to_string().contains("servidor.host"))
