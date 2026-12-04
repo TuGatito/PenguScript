@@ -69,6 +69,20 @@ export function emit_type_declarations(g: GenContext, decls: readonly DeclNode[]
     }
   }
 
+  // Un tipo recursivo puede necesitar otro que se emite después: una rune
+  // con un campo `Value` y un `omen Value` con `vector<Member>` no admite un
+  // orden topológico. La declaración adelantada deja que `std::vector`
+  // nombre el tipo incompleto y el orden de aparición rompa el ciclo.
+  for (const decl of types) {
+    const forward =
+      decl.kind === "rune_decl" ||
+      decl.kind === "seal_decl" ||
+      (decl.kind === "omen_decl" && decl.variants.some((variant) => variant.payload.length > 0));
+    if (!forward) continue;
+    emit_template_header(g, decl.sigils);
+    line(g, `struct ${cpp_identifier(decl.name)};`);
+  }
+
   // Primero los tipos, en orden de dependencia: C++ necesita el padre
   // completo antes que la hija.
   for (const decl of types) {
@@ -94,6 +108,15 @@ export function emit_type_declarations(g: GenContext, decls: readonly DeclNode[]
       case "seal_decl":
         with_sigils(g, decl.sigils, () => emit_seal(g, decl, methods_by_rune.get(decl.name) ?? []));
         break;
+    }
+  }
+
+  // Los constructores estáticos de un `omen` algebraico se definen aquí:
+  // sus parámetros pueden ser tipos recursivos que no estaban completos
+  // cuando se emitió el `struct` del omen.
+  for (const decl of types) {
+    if (decl.kind === "omen_decl" && decl.variants.some((variant) => variant.payload.length > 0)) {
+      with_sigils(g, decl.sigils, () => emit_omen_constructors(g, decl));
     }
   }
 
@@ -519,13 +542,17 @@ function emit_free_methods(
   const omen = g.module.env.omens.get(target);
   const alias = g.module.env.aliases.get(target);
   if (omen === undefined && alias === undefined) return;
-  const self = cpp_type(omen !== undefined ? named(target) : alias!.target, g.type_realms);
+  const self_type =
+    omen !== undefined ? named(target, omen.sigils.map((sigil) => generic_type(sigil))) : alias!.target;
+  const self = cpp_type(self_type, g.type_realms);
+  const sigils = omen?.sigils ?? [];
   const previous = g.self_expression;
   for (const method of methods) {
     const result = method.result ? cpp_type_node(method.result, g.module.env, g.type_realms) : "void";
     const params = method.params.map((param) => emit_param(g, param)).join(", ");
     const separator = params.length > 0 ? ", " : "";
     const name = method.operator ? operator_name(method.operator) : cpp_identifier(method.name);
+    emit_template_header(g, sigils);
     line(g, `${result} ${name}(const ${self}& self${separator}${params}) {`);
     g.indent += 1;
     push_scope(g);
@@ -812,13 +839,28 @@ function parent_call_body(g: GenContext, decl: RuneDecl, initializers: string[])
   return { kind: "block", statements: body.statements.slice(1), span: body.span };
 }
 
+function contains_self(node: unknown): boolean {
+  if (node === null || typeof node !== "object") return false;
+  if (Array.isArray(node)) return node.some((item) => contains_self(item));
+  const record = node as Record<string, unknown>;
+  if (record["kind"] === "self") return true;
+  for (const [key, value] of Object.entries(record)) {
+    if (key === "span") continue;
+    if (contains_self(value)) return true;
+  }
+  return false;
+}
+
 function emit_method(g: GenContext, method: MethodDecl): void {
   const result = method.result ? cpp_type_node(method.result, g.module.env, g.type_realms) : "void";
   const params = method.params.map((param) => emit_param(g, param)).join(", ");
   const name = method.operator ? operator_name(method.operator) : cpp_identifier(method.name);
-  const constness = method.mutable ? "" : " const";
+  // Un método que no usa `@` es una función asociada: `Tipo::nombre(...)`.
+  const associated = method.params.length === 0 && !contains_self(method.body);
+  const constness = method.mutable || associated ? "" : " const";
+  const storage = associated ? "static " : "";
   // Sin despacho virtual: cada llamada se resuelve con el tipo estático.
-  line(g, `${result} ${name}(${params})${constness} {`);
+  line(g, `${storage}${result} ${name}(${params})${constness} {`);
   g.indent += 1;
   push_scope(g);
   for (const param of method.params) declare_local(g, param.name);
@@ -837,6 +879,23 @@ function operator_name(operator: string): string {
 function emit_template_header(g: GenContext, sigils: readonly string[]): void {
   if (sigils.length > 0) {
     line(g, `template <${sigils.map((sigil) => `typename ${sigil}`).join(", ")}>`);
+  }
+}
+
+function emit_omen_constructors(g: GenContext, decl: OmenDecl): void {
+  const name = cpp_identifier(decl.name);
+  const sigil_args = decl.sigils.length > 0 ? `<${decl.sigils.join(", ")}>` : "";
+  for (const variant of decl.variants) {
+    const args = variant.payload.map((_, position) => `v${position}`).join(", ");
+    const params = variant.payload
+      .map((payload, position) => `${cpp_type_node(payload, g.module.env, g.type_realms)} v${position}`)
+      .join(", ");
+    emit_template_header(g, decl.sigils);
+    line(g, `${name}${sigil_args} ${name}${sigil_args}::${variant.name}(${params}) {`);
+    g.indent += 1;
+    line(g, `return ${name}${sigil_args}{${name}_${variant.name}${sigil_args}{${args}}};`);
+    g.indent -= 1;
+    line(g, "}");
   }
 }
 
@@ -872,14 +931,12 @@ function emit_omen(g: GenContext, decl: OmenDecl): void {
     g.indent += 1;
     line(g, `std::variant<${alternatives}> value;`);
     for (const variant of variants) {
-      const args = variant.payload.map((_, position) => `v${position}`).join(", ");
       const params = variant.payload
         .map((payload, position) => `${cpp_type_node(payload, g.module.env, g.type_realms)} v${position}`)
         .join(", ");
-      line(
-        g,
-        `static ${name}${sigil_args} ${variant.name}(${params}) { return ${name}${sigil_args}{${name}_${variant.name}${sigil_args}{${args}}}; }`,
-      );
+      // La definición se emite tras todas las declaraciones de tipo: un
+      // constructor puede recibir un tipo recursivo que aún está incompleto.
+      line(g, `static ${name}${sigil_args} ${variant.name}(${params});`);
     }
     g.indent -= 1;
     line(g, "};");

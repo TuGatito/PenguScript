@@ -83,7 +83,18 @@ export function is_hashable(env: TypeEnv, type: PenguType, seen: Set<string> = n
       if (alias !== undefined) {
         return alias.seal ? is_hashable(env, alias.target, seen) : is_hashable(env, alias.target, seen);
       }
-      if (env.omens.has(type.name)) return true;
+      const omen = env.omens.get(type.name);
+      if (omen !== undefined) {
+        if (seen.has(type.name)) return false;
+        seen.add(type.name);
+        // Solo los omens unitarios son `enum class` y tienen `std::hash` del
+        // estándar. Un omen algebraico es un `struct` con `std::variant` y no
+        // recibe una especialización sintetizada.
+        for (const variant of omen.variants.values()) {
+          if (variant.payload.length > 0) return false;
+        }
+        return true;
+      }
       if (type.name === "pair" && type.args.length === 2) {
         return type.args.every((arg) => is_hashable(env, arg, seen));
       }

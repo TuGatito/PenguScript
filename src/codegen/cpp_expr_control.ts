@@ -211,7 +211,9 @@ export function emit_match(g: GenContext, node: MatchNode): string {
   const omen_args =
     subject_type.kind === "named" && subject_type.args.length > 0
       ? `<${subject_type.args.map((arg) => cpp_type(arg, g.type_realms)).join(", ")}>`
-      : "";
+      : omen !== undefined && omen.sigils.length > 0
+        ? `<${omen.sigils.join(", ")}>`
+        : "";
   const algebraic =
     omen !== undefined && [...omen.variants.values()].some((variant) => variant.payload.length > 0);
   return build_lambda(g, "", result, () => {

@@ -49,6 +49,109 @@ export interface JsProgramOptions {
   readonly jsdoc?: boolean;
 }
 
+// El lenguaje permite reabrir un realm en varios archivos. El backend C++
+// los emite en el mismo namespace; JS, que produce un archivo por realm, debe
+// fusionarlos en una sola unidad antes de emitir.
+function merge_units_by_realm(units: readonly ProgramUnit[]): Map<string, ProgramUnit> {
+  const groups = new Map<string, ProgramUnit[]>();
+  for (const unit of units) {
+    const group = groups.get(unit.module.realm);
+    if (group === undefined) groups.set(unit.module.realm, [unit]);
+    else group.push(unit);
+  }
+  const merged = new Map<string, ProgramUnit>();
+  for (const [realm, group] of groups) {
+    if (group.length === 1) {
+      merged.set(realm, group[0]!);
+      continue;
+    }
+    const first = group[0]!;
+    const env = first.module.env;
+    const imports = new Map(first.module.imports);
+    const functions = new Map(first.module.functions);
+    const consts = new Map(first.module.consts);
+    const links = new Set(first.module.links);
+    const types = new Map(first.types);
+    const member_targets = new Map(first.member_targets);
+    const external_realms = new Map(first.external_realms);
+    const selective_symbols = new Map(first.selective_symbols);
+    const external_modules = new Map(first.external_modules);
+    const external_import_modules = new Map(first.external?.modules ?? []);
+    const external_selective = new Map(first.external?.selective ?? []);
+    const external_enchants = new Map(first.external?.enchants ?? []);
+    const pending = [...env.pending_types];
+    for (const unit of group.slice(1)) {
+      merge_map(env.runes, unit.module.env.runes);
+      merge_map(env.omens, unit.module.env.omens);
+      merge_map(env.aliases, unit.module.env.aliases);
+      merge_map(env.opaques, unit.module.env.opaques);
+      merge_map(env.callbacks, unit.module.env.callbacks);
+      merge_map(env.qualified, unit.module.env.qualified);
+      merge_map(env.host_types, unit.module.env.host_types);
+      merge_map(env.host_globals, unit.module.env.host_globals);
+      merge_map(env.host_namespaces, unit.module.env.host_namespaces);
+      for (const [key, value] of unit.module.env.enchants) {
+        const previous = env.enchants.get(key);
+        if (previous === undefined) {
+          env.enchants.set(key, value);
+          continue;
+        }
+        for (const [name, methods] of value.methods) {
+          const existing = previous.methods.get(name);
+          if (existing === undefined) previous.methods.set(name, methods);
+          else existing.push(...methods);
+        }
+      }
+      pending.push(...unit.module.env.pending_types);
+      merge_map(imports, unit.module.imports);
+      merge_map(functions, unit.module.functions);
+      merge_map(consts, unit.module.consts);
+      for (const link of unit.module.links) links.add(link);
+      merge_map(types, unit.types);
+      merge_map(member_targets, unit.member_targets);
+      merge_map(external_realms, unit.external_realms);
+      merge_map(selective_symbols, unit.selective_symbols);
+      merge_map(external_modules, unit.external_modules);
+      if (unit.external !== undefined) {
+        merge_map(external_import_modules, unit.external.modules);
+        merge_map(external_selective, unit.external.selective);
+        merge_map(external_enchants, unit.external.enchants);
+      }
+    }
+    const merged_env = { ...env, pending_types: pending };
+    const module = {
+      file: first.module.file,
+      realm,
+      env: merged_env,
+      imports,
+      functions,
+      consts,
+      links: [...links],
+    };
+    merged.set(realm, {
+      program: { ...first.program, decls: group.flatMap((unit) => unit.program.decls) },
+      module,
+      types,
+      member_targets,
+      external_realms,
+      selective_symbols,
+      external_modules,
+      external: {
+        modules: external_import_modules,
+        selective: external_selective,
+        enchants: external_enchants,
+      },
+    });
+  }
+  return merged;
+}
+
+function merge_map<K, V>(target: Map<K, V>, source: ReadonlyMap<K, V>): void {
+  for (const [key, value] of source) {
+    if (!target.has(key)) target.set(key, value);
+  }
+}
+
 // Emite el programa completo. `units` son las unidades analizadas (la entrada
 // incluida) y `entry` la del archivo que se compila.
 export function generate_js_program(
@@ -57,9 +160,9 @@ export function generate_js_program(
   sink: DiagnosticSink,
   options: JsProgramOptions = {},
 ): JsProgram {
-  const by_realm = new Map<string, ProgramUnit>();
-  for (const unit of units) by_realm.set(unit.module.realm, unit);
-  const g = make_js_context(entry, sink, {
+  const by_realm = merge_units_by_realm(units);
+  const entry_unit = by_realm.get(entry.module.realm) ?? entry;
+  const g = make_js_context(entry_unit, sink, {
     mode: options.mode ?? DEFAULT_INT64_MODE,
     jsdoc: options.jsdoc === true,
     units: by_realm,
@@ -68,17 +171,17 @@ export function generate_js_program(
     host_index: collect_host_index([...by_realm.values()].map((unit) => unit.module.env)),
   });
 
-  const main = entry.module.functions.get("main");
+  const main = entry_unit.module.functions.get("main");
   if (main === undefined) {
     sink.add(
       diagnostic_error(
         CODES.missing_entry,
-        `el realm de entrada «${entry.module.realm}» no define main`,
-        entry.program.span,
+        `el realm de entrada «${entry_unit.module.realm}» no define main`,
+        entry_unit.program.span,
       ),
     );
   } else {
-    ensure_function(g, entry.module.realm, "main");
+    ensure_function(g, entry_unit.module.realm, "main");
   }
 
   const files: JsGeneratedFile[] = [];
@@ -87,7 +190,7 @@ export function generate_js_program(
     files.push({ name: file.name, code: assemble_file(file, g.files) });
   }
 
-  const entry_file = g.files.get(entry.module.realm);
+  const entry_file = g.files.get(entry_unit.module.realm);
   if (options.include_runtime !== false) {
     files.push({ name: "pengu_rt.mjs", code: RUNTIME_JS });
   }

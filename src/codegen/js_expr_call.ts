@@ -39,6 +39,7 @@ import { ensure_function, ensure_constant, ensure_type, rune_is_class } from "./
 import { omen_methods_of } from "../semantic/module_info.ts";
 import {
   free_method_export,
+  method_uses_self,
   operator_method_name,
   rune_method_owner,
 } from "./js_type_decl.ts";
@@ -66,6 +67,8 @@ export function emit_call(g: JsContext, node: CallNode, expected?: PenguType): s
     // Host: `js::URL(x)`, `js::URL::createObjectURL(b)`, `Math::sin(v)`.
     const host = emit_host_path_call(g, segments, node);
     if (host !== undefined) return host;
+    const associated = emit_associated_call(g, segments, node);
+    if (associated !== undefined) return associated;
     const variant = emit_variant_call(g, segments, node);
     if (variant !== undefined) return variant;
     if (segments.length === 2 && realm !== undefined && name !== undefined) {
@@ -86,6 +89,27 @@ export function emit_call(g: JsContext, node: CallNode, expected?: PenguType): s
     return emit_member_call(g, callee, node);
   }
   return `${emit_expr(g, callee)}(${emit_args(g, undefined, false, node.args)})`;
+}
+
+// `Tipo::metodo(...)` para un método declarado sin `@`.
+function emit_associated_call(
+  g: JsContext,
+  segments: readonly string[],
+  node: CallNode,
+): string | undefined {
+  if (segments.length !== 2) return undefined;
+  const type_name = segments[0];
+  const method_name = segments[1];
+  if (type_name === undefined || method_name === undefined) return undefined;
+  const unit = current_unit(g);
+  if (!unit.module.env.runes.has(type_name)) return undefined;
+  const method = enchanting_method(unit, type_name, method_name);
+  if (method === undefined || method.params.length > 0 || method_uses_self(method.body)) return undefined;
+  const realm = unit.module.realm;
+  ensure_type(g, realm, type_name);
+  const exported = free_method_export(type_name, method_name);
+  const reference = cross_reference(g, realm, exported);
+  return `${reference}(${emit_args(g, undefined, false, node.args)})`;
 }
 
 // Llamada a `nombre(…)` o `realm::nombre(…)`.
@@ -428,6 +452,15 @@ function box_kind(type: PenguType): string {
 export function emit_path_reference(g: JsContext, segments: readonly string[], span: Span): string {
   const realm = segments[0];
   const name = segments[1];
+  if (segments.length === 3 && realm !== undefined && name !== undefined) {
+    const variant = segments[2];
+    const owner_realm = resolve_realm(g, realm) ?? realm;
+    const owner = g.units.get(owner_realm);
+    if (variant !== undefined && owner?.module.env.omens.has(name) === true) {
+      const type_name = cross_reference(g, owner_realm, name);
+      return `${type_name}.${js_identifier(variant)}`;
+    }
+  }
   if (segments.length === 2 && realm !== undefined && name !== undefined) {
     // Un namespace del host (`Math::PI`) se emite con su objeto real.
     const namespace = host_namespace_info(g, realm);
@@ -512,6 +545,7 @@ const PRIMITIVE_TYPE_NAMES: ReadonlySet<string> = new Set([
   "signed char",
   "unsigned char",
   "char",
+  "byte",
   "size_t",
   "ptrdiff_t",
   "intptr_t",

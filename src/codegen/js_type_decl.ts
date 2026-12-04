@@ -284,6 +284,30 @@ function emit_rune_methods(g: JsContext, unit: ProgramUnit, decl: RuneDecl): voi
   }
 }
 
+// ¿El método usa `@`? Los que no lo usan son funciones asociadas
+// (`Tipo::metodo(...)`) y no reciben receptor.
+export function method_uses_self(body: Block): boolean {
+  let found = false;
+  const walk = (value: unknown): void => {
+    if (found || value === null || typeof value !== "object") return;
+    if (Array.isArray(value)) {
+      for (const item of value) walk(item);
+      return;
+    }
+    const record = value as Record<string, unknown>;
+    if (record["kind"] === "self") {
+      found = true;
+      return;
+    }
+    for (const key of Object.keys(record)) {
+      if (key === "span") continue;
+      walk(record[key]);
+    }
+  };
+  walk(body);
+  return found;
+}
+
 function emit_rune_method(
   g: JsContext,
   unit: ProgramUnit,
@@ -309,9 +333,10 @@ function emit_rune_method(
   const saved_async = g.await_depth;
   // Un método `async` devuelve `T`: el `future<T>` solo lo ven los llamantes.
   const result = info === undefined ? undefined : future_inner(info.result) ?? info.result;
+  const associated = method.params.length === 0 && !method_uses_self(method.body);
   g.file.lines = [];
   g.indent = 0;
-  g.self_expression = "self";
+  g.self_expression = associated ? undefined : "self";
   g.return_type = result;
   g.await_depth = method.is_async ? saved_async + 1 : 0;
   emit_jsdoc(g, {
@@ -323,9 +348,11 @@ function emit_rune_method(
   });
   const text = with_fresh_locals(g, () => {
     push_scope(g);
-    declare_local(g, "self");
+    if (!associated) declare_local(g, "self");
     for (const param of method.params) declare_local(g, param.name);
-    line(g, `export ${method.is_async ? "async " : ""}function ${exported}(self${params.length === 0 ? "" : `, ${params.join(", ")}`}) {`);
+    const receiver = associated ? "" : "self";
+    const signature = params.length === 0 ? receiver : associated ? params.join(", ") : `self, ${params.join(", ")}`;
+    line(g, `export ${method.is_async ? "async " : ""}function ${exported}(${signature}) {`);
     g.indent += 1;
     emit_value_block(g, method.body, result);
     g.indent -= 1;
