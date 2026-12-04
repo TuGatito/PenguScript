@@ -7,6 +7,7 @@ Utilidades para compilar e instalar PenguScript sin depender del shell que uses.
 | `install.sh` / `install.ps1` | Compilan `pengu` con Bun y dejan el ejecutable en un directorio del PATH. |
 | `vsix.sh` / `vsix.ps1` | Empaquetan la extensión de VS Code como `.vsix` y la instalan con el CLI `code`. |
 | `bench_backends.sh` | Compara el mismo bucle aritmético compilado a C++20 y a JavaScript (`--target js`). |
+| `bench_f10.sh` | Ejecuta los benchmarks reales de los ocho paquetes F10 (`bruma`, `bruma-yaml`, `sello`, `sello-aes`, `sello-sign`, `sello-tls`, `eco`, `vela`). |
 | `embed_std.ts` | Regenera `std_bundle.ts` con las fuentes de `std/` (lo exige un test). |
 | `build_release.ts` | Construye un standalone por target (`--target linux-x64…`) reutilizando `embed_std.ts`. |
 | `release_contract.ts` | Valida el tag `vX.Y.Z` contra `VERSION` y concentra la matriz de releases. |
@@ -44,6 +45,19 @@ variable `Path` de usuario (la heredan todos los shells).
 Compila el mismo programa con los dos backends, mide el mínimo de cinco
 ejecuciones e imprime el factor entre JavaScript y C++. Los números de
 referencia están en [`docs/javascript.md`](../docs/javascript.md).
+
+## Medir las familias F10
+
+```sh
+./scripts/bench_f10.sh              # los ocho paquetes
+./scripts/bench_f10.sh bruma vela   # solo los indicados
+```
+
+Cada paquete imprime las vueltas, el tiempo real y un checksum de control. Los
+bindings necesitan su cadena nativa (libyaml vendorizado u OpenSSL 3 del
+sistema). El script no guarda cifras ni las compara entre máquinas; la puerta y
+los límites están en
+[`docs/libraries.md`](../docs/libraries.md#910-puerta-de-librerías-10-para-f10).
 
 ## Empaquetar e instalar la extensión
 

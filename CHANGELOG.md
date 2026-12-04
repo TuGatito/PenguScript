@@ -4,6 +4,54 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 10.7: integración y puerta de librerías F10
+
+- **F10.7 — integración de las cuatro familias**: añadidos flujos ejecutables
+  que no cambian la API de ningún paquete. `examples/f10_integration/main.pengu`
+  compone `bruma` + `vela` + `sello` + `eco` con configuración por capas, KDF,
+  huella del volcado redactado y registro JSON; el ejemplo mantiene paridad
+  exacta C++/JavaScript. `packages/bruma-yaml/examples/vela_integration.pengu`
+  convierte YAML nativo en `bruma::Value`, lo usa como capa de `vela`, calcula
+  una huella con `sello` y registra con `eco`; es C++ porque el binding no
+  tiene paridad JS. `packages/sello-aes/examples/pipeline.pengu` y
+  `packages/sello-sign/examples/pipeline.pengu` integran cada binding con
+  `sello` puro y `eco`, y `packages/sello-tls/examples/signed_session.pengu`
+  autentica con HMAC-SHA256 un mensaje que viaja por TLS local y lo registra.
+- Añadido `tests/fixtures/f10_integration/`, un fixture que enlaza los shims de
+  `sello-aes` y `sello-sign` en un mismo binario para probar la
+  interoperabilidad (cifrar, firmar, abrir y verificar). Los paquetes publicados
+  siguen siendo independientes: el fixture no se presenta como librería ni
+  añade dependencias entre bindings.
+- Añadido `scripts/bench_f10.sh`, que ejecuta `benchmarks/bench.pengu` de
+  `bruma`, `bruma-yaml`, `sello`, `sello-aes`, `sello-sign`, `sello-tls`, `eco`
+  y `vela` en orden. No publica cifras universales: imprime la medición real de
+  cada máquina y falla si falta el benchmark o la cadena nativa. El benchmark de
+  `sello-tls` sigue midiendo solo la validación sin red; el handshake se ejerce
+  en la prueba local.
+- La integración destapó dos defectos de codegen: los tipos homónimos de
+  módulos distintos (`Error`, `ErrorKind`, `Format`) se cualificaban con el
+  primer realm cargado, y las locales de un cuerpo podían contaminar el tipo de
+  un parámetro en una función JavaScript emitida de forma perezosa. Se
+  corrigieron `src/codegen/cpp_module.ts`, `src/codegen/cpp_types.ts` y
+  `src/codegen/js_context.ts`; no hay sintaxis, palabra clave ni diagnóstico
+  nuevos.
+- Actualizados `docs/libraries.md` con la implementación F10.7, la puerta de
+  librerías 1.0 (`### 9.10`), la matriz de paquetes, licencias, fijación,
+  auditoría, benchmarks, paridad C++/JS y límites conocidos para los ocho
+  paquetes. `README.md` enlaza los ejemplos y el runner.
+- Añadido `tests/packages/f10_integration.test.ts`, que ejecuta los flujos
+  puros con paridad, las integraciones C++ de YAML/AES/Ed25519/TLS contra un
+  servidor local y el bundle AES+Ed25519. Añadido `tests/docs/f10_gate.test.ts`,
+  que verifica que los paquetes puros no declaran ni exponen código nativo, que
+  los bindings fijan upstream/checksum/licencia, que existen sus artefactos y
+  que la documentación declara los límites. No se ejecutan cifras de benchmark
+  en la suite.
+- Límites que siguen abiertos: servidor TLS (`accept`, `PrivateKey`, mTLS),
+  revocación OCSP/CRL, timeouts y paridad JavaScript de los bindings. El
+  checksum de OpenSSL 3.0.0 es declarativo; `pengu audit` no descarga el
+  artefacto remoto. La CI completa es Linux; macOS y Windows validan typecheck y
+  documentos portables, no los bindings nativos.
+
 ## Fase 10: familias de paquetes oficiales
 
 - **F10.6 — `vela` puro**: añadido `packages/vela`, un paquete

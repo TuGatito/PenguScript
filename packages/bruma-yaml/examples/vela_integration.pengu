@@ -1,0 +1,52 @@
+invoke "std/encoding"
+invoke "std/io"
+invoke "std/int"
+invoke "std/string"
+invoke "std/vector"
+invoke "../../bruma/src/bruma"
+invoke "../src/lib"
+invoke "../../sello/src/sello"
+invoke "../../eco/src/eco"
+invoke "../../vela/src/vela"
+
+-- Integración C++ de F10.7: YAML nativo -> `bruma::Value` -> capas de `vela`,
+-- con huella `sello` y un registro `eco`. `bruma-yaml` es un binding, así que
+-- este ejemplo no tiene paridad JavaScript.
+
+fixed = -> int64_t
+  int64_t::try_from(1700000000456).value()
+
+yaml = -> string
+  "service:\n  name: api\n  port: 8080\nlog:\n  level: info\ndatabase:\n  password: yaml-secret\n"
+
+main = -> void
+  documento = bruma_yaml::parse_yaml(yaml())
+  if documento.is_err()
+    io::eprintln("yaml: #{documento.error().to_string()}")
+  else
+    archivo = vela::layer(vela::source_file("service.yaml"), documento.value())
+    base = vela::defaults(bruma::parse_json("{\"service\":{\"servidor\":\"local\"},\"log\":{\"format\":\"text\"}}").value())
+    argumentos = vela::from_args(vector<string>["main", "--service.port=6000"]).value()
+    config = vela::load(vector<vela::Layer>[base, archivo, argumentos]).value()
+
+    puerto = config.require_int("service.port").value()
+    servidor = config.require_string("service.servidor").value()
+    origen = config.provenance("service.port").value().name()
+    huella = sello::sha256(encoding::bytes(config.to_string())).to_hex()
+    redactado = config.to_string().contains("[redacted]")
+
+    io::println("yaml_puerto=#{puerto} servidor=#{servidor} origen=#{origen}")
+    io::println("yaml_huella=#{huella} redactado=#{redactado}")
+    emitido = bruma_yaml::to_yaml(config.to_redacted_value())
+    if emitido.is_ok()
+      io::println("yaml_redactado=#{emitido.value().trim_end()}")
+
+    mut bitacora = eco::logger("f10.yaml", vector<eco::Sink>[eco::memory_sink()])
+    bitacora = bitacora.with_field(eco::field("secreto", eco::redacted("database.password")))
+    bitacora.log_at(eco::Level::Info, fixed(), "configuracion yaml", vector<eco::Field>[
+      eco::field("puerto", eco::int_value(puerto)),
+      eco::field("huella", eco::text_value(huella))
+    ])
+    io::println("yaml_registros=#{bitacora.memory_count()}")
+    for registro in bitacora.memory_records()
+      io::println(eco::format_json(ref(registro)))

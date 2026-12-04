@@ -39,16 +39,62 @@ export interface GeneratedModule {
 }
 
 // Reúne los tipos de usuario de todos los módulos para cualificarlos.
+//
+// Un nombre sin cualificar solo puede mapearse a un realm si es único. Cuando
+// dos módulos declaran el mismo nombre (`Error`, `ErrorKind`, `Format`), el
+// mapa global no puede elegir uno: cada unidad recibe después sus propios
+// tipos locales y los tipos importados se resuelven con la clave
+// `alias::Tipo`, que sí conserva el módulo de origen.
 export function collect_type_realms(units: readonly ProgramUnit[]): TypeRealms {
   const realms = new Map<string, string>();
+  const ambiguous = new Set<string>();
+  const declare = (name: string, realm: string): void => {
+    const existing = realms.get(name);
+    if (existing === undefined) {
+      realms.set(name, realm);
+    } else if (existing !== realm) {
+      ambiguous.add(name);
+    }
+  };
   for (const unit of units) {
     const realm = sanitize_namespace(unit.module.realm);
-    for (const name of unit.module.env.runes.keys()) if (!realms.has(name)) realms.set(name, realm);
-    for (const name of unit.module.env.omens.keys()) if (!realms.has(name)) realms.set(name, realm);
-    for (const name of unit.module.env.aliases.keys()) if (!realms.has(name)) realms.set(name, realm);
-    for (const name of unit.module.env.callbacks.keys()) if (!realms.has(name)) realms.set(name, realm);
+    for (const name of unit.module.env.runes.keys()) declare(name, realm);
+    for (const name of unit.module.env.omens.keys()) declare(name, realm);
+    for (const name of unit.module.env.aliases.keys()) declare(name, realm);
+    for (const name of unit.module.env.callbacks.keys()) declare(name, realm);
+    for (const [alias, imported] of unit.external_modules) {
+      const imported_realm = sanitize_namespace(imported.realm);
+      for (const name of imported.env.runes.keys()) realms.set(`${alias}::${name}`, imported_realm);
+      for (const name of imported.env.omens.keys()) realms.set(`${alias}::${name}`, imported_realm);
+      for (const name of imported.env.aliases.keys()) realms.set(`${alias}::${name}`, imported_realm);
+      for (const name of imported.env.callbacks.keys()) realms.set(`${alias}::${name}`, imported_realm);
+    }
   }
+  for (const name of ambiguous) realms.delete(name);
   return realms;
+}
+
+// Copia del mapa global donde los tipos declarados por la unidad ganan
+// siempre. Sin esto, un `ErrorKind` local se emitiría como `bruma::ErrorKind`
+// solo porque otro módulo con el mismo nombre se cargó antes.
+export function local_type_realms(unit: ProgramUnit, realms: TypeRealms): TypeRealms {
+  const local = new Map(realms);
+  // Los tipos importados también necesitan un realm para las anotaciones que
+  // el checker ya resolvió a un nombre base. Si dos imports repiten nombre,
+  // gana el último; las firmas cualificadas se resuelven aparte por nodo.
+  for (const imported of unit.external_modules.values()) {
+    const imported_realm = sanitize_namespace(imported.realm);
+    for (const name of imported.env.runes.keys()) local.set(name, imported_realm);
+    for (const name of imported.env.omens.keys()) local.set(name, imported_realm);
+    for (const name of imported.env.aliases.keys()) local.set(name, imported_realm);
+    for (const name of imported.env.callbacks.keys()) local.set(name, imported_realm);
+  }
+  const realm = sanitize_namespace(unit.module.realm);
+  for (const name of unit.module.env.runes.keys()) local.set(name, realm);
+  for (const name of unit.module.env.omens.keys()) local.set(name, realm);
+  for (const name of unit.module.env.aliases.keys()) local.set(name, realm);
+  for (const name of unit.module.env.callbacks.keys()) local.set(name, realm);
+  return local;
 }
 
 export interface GenerateOptions {
@@ -69,11 +115,12 @@ export function generate_program(
   const body: string[] = [];
 
   for (const unit of units) {
+    const unit_realms = local_type_realms(unit, type_realms);
     const g = make_gen_context(
       unit.module,
       unit.types,
       sink,
-      type_realms,
+      unit_realms,
       unit.external_realms,
       unit.selective_symbols,
       unit.member_targets,

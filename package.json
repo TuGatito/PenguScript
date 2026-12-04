@@ -15,6 +15,7 @@
     "test:docs": "bun test tests/docs --timeout 60000",
     "test:docs:portable": "bun test tests/docs/version.test.ts tests/docs/packages.test.ts --timeout 60000",
     "test:shard": "bun run scripts/test_shard.ts",
+    "bench:f10": "bash scripts/bench_f10.sh",
     "check:version": "bun test tests/docs/version.test.ts",
     "typecheck": "tsc --noEmit",
     "build": "bun run scripts/embed_std.ts && bun build --compile --outfile dist/pengu src/main.ts",

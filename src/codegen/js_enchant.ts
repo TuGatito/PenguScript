@@ -19,6 +19,7 @@ import type { ProgramUnit } from "./cpp_module.ts";
 import {
   cross_reference,
   declare_local,
+  declare_local_type,
   file_for,
   fresh_name,
   line,
@@ -221,6 +222,7 @@ function emit_enchanting(
   declare_local(g, "self");
   for (const param of method.params) {
     declare_local(g, param.name);
+    if (param.type !== undefined) declare_local_type(g, param.name, quiet_type_node(g, param.type));
     const param_name = js_identifier(param.name);
     if (param.variadic) {
       params.push(`...${param_name}`);

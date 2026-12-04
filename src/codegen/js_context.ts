@@ -276,6 +276,10 @@ export function with_fresh_locals<T>(g: JsContext, body: () => T): T {
   const saved_scopes = g.scopes;
   const saved_types = g.local_types;
   g.scopes = [];
+  // Se conserva el mapa exterior como respaldo para funciones emitidas de
+  // forma perezosa; los parámetros con anotación lo sobrescriben en
+  // `emit_function`/`emit_enchanting` para que una local homónima del cuerpo
+  // que provocó la emisión no contamine su tipo.
   g.local_types = new Map(saved_types);
   push_scope(g);
   try {

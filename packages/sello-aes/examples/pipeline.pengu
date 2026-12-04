@@ -1,0 +1,59 @@
+invoke "std/encoding"
+invoke "std/int"
+invoke "std/io"
+invoke "std/string"
+invoke "std/vector"
+invoke "../../sello/src/sello"
+invoke "../../eco/src/eco"
+invoke "../src/lib"
+
+-- Integración C++ de F10.7: `sello` deriva la clave con HKDF, `sello-aes`
+-- cifra con AES-256-GCM y `eco` registra la huella y el resultado sin exponer
+-- la clave. No hay paridad JavaScript: AES es un binding nativo.
+
+fixed = -> int64_t
+  int64_t::try_from(1700000000789).value()
+
+main = -> void
+  ikm = encoding::bytes("material-de-entrada-f10.7")
+  sal = encoding::bytes("sal-publica")
+  info = encoding::bytes("aes-256-gcm")
+  derivada = sello::hkdf(sello::Algorithm::Sha256, ikm, sal, info, 32)
+  if derivada.is_err()
+    io::eprintln("hkdf: #{derivada.error().to_string()}")
+    return
+  key = sello_aes::key_from_bytes(derivada.value())
+  nonce = sello_aes::nonce_from_bytes(encoding::hex_to_bytes("000102030405060708090a0b").value())
+  if key.is_err() or nonce.is_err()
+    io::eprintln("clave o nonce inválidos")
+    return
+
+  mensaje = encoding::bytes("{\"servicio\":\"api\",\"puerto\":6000}")
+  aad = encoding::bytes("f10.7/aes")
+  sellado = sello_aes::encrypt(key.value(), nonce.value(), aad, mensaje)
+  if sellado.is_err()
+    io::eprintln("cifrado: #{sellado.error().to_string()}")
+    return
+
+  huella = sello::sha256(sellado.ciphertext()).to_hex()
+  abierto = sello_aes::decrypt(key.value(), nonce.value(), aad, sellado.ciphertext(), sellado.tag())
+  tag_malo = sello_aes::tag_from_bytes(encoding::hex_to_bytes("00000000000000000000000000000000").value())
+  manipulado = sello_aes::decrypt(key.value(), nonce.value(), aad, sellado.ciphertext(), tag_malo.value())
+
+  io::println("aes_ciphertext=#{encoding::hex_bytes(sellado.ciphertext())}")
+  io::println("aes_tag=#{sellado.tag().to_hex()}")
+  io::println("aes_huella=#{huella}")
+  io::println("aes_abierto=#{abierto.is_ok()}")
+  if manipulado.is_err()
+    io::println("aes_tamper=#{manipulado.error().kind().name()}")
+
+  mut bitacora = eco::logger("f10.aes", vector<eco::Sink>[eco::memory_sink()])
+  bitacora = bitacora.with_field(eco::field("clave", eco::redacted("aes-256-gcm")))
+  bitacora.log_at(eco::Level::Info, fixed(), "sobre cifrado", vector<eco::Field>[
+    eco::field("huella", eco::text_value(huella)),
+    eco::field("tag", eco::text_value(sellado.tag().to_hex())),
+    eco::field("abierto", eco::bool_value(abierto.is_ok()))
+  ])
+  io::println("aes_registros=#{bitacora.memory_count()}")
+  for registro in bitacora.memory_records()
+    io::println(eco::format_json(ref(registro)))

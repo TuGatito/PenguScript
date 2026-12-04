@@ -1,0 +1,59 @@
+invoke "std/encoding"
+invoke "std/int"
+invoke "std/io"
+invoke "std/string"
+invoke "std/vector"
+invoke "../../packages/bruma/src/bruma"
+invoke "../../packages/sello/src/sello"
+invoke "../../packages/eco/src/eco"
+invoke "../../packages/vela/src/vela"
+
+-- Integración pura de F10.7: configuración por capas con `vela` y documentos
+-- `bruma`, secreto derivado y huella con `sello`, y un registro estructurado
+-- con `eco`. Todo es determinista y comparte paridad C++/JavaScript.
+
+fixed = -> int64_t
+  int64_t::try_from(1700000000123).value()
+
+config = -> vela::Config
+  base = vela::defaults(bruma::parse_json("{\"service\":{\"name\":\"api\",\"port\":8080},\"log\":{\"level\":\"info\"},\"database\":{\"password\":\"default-secret\"}}").value())
+  archivo = vela::from_toml("[service]\nport = 9000\n[log]\nlevel = \"debug\"\n", "service.toml").value()
+  entorno = vela::from_env_values("APP_", vector<vela::EnvValue>[vela::EnvValue("APP_SERVICE__PORT", "7000")], vela::LoadOptions("", true, false))
+  argumentos = vela::from_args(vector<string>["main", "--service.port=6000", "--log.level=warn"]).value()
+  vela::load(vector<vela::Layer>[base, archivo, entorno, argumentos]).value()
+
+main = ->
+  efectiva = config()
+  puerto = efectiva.require_int("service.port").value()
+  nivel = efectiva.require_string("log.level").value()
+  origen = efectiva.provenance("service.port").value().name()
+
+  -- La contraseña real se usa solo para derivar una clave; el volcado la
+  -- redacta y nunca se imprime el valor.
+  password = efectiva.require_string("database.password").value()
+  clave = sello::pbkdf2(sello::Algorithm::Sha256, encoding::bytes(password), encoding::bytes("f10.7-salt"), 4096, 32)
+  huella = sello::sha256(encoding::bytes(efectiva.to_string())).to_hex()
+  identificador = sello::uuid_v7_at(int64_t::try_from(0x0123456789AB).value())
+  token = sello::hmac(sello::Algorithm::Sha256, encoding::bytes("clave-de-prueba"), encoding::bytes("#{puerto}:#{nivel}"))
+
+  io::println("puerto=#{puerto} nivel=#{nivel} origen=#{origen}")
+  io::println("huella=#{huella}")
+  io::println("clave=#{clave.is_ok()} redactado=#{efectiva.to_string().contains("[redacted]")}")
+  if identificador.is_ok()
+    io::println("uuid=version #{identificador.value().version()} variante #{identificador.value().variant()}")
+  if token.is_ok()
+    io::println("token=#{token.value().to_hex()}")
+
+  mut bitacora = eco::logger("f10.integration", vector<eco::Sink>[eco::memory_sink()])
+  bitacora = bitacora.with_field(eco::field("servicio", eco::text_value("api")))
+  bitacora = bitacora.with_field(eco::field("secreto", eco::redacted("database.password")))
+  bitacora.log_at(eco::Level::Info, fixed(), "configuracion cargada", vector<eco::Field>[
+    eco::field("puerto", eco::int_value(puerto)),
+    eco::field("nivel", eco::text_value(nivel)),
+    eco::field("huella", eco::text_value(huella)),
+    eco::field("origen", eco::text_value(origen))
+  ])
+  registros = bitacora.memory_records()
+  io::println("registros=#{registros.size()}")
+  for registro in registros
+    io::println(eco::format_json(ref(registro)))

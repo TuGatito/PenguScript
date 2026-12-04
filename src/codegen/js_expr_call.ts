@@ -726,7 +726,9 @@ function emit_member_call(
     const text = emit_string_member(g, object, member.name, node);
     if (text !== undefined) return text;
   }
-  const container = container_kind(object_type);
+  // Un parámetro `ref<vector<T>>` ve los miembros de `vector<T>`: el
+  // préstamo no cambia el tipo estático de la llamada.
+  const container = container_kind(unwrap_borrow(object_type));
   if (container !== undefined) {
     const builtin = emit_container_member(g, container, object, member.name, node);
     if (builtin !== undefined) return builtin;

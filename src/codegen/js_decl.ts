@@ -10,6 +10,7 @@ import type { FunctionInfo } from "../semantic/module_info.ts";
 import type { ProgramUnit } from "./cpp_module.ts";
 import {
   declare_local,
+  declare_local_type,
   line,
   pop_scope,
   push_scope,
@@ -54,6 +55,7 @@ export function emit_function(g: JsContext, unit: ProgramUnit, decl: FunctionDec
   const text = with_fresh_locals(g, () => {
     push_scope(g);
     for (const param of decl.params) declare_local(g, param.name);
+    for (const param of info?.params ?? []) declare_local_type(g, param.name, param.type);
     return capture_lines(g, () => {
       emit_jsdoc(g, {
         params: doc_params(info),

@@ -113,8 +113,20 @@ añade código nativo si se declara como dependencia. El contrato de F10.0, la
 matriz de cobertura y el orden de entrega están en
 [docs/libraries.md](docs/libraries.md#9-fase-10--familias-de-paquetes-oficiales).
 
-`tinta`, `umbral` y `faro` pertenecen a F11 y todavía no forman parte de esta
-entrega.
+F10.7 cierra la integración con flujos ejecutables:
+[`examples/f10_integration`](examples/f10_integration) compone `bruma`, `vela`,
+`sello` y `eco` con paridad C++/JavaScript; los ejemplos de `bruma-yaml`,
+`sello-aes`, `sello-sign` y `sello-tls` muestran cada binding con el núcleo puro;
+y `scripts/bench_f10.sh` ejecuta los benchmarks reales de los ocho paquetes.
+La puerta de librerías 1.0, las licencias, la fijación de upstreams, el split
+puro/binding y los límites conocidos están en
+[docs/libraries.md](docs/libraries.md#910-puerta-de-librerías-10-para-f10).
+El servidor TLS, `tinta`, `umbral` y `faro` siguen fuera de F10.
+
+```sh
+scripts/bench_f10.sh              # los ocho paquetes
+scripts/bench_f10.sh bruma vela   # solo los indicados
+```
 
 ### Pruebas
 

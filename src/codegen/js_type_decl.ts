@@ -19,6 +19,7 @@ import type { ProgramUnit } from "./cpp_module.ts";
 import { is_type_decl, order_type_decls } from "./cpp_type_order.ts";
 import {
   declare_local,
+  declare_local_type,
   js_error,
   js_unsupported,
   line,
@@ -193,7 +194,10 @@ function emit_constructor(g: JsContext, decl: RuneDecl, has_parent: boolean): vo
   line(g, `constructor(${params.join(", ")}) {`);
   g.indent += 1;
   push_scope(g);
-  for (const param of constructor.params) declare_local(g, param.name);
+  for (const param of constructor.params) {
+    declare_local(g, param.name);
+    if (param.type !== undefined) declare_local_type(g, param.name, quiet_type_node(g, param.type));
+  }
 
   // `parent(...)` es la primera sentencia del constructor y en C++ es un
   // inicializador de base: en JS tiene que ser `super(...)` antes de tocar
@@ -349,7 +353,10 @@ function emit_rune_method(
   const text = with_fresh_locals(g, () => {
     push_scope(g);
     if (!associated) declare_local(g, "self");
-    for (const param of method.params) declare_local(g, param.name);
+    for (const param of method.params) {
+      declare_local(g, param.name);
+      if (param.type !== undefined) declare_local_type(g, param.name, quiet_type_node(g, param.type));
+    }
     const receiver = associated ? "" : "self";
     const signature = params.length === 0 ? receiver : associated ? params.join(", ") : `self, ${params.join(", ")}`;
     line(g, `export ${method.is_async ? "async " : ""}function ${exported}(${signature}) {`);
@@ -499,7 +506,10 @@ function emit_free_method(
   });
   push_scope(g);
   declare_local(g, "self");
-  for (const param of method.params) declare_local(g, param.name);
+  for (const param of method.params) {
+    declare_local(g, param.name);
+    if (param.type !== undefined) declare_local_type(g, param.name, quiet_type_node(g, param.type));
+  }
   const saved_self = g.self_expression;
   const saved_return = g.return_type;
   g.self_expression = "self";

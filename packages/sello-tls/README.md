@@ -182,7 +182,9 @@ pengu run benchmarks/bench.pengu
 La suite `pengu test .` no abre red: cubre configuración, validación de host,
 puerto, CA y ALPN, identificadores opacos y errores de streams cerrados.
 
-La integración real la ejecuta `bun test tests/packages/sello_tls.test.ts`.
+La integración real la ejecuta `bun test tests/packages/sello_tls.test.ts`;
+`examples/signed_session.pengu` combina `sello` y `eco` sobre el servidor local
+con `pengu run examples/signed_session.pengu -- <puerto> <ca.pem>`.
 Compila `tests/native/tls_echo_server.c` y usa los fixtures de
 `tests/fixtures/tls/`:
 

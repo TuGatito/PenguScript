@@ -1,0 +1,56 @@
+invoke "std/encoding"
+invoke "std/int"
+invoke "std/io"
+invoke "std/string"
+invoke "std/vector"
+invoke "../../../packages/sello/src/sello"
+invoke "../../../packages/sello-aes/src/lib" as aes_binding
+invoke "../../../packages/sello-sign/src/lib" as sign_binding
+invoke "../../../packages/eco/src/eco"
+
+-- Integración C++ de F10.7 entre dos bindings opcionales: `sello` deriva la
+-- clave, `sello-aes` cifra el mensaje, `sello-sign` firma el ciphertext y
+-- `eco` registra el resultado. El fixture enlaza ambos shims; los paquetes
+-- publicados siguen siendo independientes.
+
+fixed = -> int64_t
+  int64_t::try_from(1700000001234).value()
+
+main = -> void
+  derivada = sello::hkdf(sello::Algorithm::Sha256, encoding::bytes("secreto-f10.7"), encoding::bytes("sal"), encoding::bytes("bundle"), 32)
+  key = aes_binding::key_from_bytes(derivada.value())
+  nonce = aes_binding::nonce_from_bytes(encoding::hex_to_bytes("101112131415161718191a1b").value())
+  mensaje = encoding::bytes("{\"servicio\":\"api\",\"modo\":\"prod\"}")
+  aad = encoding::bytes("f10.7/bundle")
+  sellado = aes_binding::encrypt(key.value(), nonce.value(), aad, mensaje)
+  if sellado.is_err()
+    io::eprintln("aes: #{sellado.error().to_string()}")
+    return
+
+  semilla = encoding::hex_to_bytes("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60").value()
+  par = sign_binding::keypair_from_seed(semilla)
+  if par.is_err()
+    io::eprintln("ed25519: #{par.error().to_string()}")
+    return
+  firma = sign_binding::sign(sellado.ciphertext(), par.value().signing_key())
+  if firma.is_err()
+    io::eprintln("firma: #{firma.error().to_string()}")
+    return
+
+  abierto = aes_binding::decrypt(key.value(), nonce.value(), aad, sellado.ciphertext(), sellado.tag())
+  valida = sign_binding::verify(sellado.ciphertext(), firma.value(), par.value().verify_key())
+  huella = sello::sha256(sellado.ciphertext()).to_hex()
+  io::println("bundle_huella=#{huella}")
+  io::println("bundle_firma=#{firma.value().to_hex()}")
+  io::println("bundle_abierto=#{abierto.is_ok()} bundle_valida=#{valida.is_valid()}")
+
+  mut bitacora = eco::logger("f10.bundle", vector<eco::Sink>[eco::memory_sink()])
+  bitacora = bitacora.with_field(eco::field("clave", eco::redacted("hkdf")))
+  bitacora.log_at(eco::Level::Info, fixed(), "bundle cifrado y firmado", vector<eco::Field>[
+    eco::field("huella", eco::text_value(huella)),
+    eco::field("abierto", eco::bool_value(abierto.is_ok())),
+    eco::field("valida", eco::bool_value(valida.is_valid()))
+  ])
+  io::println("bundle_registros=#{bitacora.memory_count()}")
+  for registro in bitacora.memory_records()
+    io::println(eco::format_json(ref(registro)))

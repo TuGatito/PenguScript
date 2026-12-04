@@ -1,0 +1,50 @@
+invoke "std/encoding"
+invoke "std/int"
+invoke "std/io"
+invoke "std/string"
+invoke "std/vector"
+invoke "../../sello/src/sello"
+invoke "../../eco/src/eco"
+invoke "../src/lib"
+
+-- Integración C++ de F10.7: `sello` publica la huella del mensaje,
+-- `sello-sign` firma y verifica con Ed25519 y `eco` registra el resultado.
+-- La semilla es fija para que el flujo sea determinista; no hay paridad
+-- JavaScript porque Ed25519 es un binding nativo.
+
+fixed = -> int64_t
+  int64_t::try_from(1700000000999).value()
+
+main = -> void
+  semilla = encoding::hex_to_bytes("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60").value()
+  par = sello_sign::keypair_from_seed(semilla)
+  if par.is_err()
+    io::eprintln("clave: #{par.error().to_string()}")
+    return
+
+  mensaje = encoding::bytes("{\"servicio\":\"api\",\"puerto\":6000}")
+  huella = sello::sha256(mensaje).to_hex()
+  firma = sello_sign::sign(mensaje, par.value().signing_key())
+  if firma.is_err()
+    io::eprintln("firma: #{firma.error().to_string()}")
+    return
+
+  valida = sello_sign::verify(mensaje, firma.value(), par.value().verify_key())
+  alterada = sello_sign::verify(encoding::bytes("{\"servicio\":\"api\",\"puerto\":6001}"), firma.value(), par.value().verify_key())
+
+  io::println("sign_public=#{par.value().verify_key().to_hex()}")
+  io::println("sign_huella=#{huella}")
+  io::println("sign_firma=#{firma.value().to_hex()}")
+  io::println("sign_valida=#{valida.is_valid()}")
+  if alterada.is_invalid()
+    io::println("sign_tamper=invalid_signature")
+
+  mut bitacora = eco::logger("f10.sign", vector<eco::Sink>[eco::memory_sink()])
+  bitacora = bitacora.with_field(eco::field("semilla", eco::redacted("ed25519-seed")))
+  bitacora.log_at(eco::Level::Info, fixed(), "mensaje firmado", vector<eco::Field>[
+    eco::field("huella", eco::text_value(huella)),
+    eco::field("valida", eco::bool_value(valida.is_valid()))
+  ])
+  io::println("sign_registros=#{bitacora.memory_count()}")
+  for registro in bitacora.memory_records()
+    io::println(eco::format_json(ref(registro)))

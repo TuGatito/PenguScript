@@ -1,0 +1,22 @@
+# Fixture de integración F10.7. No es un paquete publicable: reúne los shims
+# de dos bindings opcionales para probar su interoperabilidad en un solo
+# ejecutable. Cada binding conserva su paquete y su metadata por separado.
+
+[package]
+name = "f10-integration-fixture"
+version = "0.1.0"
+type = "bin"
+kind = "cpp"
+entry = "crypto_bundle.pengu"
+license = "MIT"
+
+[native]
+include_dirs = [
+  "../../../packages/sello-aes/native/include",
+  "../../../packages/sello-sign/native/include",
+]
+links = ["crypto"]
+c_sources = [
+  "../../../packages/sello-aes/native/src/sello_aes.c",
+  "../../../packages/sello-sign/native/src/sello_sign.c",
+]

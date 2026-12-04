@@ -61,6 +61,7 @@ el vector 1 de RFC 8032 para que la salida sea reproducible:
 
 ```sh
 pengu run examples/demo.pengu
+pengu run examples/pipeline.pengu            # sello + Ed25519 + eco
 ```
 
 Este paquete es `kind = "cpp"`: no tiene paridad JavaScript. Un proyecto

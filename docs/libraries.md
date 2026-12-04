@@ -1,7 +1,7 @@
 # Librerías y bindings de PenguScript
 
-Estado: **F10.6 completado: `vela` implementado; el servidor TLS sigue
-pendiente**.
+Estado: **F10.7 completado: integración y puerta de librerías F10; el servidor
+TLS sigue pendiente**.
 F8 fijó la constitución
 del ecosistema: qué es una librería pura, un binding y una capa híbrida. F10.0
 clasifica las familias oficiales de la fase 10, su inclusión condicional y el
@@ -702,6 +702,36 @@ también como funciones (`source_file`, `source_args`, etc.) porque el codegen
 de C++ no emite métodos sobre una variante de omen recién construida; la
 semántica es la del contrato.
 
+Implementación F10.7: la integración no añade APIs ni paquetes oficiales.
+`examples/f10_integration/main.pengu` compone `bruma` + `vela` + `sello` +
+`eco` en un flujo determinista con paridad C++/JavaScript: capas de
+configuración, KDF sobre el secreto real, huella del volcado redactado y
+registro JSON con campos ordenados. `packages/bruma-yaml/examples/vela_integration.pengu`
+convierte YAML nativo en `bruma::Value`, lo usa como capa de `vela`, calcula
+una huella con `sello` y registra con `eco`; es C++ porque `bruma-yaml` es un
+binding. `packages/sello-aes/examples/pipeline.pengu` y
+`packages/sello-sign/examples/pipeline.pengu` integran cada binding con el
+núcleo puro y `eco`, sin presentar los shims como código seguro.
+`packages/sello-tls/examples/signed_session.pengu` autentica con HMAC de
+`sello` un mensaje que viaja por TLS local y lo registra con `eco`.
+`tests/fixtures/f10_integration/` enlaza los shims de `sello-aes` y
+`sello-sign` en un binario de prueba para demostrar que ambos bindings
+interoperan sin fusionar sus paquetes publicados.
+
+La integración destapó dos defectos de codegen ajenos a la API de las
+librerías: los tipos homónimos de módulos distintos (`Error`, `ErrorKind`,
+`Format`) se cualificaban con el primer realm que los declaraba, y una local de
+un cuerpo podía contaminar el tipo de un parámetro de una función emitida de
+forma perezosa en JavaScript. Ambos se corrigieron en `src/codegen/` y quedan
+cubiertos por los ejemplos de integración; no cambia la sintaxis ni el
+contrato de ninguna familia.
+
+`scripts/bench_f10.sh` ejecuta los benchmarks de los ocho paquetes F10 en
+orden y sin inventar cifras: imprime la medición real de cada uno. Los
+benchmarks de bindings requieren su cadena nativa (libyaml vendorizado u
+OpenSSL 3 del sistema); el de `sello-tls` mide solo el camino de validación sin
+red, porque el handshake pertenece a OpenSSL y se ejerce en la prueba local.
+
 ### 9.7 Criterios de completez y aceptación
 
 Una familia no está completa por compilar. Se acepta cuando cumple todo lo que
@@ -740,7 +770,7 @@ Criterios transversales:
 | F10.4 | `sello-tls`, `sello-aes` y `sello-sign` como bindings opcionales | **En curso**: cliente TLS, AES y firmas entregados con OpenSSL, vectores NIST/RFC 8032, handshake local, ABI, ciclo de vida y auditoría; servidor TLS (`accept`, `PrivateKey`) pendiente |
 | F10.5 | `eco` puro | **Completado**: niveles, campos, sinks, errores, formato determinista y paridad C++/JS |
 | F10.6 | `vela` puro | **Completado**: capas, precedencia, procedencia, entorno explícito y tipos con paridad C++/JS |
-| F10.7 | Integración de las cuatro familias | Ejemplos, benchmarks, paridad/divergencia JS, `pengu audit` y CI |
+| F10.7 | Integración de las cuatro familias | **Completado**: flujos puros con paridad C++/JS, integraciones C++ de YAML/AES/Ed25519/TLS, fixture de interoperabilidad entre bindings, `scripts/bench_f10.sh`, `pengu audit`, `pengu bindgen --check` y CI |
 
 No se empieza un corte si el anterior no ha cerrado su puerta. F10.0 no
 implementa F10.1 ni crea paquetes vacíos.
@@ -764,6 +794,58 @@ implementa F10.1 ni crea paquetes vacíos.
 - No se promete seguridad sobre libyaml, OpenSSL, libsodium ni ningún código
   nativo.
 - No se toca el registro, las firmas de paquetes ni el protocolo de publicación.
+
+### 9.10 Puerta de librerías 1.0 para F10
+
+La puerta no promociona las librerías a 1.0: verifica que las ocho entregas de
+F10 tienen decisión, licencia, fijación, pruebas, auditoría, benchmark y
+límites documentados. Los paquetes puros (`bruma`, `sello`, `eco`, `vela`) no
+declaran `[native]`, no exponen `unsafe`/`raw<T>`/`extern` y no dependen de un
+binding. Los bindings (`bruma-yaml`, `sello-aes`, `sello-sign`, `sello-tls`)
+siguen siendo paquetes separados y opcionales.
+
+| Paquete | Tipo | Licencia | Fijación | C++ / JS | Auditoría | Benchmark y pruebas | Límite conocido |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `bruma` | puro | MIT | `pengu.lock` | ambos | lock íntegro | `benchmarks/bench.pengu`; RFC 8259/TOML/CSV | YAML fuera del núcleo puro |
+| `bruma-yaml` | binding C++ | MIT (libyaml) | libyaml 0.2.5 vendorizado | solo C++ | árbol vendorizado y `.d.pengu` | `benchmarks/bench.pengu`; límites de alias/nodos | semántica libyaml, no YAML 1.2 completo |
+| `sello` | puro | MIT | `pengu.lock` | ambos (SHA-512/SHA3 y KDF con modo `bigint`) | lock íntegro | `benchmarks/bench.pengu`; FIPS/RFC | sin promesa formal de canales laterales |
+| `sello-aes` | binding C++ | Apache-2.0 (OpenSSL) | OpenSSL 3.0.0 declarativo | solo C++ | checksum declarativo y `.d.pengu` | `benchmarks/bench.pengu`; NIST CAVS | solo AES-256-GCM; nonce único obligatorio |
+| `sello-sign` | binding C++ | Apache-2.0 (OpenSSL) | OpenSSL 3.0.0 declarativo | solo C++ | checksum declarativo y `.d.pengu` | `benchmarks/bench.pengu`; RFC 8032 | solo Ed25519 detached; sin prehash/contexto |
+| `sello-tls` | binding C++ | Apache-2.0 (OpenSSL) | OpenSSL 3.0.0 declarativo | solo C++ | checksum declarativo y `.d.pengu` | `benchmarks/bench.pengu`; servidor TLS local | solo cliente; sin servidor, mTLS, OCSP/CRL ni timeouts |
+| `eco` | puro | MIT | `pengu.lock` | ambos | lock íntegro | `benchmarks/bench.pengu`; formatos y sinks | sin async, rotación, sampling ni syslog |
+| `vela` | puro | MIT | `pengu.lock` | ambos | lock íntegro | `benchmarks/bench.pengu`; capas y procedencia | sin recarga, includes ni fuentes remotas |
+
+Verificación reproducible de la puerta:
+
+```sh
+bun run typecheck
+bun run test:docs
+bun test tests/packages/f10_integration.test.ts tests/docs/f10_gate.test.ts
+(cd packages/bruma-yaml && pengu audit && pengu bindgen native/include/bruma_yaml.h \
+  --out bindings/bruma_yaml/bruma_yaml.d.pengu --realm bruma_yaml_native --check)
+(cd packages/sello-aes && pengu audit && pengu bindgen native/include/sello_aes.h \
+  --out bindings/sello_aes/sello_aes.d.pengu --realm sello_aes_native --check)
+(cd packages/sello-sign && pengu audit && pengu bindgen native/include/sello_sign.h \
+  --out bindings/sello_sign/sello_sign.d.pengu --realm sello_sign_native --check)
+(cd packages/sello-tls && pengu audit && pengu bindgen native/include/sello_tls.h \
+  --out bindings/sello_tls/sello_tls.d.pengu --realm sello_tls_native --check)
+scripts/bench_f10.sh
+```
+
+Límites transversales de la puerta:
+
+- Los benchmarks no publican cifras universales; cada máquina mide lo suyo.
+- Los bindings C++ no tienen paridad JavaScript y `--target js` responde
+  E0812.
+- El checksum de OpenSSL es declarativo: `pengu audit` no descarga ni compara
+  el artefacto remoto.
+- La CI completa la ejecuta Linux; macOS ejecuta typecheck y documentos
+  portables, y Windows la parte portable de documentos. Los bindings nativos
+  solo se consideran probados en la plataforma donde se ejecutó su suite.
+- Combinar dos bindings en un binario requiere declararlos en el grafo del
+  proyecto. El fixture `tests/fixtures/f10_integration/` demuestra AES+Ed25519,
+  pero no convierte a los paquetes publicados en híbridos ni en dependencias
+  entre sí.
 
 ## 10. Roadmap
 

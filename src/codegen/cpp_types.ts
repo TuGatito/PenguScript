@@ -181,10 +181,45 @@ export function cpp_value_type(type: PenguType | undefined, realms?: TypeRealms)
   return cpp_type(type, realms);
 }
 
+// `resolve_named_type` descarta el alias del módulo. Recorre el nodo para
+// recuperar cada `alias::Tipo` y fijar el realm exacto, incluso dentro de
+// `optional<...>`, `ref<...>`, arrays o funciones.
+function apply_qualified_realms(node: TypeNode, realms: TypeRealms, local: Map<string, string>): void {
+  switch (node.kind) {
+    case "named_type": {
+      const qualified = realms.get(node.name);
+      if (qualified !== undefined) {
+        local.set(node.name.slice(node.name.lastIndexOf("::") + 2), qualified);
+      }
+      for (const arg of node.args) apply_qualified_realms(arg, realms, local);
+      return;
+    }
+    case "optional_type":
+    case "ref_type":
+      apply_qualified_realms(node.inner, realms, local);
+      return;
+    case "array_type":
+      apply_qualified_realms(node.element, realms, local);
+      return;
+    case "function_type":
+      for (const param of node.params) apply_qualified_realms(param, realms, local);
+      apply_qualified_realms(node.result, realms, local);
+      return;
+    case "tuple_type":
+      for (const item of node.items) apply_qualified_realms(item, realms, local);
+      return;
+    case "primitive_type":
+      return;
+  }
+}
+
 export function cpp_type_node(node: TypeNode, env: TypeEnv, realms?: TypeRealms): string {
   const sink = make_sink({ max: 1 });
   const type = resolve_type_node(node, env, sink);
-  return cpp_type(type, realms);
+  if (realms === undefined) return cpp_type(type, realms);
+  const local = new Map(realms);
+  apply_qualified_realms(node, realms, local);
+  return cpp_type(type, local);
 }
 
 // Parámetro de función: los runes y contenedores se pasan por

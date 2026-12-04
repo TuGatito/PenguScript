@@ -1,0 +1,70 @@
+invoke "std/encoding"
+invoke "std/int"
+invoke "std/io"
+invoke "std/os"
+invoke "std/string"
+invoke "std/vector"
+invoke "../../sello/src/sello"
+invoke "../../eco/src/eco"
+invoke "../src/lib"
+
+-- Integración C++ de F10.7 sobre el servidor local de las pruebas:
+-- `sello` autentica el mensaje con HMAC-SHA256, `sello-tls` lo envía por un
+-- canal verificado y `eco` registra la huella. No hay red externa ni paridad
+-- JavaScript.
+--
+-- Uso: pengu run examples/signed_session.pengu -- <puerto> <ca.pem>
+
+fixed = -> int64_t
+  int64_t::try_from(1700000002345).value()
+
+main = -> void
+  argumentos = os::args()
+  if argumentos.size() < size_t::from(3)
+    io::eprintln("uso: signed_session <puerto> <ca.pem>")
+    os::exit(2)
+  puerto = argumentos[1].to_int().value_or(0)
+  ruta_ca = argumentos[2]
+
+  conectado = sello_tls::connect(sello_tls::config(ruta_ca, "h2"), "localhost", puerto)
+  if conectado.is_err()
+    io::eprintln("conexión: #{conectado.error().to_string()}")
+    os::exit(1)
+  mut stream = conectado.value()
+  saludo = stream.read(4096)
+  if saludo.is_err()
+    io::eprintln("saludo: #{saludo.error().to_string()}")
+    os::exit(1)
+
+  mensaje = encoding::bytes("evento=f10.7;servicio=api;puerto=6000\n")
+  mac = sello::hmac(sello::Algorithm::Sha256, encoding::bytes("clave-de-sesion"), mensaje)
+  if mac.is_err()
+    io::eprintln("hmac: #{mac.error().to_string()}")
+    os::exit(1)
+  carga = "mac=#{mac.value().to_hex()};" + encoding::from_bytes(mensaje).value_or("")
+  enviado = stream.write(encoding::bytes(carga))
+  if enviado.is_err()
+    io::eprintln("escritura: #{enviado.error().to_string()}")
+    os::exit(1)
+
+  respuesta = stream.read(4096)
+  if respuesta.is_err()
+    io::eprintln("eco: #{respuesta.error().to_string()}")
+    os::exit(1)
+  coincide = encoding::from_bytes(respuesta.value()).value_or("") == carga
+  huella = sello::sha256(mensaje).to_hex()
+  io::println("tls_version=#{stream.version()} alpn=#{stream.alpn()}")
+  io::println("tls_hmac=#{mac.value().to_hex()}")
+  io::println("tls_eco=#{coincide} huella=#{huella}")
+  if stream.close().is_err()
+    os::exit(1)
+
+  mut bitacora = eco::logger("f10.tls", vector<eco::Sink>[eco::memory_sink()])
+  bitacora = bitacora.with_field(eco::field("clave", eco::redacted("session-key")))
+  bitacora.log_at(eco::Level::Info, fixed(), "sesión tls verificada", vector<eco::Field>[
+    eco::field("huella", eco::text_value(huella)),
+    eco::field("eco", eco::bool_value(coincide))
+  ])
+  io::println("tls_registros=#{bitacora.memory_count()}")
+  for registro in bitacora.memory_records()
+    io::println(eco::format_json(ref(registro)))

@@ -37,6 +37,7 @@ El ejemplo completo está en [`examples/demo.pengu`](examples/demo.pengu):
 
 ```sh
 pengu run examples/demo.pengu
+pengu run examples/vela_integration.pengu   # YAML -> bruma -> vela + eco + sello
 ```
 
 Este paquete es `kind = "cpp"`: no tiene paridad JavaScript. Un proyecto

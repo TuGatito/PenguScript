@@ -46,6 +46,7 @@ El ejemplo completo está en [`examples/demo.pengu`](examples/demo.pengu):
 
 ```sh
 pengu run examples/demo.pengu
+pengu run examples/pipeline.pengu            # sello + AES + eco
 ```
 
 Este paquete es `kind = "cpp"`: no tiene paridad JavaScript. Un proyecto
