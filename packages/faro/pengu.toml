@@ -1,0 +1,8 @@
+[package]
+name = "faro"
+version = "0.1.0"
+type = "lib"
+kind = "pengu"
+entry = "src/faro.pengu"
+description = "Métricas, spans y exportadores deterministas en PenguScript puro"
+license = "MIT"

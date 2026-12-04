@@ -1,0 +1,42 @@
+invoke "std/int"
+invoke "std/io"
+invoke "std/vector"
+invoke "../src/faro"
+
+main = ->
+  mut recurso = faro::attributes_new()
+  recurso.set("servicio", "api")
+  recurso.set("password", "secreto")
+
+  mut medidor = faro::Meter("demo", recurso, vector<faro::Counter>[], vector<faro::Gauge>[], vector<faro::Histogram>[], vector<faro::Span>[], vector<string>[], false, size_t::from(1024))
+
+  mut peticiones = medidor.counter("requests", faro::Unit::Count, faro::attributes_new())
+  peticiones.inc()
+  peticiones.add(2.0)
+  medidor.record_counter(peticiones)
+
+  mut cola = medidor.gauge("queue", faro::Unit::Count, faro::attributes_new())
+  cola.set(3.0)
+  medidor.record_gauge(cola)
+
+  mut latencia = medidor.histogram("latency", faro::Unit::Milliseconds, faro::attributes_new())
+  latencia.observe(0.2)
+  latencia.observe(1.5)
+  medidor.record_histogram(latencia)
+
+  mut trazador = faro::tracer("demo")
+  mut span = trazador.start_span_at("peticion", int64_t::from(10))
+  span = span.attribute("http.method", "GET")
+  span = span.attribute("password", "secreto")
+  span.record_error("fallo controlado")
+  span = trazador.end_span_at(span, int64_t::from(25))
+  medidor.record_span(span)
+
+  io::println("counter=#{peticiones.value()}")
+  io::println("gauge=#{cola.value()}")
+  io::println("histogram=#{latencia.count()} suma=#{latencia.sum()} min=#{latencia.min()} max=#{latencia.max()}")
+  io::println("span=#{span.trace_id()}:#{span.span_id()} duracion=#{span.duration_millis().value_or(int64_t::from(0))}")
+  exportado = medidor.export(faro::memory_exporter())
+  io::println("memoria=#{medidor.memory_count()}")
+  io::println(exportado.value())
+  io::println("flush=#{medidor.flush()} tracer=#{trazador.flush()}")

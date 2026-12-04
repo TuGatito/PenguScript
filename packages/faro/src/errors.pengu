@@ -1,0 +1,142 @@
+realm faro
+
+-- Unidades, tipos de métrica, errores y validaciones compartidas.
+-- Vive antes de los tipos que usan estas funciones porque el codegen de C++
+-- emite los métodos dentro del struct y necesitan las declaraciones previas.
+
+invoke "std/double"
+invoke "std/string"
+invoke "std/vector"
+
+omen Unit
+  Count
+  Milliseconds
+  Seconds
+  Bytes
+  Ratio
+
+enchanting Unit
+  name = -> string
+    match @
+      when Count then "count"
+      when Milliseconds then "milliseconds"
+      when Seconds then "seconds"
+      when Bytes then "bytes"
+      when Ratio then "ratio"
+
+omen MetricKind
+  Counter
+  Gauge
+  Histogram
+
+enchanting MetricKind
+  name = -> string
+    match @
+      when Counter then "counter"
+      when Gauge then "gauge"
+      when Histogram then "histogram"
+
+omen FaroErrorKind
+  InvalidName
+  InvalidAttribute
+  AttributeLimit
+  InvalidValue
+  LimitExceeded
+  Shutdown
+  ExportFailed
+
+enchanting FaroErrorKind
+  name = -> string
+    match @
+      when InvalidName then "invalid_name"
+      when InvalidAttribute then "invalid_attribute"
+      when AttributeLimit then "attribute_limit"
+      when InvalidValue then "invalid_value"
+      when LimitExceeded then "limit_exceeded"
+      when Shutdown then "shutdown"
+      when ExportFailed then "export_failed"
+
+rune FaroError
+  _kind: FaroErrorKind
+  _message: string
+  _detail: string
+
+  constructor(kind: FaroErrorKind, message: string, detail: string)
+    @_kind = kind
+    @_message = message
+    @_detail = detail
+
+enchanting FaroError
+  kind = -> FaroErrorKind
+    @_kind
+
+  message = -> string
+    @_message
+
+  detail = -> string
+    @_detail
+
+  to_string = -> string
+    if @_detail.is_empty()
+      "#{@_kind.name()}: #{@_message}"
+    else
+      "#{@_kind.name()} en «#{@_detail}»: #{@_message}"
+
+faro_error = (kind: FaroErrorKind, message: string) -> FaroError
+  FaroError(kind, message, "")
+
+faro_error_detail = (kind: FaroErrorKind, message: string, detail: string) -> FaroError
+  FaroError(kind, message, detail)
+
+MAX_NAME_BYTES = 128
+MAX_ATTRIBUTES = 32
+MAX_SERIES = 1024
+MAX_SPANS = 1024
+MAX_MEMORY_EXPORTS = 128
+
+valid_name = (nombre: string) -> bool
+  if nombre.is_empty()
+    return false
+  if #nombre > MAX_NAME_BYTES
+    return false
+  true
+
+attribute_error = (nombre: string) -> FaroError?
+  if not valid_name(nombre)
+    return faro_error_detail(FaroErrorKind::InvalidName, "el nombre del atributo está vacío o supera 128 bytes", nombre)
+  none
+
+sensitive_key = (clave: string) -> bool
+  normal = clave.to_lower()
+  if normal.contains("password") or normal.contains("passwd") or normal.contains("passphrase")
+    return true
+  if normal.contains("secret") or normal.contains("token") or normal.contains("credential")
+    return true
+  if normal.contains("authorization") or normal.contains("private_key") or normal.contains("private-key")
+    return true
+  if normal.contains("api_key") or normal.contains("apikey") or normal.contains("access_key")
+    return true
+  if normal.contains("cookie") or normal.contains("session")
+    return true
+  false
+
+validate_metric_name = (nombre: string) -> FaroError?
+  if not valid_name(nombre)
+    return faro_error_detail(FaroErrorKind::InvalidName, "el nombre de la métrica está vacío o supera 128 bytes", nombre)
+  none
+
+validate_metric_value = (valor: double) -> FaroError?
+  if valor.is_nan() or valor.is_infinite()
+    return faro_error(FaroErrorKind::InvalidValue, "el valor de la métrica debe ser finito")
+  none
+
+default_buckets = -> vector<double>
+  vector<double>[0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0]
+
+zero_counts = (cantidad: size_t) -> vector<size_t>
+  mut salida = vector<size_t>[]
+  mut i: size_t = 0
+  while i < cantidad
+    salida.push(size_t::from(0))
+    i += 1
+  salida

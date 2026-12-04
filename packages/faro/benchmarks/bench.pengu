@@ -1,0 +1,48 @@
+invoke "std/int"
+invoke "std/io"
+invoke "std/time"
+invoke "std/vector"
+invoke "../src/faro"
+
+main = ->
+  mut medidor = faro::meter("bench")
+  mut contador = medidor.counter("requests")
+  mut gauge = medidor.gauge("queue")
+  mut histograma = medidor.histogram("latency", faro::Unit::Milliseconds, faro::attributes_new())
+
+  mut total = 0
+  mut inicio = time::monotonic_millis()
+  mut i = 0
+  while i < 20000
+    contador.inc()
+    gauge.set(i as double)
+    histograma.observe(i as double)
+    i += 1
+  mut fin = time::monotonic_millis()
+  io::println("instrumentos: 20000 vueltas en #{fin - inicio} ms")
+
+  medidor.record_counter(contador)
+  medidor.record_gauge(gauge)
+  medidor.record_histogram(histograma)
+
+  inicio = time::monotonic_millis()
+  i = 0
+  while i < 200
+    texto = medidor.export(faro::json_exporter()).value_or("")
+    total += #texto
+    i += 1
+  fin = time::monotonic_millis()
+  io::println("export: 200 vueltas en #{fin - inicio} ms")
+
+  mut trazador = faro::tracer("bench")
+  inicio = time::monotonic_millis()
+  i = 0
+  while i < 2000
+    mut span = trazador.start_span_at("peticion", int64_t::from(i))
+    span = span.attribute("http.method", "GET")
+    span = trazador.end_span_at(span, int64_t::from(i + 1))
+    total += int::try_from(span.duration_millis().value_or(int64_t::from(0))).value_or(0)
+    i += 1
+  fin = time::monotonic_millis()
+  io::println("spans: 2000 vueltas en #{fin - inicio} ms")
+  io::println("checksum=#{total + int::try_from(contador.value()).value_or(0)}")

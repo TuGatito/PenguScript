@@ -1,0 +1,188 @@
+realm faro
+
+-- Medidor explícito y exportadores en proceso. `Meter` no registra nada de
+-- forma global: los instrumentos se crean, se mutan y se registran con
+-- `record_*`; el exportador JSON/memoria materializa una foto determinista.
+
+invoke "std/assert"
+invoke "std/string"
+invoke "std/vector"
+invoke "./base"
+invoke "./instruments"
+invoke "./span"
+invoke "./export"
+
+omen ExporterKind
+  Json
+  Memory
+
+enchanting ExporterKind
+  name = -> string
+    match @
+      when Json then "json"
+      when Memory then "memory"
+
+rune Exporter
+  _kind: ExporterKind
+
+  constructor(kind: ExporterKind)
+    @_kind = kind
+
+enchanting Exporter
+  kind = -> ExporterKind
+    @_kind
+
+  name = -> string
+    match @_kind
+      when Json then "json"
+      when Memory then "memory"
+
+json_exporter = -> Exporter
+  Exporter(ExporterKind::Json)
+
+memory_exporter = -> Exporter
+  Exporter(ExporterKind::Memory)
+
+rune ExportResult
+  _text: string?
+  _error: FaroError?
+
+  constructor(text: string?, error: FaroError?)
+    @_text = text
+    @_error = error
+
+enchanting ExportResult
+  is_ok = -> bool
+    @_error.is_none()
+
+  is_err = -> bool
+    @_error.is_some()
+
+  value = -> string
+    if @_error.is_some()
+      assert::fail("ExportResult::value sobre un error")
+    @_text.value()
+
+  error = -> FaroError
+    if @_text.is_some()
+      assert::fail("ExportResult::error sobre un valor")
+    @_error.value()
+
+  value_or = (respaldo: string) -> string
+    if @_text.is_some()
+      return @_text.value()
+    respaldo
+
+rune Meter
+  _name: string
+  _attributes: Attributes
+  _counters: vector<Counter>
+  _gauges: vector<Gauge>
+  _histograms: vector<Histogram>
+  _spans: vector<Span>
+  _exports: vector<string>
+  _shutdown: bool
+  _max_series: size_t
+
+  constructor(name: string, attributes: Attributes, counters: vector<Counter>, gauges: vector<Gauge>, histograms: vector<Histogram>, spans: vector<Span>, exports: vector<string>, shutdown: bool, max_series: size_t)
+    @_name = name
+    @_attributes = attributes
+    @_counters = counters
+    @_gauges = gauges
+    @_histograms = histograms
+    @_spans = spans
+    @_exports = exports
+    @_shutdown = shutdown
+    @_max_series = max_series
+
+enchanting Meter
+  name = -> string
+    @_name
+
+  attributes = -> Attributes
+    @_attributes
+
+  counter = (name: string, unit: Unit = Unit::Count, attributes: Attributes = Attributes(vector<Attribute>[])) -> Counter
+    counter_instrument(name, unit, attributes)
+
+  gauge = (name: string, unit: Unit = Unit::Count, attributes: Attributes = Attributes(vector<Attribute>[])) -> Gauge
+    gauge_instrument(name, unit, attributes)
+
+  histogram = (name: string, unit: Unit = Unit::Count, attributes: Attributes = Attributes(vector<Attribute>[])) -> Histogram
+    histogram_instrument(name, unit, attributes)
+
+  series_count = -> size_t
+    #@_counters + #@_gauges + #@_histograms + #@_spans
+
+  mut record_counter = (valor: Counter) -> FaroError?
+    if @_shutdown
+      return faro_error(FaroErrorKind::Shutdown, "el medidor está cerrado")
+    fallo = validate_metric_name(valor.name())
+    if fallo.is_some()
+      return fallo
+    if @.series_count() >= @_max_series
+      return faro_error(FaroErrorKind::LimitExceeded, "se superó el límite de series")
+    @_counters.push(valor)
+    none
+
+  mut record_gauge = (valor: Gauge) -> FaroError?
+    if @_shutdown
+      return faro_error(FaroErrorKind::Shutdown, "el medidor está cerrado")
+    fallo = validate_metric_name(valor.name())
+    if fallo.is_some()
+      return fallo
+    if @.series_count() >= @_max_series
+      return faro_error(FaroErrorKind::LimitExceeded, "se superó el límite de series")
+    @_gauges.push(valor)
+    none
+
+  mut record_histogram = (valor: Histogram) -> FaroError?
+    if @_shutdown
+      return faro_error(FaroErrorKind::Shutdown, "el medidor está cerrado")
+    fallo = validate_metric_name(valor.name())
+    if fallo.is_some()
+      return fallo
+    if @.series_count() >= @_max_series
+      return faro_error(FaroErrorKind::LimitExceeded, "se superó el límite de series")
+    @_histograms.push(valor)
+    none
+
+  mut record_span = (span: Span) -> FaroError?
+    if @_shutdown
+      return faro_error(FaroErrorKind::Shutdown, "el medidor está cerrado")
+    fallo = validate_metric_name(span.name())
+    if fallo.is_some()
+      return fallo
+    if @.series_count() >= @_max_series
+      return faro_error(FaroErrorKind::LimitExceeded, "se superó el límite de series")
+    @_spans.push(span)
+    none
+
+  mut export = (exporter: Exporter) -> ExportResult
+    if @_shutdown
+      return ExportResult( none, faro_error(FaroErrorKind::Shutdown, "el medidor está cerrado"))
+    texto = export_json(@_name, @_attributes, @_counters, @_gauges, @_histograms, @_spans)
+    if exporter.kind() == ExporterKind::Memory
+      if #@_exports >= MAX_MEMORY_EXPORTS
+        return ExportResult( none, faro_error(FaroErrorKind::LimitExceeded, "se superó el límite de exportaciones en memoria"))
+      @_exports.push(texto)
+    ExportResult(texto, none)
+
+  memory_exports = -> vector<string>
+    @_exports
+
+  memory_count = -> size_t
+    size_t::from(#@_exports)
+
+  mut clear_memory = -> void
+    @_exports = vector<string>[]
+
+  flush = -> bool
+    not @_shutdown
+
+  mut shutdown = -> bool
+    @_shutdown = true
+    true
+
+meter = (name: string) -> Meter
+  Meter(name, Attributes(vector<Attribute>[]), vector<Counter>[], vector<Gauge>[], vector<Histogram>[], vector<Span>[], vector<string>[], false, size_t::from(MAX_SERIES))

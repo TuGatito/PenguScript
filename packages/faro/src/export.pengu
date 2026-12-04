@@ -1,0 +1,162 @@
+realm faro
+
+-- Serialización JSON determinista de métricas y spans. El orden depende solo
+-- del contenido: nombre, tipo, atributos redactados, tiempos e IDs.
+
+invoke "std/string"
+invoke "std/vector"
+invoke "./base"
+invoke "./format"
+invoke "./instruments"
+invoke "./span"
+
+attribute_json = (item: Attribute) -> string
+  if sensitive_key(item.key())
+    "\"#{json_escape(item.key())}\":\"[redacted]\""
+  else
+    "\"#{json_escape(item.key())}\":\"#{json_escape(item.value())}\""
+
+sorted_attributes = (atributos: Attributes) -> vector<Attribute>
+  mut salida = vector<Attribute>[]
+  for item in atributos.items()
+    mut siguiente = vector<Attribute>[]
+    mut insertado = false
+    for actual in salida
+      if not insertado and item.key() < actual.key()
+        siguiente.push(item)
+        insertado = true
+      siguiente.push(actual)
+    if not insertado
+      siguiente.push(item)
+    salida = siguiente
+  salida
+
+attributes_json = (atributos: Attributes) -> string
+  mut partes = vector<string>[]
+  for item in sorted_attributes(atributos)
+    partes.push(attribute_json(item))
+  "{" + partes.join(",") + "}"
+
+counter_key = (valor: Counter) -> string
+  valor.name() + "|#{valor.unit().name()}|" + attributes_json(valor.attributes())
+
+gauge_key = (valor: Gauge) -> string
+  valor.name() + "|#{valor.unit().name()}|" + attributes_json(valor.attributes())
+
+histogram_key = (valor: Histogram) -> string
+  valor.name() + "|#{valor.unit().name()}|" + attributes_json(valor.attributes())
+
+sorted_counters = (valores: vector<Counter>) -> vector<Counter>
+  mut salida = vector<Counter>[]
+  for item in valores
+    mut siguiente = vector<Counter>[]
+    mut insertado = false
+    for actual in salida
+      if not insertado and counter_key(item) < counter_key(actual)
+        siguiente.push(item)
+        insertado = true
+      siguiente.push(actual)
+    if not insertado
+      siguiente.push(item)
+    salida = siguiente
+  salida
+
+sorted_gauges = (valores: vector<Gauge>) -> vector<Gauge>
+  mut salida = vector<Gauge>[]
+  for item in valores
+    mut siguiente = vector<Gauge>[]
+    mut insertado = false
+    for actual in salida
+      if not insertado and gauge_key(item) < gauge_key(actual)
+        siguiente.push(item)
+        insertado = true
+      siguiente.push(actual)
+    if not insertado
+      siguiente.push(item)
+    salida = siguiente
+  salida
+
+sorted_histograms = (valores: vector<Histogram>) -> vector<Histogram>
+  mut salida = vector<Histogram>[]
+  for item in valores
+    mut siguiente = vector<Histogram>[]
+    mut insertado = false
+    for actual in salida
+      if not insertado and histogram_key(item) < histogram_key(actual)
+        siguiente.push(item)
+        insertado = true
+      siguiente.push(actual)
+    if not insertado
+      siguiente.push(item)
+    salida = siguiente
+  salida
+
+counter_json = (valor: Counter) -> string
+  "{\"name\":\"#{json_escape(valor.name())}\",\"kind\":\"counter\",\"unit\":\"#{valor.unit().name()}\",\"attributes\":" + attributes_json(valor.attributes()) + ",\"value\":" + format_double(valor.value()) + "}"
+
+gauge_json = (valor: Gauge) -> string
+  "{\"name\":\"#{json_escape(valor.name())}\",\"kind\":\"gauge\",\"unit\":\"#{valor.unit().name()}\",\"attributes\":" + attributes_json(valor.attributes()) + ",\"value\":" + format_double(valor.value()) + "}"
+
+size_vector_json = (valores: vector<size_t>) -> string
+  mut partes = vector<string>[]
+  for valor in valores
+    partes.push("#{valor}")
+  "[" + partes.join(",") + "]"
+
+double_vector_json = (valores: vector<double>) -> string
+  mut partes = vector<string>[]
+  for valor in valores
+    partes.push(format_double(valor))
+  "[" + partes.join(",") + "]"
+
+histogram_json = (valor: Histogram) -> string
+  "{\"name\":\"#{json_escape(valor.name())}\",\"kind\":\"histogram\",\"unit\":\"#{valor.unit().name()}\",\"attributes\":" + attributes_json(valor.attributes()) + ",\"count\":#{valor.count()},\"sum\":" + format_double(valor.sum()) + ",\"min\":" + format_double(valor.min()) + ",\"max\":" + format_double(valor.max()) + ",\"buckets\":" + double_vector_json(valor.buckets()) + ",\"bucket_counts\":" + size_vector_json(valor.bucket_counts()) + "}"
+
+metric_json = (valor: Counter) -> string
+  counter_json(valor)
+
+span_key = (valor: Span) -> string
+  "#{valor.start_millis()}|#{valor.trace_id()}|#{valor.span_id()}"
+
+sorted_spans = (valores: vector<Span>) -> vector<Span>
+  mut salida = vector<Span>[]
+  for item in valores
+    mut siguiente = vector<Span>[]
+    mut insertado = false
+    for actual in salida
+      if not insertado and span_key(item) < span_key(actual)
+        siguiente.push(item)
+        insertado = true
+      siguiente.push(actual)
+    if not insertado
+      siguiente.push(item)
+    salida = siguiente
+  salida
+
+span_end_json = (valor: Span) -> string
+  if valor.end_millis().is_some()
+    "#{valor.end_millis().value()}"
+  else
+    "null"
+
+span_duration_json = (valor: Span) -> string
+  if valor.duration_millis().is_some()
+    "#{valor.duration_millis().value()}"
+  else
+    "null"
+
+span_json = (valor: Span) -> string
+  "{\"name\":\"#{json_escape(valor.name())}\",\"trace_id\":\"#{valor.trace_id()}\",\"span_id\":\"#{valor.span_id()}\",\"parent_id\":\"#{json_escape(valor.parent_id())}\",\"start_millis\":#{valor.start_millis()},\"end_millis\":" + span_end_json(valor) + ",\"duration_millis\":" + span_duration_json(valor) + ",\"status\":\"#{valor.status().name()}\",\"error_message\":\"#{json_escape(valor.error_message())}\",\"attributes\":" + attributes_json(valor.attributes()) + "}"
+
+export_json = (nombre: string, atributos: Attributes, counters: vector<Counter>, gauges: vector<Gauge>, histograms: vector<Histogram>, spans: vector<Span>) -> string
+  mut metricas = vector<string>[]
+  for valor in sorted_counters(counters)
+    metricas.push(counter_json(valor))
+  for valor in sorted_gauges(gauges)
+    metricas.push(gauge_json(valor))
+  for valor in sorted_histograms(histograms)
+    metricas.push(histogram_json(valor))
+  mut trazas = vector<string>[]
+  for valor in sorted_spans(spans)
+    trazas.push(span_json(valor))
+  "{\"meter\":\"#{json_escape(nombre)}\",\"resource\":" + attributes_json(atributos) + ",\"metrics\":[" + metricas.join(",") + "],\"spans\":[" + trazas.join(",") + "]}"

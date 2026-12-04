@@ -849,7 +849,7 @@ Límites transversales de la puerta:
 
 ## 10. Fase 11 — red y observabilidad
 
-Estado de F11.A.2: **`tinta` y `umbral` entregados; `faro` pendiente**. F11.A.0 fijó el alcance, la API, las
+Estado de F11.A.3: **`tinta`, `umbral` y `faro` entregados; falta la integración F11.A.4**. F11.A.0 fijó el alcance, la API, las
 dependencias, los límites y los criterios de aceptación de `tinta`, `umbral` y
 `faro`. No implementa paquetes, no añade código nativo, no crea diagnósticos
 nuevos y no anuncia una API como disponible antes de su corte y sus tests.
@@ -1070,12 +1070,12 @@ global, exportador por variables de entorno, agente remoto ni envío de red.
 | --- | --- | --- |
 | `Unit` | `omen` con `Count`, `Milliseconds`, `Seconds`, `Bytes`, `Ratio` | `name()` |
 | `MetricKind` | `omen` con `Counter`, `Gauge`, `Histogram` | `name()` |
-| `Attributes` | `rune` con pares ordenados | `new()`, `get`, `get_all`, `set`, `add`, `remove`, `has`, `keys`, `len`, `redacted()`; limita nombre y cardinalidad |
+| `Attributes` | `rune` con pares ordenados | `attributes_new()`, `get`, `get_all`, `set`, `add`, `remove`, `has`, `keys`, `len`, `items`, `redacted()`; limita nombre y cardinalidad |
 | `Counter` | `rune` con nombre, unidad, atributos y valor | `inc() -> FaroError?`, `add(double) -> FaroError?`, `value()`, `reset()`, `name()`, `unit()`, `attributes()`, `kind()` |
 | `Gauge` | `rune` con nombre, unidad, atributos y valor | `set(double) -> FaroError?`, `add(double) -> FaroError?`, `value()`, `name()`, `unit()`, `attributes()`, `kind()` |
 | `Histogram` | `rune` con cubos, cuentas, suma, mínimo y máximo | `observe(double) -> FaroError?`, `count()`, `sum()`, `min()`, `max()`, `buckets()`, `bucket_counts()`, `reset()` |
-| `Meter` | `rune` con nombre, atributos, instrumentos y spans registrados | `meter(string)`, `counter(string, Unit = Count, Attributes = new())`, `gauge(...)`, `histogram(...)`, `record_counter`, `record_gauge`, `record_histogram`, `record_span`, `export(Exporter) -> ExportResult`, `flush() -> bool`, `shutdown() -> bool`, `memory_exports()`, `memory_count()`, `clear_memory()` |
-| `Span` | `rune` con nombre, IDs, tiempos, atributos y estado | `name()`, `trace_id()`, `span_id()`, `parent_id()`, `start_millis()`, `end_millis() -> int64_t?`, `duration_millis() -> int64_t?`, `attributes()`, `status()`, `error_message()`, `ended()`, `attribute(string, string) -> Span`, `end_at(int64_t)`, `end()`, `record_error(string)` |
+| `Meter` | `rune` con nombre, atributos, instrumentos y spans registrados | `meter(string)`, `counter(string, Unit = Count, Attributes = new())`, `gauge(...)`, `histogram(...)`, `record_counter/gauge/histogram/span -> FaroError?`, `mut export(Exporter) -> ExportResult`, `flush() -> bool`, `mut shutdown() -> bool`, `series_count()`, `memory_exports()`, `memory_count()`, `clear_memory()` |
+| `Span` | `rune` con nombre, IDs, tiempos, atributos y estado | `name()`, `trace_id()`, `span_id()`, `parent_id()`, `start_millis()`, `end_millis() -> int64_t?`, `duration_millis() -> int64_t?`, `attributes()`, `status()`, `error_message()`, `ended()`, `attribute(string, string) -> Span`, `mut end_at(int64_t)`, `mut end()`, `mut record_error(string)` |
 | `Tracer` | `rune` con nombre, atributos, contadores de IDs y spans | `tracer(string)`, `start_span(string)`, `start_span_at(string, int64_t)`, `end_span(Span)`, `end_span_at(Span, int64_t)`, `record_span(Span) -> FaroError?`, `spans()`, `flush()`, `shutdown()` |
 | `Exporter` | `rune` con tipo y límite | `json_exporter()`, `memory_exporter()`, `name()`, `kind()` |
 | `FaroErrorKind` | `omen` con `InvalidName`, `InvalidAttribute`, `AttributeLimit`, `InvalidValue`, `LimitExceeded`, `Shutdown`, `ExportFailed` | `name()` |
@@ -1120,6 +1120,22 @@ Contrato de métricas y trazas:
 - No hay Prometheus, OTLP, StatsD, sampling, agregación entre procesos,
   exportador remoto ni recolección automática en F11.A. Se deciden después.
 
+Implementación F11.A.3: `packages/faro` es `kind = "pengu"`, no declara
+`[native]`, no expone `unsafe`, `raw<T>` ni `extern` y no depende de `tinta`
+ni de `umbral`. La API entrega `Unit`, `MetricKind`, `Attribute`, `Attributes`,
+`Counter`, `Gauge`, `Histogram`, `Span`, `Tracer`, `Meter`, `Exporter`,
+`ExportResult`, `FaroErrorKind`/`FaroError`, `attributes_new`, `attribute`,
+`meter`, `tracer`, `json_exporter`, `memory_exporter`, `default_buckets` y los
+helpers de exportación determinista. Los instrumentos son valores mutables y
+`Meter` recibe copias con `record_*`; no hay `shared<T>` ni registro global.
+La suite cubre atributos y redacción, límites de cardinalidad, contadores,
+gauges, histogramas, spans, IDs deterministas, shutdown, JSON exacto,
+memory exporter y paridad C++/JavaScript. `tests/packages/faro.test.ts` ejecuta
+la suite, el ejemplo, la auditoría y las comprobaciones de paquete puro y de
+independencia de `tinta`/`umbral`. Los nombres de rune `Counter`, `Gauge` y
+`Histogram` conviven con las variantes homónimas de `MetricKind`; el usuario
+normalmente los crea con `Meter.counter/gauge/histogram`.
+
 ### 10.6 Criterios de completez y aceptación de F11.A
 
 | Paquete | Pruebas mínimas | Completez F11.A |
@@ -1152,7 +1168,7 @@ Criterios transversales de F11.A:
 | F11.A.0 | Este contrato y el test de documentación | Sin implementación, sin nativos, sin diagnósticos nuevos |
 | F11.A.1 | `tinta` núcleo puro | **Completado**: URL, headers, bodies, mensajes, errores, tests C++/JS, docs, ejemplo y benchmark |
 | F11.A.2 | `umbral` puro | **Completado**: router, matching, middleware, 404/405, HEAD/OPTIONS, docs, ejemplo y benchmark |
-| F11.A.3 | `faro` puro | **Pendiente**: métricas, spans, exporters, límites, docs, ejemplo y benchmark |
+| F11.A.3 | `faro` puro | **Completado**: métricas, spans, exporters, límites, docs, ejemplo y benchmark |
 | F11.A.4 | Integración y puerta F11.A | **Pendiente**: ejemplo conjunto sin red, runner de benchmarks, tests de integración y gate documental |
 
 No se empieza un corte si el anterior no ha cerrado su puerta. F11.A.0 no crea

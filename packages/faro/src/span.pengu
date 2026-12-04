@@ -1,0 +1,174 @@
+realm faro
+
+-- Spans y tracer local. Los IDs son deterministas por tracer; el reloj solo se
+-- usa en `start_span`/`end_span`, mientras `*_at` permite pruebas exactas.
+
+invoke "std/int"
+invoke "std/string"
+invoke "std/time"
+invoke "std/vector"
+invoke "./base"
+invoke "./format"
+
+omen SpanStatus
+  Unset
+  Ok
+  Error
+
+enchanting SpanStatus
+  name = -> string
+    match @
+      when Unset then "unset"
+      when Ok then "ok"
+      when Error then "error"
+
+rune Span
+  _name: string
+  _trace_id: string
+  _span_id: string
+  _parent_id: string
+  _start_millis: int64_t
+  _end_millis: int64_t?
+  _attributes: Attributes
+  _status: SpanStatus
+  _error_message: string
+
+  constructor(name: string, trace_id: string, span_id: string, parent_id: string, start_millis: int64_t, end_millis: int64_t?, attributes: Attributes, status: SpanStatus, error_message: string)
+    @_name = name
+    @_trace_id = trace_id
+    @_span_id = span_id
+    @_parent_id = parent_id
+    @_start_millis = start_millis
+    @_end_millis = end_millis
+    @_attributes = attributes
+    @_status = status
+    @_error_message = error_message
+
+enchanting Span
+  name = -> string
+    @_name
+
+  trace_id = -> string
+    @_trace_id
+
+  span_id = -> string
+    @_span_id
+
+  parent_id = -> string
+    @_parent_id
+
+  start_millis = -> int64_t
+    @_start_millis
+
+  end_millis = -> int64_t?
+    @_end_millis
+
+  duration_millis = -> int64_t?
+    if @_end_millis.is_none()
+      return none
+    @_end_millis.value() - @_start_millis
+
+  attributes = -> Attributes
+    @_attributes
+
+  status = -> SpanStatus
+    @_status
+
+  error_message = -> string
+    @_error_message
+
+  ended = -> bool
+    @_end_millis.is_some()
+
+  attribute = (clave: string, valor: string) -> Span
+    mut copia = @_attributes
+    mut resultado = copia.set(clave, valor)
+    Span(@_name, @_trace_id, @_span_id, @_parent_id, @_start_millis, @_end_millis, copia, @_status, @_error_message)
+
+  mut end_at = (millis: int64_t) -> void
+    if @_end_millis.is_none()
+      @_end_millis = millis
+
+  mut end = -> void
+    @.end_at(int64_t::from(time::monotonic_millis()))
+
+  mut record_error = (mensaje: string) -> void
+    @_status = SpanStatus::Error
+    @_error_message = mensaje
+    mut resultado_uno = @_attributes.set("error", "true")
+    mut resultado_dos = @_attributes.set("error.message", mensaje)
+
+  to_string = -> string
+    mut estado = "unset"
+    if @_status == SpanStatus::Ok
+      estado = "ok"
+    else if @_status == SpanStatus::Error
+      estado = "error"
+    "#{@_name} trace=#{@_trace_id} span=#{@_span_id} status=#{estado}"
+
+rune Tracer
+  _name: string
+  _attributes: Attributes
+  _next_trace: uint64_t
+  _next_span: uint64_t
+  _spans: vector<Span>
+  _shutdown: bool
+  _max_spans: size_t
+
+  constructor(name: string, attributes: Attributes, next_trace: uint64_t, next_span: uint64_t, spans: vector<Span>, shutdown: bool, max_spans: size_t)
+    @_name = name
+    @_attributes = attributes
+    @_next_trace = next_trace
+    @_next_span = next_span
+    @_spans = spans
+    @_shutdown = shutdown
+    @_max_spans = max_spans
+
+enchanting Tracer
+  name = -> string
+    @_name
+
+  attributes = -> Attributes
+    @_attributes
+
+  mut start_span = (nombre: string) -> Span
+    @.start_span_at(nombre, int64_t::from(time::monotonic_millis()))
+
+  mut start_span_at = (nombre: string, millis: int64_t) -> Span
+    traza = hex_id(@_next_trace, size_t::from(32))
+    span_id = hex_id(@_next_span, size_t::from(16))
+    @_next_trace += uint64_t::from(1)
+    @_next_span += uint64_t::from(1)
+    Span(nombre, traza, span_id, "", millis, none, @_attributes, SpanStatus::Unset, "")
+
+  mut end_span = (span: Span) -> Span
+    @.end_span_at(span, int64_t::from(time::monotonic_millis()))
+
+  end_span_at = (span: Span, millis: int64_t) -> Span
+    mut salida = span
+    salida.end_at(millis)
+    salida
+
+  mut record_span = (span: Span) -> FaroError?
+    if @_shutdown
+      return faro_error(FaroErrorKind::Shutdown, "el tracer está cerrado")
+    if #@_spans >= @_max_spans
+      return faro_error(FaroErrorKind::LimitExceeded, "se superó el límite de spans")
+    @_spans.push(span)
+    none
+
+  spans = -> vector<Span>
+    @_spans
+
+  span_count = -> size_t
+    size_t::from(#@_spans)
+
+  flush = -> bool
+    not @_shutdown
+
+  mut shutdown = -> bool
+    @_shutdown = true
+    true
+
+tracer = (name: string) -> Tracer
+  Tracer(name, Attributes(vector<Attribute>[]), uint64_t::from(1), uint64_t::from(1), vector<Span>[], false, size_t::from(MAX_SPANS))

@@ -1,0 +1,166 @@
+invoke "std/int"
+invoke "std/math"
+invoke "std/string"
+invoke "std/test"
+invoke "std/vector"
+invoke "../src/faro"
+
+main = ->
+  -- Atributos, orden, límites y redacción.
+  mut atributos = faro::attributes_new()
+  test::is_true(atributos.set("servicio", "api").is_none())
+  test::is_true(atributos.set("zona", "eu").is_none())
+  test::is_true(atributos.set("password", "secreto").is_none())
+  test::equal<string>(atributos.get("servicio").value(), "api")
+  test::equal<string>(atributos.get("password").value(), "secreto")
+  test::equal<string>(atributos.keys().join(","), "servicio,zona,password")
+  test::equal<size_t>(atributos.len(), size_t::from(3))
+  test::is_true(atributos.has("zona"))
+  test::is_true(atributos.remove("zona"))
+  test::is_false(atributos.has("zona"))
+  test::is_false(atributos.remove("zona"))
+  redactado = atributos.redacted()
+  test::equal<string>(redactado.get("password").value(), "[redacted]")
+  test::equal<string>(redactado.get("servicio").value(), "api")
+  test::equal<string>(atributos.get("password").value(), "secreto")
+
+  mut lleno = faro::attributes_new()
+  mut i = 0
+  while i < 32
+    test::is_true(lleno.set("k#{i}", "v#{i}").is_none())
+    i += 1
+  test::equal<string>(lleno.set("extra", "x").value().kind().name(), "attribute_limit")
+  test::equal<string>(lleno.set("", "x").value().kind().name(), "invalid_name")
+  test::equal<string>(lleno.set("x".repeat(129), "x").value().kind().name(), "invalid_name")
+  mut duplicado = faro::attributes_new()
+  test::is_true(duplicado.add("duplicado", "uno").is_none())
+  test::is_true(duplicado.add("duplicado", "dos").is_none())
+  test::equal<string>(duplicado.get_all("duplicado").join(","), "uno,dos")
+
+  -- Contador, gauge e histograma.
+  mut medidor = faro::meter("api")
+  test::equal<string>(medidor.name(), "api")
+  test::equal<string>(medidor.counter("requests").kind().name(), "counter")
+  mut contador = medidor.counter("requests")
+  test::is_true(contador.inc().is_none())
+  test::is_true(contador.add(2.0).is_none())
+  test::equal<double>(contador.value(), 3.0)
+  test::equal<string>(contador.add(-1.0).value().kind().name(), "invalid_value")
+  test::equal<string>(contador.add(math::infinite()).value().kind().name(), "invalid_value")
+  contador.reset()
+  test::equal<double>(contador.value(), 0.0)
+
+  mut gauge = medidor.gauge("cola", faro::Unit::Count, atributos)
+  test::is_true(gauge.set(4.0).is_none())
+  test::is_true(gauge.add(-1.0).is_none())
+  test::equal<double>(gauge.value(), 3.0)
+  test::equal<string>(gauge.set(math::infinite()).value().kind().name(), "invalid_value")
+
+  mut histograma = medidor.histogram("latencia", faro::Unit::Milliseconds, faro::attributes_new())
+  test::is_true(histograma.observe(0.2).is_none())
+  test::is_true(histograma.observe(1.5).is_none())
+  test::is_true(histograma.observe(12.0).is_none())
+  test::equal<size_t>(histograma.count(), size_t::from(3))
+  test::equal<double>(histograma.sum(), 13.7)
+  test::equal<double>(histograma.min(), 0.2)
+  test::equal<double>(histograma.max(), 12.0)
+  test::equal<size_t>(#histograma.buckets(), size_t::from(11))
+  test::equal<size_t>(histograma.bucket_counts()[8], size_t::from(2))
+  test::equal<size_t>(histograma.bucket_counts()[10], size_t::from(3))
+  test::equal<string>(histograma.observe(math::infinite()).value().kind().name(), "invalid_value")
+  histograma.reset()
+  test::equal<size_t>(histograma.count(), size_t::from(0))
+  test::equal<double>(histograma.sum(), 0.0)
+
+  -- Registro, límites y shutdown.
+  mut uno = faro::meter("uno")
+  test::is_true(uno.record_counter(uno.counter("a")).is_none())
+  test::is_true(uno.record_counter(uno.counter("b")).is_none())
+  test::equal<int>(int::try_from(uno.series_count()).value_or(0), 2)
+  test::is_true(uno.flush())
+  test::is_true(uno.shutdown())
+  test::is_false(uno.flush())
+  test::equal<string>(uno.record_gauge(uno.gauge("c")).value().kind().name(), "shutdown")
+  test::equal<string>(uno.export(faro::json_exporter()).error().kind().name(), "shutdown")
+
+  limitado = faro::Meter("limitado", faro::attributes_new(), vector<faro::Counter>[], vector<faro::Gauge>[], vector<faro::Histogram>[], vector<faro::Span>[], vector<string>[], false, size_t::from(1))
+  mut limitado_mut = limitado
+  test::is_true(limitado_mut.record_counter(limitado_mut.counter("a")).is_none())
+  test::equal<string>(limitado_mut.record_counter(limitado_mut.counter("b")).value().kind().name(), "limit_exceeded")
+
+  -- Exportación JSON determinista con redacción.
+  mut demo = faro::meter("demo")
+  mut recurso = faro::attributes_new()
+  test::is_true(recurso.set("servicio", "api").is_none())
+  test::is_true(recurso.set("password", "secreto").is_none())
+  demo = faro::Meter("demo", recurso, vector<faro::Counter>[], vector<faro::Gauge>[], vector<faro::Histogram>[], vector<faro::Span>[], vector<string>[], false, size_t::from(1024))
+  mut peticiones = demo.counter("requests")
+  test::is_true(peticiones.inc().is_none())
+  test::is_true(peticiones.add(2.0).is_none())
+  test::is_true(demo.record_counter(peticiones).is_none())
+  primero = demo.export(faro::json_exporter())
+  segundo = demo.export(faro::json_exporter())
+  test::is_true(primero.is_ok())
+  test::equal<string>(primero.value(), segundo.value())
+  esperado = "{\"meter\":\"demo\",\"resource\":{\"password\":\"[redacted]\",\"servicio\":\"api\"},\"metrics\":[{\"name\":\"requests\",\"kind\":\"counter\",\"unit\":\"count\",\"attributes\":{},\"value\":3.0}],\"spans\":[]}"
+  test::equal<string>(primero.value(), esperado)
+  test::is_false(primero.value().contains("secreto"))
+
+  -- Exportador en memoria.
+  mut memoria = faro::meter("memoria")
+  test::is_true(memoria.record_counter(memoria.counter("x")).is_none())
+  exportado = memoria.export(faro::memory_exporter())
+  test::is_true(exportado.is_ok())
+  test::equal<size_t>(memoria.memory_count(), size_t::from(1))
+  test::equal<string>(memoria.memory_exports()[0], exportado.value())
+  test::equal<string>(memoria.export(faro::json_exporter()).value(), exportado.value())
+  test::equal<size_t>(memoria.memory_count(), size_t::from(1))
+  memoria.clear_memory()
+  test::equal<size_t>(memoria.memory_count(), size_t::from(0))
+
+  -- Spans, IDs deterministas, errores y cierre.
+  mut trazas = faro::tracer("t")
+  test::equal<string>(trazas.name(), "t")
+  mut span = trazas.start_span_at("peticion", int64_t::from(10))
+  test::equal<string>(span.trace_id(), "00000000000000000000000000000001")
+  test::equal<string>(span.span_id(), "0000000000000001")
+  test::equal<int64_t>(span.start_millis(), int64_t::from(10))
+  test::is_false(span.ended())
+  span = span.attribute("http.method", "GET")
+  test::equal<string>(span.attributes().get("http.method").value(), "GET")
+  span.record_error("fallo")
+  test::equal<string>(span.status().name(), "error")
+  test::equal<string>(span.error_message(), "fallo")
+  test::equal<string>(span.attributes().get("error").value(), "true")
+  span = trazas.end_span_at(span, int64_t::from(20))
+  test::is_true(span.ended())
+  test::equal<int64_t>(span.duration_millis().value(), int64_t::from(10))
+  span = trazas.end_span_at(span, int64_t::from(30))
+  test::equal<int64_t>(span.duration_millis().value(), int64_t::from(10))
+  test::is_true(trazas.record_span(span).is_none())
+  test::equal<size_t>(trazas.span_count(), size_t::from(1))
+  segundo_span = trazas.start_span_at("otra", int64_t::from(40))
+  test::equal<string>(segundo_span.trace_id(), "00000000000000000000000000000002")
+  test::equal<string>(segundo_span.span_id(), "0000000000000002")
+  test::is_true(trazas.flush())
+  test::is_true(trazas.shutdown())
+  test::is_false(trazas.flush())
+  test::equal<string>(trazas.record_span(segundo_span).value().kind().name(), "shutdown")
+
+  traza_limitada = faro::Tracer("limitado", faro::attributes_new(), uint64_t::from(1), uint64_t::from(1), vector<faro::Span>[], false, size_t::from(1))
+  mut traza_limitada_mut = traza_limitada
+  test::is_true(traza_limitada_mut.record_span(span).is_none())
+  test::equal<string>(traza_limitada_mut.record_span(segundo_span).value().kind().name(), "limit_exceeded")
+
+  -- Span con atributos sensibles y JSON determinista.
+  mut con_span = faro::meter("spans")
+  mut tracer_export = faro::tracer("export")
+  mut span_export = tracer_export.start_span_at("peticion", int64_t::from(10))
+  span_export = span_export.attribute("password", "secreto")
+  span_export = tracer_export.end_span_at(span_export, int64_t::from(20))
+  test::is_true(con_span.record_span(span_export).is_none())
+  texto_span = con_span.export(faro::json_exporter()).value()
+  test::is_true(texto_span.contains("\"password\":\"[redacted]\""))
+  test::is_false(texto_span.contains("secreto"))
+  test::is_true(texto_span.contains("\"duration_millis\":10"))
+  test::is_true(texto_span.contains("\"trace_id\":\"00000000000000000000000000000001\""))

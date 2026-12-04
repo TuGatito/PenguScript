@@ -4,7 +4,34 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 11.A.3: faro puro
+
+- **F11.A.3 — `faro` puro**: añadido `packages/faro`, un paquete
+  `kind = "pengu"` de métricas y trazas sin código nativo, sin `[native]`, sin
+  `unsafe`/`raw<T>`/`extern` públicos y sin dependencia de `tinta` ni
+  `umbral`.
+  - `Attributes` conserva el orden, limita a 32 pares y redacta por nombre de
+    clave (`password`, `secret`, `token`, `authorization`, `api_key`, cookies,
+    sesiones, etc.). `Counter` solo crece, `Gauge` acepta valores finitos e
+    `Histogram` usa once cubos por defecto con el último como overflow.
+  - `Meter` registra copias con `record_counter`, `record_gauge`,
+    `record_histogram` y `record_span`; limita a 1024 series, `Tracer` a 1024
+    spans y la memoria a 128 exportaciones. No hay `shared<T>` ni registro
+    global.
+  - `Span` y `Tracer` generan IDs deterministas por tracer, permiten tiempos
+    explícitos con `start_span_at`/`end_span_at`, marcan errores y cierran de
+    forma idempotente.
+  - `json_exporter` produce JSON determinista con métricas ordenadas por
+    nombre/tipo/atributos y spans por inicio/traza/span;
+    `memory_exporter` guarda el mismo texto en el `Meter` para tests.
+- Añadidos README, LICENSE MIT, `pengu.lock`, API generada, ejemplo C++/JS
+  determinista, benchmark reproducible y `tests/packages/faro.test.ts`, que
+  ejecuta la suite en ambos backends, el ejemplo con paridad, la auditoría y
+  las comprobaciones de paquete puro e independencia de `tinta`/`umbral`.
+- Actualizado `docs/libraries.md` con el estado F11.A.3 y la implementación.
+
 ## Fase 11.A.2: umbral puro
+
 
 - **F11.A.2 — `umbral` puro**: añadido `packages/umbral`, un paquete
   `kind = "pengu"` que depende del núcleo puro de `tinta` y ofrece router,

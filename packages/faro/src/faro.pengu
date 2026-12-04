@@ -1,0 +1,14 @@
+realm faro
+
+-- API pública de `faro`: observabilidad pura de F11.A.
+--
+-- El paquete no declara `[native]`, no expone `unsafe`, `raw<T>` ni `extern`
+-- y no depende de `tinta` ni de `umbral`. No hay registro global ni envío de
+-- red; los exportadores JSON y memoria trabajan en proceso.
+
+invoke "./base"
+invoke "./format"
+invoke "./instruments"
+invoke "./span"
+invoke "./export"
+invoke "./meters"

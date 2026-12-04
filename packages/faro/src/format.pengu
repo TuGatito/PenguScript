@@ -1,0 +1,64 @@
+realm faro
+
+-- Formato JSON determinista: escape, dobles finitos y atributos ordenados.
+
+invoke "std/double"
+invoke "std/int"
+invoke "std/format"
+invoke "std/math"
+invoke "std/string"
+invoke "std/vector"
+
+json_escape = (texto: string) -> string
+  mut salida = ""
+  for caracter in texto.chars()
+    mut codigo = caracter as int
+    if codigo < 0
+      codigo += 256
+    if caracter == '"'
+      salida += "\\\""
+    else if caracter == '\\'
+      salida += "\\\\"
+    else if caracter == '\n'
+      salida += "\\n"
+    else if caracter == '\r'
+      salida += "\\r"
+    else if caracter == '\t'
+      salida += "\\t"
+    else if codigo < 32
+      salida += "\\u" + format::pad_left_with(format::radix(codigo, 16), size_t::from(4), '0')
+    else
+      salida += "#{caracter}"
+  salida
+
+format_double = (numero: double) -> string
+  if numero.is_nan() or numero.is_infinite()
+    return "null"
+  if numero == 0.0
+    return "0.0"
+  absoluto = math::abs(numero)
+  if absoluto >= 1000000000000000.0 or absoluto < 0.0001
+    bruto = format::scientific(numero, 15)
+    partes = bruto.split("e")
+    mut mantisa = partes[0].trim_end_matches('0').trim_end_matches('.')
+    if mantisa.is_empty()
+      mantisa = "0"
+    return mantisa + "e" + partes[1]
+  mut bruto = format::fixed(numero, 15).trim_end_matches('0').trim_end_matches('.')
+  if bruto == "-0"
+    return "0.0"
+  if not bruto.contains(".")
+    bruto += ".0"
+  bruto
+
+hex_id = (valor: uint64_t, ancho: size_t) -> string
+  digitos = "0123456789abcdef"
+  mut salida = ""
+  mut actual = valor
+  mut i: size_t = 0
+  while i < ancho
+    posicion = int::try_from(actual % uint64_t::from(16)).value_or(0)
+    salida = "#{digitos[posicion]}" + salida
+    actual = actual / uint64_t::from(16)
+    i += 1
+  salida

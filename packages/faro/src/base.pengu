@@ -1,0 +1,119 @@
+realm faro
+
+-- Atributos de `faro`. La validación y la redacción viven en `errors.pengu`
+-- para que los métodos de este módulo puedan usarlas en C++.
+
+invoke "std/assert"
+invoke "std/string"
+invoke "std/vector"
+invoke "./errors"
+
+rune Attribute
+  _key: string
+  _value: string
+
+  constructor(key: string, value: string)
+    @_key = key
+    @_value = value
+
+enchanting Attribute
+  key = -> string
+    @_key
+
+  value = -> string
+    @_value
+
+rune Attributes
+  _items: vector<Attribute>
+
+  constructor(items: vector<Attribute> = vector<Attribute>[])
+    @_items = items
+
+enchanting Attributes
+  get = (clave: string) -> string?
+    for item in @_items
+      if item.key() == clave
+        return item.value()
+    none
+
+  get_all = (clave: string) -> vector<string>
+    mut salida = vector<string>[]
+    for item in @_items
+      if item.key() == clave
+        salida.push(item.value())
+    salida
+
+  has = (clave: string) -> bool
+    @.get(clave).is_some()
+
+  mut set = (clave: string, valor: string) -> FaroError?
+    fallo = attribute_error(clave)
+    if fallo.is_some()
+      return fallo
+    if not @.has(clave) and #@_items >= MAX_ATTRIBUTES
+      return faro_error_detail(FaroErrorKind::AttributeLimit, "se superó el límite de 32 atributos", clave)
+    mut salida = vector<Attribute>[]
+    mut reemplazado = false
+    for item in @_items
+      if item.key() == clave
+        if not reemplazado
+          salida.push(Attribute(clave, valor))
+          reemplazado = true
+      else
+        salida.push(item)
+    if not reemplazado
+      salida.push(Attribute(clave, valor))
+    @_items = salida
+    none
+
+  mut add = (clave: string, valor: string) -> FaroError?
+    fallo = attribute_error(clave)
+    if fallo.is_some()
+      return fallo
+    if #@_items >= MAX_ATTRIBUTES
+      return faro_error_detail(FaroErrorKind::AttributeLimit, "se superó el límite de 32 atributos", clave)
+    mut salida = vector<Attribute>[]
+    for item in @_items
+      salida.push(item)
+    salida.push(Attribute(clave, valor))
+    @_items = salida
+    none
+
+  mut remove = (clave: string) -> bool
+    mut salida = vector<Attribute>[]
+    mut borrado = false
+    for item in @_items
+      if item.key() == clave
+        borrado = true
+      else
+        salida.push(item)
+    @_items = salida
+    borrado
+
+  keys = -> vector<string>
+    mut salida = vector<string>[]
+    for item in @_items
+      if not salida.contains(item.key())
+        salida.push(item.key())
+    salida
+
+  len = -> size_t
+    size_t::from(#@_items)
+
+  items = -> vector<Attribute>
+    @_items
+
+  redacted = -> Attributes
+    mut salida = vector<Attribute>[]
+    for item in @_items
+      if sensitive_key(item.key())
+        salida.push(Attribute(item.key(), "[redacted]"))
+      else
+        salida.push(item)
+    Attributes(salida)
+
+attributes_new = -> Attributes
+  Attributes(vector<Attribute>[])
+
+attribute = (clave: string, valor: string) -> Attribute
+  Attribute(clave, valor)

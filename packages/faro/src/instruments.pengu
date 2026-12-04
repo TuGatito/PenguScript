@@ -1,0 +1,197 @@
+realm faro
+
+-- Instrumentos de métricas: contador monótono, gauge e histograma.
+-- Son valores mutables explícitos; `Meter` los registra con `record_*`.
+
+invoke "std/math"
+invoke "std/vector"
+invoke "./errors"
+
+rune Counter
+  _name: string
+  _unit: Unit
+  _attributes: Attributes
+  _value: double
+
+  constructor(name: string, unit: Unit, attributes: Attributes, value: double)
+    @_name = name
+    @_unit = unit
+    @_attributes = attributes
+    @_value = value
+
+enchanting Counter
+  name = -> string
+    @_name
+
+  unit = -> Unit
+    @_unit
+
+  attributes = -> Attributes
+    @_attributes
+
+  value = -> double
+    @_value
+
+  kind = -> MetricKind
+    MetricKind::Counter
+
+  mut inc = -> FaroError?
+    @.add(1.0)
+
+  mut add = (delta: double) -> FaroError?
+    fallo = validate_metric_value(delta)
+    if fallo.is_some()
+      return fallo
+    if delta < 0.0
+      return faro_error(FaroErrorKind::InvalidValue, "un contador solo admite incrementos no negativos")
+    @_value += delta
+    none
+
+  mut reset = -> void
+    @_value = 0.0
+
+counter_instrument = (name: string, unit: Unit, attributes: Attributes) -> Counter
+  faro::Counter(name, unit, attributes, 0.0)
+
+rune Gauge
+  _name: string
+  _unit: Unit
+  _attributes: Attributes
+  _value: double
+
+  constructor(name: string, unit: Unit, attributes: Attributes, value: double)
+    @_name = name
+    @_unit = unit
+    @_attributes = attributes
+    @_value = value
+
+enchanting Gauge
+  name = -> string
+    @_name
+
+  unit = -> Unit
+    @_unit
+
+  attributes = -> Attributes
+    @_attributes
+
+  value = -> double
+    @_value
+
+  kind = -> MetricKind
+    MetricKind::Gauge
+
+  mut set = (valor: double) -> FaroError?
+    fallo = validate_metric_value(valor)
+    if fallo.is_some()
+      return fallo
+    @_value = valor
+    none
+
+  mut add = (delta: double) -> FaroError?
+    fallo = validate_metric_value(delta)
+    if fallo.is_some()
+      return fallo
+    @_value += delta
+    none
+
+  mut reset = -> void
+    @_value = 0.0
+
+gauge_instrument = (name: string, unit: Unit, attributes: Attributes) -> Gauge
+  faro::Gauge(name, unit, attributes, 0.0)
+
+rune Histogram
+  _name: string
+  _unit: Unit
+  _attributes: Attributes
+  _buckets: vector<double>
+  _bucket_counts: vector<size_t>
+  _count: size_t
+  _sum: double
+  _min: double
+  _max: double
+  _seen: bool
+
+  constructor(name: string, unit: Unit, attributes: Attributes, buckets: vector<double>, bucket_counts: vector<size_t>, count: size_t, sum: double, min_value: double, max_value: double, seen: bool)
+    @_name = name
+    @_unit = unit
+    @_attributes = attributes
+    @_buckets = buckets
+    @_bucket_counts = bucket_counts
+    @_count = count
+    @_sum = sum
+    @_min = min_value
+    @_max = max_value
+    @_seen = seen
+
+enchanting Histogram
+  name = -> string
+    @_name
+
+  unit = -> Unit
+    @_unit
+
+  attributes = -> Attributes
+    @_attributes
+
+  kind = -> MetricKind
+    MetricKind::Histogram
+
+  count = -> size_t
+    @_count
+
+  sum = -> double
+    @_sum
+
+  min = -> double
+    @_min
+
+  max = -> double
+    @_max
+
+  has_observations = -> bool
+    @_seen
+
+  buckets = -> vector<double>
+    @_buckets
+
+  bucket_counts = -> vector<size_t>
+    @_bucket_counts
+
+  mut observe = (valor: double) -> FaroError?
+    fallo = validate_metric_value(valor)
+    if fallo.is_some()
+      return fallo
+    mut i: size_t = 0
+    mut colocado = false
+    while i < #@_buckets
+      if valor <= @_buckets[i]
+        @_bucket_counts[i] += 1
+        colocado = true
+      i += 1
+    if not colocado and #@_bucket_counts > 0
+      @_bucket_counts[#@_bucket_counts - 1] += 1
+    if not @_seen
+      @_min = valor
+      @_max = valor
+      @_seen = true
+    else
+      if valor < @_min
+        @_min = valor
+      if valor > @_max
+        @_max = valor
+    @_sum += valor
+    @_count += size_t::from(1)
+    none
+
+  mut reset = -> void
+    @_bucket_counts = zero_counts(#@_buckets)
+    @_count = size_t::from(0)
+    @_sum = 0.0
+    @_min = 0.0
+    @_max = 0.0
+    @_seen = false
+
+histogram_instrument = (name: string, unit: Unit, attributes: Attributes) -> Histogram
+  faro::Histogram(name, unit, attributes, default_buckets(), zero_counts(#default_buckets()), size_t::from(0), 0.0, 0.0, 0.0, false)

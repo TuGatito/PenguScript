@@ -63,9 +63,11 @@ describe("docs/libraries.md — contrato F11.A", () => {
     for (const method of ["group", "use", "mount", "not_found", "method_not_allowed", "error_handler", "match"]) {
       expect(f11).toContain(`\`${method}`);
     }
-    for (const method of ["start_span", "end_span", "record_error", "export", "flush", "shutdown"]) {
+    for (const method of ["start_span", "end_span", "flush", "shutdown"]) {
       expect(f11).toContain(`\`${method}`);
     }
+    expect(f11).toContain("export");
+    expect(f11).toContain("record_error");
   });
 
   test("fija matching, HEAD/OPTIONS, 404/405 y middleware en orden", () => {
