@@ -4,6 +4,29 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 11.A.0: contrato
+
+- **F11.A.0 — contrato de red y observabilidad**: `docs/libraries.md` fija la
+  división entre F11.A (núcleo puro sin red) y F11.B (transporte y bindings).
+  `tinta` será una sola librería: en F11.A solo aporta `Method`, `Url`,
+  `Headers`, `Body`, `Request`, `Response` y errores HTTP; no hay sockets,
+  TLS, wire HTTP, servidor ni cliente real. `umbral` es puro y depende de
+  `tinta` para router, matching, middleware, params y contexto. `faro` es puro
+  y no depende de `tinta`: ofrece métricas, spans y exportadores JSON/memoria
+  en proceso. Los tres paquetes serán `kind = "pengu"` con licencia MIT, sin
+  `[native]`, sin `[binding]`, sin `extern` público, sin `raw<T>` público y
+  sin `unsafe` público.
+- El contrato fija las firmas, los tipos de error, la prioridad de matching
+  (`estático > param > wildcard`), el comportamiento de HEAD/OPTIONS,
+  404/405, middleware en orden, límites de cardinalidad y redacción de
+  atributos sensibles. No implementa ninguna API en este corte y no añade
+  sintaxis, diagnósticos ni código nativo.
+- Añadido `tests/docs/f11_gate.test.ts` para comprobar que el contrato F11.A
+  existe, que las dependencias son las declaradas y que la documentación no
+  anuncia implementaciones ni promete F11.B. `docs/libraries.md` actualiza el
+  grimorio (`tinta`, `umbral` y `faro` aprobados para F11.A), el roadmap y las
+  decisiones abiertas. `README.md` enlaza el contrato.
+
 ## Fase 10.7: integración y puerta de librerías F10
 
 - **F10.7 — integración de las cuatro familias**: añadidos flujos ejecutables

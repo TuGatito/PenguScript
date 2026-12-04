@@ -1,7 +1,7 @@
 # Librerías y bindings de PenguScript
 
-Estado: **F10.7 completado: integración y puerta de librerías F10; el servidor
-TLS sigue pendiente**.
+Estado: **F10.7 completado y F11.A.0 en curso: contrato de red y
+observabilidad; el servidor TLS sigue pendiente**.
 F8 fijó la constitución
 del ecosistema: qué es una librería pura, un binding y una capa híbrida. F10.0
 clasifica las familias oficiales de la fase 10, su inclusión condicional y el
@@ -168,9 +168,9 @@ y una revisión humana, no una validación lingüística automática.
 | `sello` | Criptografía / entropía / UUID | Aprobado para F10 |
 | `eco` | Logs / eventos | Aprobado para F10 |
 | `vela` | Configuración | Aprobado para F10 |
-| `tinta` | HTTP / cliente y servidor | Reservado para F11 |
-| `umbral` | Routing / middleware | Reservado para F11 |
-| `faro` | Observabilidad / métricas | Reservado para F11 |
+| `tinta` | HTTP / cliente y servidor | Aprobado para F11.A (núcleo puro) |
+| `umbral` | Routing / middleware | Aprobado para F11.A |
+| `faro` | Observabilidad / métricas | Aprobado para F11.A |
 
 Los nombres se reservan solo cuando hay un mantenedor, un alcance y un plan de
 tests. Una propuesta de nombre no es una librería.
@@ -847,7 +847,308 @@ Límites transversales de la puerta:
   pero no convierte a los paquetes publicados en híbridos ni en dependencias
   entre sí.
 
-## 10. Roadmap
+## 10. Fase 11 — red y observabilidad
+
+Estado de F11.A.0: **contrato**. Este corte fija el alcance, la API, las
+dependencias, los límites y los criterios de aceptación de `tinta`, `umbral` y
+`faro`. No implementa paquetes, no añade código nativo, no crea diagnósticos
+nuevos y no anuncia una API como disponible antes de su corte y sus tests.
+
+F11 se divide en dos mitades con una frontera explícita:
+
+- **F11.A — núcleo puro sin red.** `tinta` aporta los tipos HTTP mínimos que
+  necesita el routing (`Method`, `Url`, `Headers`, `Body`, `Request`,
+  `Response`); `umbral` aporta el router y el middleware; `faro` aporta
+  métricas, spans y exportadores deterministas. Los tres son paquetes
+  `kind = "pengu"`, con licencia MIT, sin `[native]`, sin `c_sources`, sin
+  `[binding]`, sin `extern` público, sin `raw<T>` público y sin exigir
+  `unsafe` al usuario.
+- **F11.B — transporte y bindings.** Sockets, TLS, HTTP/1.1 de wire, HTTP/2,
+  HTTP/3, servidor, cliente real y cualquier binding nativo quedan fuera de
+  F11.A. `tinta` seguirá siendo una sola librería: F11.B completará su
+  transporte sin renombrarla ni crear `tinta-core`.
+
+La regla es la de F10: un paquete puro no depende de un binding y no disfraza
+código nativo. `faro` no depende de `tinta` ni de `umbral`: observabilidad y
+HTTP se pueden usar por separado. `umbral` depende del núcleo de `tinta`
+porque sus handlers reciben y devuelven `tinta::Request` y `tinta::Response`.
+
+### 10.1 Decisiones de F11.A
+
+| Familia | Rol | Decisión F11.A | Dependencias | Núcleo puro |
+| --- | --- | --- | --- | --- |
+| `tinta` | HTTP | Paquete único; solo tipos y utilidades de mensaje | Ninguna | `Method`, `Url`, `Headers`, `Body`, `Request`, `Response`, errores |
+| `umbral` | Routing y middleware | Router síncrono, sin red ni hilos | `tinta` | `Router`, `Route`, `Params`, `Context`, `Handler`, `Middleware`, `MatchResult`, errores |
+| `faro` | Observabilidad | Métricas, spans y exportadores en proceso | Ninguna | `Attributes`, `Counter`, `Gauge`, `Histogram`, `Meter`, `Span`, `Tracer`, `Exporter`, errores |
+
+No hay registro global de routers, métricas ni trazas. Cada valor se crea y se
+pasa explícitamente. No hay logger implícito ni estado compartido entre
+paquetes.
+
+### 10.2 Nombres y licencias
+
+Los nombres mágicos `tinta`, `umbral` y `faro` ya estaban reservados en el
+grimorio de F10 y pasan a **Aprobado para F11.A**. Cada paquete declara un
+`realm` con el mismo nombre, una descripción de una línea y licencia `MIT`
+(permitida por la lista cerrada de §9.3).
+
+- `tinta` significa “HTTP”: el README lo dice en la primera línea.
+- `umbral` significa “routing y middleware”.
+- `faro` significa “observabilidad”: métricas, spans y exportación.
+
+No se usa el nombre de un upstream. No se crea `tinta-core`, `tinta-http` ni
+un paquete separado para los tipos. Las capacidades nativas de F11.B, si
+existen, serán paquetes de binding con nombre de upstream y sufijo explícito,
+nunca una dependencia de los paquetes puros.
+
+### 10.3 `tinta` — núcleo HTTP puro
+
+Paquete `packages/tinta`, `kind = "pengu"`, realm `tinta`, entrada
+`src/tinta.pengu`. La API pública no expone sockets, TLS, resolución DNS,
+wire HTTP, hilos ni E/S. Solo construye y valida mensajes HTTP en memoria.
+
+| Tipo | Forma | Métodos y constructores |
+| --- | --- | --- |
+| `Method` | `omen` con `Get`, `Post`, `Put`, `Patch`, `Delete`, `Head`, `Options` | `name()`, `is_safe()`, `is_idempotent()`; `method_from_text(string) -> Method?` |
+| `Url` | `rune { scheme, host, port, path, query, fragment }` | `parse(string) -> UrlResult`, `join(string) -> UrlResult`, `encode(string) -> string`, `decode(string) -> string?`, `scheme()`, `host()`, `port()`, `path()`, `query()`, `fragment()`, `to_string()` |
+| `Headers` | `rune { entries }` | `new()`, `get(string) -> string?`, `get_all(string) -> vector<string>`, `set(string, string) -> HeaderResult`, `add(string, string) -> HeaderResult`, `remove(string) -> bool`, `has(string) -> bool`, `keys() -> vector<string>`, `len() -> size_t` |
+| `Body` | `omen` con `Empty`, `Text(string)`, `Bytes(vector<uint8_t>)`, `Json(string)` | `type_name()`, `is_empty()`, `len()`, `as_text() -> string?`, `as_bytes() -> vector<uint8_t>?`, `content_type()` |
+| `Request` | `rune { method, url, headers, body }` | `new(Method, Url)`, `with_header(string, string) -> RequestResult`, `with_headers(Headers)`, `with_body(Body)`, `method()`, `url()`, `headers()`, `body()` |
+| `Response` | `rune { status, headers, body }` | `new(int) -> ResponseResult`, `with_header(string, string) -> ResponseResult`, `with_body(Body)`, `status()`, `headers()`, `body()` |
+| `HttpErrorKind` | `omen` con `InvalidUrl`, `UnsupportedScheme`, `RelativeUrl`, `InvalidHost`, `InvalidPort`, `InvalidPath`, `InvalidEscape`, `InvalidHeaderName`, `InvalidHeaderValue`, `InvalidStatus`, `InvalidRequest` | `name()` |
+| `HttpError` | `rune { kind, message, detail }` | `kind()`, `message()`, `detail()`, `to_string()` |
+
+Resultados concretos: `UrlResult`, `RequestResult`, `ResponseResult` y
+`HeaderResult` con `is_ok()`, `is_err()`, `value()` y `error()`; un resultado
+correcto devuelve el valor y uno fallido devuelve `HttpError`. No hay
+excepciones del lenguaje ni códigos de diagnóstico nuevos.
+
+Contrato de `Url`:
+
+- Solo se aceptan URLs absolutas `http://` y `https://`; cualquier otro
+  esquema es `UnsupportedScheme`. Una referencia sin esquema es `RelativeUrl`
+  y se resuelve con `join` si el usuario la pasa a un `Url` base.
+- El host no puede estar vacío; se admiten nombres DNS, IPv4 y literales IPv6
+  entre corchetes. El puerto explícito debe estar entre 1 y 65535; si falta,
+  `port()` devuelve el puerto efectivo (80 para `http`, 443 para `https`).
+- `path` empieza por `/` y es `/` cuando la URL no trae ruta. `query` y
+  `fragment` no incluyen sus delimitadores; vacío significa ausente.
+- `encode` aplica porcentaje RFC 3986 sobre los bytes no no-reservados
+  (`A-Z a-z 0-9 - . _ ~`), con hexadecimal en mayúsculas y `%20` para el
+  espacio. `decode` valida las secuencias `%HH` y devuelve `none` si están
+  truncadas o no son hexadecimales; no convierte `+` en espacio.
+- `join` implementa la resolución de referencias RFC 3986 necesaria para
+  rutas relativas (`/x`, `x`, `../x`, `?q`, `#f`), elimina segmentos `.` y
+  `..` sin escapar del host y conserva el esquema, host y puerto del base.
+- La serialización canónica omite el puerto si es el efectivo, usa el esquema
+  y el host en minúsculas, y nunca produce una URL sin `path`.
+
+Contrato de `Headers`:
+
+- Los nombres son case-insensitive y se normalizan a minúsculas para `keys`;
+  los valores conservan su texto original.
+- `set` reemplaza todos los valores de un nombre; `add` conserva los
+  anteriores. `get` devuelve el primero y `get_all` todos, en orden de
+  inserción. `len` cuenta pares nombre/valor, no nombres distintos.
+- Se rechaza un nombre vacío, con separadores, espacios o caracteres fuera
+  del token HTTP; se rechaza un valor con CR, LF o NUL. El error es
+  `InvalidHeaderName` o `InvalidHeaderValue` y la colección no se modifica.
+- No hay límite silencioso de tamaño; el usuario puede imponer el suyo antes
+  de construir el mensaje. F11.A no envía cabeceras por la red.
+
+Contrato de `Body` y mensajes:
+
+- `Text` y `Json` guardan texto UTF-8 sin validarlo; `Bytes` guarda bytes
+  arbitrarios. `Json` no parsea ni serializa: el usuario aporta el texto JSON
+  ya construido o usa `bruma` para producirlo.
+- `Request::new` valida el método y la URL ya construidos. `Response::new`
+  exige un estado entre 100 y 599. `with_header` devuelve un mensaje nuevo
+  (no muta el original) y propaga el error de cabecera.
+- `to_string` de un error es estable y está en español; nunca incluye
+  secretos de cabeceras ni cuerpos.
+
+### 10.4 `umbral` — routing y middleware puros
+
+Paquete `packages/umbral`, `kind = "pengu"`, realm `umbral`, entrada
+`src/umbral.pengu`. Declara la dependencia de `tinta` mediante la importación
+relativa del monorepo, igual que `vela` usa `bruma`; no hay `[native]`, no hay
+binding y no hay red.
+
+| Tipo | Forma | Métodos y constructores |
+| --- | --- | --- |
+| `Router` | `rune` con rutas, middleware, prefijo y handlers especiales | `router()`, `group(string)`, `use(Middleware)`, `mount(Router) -> RouteResult`, `get/post/put/patch/delete/head/options(string, Handler) -> RouteResult`, `not_found(Handler)`, `method_not_allowed(Handler)`, `error_handler(ErrorHandler)`, `routes() -> vector<Route>`, `match(tinta::Request) -> MatchResult`, `dispatch(tinta::Request) -> tinta::Response` |
+| `Route` | `rune` con método, patrón, handler y orden | `method()`, `path()`, `handler()`, `middlewares()`, `order()` |
+| `Params` | `rune` con pares nombre/valor ordenados | `get(string) -> string?`, `get_all(string) -> vector<string>`, `has(string)`, `keys()`, `len()` |
+| `Context` | `rune { request, params, query, allowed }` | `request()`, `method()`, `path()`, `param(string) -> string?`, `query(string) -> string?`, `params()`, `query_params()`, `allowed()`, `json(string) -> tinta::Response`, `text(string)`, `html(string)`, `redirect(string, int = 302)`, `status(int)`, `with_header(string, string) -> tinta::ResponseResult` |
+| `Handler` | `omen` con `Final(function<(ref<Context>) -> tinta::Response>)` | `call(ref<Context>) -> tinta::Response`; helpers `handler(function<...>)` |
+| `Middleware` | `omen` con `Callback(function<(ref<Context>) -> MiddlewareDecision>)` | `call(ref<Context>) -> MiddlewareDecision`; constructores `middleware(function<...>)` |
+| `MiddlewareDecision` | `omen` con `Continue`, `Respond(tinta::Response)` | `name()` |
+| `RouteErrorKind` | `omen` con `InvalidPath`, `InvalidParam`, `InvalidWildcard`, `DuplicateRoute`, `InvalidMiddleware`, `NotFound`, `MethodNotAllowed`, `Internal` | `name()` |
+| `RouteError` | `rune { kind, path, method, message }` | `kind()`, `path()`, `method()`, `message()`, `to_string()` |
+| `RouteResult` | `rune { error }` | `is_ok()`, `is_err()`, `error()` |
+| `MatchResult` | `rune { kind, route, params, allowed }` | `is_found()`, `is_not_found()`, `is_method_not_allowed()`, `route() -> Route?`, `params()`, `allowed()`, `kind()` |
+| `MatchKind` | `omen` con `Found`, `NotFound`, `MethodNotAllowed` | `name()` |
+
+Contrato de matching:
+
+- Prioridad por patrón: **estático > parámetro > wildcard**, comparando
+  segmento a segmento de izquierda a derecha y, en empate, por orden de
+  registro. Una ruta más específica gana aunque su método no coincida; el
+  resultado es 405, no un fallback a una ruta menos específica.
+- `:nombre` captura exactamente un segmento no vacío. `*nombre` captura el
+  resto de segmentos (cero o más) y debe ser el último del patrón. Los valores
+  capturados y los parámetros de query se decodifican con `tinta::Url::decode`;
+  una secuencia inválida no se inventa y el segmento se compara sin decodificar.
+- Las rutas empiezan por `/`. Se ignoran las barras finales sobrantes para
+  comparar, salvo la raíz `/`. El matching de segmentos estáticos es
+  case-sensitive.
+- `HEAD` cae sobre la ruta `GET` cuando no hay `HEAD` explícito.
+  `dispatch` devuelve el estado y las cabeceras del `GET` pero con cuerpo
+  `Empty`.
+- `OPTIONS` es automático cuando el patrón existe y no hay `OPTIONS`
+  explícito: devuelve 204 con `Allow` ordenado y sin cuerpo. Si hay una ruta
+  `OPTIONS`, se usa esa.
+- 404 y 405 son estados distintos. Un 405 incluye `Allow` con los métodos
+  permitidos del patrón más específico. `not_found` y `method_not_allowed`
+  permiten sustituir el handler por defecto; `dispatch` los usa.
+- El middleware se ejecuta **en orden de registro antes del handler**. Es un
+  guardián síncrono: devuelve `Continue` o `Respond`; un `Respond` corta la
+  cadena con esa respuesta. No hay middleware “onion” con `next` en F11.A
+  porque exigiría capturar estado mutable por referencia; esa decisión se
+  revisará en F11.B si el transporte lo necesita.
+- `group(prefijo)` devuelve un router hijo con el prefijo compuesto y copia
+  del middleware actual. Sus rutas se incorporan al padre con `mount`, que
+  compone prefijos y conserva el orden de registro. `mount` detecta ciclos de
+  prefijo y rutas duplicadas con `RouteError`.
+- `error_handler` configura el handler de errores internos; `handle_error`
+  (función libre) lo invoca con un `RouteError` y, si no hay uno propio,
+  devuelve un 500 de texto. No hay excepciones del lenguaje que capturar.
+- `dispatch` es síncrono, no abre hilos, no hace E/S y no consulta el reloj.
+  No hay servidor, sockets, TLS, parseo de wire ni cliente HTTP en F11.A.
+
+### 10.5 `faro` — observabilidad pura
+
+Paquete `packages/faro`, `kind = "pengu"`, realm `faro`, entrada
+`src/faro.pengu`. No depende de `tinta` ni de `umbral`. No hay registro
+global, exportador por variables de entorno, agente remoto ni envío de red.
+
+| Tipo | Forma | Métodos y constructores |
+| --- | --- | --- |
+| `Unit` | `omen` con `Count`, `Milliseconds`, `Seconds`, `Bytes`, `Ratio` | `name()` |
+| `MetricKind` | `omen` con `Counter`, `Gauge`, `Histogram` | `name()` |
+| `Attributes` | `rune` con pares ordenados | `new()`, `get`, `get_all`, `set`, `add`, `remove`, `has`, `keys`, `len`, `redacted()`; limita nombre y cardinalidad |
+| `Counter` | `rune` con nombre, unidad, atributos y valor | `inc() -> FaroError?`, `add(double) -> FaroError?`, `value()`, `reset()`, `name()`, `unit()`, `attributes()`, `kind()` |
+| `Gauge` | `rune` con nombre, unidad, atributos y valor | `set(double) -> FaroError?`, `add(double) -> FaroError?`, `value()`, `name()`, `unit()`, `attributes()`, `kind()` |
+| `Histogram` | `rune` con cubos, cuentas, suma, mínimo y máximo | `observe(double) -> FaroError?`, `count()`, `sum()`, `min()`, `max()`, `buckets()`, `bucket_counts()`, `reset()` |
+| `Meter` | `rune` con nombre, atributos, instrumentos y spans registrados | `meter(string)`, `counter(string, Unit = Count, Attributes = new())`, `gauge(...)`, `histogram(...)`, `record_counter`, `record_gauge`, `record_histogram`, `record_span`, `export(Exporter) -> ExportResult`, `flush() -> bool`, `shutdown() -> bool`, `memory_exports()`, `memory_count()`, `clear_memory()` |
+| `Span` | `rune` con nombre, IDs, tiempos, atributos y estado | `name()`, `trace_id()`, `span_id()`, `parent_id()`, `start_millis()`, `end_millis() -> int64_t?`, `duration_millis() -> int64_t?`, `attributes()`, `status()`, `error_message()`, `ended()`, `attribute(string, string) -> Span`, `end_at(int64_t)`, `end()`, `record_error(string)` |
+| `Tracer` | `rune` con nombre, atributos, contadores de IDs y spans | `tracer(string)`, `start_span(string)`, `start_span_at(string, int64_t)`, `end_span(Span)`, `end_span_at(Span, int64_t)`, `record_span(Span) -> FaroError?`, `spans()`, `flush()`, `shutdown()` |
+| `Exporter` | `rune` con tipo y límite | `json_exporter()`, `memory_exporter()`, `name()`, `kind()` |
+| `FaroErrorKind` | `omen` con `InvalidName`, `InvalidAttribute`, `AttributeLimit`, `InvalidValue`, `LimitExceeded`, `Shutdown`, `ExportFailed` | `name()` |
+| `FaroError` | `rune` con tipo, mensaje y detalle | `kind()`, `message()`, `detail()`, `to_string()` |
+
+Contrato de métricas y trazas:
+
+- Los instrumentos son valores mutables explícitos. `Meter::counter`,
+  `gauge` y `histogram` construyen instrumentos con nombre, unidad y
+  atributos; el usuario los registra con `record_*` cuando quiere que el
+  medidor los exporte. No hay `shared<T>` ni registro global escondido.
+- `Counter` solo crece: `inc` suma 1 y `add` exige un delta finito y no
+  negativo. `Gauge` acepta `set` y `add` con valores finitos. `Histogram`
+  acepta observaciones finitas, usa cubos por defecto documentados
+  (`0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10`) y conserva
+  `count`, `sum`, `min` y `max`. Un valor no finito es `InvalidValue`.
+- Los nombres de métricas, spans y atributos se limitan a 128 bytes y no
+  pueden estar vacíos. `Attributes` limita a 32 pares y rechaza claves
+  duplicadas en `set`/`add`; `Meter` limita a 1024 series registradas y
+  `Tracer` a 1024 spans. Superar un límite devuelve `AttributeLimit` o
+  `LimitExceeded`, nunca trunca en silencio.
+- `Attributes::redacted()` y la exportación redactan por nombre de clave
+  (`password`, `passwd`, `secret`, `token`, `credential`, `authorization`,
+  `api_key`, `access_key`, `private_key`, `cookie`, `session`). Es una marca
+  por nombre, no un detector de secretos; los accesos `get` devuelven el
+  valor real.
+- Los IDs de `Tracer` son deterministas y locales al tracer, derivados de sus
+  contadores; no se promete unicidad global ni se usa entropía. `start_span`
+  usa el reloj monótono del runtime; `start_span_at` y `end_span_at` permiten
+  pruebas deterministas sin reloj.
+- `Span::record_error` marca el estado como error y añade atributos
+  `error=true` y `error.message`. `end_span` fija el fin una sola vez; un
+  span ya terminado no cambia. `flush` es síncrono y devuelve `true` si el
+  medidor no está cerrado; `shutdown` es idempotente y bloquea nuevos
+  registros con `Shutdown`.
+- `json_exporter` produce JSON determinista: métricas ordenadas por nombre,
+  tipo y atributos canónicos; claves de atributos ordenadas; spans ordenados
+  por `start_millis`, `trace_id` y `span_id`. Flotantes no finitos se
+  serializan como `null` y los valores finitos con formato estable.
+  `memory_exporter` conserva el mismo texto en el `Meter` para tests
+  (`memory_exports`, `memory_count`, `clear_memory`) y no escribe en disco.
+- No hay Prometheus, OTLP, StatsD, sampling, agregación entre procesos,
+  exportador remoto ni recolección automática en F11.A. Se deciden después.
+
+### 10.6 Criterios de completez y aceptación de F11.A
+
+| Paquete | Pruebas mínimas | Completez F11.A |
+| --- | --- | --- |
+| `tinta` | URL absolutas/relativas, puertos, IPv6, join y normalización, encode/decode, cabeceras case-insensitive y múltiples, CR/LF, cuerpos, errores y estados | Tipos y validación completos; sin sockets, TLS, wire ni servidor; API docs, ejemplo, benchmark y README |
+| `umbral` | estático/param/wildcard, prioridad, params y query, middleware en orden, 404/405, HEAD/OPTIONS, grupos, mount, errores y dispatch | Router síncrono completo; depende solo de `tinta`; sin red, hilos ni servidor |
+| `faro` | contadores, gauges, histogramas, labels, límites, redacción, spans, errores, JSON determinista, memory exporter, flush/shutdown | Métricas, spans y exporters en proceso; sin `tinta`, sin registro global y sin red |
+
+Criterios transversales de F11.A:
+
+- [ ] Los tres paquetes son `kind = "pengu"`, licencia MIT, con `pengu.lock`,
+  API docs generadas, README, ejemplo y benchmark.
+- [ ] No declaran `[native]`, `c_sources`, `[binding]`, `extern` público,
+  `raw<T>` público ni requisitos de `unsafe` públicos.
+- [ ] `tinta` no contiene sockets, TLS, DNS, wire HTTP ni servidor.
+- [ ] `umbral` depende de `tinta` en la dirección correcta; `tinta` no depende
+  de `umbral` ni `faro`.
+- [ ] `faro` no depende de `tinta` ni de `umbral`.
+- [ ] Paridad C++/JavaScript de los tres paquetes o divergencia documentada en
+  `docs/javascript.md`.
+- [ ] Sin estado global, sin tests desactivados, sin `TODO` huérfano y sin
+  errores silenciados.
+- [ ] `docs/libraries.md`, `CHANGELOG.md` y README actualizados en el mismo
+  corte.
+
+### 10.7 Orden de ejecución F11.A.0–F11.A.4
+
+| Corte | Entrega | Puerta de salida |
+| --- | --- | --- |
+| F11.A.0 | Este contrato y el test de documentación | Sin implementación, sin nativos, sin diagnósticos nuevos |
+| F11.A.1 | `tinta` núcleo puro | **Pendiente**: URL, headers, bodies, mensajes, errores, tests, docs, ejemplo y benchmark |
+| F11.A.2 | `umbral` puro | **Pendiente**: router, matching, middleware, 404/405, HEAD/OPTIONS, docs, ejemplo y benchmark |
+| F11.A.3 | `faro` puro | **Pendiente**: métricas, spans, exporters, límites, docs, ejemplo y benchmark |
+| F11.A.4 | Integración y puerta F11.A | **Pendiente**: ejemplo conjunto sin red, runner de benchmarks, tests de integración y gate documental |
+
+No se empieza un corte si el anterior no ha cerrado su puerta. F11.A.0 no crea
+paquetes vacíos ni anuncia APIs implementadas.
+
+### 10.8 No objetivos de F11.A
+
+- No se implementan sockets, `connect`, `bind`, `listen`, `accept`, TLS,
+  HTTP/1.1 de wire, HTTP/2, HTTP/3, WebSocket, DNS ni proxy.
+- No se implementa un servidor HTTP, un cliente real ni codegen de red.
+- No se añaden bindings nativos, `c_sources`, `[binding]`, `extern` público,
+  `raw<T>` público ni `unsafe` público.
+- No se añade un runtime asíncrono, hilos, colas, buffering ni timeouts.
+- No se implementa Prometheus, OTLP, StatsD, sampling, agentes ni exportación
+  remota.
+- No se añade sintaxis, palabra clave ni diagnóstico nuevo para estas
+  librerías.
+- No se promete seguridad sobre una futura capa nativa de F11.B.
+
+### 10.9 Qué queda para F11.B
+
+F11.B completará `tinta` con el transporte real (cliente y servidor, sockets,
+TLS, HTTP/1.1 de wire y, si se decide, HTTP/2/3), sin renombrar el paquete ni
+duplicar tipos. Esa capa será explícita: o un binding nativo documentado o un
+módulo puro separado con límites propios; nunca se presentará como parte del
+núcleo puro de F11.A. `umbral` y `faro` conservarán su API pura y podrán
+integrarse con el transporte cuando exista. La decisión sobre Prometheus/OTLP
+y sobre un servidor TLS también pertenece a F11.B o posterior.
+
+## 11. Roadmap
 
 - **F8 — Constitución del ecosistema**: este documento, `AGENTS.md`, grimorio,
   plantilla de librería y guardarraíles de revisión.
@@ -856,13 +1157,14 @@ Límites transversales de la puerta:
 - **F10 — Familias oficiales**: contrato F10.0 y entregas F10.1–F10.7 de
   `bruma` (JSON/TOML/CSV + `bruma-yaml`), `sello` (núcleo puro + `sello-tls`,
   `sello-aes`, `sello-sign`), `eco` y `vela`, en ese orden.
-- **F11 — Red y observabilidad**: `tinta` (HTTP), `umbral` (routing) y `faro`
-  (observabilidad), con sus bindings si la decisión de cada librería lo exige.
+- **F11 — Red y observabilidad**: F11.A entrega `tinta` (núcleo HTTP puro),
+  `umbral` (routing y middleware puros) y `faro` (observabilidad pura) sin
+  red; F11.B completará el transporte y decidirá bindings.
 - **F12 — Puerta 1.0**: test/doc/audit/semver/registro, CI multiplataforma,
   política de versiones y deprecación, FFI documentada y benchmarks
   reproducibles.
 
-## 11. Decisiones abiertas
+## 12. Decisiones abiertas
 
 Resueltas por F10.0:
 
@@ -874,16 +1176,26 @@ Resueltas por F10.0:
 - Las licencias permitidas son MIT, BSD-2-Clause, BSD-3-Clause, Apache-2.0 e
   ISC.
 
+Resueltas por F11.A.0:
+
+- `tinta` es una sola librería; su F11.A es un núcleo puro sin red y F11.B
+  añadirá el transporte.
+- `umbral` es puro y depende de `tinta`; `faro` es puro y no depende de
+  `tinta`.
+- Prometheus/OTLP no forman parte de F11.A; los exportadores son JSON y
+  memoria.
+- La red, TLS, sockets y servidores no se implementan en F11.A.
+
 Siguen abiertas:
 
 - ¿El registro remoto y las firmas entran en 1.0 o después?
 - ¿`std/json`, `std/crypto` y `std/log` migran a sus familias en F12 o se
   mantienen como capas compatibles?
-- ¿Qué capacidades exactas de `tinta`, `umbral` y `faro` son puras y cuáles
-  exigen binding en F11?
-- ¿La política de deprecación de paquetes oficiales se fija en F11 o F12?
+- ¿Qué capacidades de `tinta` exigen binding nativo en F11.B y cuáles se
+  pueden escribir en PenguScript puro?
+- ¿La política de deprecación de paquetes oficiales se fija en F12?
 
-## 12. Reglas duras
+## 13. Reglas duras
 
 - No se porta solo porque la librería exista.
 - No se presenta un binding como librería pura.

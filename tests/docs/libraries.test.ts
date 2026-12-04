@@ -20,7 +20,7 @@ const libraries = read("../../docs/libraries.md");
 const f10 = between(
   libraries,
   "## 9. Fase 10 — familias de paquetes oficiales",
-  "## 10. Roadmap",
+  "## 10. Fase 11 — red y observabilidad",
 );
 const families = between(f10, "### 9.4 Familias y decisiones de F10", "`tinta` (HTTP)");
 const flat = f10.replace(/\s+/g, " ");

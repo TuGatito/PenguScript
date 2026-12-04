@@ -121,7 +121,15 @@ y `scripts/bench_f10.sh` ejecuta los benchmarks reales de los ocho paquetes.
 La puerta de librerías 1.0, las licencias, la fijación de upstreams, el split
 puro/binding y los límites conocidos están en
 [docs/libraries.md](docs/libraries.md#910-puerta-de-librerías-10-para-f10).
-El servidor TLS, `tinta`, `umbral` y `faro` siguen fuera de F10.
+El servidor TLS sigue pendiente de F11.B; `tinta`, `umbral` y `faro` no
+forman parte de F10.
+
+F11.A.0 fija el contrato de red y observabilidad sin implementar todavía sus
+paquetes: `tinta` será un núcleo HTTP puro sin sockets ni TLS, `umbral` un
+router puro que depende de `tinta`, y `faro` observabilidad pura sin depender
+de `tinta`. La división con F11.B (transporte, bindings y servidores), las
+firmas, los errores, los límites y los criterios de aceptación están en
+[docs/libraries.md](docs/libraries.md#10-fase-11--red-y-observabilidad).
 
 ```sh
 scripts/bench_f10.sh              # los ocho paquetes
