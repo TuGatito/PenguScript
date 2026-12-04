@@ -50,6 +50,8 @@ export interface MethodInfo {
   readonly mutable: boolean;
   readonly is_async: boolean;
   readonly operator: string | undefined;
+  // `true` si el método no usa `@` y no recibe parámetros: `Tipo::metodo()`.
+  readonly associated: boolean;
   readonly sigils: readonly string[];
   readonly span: Span;
 }

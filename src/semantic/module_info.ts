@@ -21,6 +21,7 @@ import type {
   DeclareDecl,
 } from "../frontend/ast_decl.ts";
 import type { ParamNode } from "../frontend/ast_param.ts";
+import type { Block } from "../frontend/ast_stmt.ts";
 import type { PenguType } from "./types.ts";
 import { UNKNOWN, VOID, any_type, function_type, future_type, generic_type, named, type_display } from "./types.ts";
 import type { AliasInfo, FieldInfo, MethodInfo, OmenInfo, RuneInfo, TypeEnv } from "./type_env.ts";
@@ -480,6 +481,28 @@ export function omen_methods_of(omen: OmenInfo): Map<string, MethodInfo> | undef
   return omen_methods.get(omen);
 }
 
+function method_uses_self(body: Block): boolean {
+  let found = false;
+  const walk = (value: unknown): void => {
+    if (found || value === null || typeof value !== "object") return;
+    if (Array.isArray(value)) {
+      for (const item of value) walk(item);
+      return;
+    }
+    const record = value as Record<string, unknown>;
+    if (record["kind"] === "self") {
+      found = true;
+      return;
+    }
+    for (const key of Object.keys(record)) {
+      if (key === "span") continue;
+      walk(record[key]);
+    }
+  };
+  walk(body);
+  return found;
+}
+
 export function resolve_method(method: MethodDecl, env: TypeEnv, sink: DiagnosticSink): MethodInfo {
   const sigils = [...env.sigils.keys()];
   const params = resolve_params(method.params, env, sink);
@@ -495,6 +518,7 @@ export function resolve_method(method: MethodDecl, env: TypeEnv, sink: Diagnosti
     mutable: method.mutable,
     is_async: method.is_async,
     operator: method.operator,
+    associated: params.length === 0 && !method_uses_self(method.body),
     sigils,
     span: method.name_span,
   };

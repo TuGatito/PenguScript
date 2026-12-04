@@ -97,15 +97,15 @@ function emit_associated_call(
   segments: readonly string[],
   node: CallNode,
 ): string | undefined {
-  if (segments.length !== 2) return undefined;
-  const type_name = segments[0];
-  const method_name = segments[1];
+  if (segments.length !== 2 && segments.length !== 3) return undefined;
+  const type_name = segments.length === 3 ? segments[1] : segments[0];
+  const method_name = segments.length === 3 ? segments[2] : segments[1];
   if (type_name === undefined || method_name === undefined) return undefined;
-  const unit = current_unit(g);
-  if (!unit.module.env.runes.has(type_name)) return undefined;
+  const realm = segments.length === 3 ? (resolve_realm(g, segments[0] ?? "") ?? segments[0] ?? "") : current_unit(g).module.realm;
+  const unit = segments.length === 3 ? g.units.get(realm) : current_unit(g);
+  if (unit === undefined || !unit.module.env.runes.has(type_name)) return undefined;
   const method = enchanting_method(unit, type_name, method_name);
   if (method === undefined || method.params.length > 0 || method_uses_self(method.body)) return undefined;
-  const realm = unit.module.realm;
   ensure_type(g, realm, type_name);
   const exported = free_method_export(type_name, method_name);
   const reference = cross_reference(g, realm, exported);

@@ -3,8 +3,10 @@ invoke "../src/bruma"
 
 main = ->
   test::equal<int>(bruma::default_parse_options().max_depth, 128)
+  test::equal<int>(bruma::ParseOptions::default().max_depth, 128)
   test::equal<int>(int::try_from(bruma::default_parse_options().max_bytes).value_or(0), 8388608)
   test::equal<char>(bruma::default_csv_options().delimiter, ',')
+  test::equal<char>(bruma::CsvOptions::default().delimiter, ',')
   test::is_true(bruma::default_csv_options().has_header)
 
   -- Value: constructores y accesos estrictos.

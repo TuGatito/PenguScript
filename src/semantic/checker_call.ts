@@ -228,6 +228,16 @@ function infer_call_impl(ctx: CheckContext, node: CallNode): PenguType {
     const segments = node.callee.segments;
     const first = segments[0];
     const second = segments[1];
+    const third = segments[2];
+    if (first !== undefined && second !== undefined && third !== undefined) {
+      const imported = ctx.external?.modules.get(first);
+      const rune = imported?.env.runes.get(second);
+      const method = rune?.methods.get(third);
+      if (method !== undefined && method.associated) {
+        check_arguments(ctx, method.params, node.args, node.span, `${second}::${third}`);
+        return method.result;
+      }
+    }
     if (first !== undefined && second !== undefined) {
       const omen = ctx.module.env.omens.get(first);
       const instance = node.callee.type_args !== undefined && node.callee.type_args.length > 0

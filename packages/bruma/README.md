@@ -49,15 +49,17 @@ referencia generada con `pengu doc` está en [`docs/api.md`](docs/api.md).
   `Object`. Los objetos conservan el orden de inserción.
 - `Member`: par clave/valor con `key()` y `value()`.
 - `ParseOptions`: profundidad máxima 128, tamaño máximo 8 MiB y rechazo de
-  claves duplicadas por defecto. `default_parse_options()` devuelve esos
-  valores; `ParseOptions(...)` permite fijar otros.
+  claves duplicadas por defecto. `ParseOptions::default()` y
+  `default_parse_options()` devuelven esos valores; `ParseOptions(...)` permite
+  fijar otros.
 - `ErrorKind` / `Error`: `syntax`, `unexpected_end`, `invalid_utf8`,
   `duplicate_key`, `depth_limit`, `size_limit`, `unsupported_feature`,
   `invalid_number` y `csv_shape`; el error lleva `line`, `column` y `path`.
 - `parse_json`, `stringify_json`, `to_json`, `pretty`, `compact`.
 - `parse_toml`, `stringify_toml`, `to_toml`.
-- `parse_csv`, `stringify_csv`, `to_csv`; `default_csv_options()` y
-  `rfc4180_options()` devuelven la configuración RFC 4180.
+- `parse_csv`, `stringify_csv`, `to_csv`; `CsvOptions::default()`,
+  `default_csv_options()` y `rfc4180_options()` devuelven la configuración RFC
+  4180.
 - `parse(text, Format::Json | Format::Toml, options)` y
   `stringify(value, format)`.
 - `field`, `required`, `optional`, `default`, `schema` y `validate` para
