@@ -59,6 +59,8 @@ main = ->
   con_reemplazo = r.with_field(eco::field("b", eco::int_value(9)))
   test::equal<int>(field_int(con_reemplazo.field("b")), 9)
   test::equal<size_t>(con_reemplazo.fields.size(), size_t::from(2))
+  sin_invalido = r.with_field(eco::field("", eco::int_value(9)))
+  test::equal<size_t>(sin_invalido.fields.size(), size_t::from(2))
   test::is_true(eco::field("ok", eco::null_value()).is_valid())
   test::is_false(eco::field("", eco::null_value()).is_valid())
   test::equal<string>(eco::field("", eco::null_value()).error().value().kind().name(), "invalid_field")

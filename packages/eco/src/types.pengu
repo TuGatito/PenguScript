@@ -308,6 +308,8 @@ enchanting Record
     false
 
   with_field = (campo: Field) -> Record
+    if not campo.is_valid()
+      return Record(@timestamp_millis, @level, @target, @message, @fields)
     mut salida = vector<Field>[]
     mut reemplazado = false
     for actual in @fields
