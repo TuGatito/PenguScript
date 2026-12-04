@@ -1,0 +1,22 @@
+[package]
+name = "sello-aes"
+version = "0.1.0"
+type = "lib"
+kind = "cpp"
+entry = "src/lib.pengu"
+description = "Binding opcional de AES-256-GCM para sello sobre OpenSSL 3 (Apache-2.0)"
+license = "Apache-2.0"
+
+[native]
+include_dirs = ["native/include"]
+links = ["crypto"]
+c_sources = ["native/src/sello_aes.c"]
+
+[binding]
+upstream = "openssl"
+version = "3.0.0"
+source = "https://www.openssl.org/source/openssl-3.0.0.tar.gz"
+checksum = "sha256:59eedfcb46c25214c9bd37ed6078297b4df01d012267fe9e9eee31f61bc70536"
+
+[binding.generated]
+"bindings/sello_aes/sello_aes.d.pengu" = "sha256:4e341b6154be965374a53356d11b39476d17b0ed242a8ff19739df894cd60fc1"

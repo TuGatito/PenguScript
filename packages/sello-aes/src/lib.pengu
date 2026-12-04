@@ -1,0 +1,17 @@
+realm sello_aes
+
+-- API pública del binding opcional `sello-aes`.
+--
+-- AES-256-GCM sobre EVP de OpenSSL 3 (Apache-2.0) a través de
+-- `native/src/sello_aes.c`. El paquete conserva la frontera nativa: no promete
+-- memoria segura, no expone `raw<T>` ni `unsafe` y no sustituye a la API pura
+-- de `sello`. Solo hay AEAD: no se exponen ECB, CBC sin autenticación ni modos
+-- obsoletos.
+--
+-- La clave, el nonce y el tag tienen tamaño fijo en el tipo. Un nonce GCM
+-- reutilizado con la misma clave rompe la confidencialidad y la autenticación:
+-- genera uno nuevo por mensaje con `nonce_random()` o desde una fuente segura.
+
+invoke "./types"
+invoke "./ops"
+invoke "./gcm"

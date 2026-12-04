@@ -1,0 +1,183 @@
+invoke "std/encoding"
+invoke "std/string"
+invoke "std/test"
+invoke "std/vector"
+invoke "../src/lib"
+
+-- Vectores NIST CAVS `gcmEncryptExtIV256.rsp` (AES-256, IV 96, tag 128) y
+-- casos adversariales del binding. Todo se ejecuta contra OpenSSL real.
+
+bytes_de_hex = (texto: string) -> vector<byte>
+  if texto.is_empty()
+    vector<byte>[]
+  else
+    encoding::hex_to_bytes(texto).value()
+
+clave_de_hex = (texto: string) -> sello_aes::AesKey
+  sello_aes::key_from_bytes(bytes_de_hex(texto)).value()
+
+nonce_de_hex = (texto: string) -> sello_aes::Nonce
+  sello_aes::nonce_from_bytes(bytes_de_hex(texto)).value()
+
+tag_de_hex = (texto: string) -> sello_aes::GcmTag
+  sello_aes::tag_from_bytes(bytes_de_hex(texto)).value()
+
+repeticion = (valor: int, cantidad: int) -> vector<byte>
+  mut salida: vector<byte> = []
+  mut i = 0
+  while i < cantidad
+    salida.push(uint8_t::try_from(valor).value())
+    i += 1
+  salida
+
+patron = (cantidad: int) -> vector<byte>
+  mut salida: vector<byte> = []
+  mut i = 0
+  while i < cantidad
+    salida.push(uint8_t::try_from(i % 256).value())
+    i += 1
+  salida
+
+nist = (clave_hex: string, nonce_hex: string, plano_hex: string, aad_hex: string, cifrado_hex: string, tag_hex: string) -> void
+  clave = clave_de_hex(clave_hex)
+  nonce = nonce_de_hex(nonce_hex)
+  plano = bytes_de_hex(plano_hex)
+  aad = bytes_de_hex(aad_hex)
+  sellado = sello_aes::encrypt(clave, nonce, aad, plano)
+  test::is_true(sellado.is_ok())
+  test::equal<string>(encoding::hex_bytes(sellado.ciphertext()), cifrado_hex)
+  test::equal<string>(sellado.tag().to_hex(), tag_hex)
+  abierto = sello_aes::decrypt(clave, nonce, aad, sellado.ciphertext(), sellado.tag())
+  test::is_true(abierto.is_ok())
+  test::equal<string>(encoding::hex_bytes(abierto.value()), plano_hex)
+
+main = ->
+  -- El binding exige OpenSSL 3 o posterior y reporta la versión real.
+  test::is_true(sello_aes::backend_major() >= 3)
+  test::is_true(sello_aes::backend_version().starts_with("OpenSSL "))
+
+  -- NIST CAVS: plaintext vacío y AAD vacío.
+  nist("b52c505a37d78eda5dd34f20c22540ea1b58963cf8e5bf8ffa85f9f2492505b4", "516c33929df5a3284ff463d7", "", "", "", "bdc1ac884d332457a1d2664f168c76f0")
+
+  -- NIST CAVS: 16 bytes de plaintext sin AAD.
+  nist("31bdadd96698c204aa9ce1448ea94ae1fb4a9a0b3c9d773b51bb1822666b8f22", "0d18e06c7c725ac9e362e1ce", "2db5168e932556f8089a0622981d017d", "", "fa4362189661d163fcd6a56d8bf0405a", "d636ac1bbedd5cc3ee727dc2ab4a9489")
+
+  -- NIST CAVS: 16 bytes de plaintext y 16 bytes de AAD.
+  nist("92e11dcdaa866f5ce790fd24501f92509aacf4cb8b1339d50c9c1240935dd08b", "ac93a1a6145299bde902f21a", "2d71bcfa914e4ac045b2aa60955fad24", "1e0889016f67601c8ebea4943bc23ad6", "8995ae2e6df3dbf96fac7b7137bae67f", "eca5aa77d51d4a0a14d9c51e1da474ab")
+
+  -- NIST CAVS: 51 bytes de plaintext, más de un bloque.
+  nist("1fded32d5999de4a76e0f8082108823aef60417e1896cf4218a2fa90f632ec8a", "1f3afa4711e9474f32e70462", "06b2c75853df9aeb17befd33cea81c630b0fc53667ff45199c629c8e15dce41e530aa792f796b8138eeab2e86c7b7bee1d40b0", "", "91fbd061ddc5a7fcc9513fcdfdc9c3a7c5d4d64cedf6a9c24ab8a77c36eefbf1c5dc00bc50121b96456c8cd8b6ff1f8b3e480f", "30096d340f3d5c42d82a6f475def23eb")
+
+  -- Ida y vuelta con AAD y plaintext de 1000 bytes.
+  clave = clave_de_hex("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
+  nonce = nonce_de_hex("aabbccddeeff001122334455")
+  test::equal<string>(nonce.to_hex(), "aabbccddeeff001122334455")
+  test::equal<int>(clave.len(), 32)
+  datos = patron(1000)
+  aad = patron(100)
+  sellado = sello_aes::encrypt(clave, nonce, aad, datos)
+  test::is_true(sellado.is_ok())
+  test::equal<int>(int::try_from(sellado.ciphertext().size()).value_or(-1), 1000)
+  test::equal<int>(sellado.tag().len(), 16)
+  abierto = sello_aes::decrypt(clave, nonce, aad, sellado.ciphertext(), sellado.tag())
+  test::is_true(abierto.is_ok())
+  test::equal<string>(encoding::hex_bytes(abierto.value()), encoding::hex_bytes(datos))
+
+  -- AAD sin plaintext y plaintext vacío con AAD no vacío.
+  con_aad = sello_aes::encrypt(clave, nonce, bytes_de_hex("deadbeef"), vector<byte>[])
+  test::is_true(con_aad.is_ok())
+  test::equal<int>(int::try_from(con_aad.ciphertext().size()).value_or(-1), 0)
+  vacio = sello_aes::decrypt(clave, nonce, bytes_de_hex("deadbeef"), vector<byte>[], con_aad.tag())
+  test::is_true(vacio.is_ok())
+  test::is_true(vacio.value().is_empty())
+
+  -- El nonce y el key schedule son deterministas: reutilizar nonce repite el
+  -- keystream y el tag. Genera un nonce nuevo por mensaje.
+  repetido_a = sello_aes::encrypt(clave, nonce, bytes_de_hex("01"), bytes_de_hex("6d69736d6f206d656e73616a65"))
+  repetido_b = sello_aes::encrypt(clave, nonce, bytes_de_hex("01"), bytes_de_hex("6d69736d6f206d656e73616a65"))
+  test::equal<string>(encoding::hex_bytes(repetido_a.ciphertext()), encoding::hex_bytes(repetido_b.ciphertext()))
+  test::equal<string>(repetido_a.tag().to_hex(), repetido_b.tag().to_hex())
+
+  -- Plaintext grande: 1 MiB, AAD de 4 KiB.
+  grande = patron(1048576)
+  aad_grande = patron(4096)
+  cifrado_grande = sello_aes::encrypt(clave, nonce, aad_grande, grande)
+  test::is_true(cifrado_grande.is_ok())
+  test::equal<int>(int::try_from(cifrado_grande.ciphertext().size()).value_or(-1), 1048576)
+  vuelta_grande = sello_aes::decrypt(clave, nonce, aad_grande, cifrado_grande.ciphertext(), cifrado_grande.tag())
+  test::is_true(vuelta_grande.is_ok())
+  test::equal<int>(int::try_from(vuelta_grande.value().size()).value_or(-1), 1048576)
+  test::equal<uint8_t>(vuelta_grande.value()[0], uint8_t::try_from(0).value())
+  test::equal<uint8_t>(vuelta_grande.value()[255], uint8_t::try_from(255).value())
+  test::equal<uint8_t>(vuelta_grande.value()[1048575], uint8_t::try_from(255).value())
+
+  -- Clave incorrecta: la autenticación GCM falla.
+  clave_mala = clave_de_hex("ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff")
+  fallo_clave = sello_aes::decrypt(clave_mala, nonce, aad, sellado.ciphertext(), sellado.tag())
+  test::is_true(fallo_clave.is_err())
+  test::equal<string>(fallo_clave.error().kind().name(), "authentication_failed")
+  test::is_true(fallo_clave.error().message().contains("autenticación"))
+
+  -- Nonce incorrecto.
+  nonce_malo = nonce_de_hex("ffffffffffffffffffffffff")
+  fallo_nonce = sello_aes::decrypt(clave, nonce_malo, aad, sellado.ciphertext(), sellado.tag())
+  test::is_true(fallo_nonce.is_err())
+  test::equal<string>(fallo_nonce.error().kind().name(), "authentication_failed")
+
+  -- Tag incorrecto.
+  tag_malo = tag_de_hex("00000000000000000000000000000000")
+  fallo_tag = sello_aes::decrypt(clave, nonce, aad, sellado.ciphertext(), tag_malo)
+  test::is_true(fallo_tag.is_err())
+  test::equal<string>(fallo_tag.error().kind().name(), "authentication_failed")
+
+  -- AAD incorrecta.
+  fallo_aad = sello_aes::decrypt(clave, nonce, bytes_de_hex("00"), sellado.ciphertext(), sellado.tag())
+  test::is_true(fallo_aad.is_err())
+  test::equal<string>(fallo_aad.error().kind().name(), "authentication_failed")
+
+  -- Cifrado truncado: el tag ya no corresponde.
+  mut truncado: vector<byte> = []
+  mut i = 0
+  while i < 999
+    truncado.push(sellado.ciphertext()[i])
+    i += 1
+  fallo_truncado = sello_aes::decrypt(clave, nonce, aad, truncado, sellado.tag())
+  test::is_true(fallo_truncado.is_err())
+  test::equal<string>(fallo_truncado.error().kind().name(), "authentication_failed")
+
+  -- Entradas mal formadas: longitudes exactas exigidas por tipo.
+  test::equal<string>(sello_aes::key_from_bytes(repeticion(0, 0)).error().kind().name(), "invalid_key")
+  test::equal<string>(sello_aes::key_from_bytes(repeticion(0, 31)).error().kind().name(), "invalid_key")
+  test::equal<string>(sello_aes::key_from_bytes(repeticion(0, 33)).error().kind().name(), "invalid_key")
+  test::equal<string>(sello_aes::nonce_from_bytes(repeticion(0, 11)).error().kind().name(), "invalid_nonce")
+  test::equal<string>(sello_aes::nonce_from_bytes(repeticion(0, 13)).error().kind().name(), "invalid_nonce")
+  test::equal<string>(sello_aes::tag_from_bytes(repeticion(0, 15)).error().kind().name(), "invalid_tag")
+  test::equal<string>(sello_aes::tag_from_bytes(repeticion(0, 17)).error().kind().name(), "invalid_tag")
+
+  -- Construcciones válidas y API de métodos.
+  test::is_true(sello_aes::key_from_bytes(repeticion(7, 32)).is_ok())
+  test::is_true(sello_aes::nonce_from_bytes(repeticion(7, 12)).is_ok())
+  test::is_true(sello_aes::tag_from_bytes(repeticion(7, 16)).is_ok())
+  test::is_true(sello_aes::tag_from_bytes(repeticion(7, 16)).value().to_hex() == "07070707070707070707070707070707")
+
+  gcm = sello_aes::AesGcm(clave)
+  test::equal<int>(gcm.key_len(), 32)
+  por_metodo = gcm.encrypt(nonce, aad, datos)
+  test::is_true(por_metodo.is_ok())
+  test::equal<string>(encoding::hex_bytes(por_metodo.ciphertext()), encoding::hex_bytes(sellado.ciphertext()))
+  por_metodo_abierto = gcm.decrypt(nonce, aad, por_metodo.ciphertext(), por_metodo.tag())
+  test::is_true(por_metodo_abierto.is_ok())
+  test::equal<string>(encoding::hex_bytes(por_metodo_abierto.value()), encoding::hex_bytes(datos))
+
+  -- El nonce aleatorio usa la entropía de `sello` y produce 12 bytes.
+  azar = sello_aes::nonce_random()
+  test::is_true(azar.is_ok())
+  test::equal<int>(azar.value().len(), 12)
+
+  -- Borrado explícito de la copia de la clave.
+  mut borrable = clave_de_hex("101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f")
+  borrable.zeroize()
+  mut j = 0
+  while j < 32
+    test::equal<uint8_t>(borrable.bytes()[j], uint8_t::try_from(0).value())
+    j += 1

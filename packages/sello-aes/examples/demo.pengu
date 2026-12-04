@@ -1,0 +1,42 @@
+invoke "std/encoding"
+invoke "std/io"
+invoke "std/optional"
+invoke "std/string"
+invoke "../src/lib"
+
+run = -> void
+  clave = sello_aes::key_from_bytes(encoding::hex_to_bytes("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f").value())
+  if clave.is_err()
+    io::eprintln("clave: #{clave.error().to_string()}")
+    return
+  nonce = sello_aes::nonce_from_bytes(encoding::hex_to_bytes("aabbccddeeff001122334455").value())
+  if nonce.is_err()
+    io::eprintln("nonce: #{nonce.error().to_string()}")
+    return
+
+  mensaje = encoding::bytes("mensaje secreto")
+  aad = encoding::bytes("cabecera")
+  sellado = sello_aes::encrypt(clave.value(), nonce.value(), aad, mensaje)
+  if sellado.is_err()
+    io::eprintln("cifrado: #{sellado.error().to_string()}")
+    return
+
+  io::println("openssl: " + sello_aes::backend_version())
+  io::println("ciphertext: " + encoding::hex_bytes(sellado.ciphertext()))
+  io::println("tag: " + sellado.tag().to_hex())
+
+  abierto = sello_aes::decrypt(clave.value(), nonce.value(), aad, sellado.ciphertext(), sellado.tag())
+  if abierto.is_ok()
+    io::println("plaintext: " + encoding::from_bytes(abierto.value()).value_or("<no utf-8>"))
+  else
+    io::println("plaintext: error #{abierto.error().kind().name()}")
+
+  tag_alterado = sello_aes::tag_from_bytes(encoding::hex_to_bytes("00000000000000000000000000000000").value())
+  manipulado = sello_aes::decrypt(clave.value(), nonce.value(), aad, sellado.ciphertext(), tag_alterado.value())
+  if manipulado.is_err()
+    io::println("tamper: #{manipulado.error().kind().name()}")
+  else
+    io::println("tamper: inesperado")
+
+main = ->
+  run()

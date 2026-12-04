@@ -1,0 +1,6 @@
+lock_version = 1
+manifest = "sha256:ea9055df3ade04bd6deb2b144446bad286fcc293cd9a7e9ca9c5daea7ddf0506"
+
+[root.requires]
+
+[root.dev-requires]

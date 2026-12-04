@@ -1,0 +1,57 @@
+invoke "std/encoding"
+invoke "std/int"
+invoke "std/io"
+invoke "std/optional"
+invoke "std/string"
+invoke "std/time"
+invoke "../src/lib"
+
+patron = (cantidad: int) -> vector<byte>
+  mut salida: vector<byte> = []
+  mut i = 0
+  while i < cantidad
+    salida.push(uint8_t::try_from(i % 256).value())
+    i += 1
+  salida
+
+run = -> void
+  clave = sello_aes::key_from_bytes(encoding::hex_to_bytes("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f").value())
+  nonce = sello_aes::nonce_from_bytes(encoding::hex_to_bytes("aabbccddeeff001122334455").value())
+  if clave.is_err() or nonce.is_err()
+    io::eprintln("no se pudo preparar la clave o el nonce")
+    return
+
+  datos = patron(65536)
+  aad = patron(4096)
+  referencia = sello_aes::encrypt(clave.value(), nonce.value(), aad, datos)
+  if referencia.is_err()
+    io::eprintln("cifrado de referencia: #{referencia.error().to_string()}")
+    return
+
+  mut vueltas = 200
+  mut inicio = time::monotonic_millis()
+  mut i = 0
+  mut total = 0
+  while i < vueltas
+    sellado = sello_aes::encrypt(clave.value(), nonce.value(), aad, datos)
+    if sellado.is_ok()
+      total += int::try_from(sellado.ciphertext().size()).value_or(0)
+    i += 1
+  mut fin = time::monotonic_millis()
+  io::println("aes-256-gcm seal: #{vueltas} x 64 KiB + 4 KiB AAD en #{fin - inicio} ms (#{total} bytes)")
+
+  inicio = time::monotonic_millis()
+  i = 0
+  total = 0
+  while i < vueltas
+    abierto = sello_aes::decrypt(clave.value(), nonce.value(), aad, referencia.ciphertext(), referencia.tag())
+    if abierto.is_ok()
+      total += int::try_from(abierto.value().size()).value_or(0)
+    i += 1
+  fin = time::monotonic_millis()
+  io::println("aes-256-gcm open: #{vueltas} x 64 KiB + 4 KiB AAD en #{fin - inicio} ms (#{total} bytes)")
+
+  io::println("openssl: " + sello_aes::backend_version())
+
+main = ->
+  run()

@@ -1,0 +1,228 @@
+realm sello_aes
+
+-- Operaciones de `sello-aes`: construcción validada de clave, nonce y tag,
+-- cifrado y descifrado AES-256-GCM. La memoria de salida la posee el shim;
+-- PenguScript solo copia texto y nunca libera punteros nativos.
+
+invoke "std/encoding"
+invoke "std/ffi"
+invoke "std/int"
+invoke "std/optional"
+invoke "std/vector"
+invoke "../../sello/src/sello"
+invoke "../bindings/sello_aes/sello_aes"
+invoke "./types"
+
+const AES_OK = 0
+const AES_INVALID_KEY = 1
+const AES_INVALID_NONCE = 2
+const AES_INVALID_TAG = 3
+const AES_AUTHENTICATION_FAILED = 4
+const AES_INPUT_TOO_LARGE = 5
+const AES_BACKEND_FAILURE = 6
+
+const ZERO_KEY: array<uint8_t, 32> = array<uint8_t, 32>[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+const ZERO_NONCE: array<uint8_t, 12> = array<uint8_t, 12>[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+const ZERO_TAG: array<uint8_t, 16> = array<uint8_t, 16>[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+-- Versión mayor de la cabecera de OpenSSL con la que se compiló el shim.
+backend_major = -> int
+  sello_aes_native::sello_aes_backend_major()
+
+-- Texto de versión de OpenSSL en tiempo de ejecución.
+backend_version = -> string
+  sello_aes_native::sello_aes_backend_version()
+
+_error_message = (kind: int) -> string
+  if kind == AES_INVALID_KEY
+    "la clave AES-256 debe tener 32 bytes"
+  else if kind == AES_INVALID_NONCE
+    "el nonce GCM debe tener 12 bytes"
+  else if kind == AES_INVALID_TAG
+    "el tag GCM debe tener 16 bytes"
+  else if kind == AES_AUTHENTICATION_FAILED
+    "la autenticación AES-GCM falló: cifrado, AAD, nonce o tag alterados"
+  else if kind == AES_INPUT_TOO_LARGE
+    "la entrada supera el tamaño máximo del binding"
+  else
+    "OpenSSL rechazó la operación AES-GCM"
+
+_error_kind = (kind: int) -> AeadErrorKind
+  if kind == AES_INVALID_KEY
+    AeadErrorKind::InvalidKey
+  else if kind == AES_INVALID_NONCE
+    AeadErrorKind::InvalidNonce
+  else if kind == AES_INVALID_TAG
+    AeadErrorKind::InvalidTag
+  else if kind == AES_AUTHENTICATION_FAILED
+    AeadErrorKind::AuthenticationFailed
+  else if kind == AES_INPUT_TOO_LARGE
+    AeadErrorKind::InputTooLarge
+  else
+    AeadErrorKind::BackendFailure
+
+_error_from_status = (kind: int) -> AeadError
+  AeadError(_error_kind(kind), _error_message(kind))
+
+_key_vector = (datos: array<uint8_t, 32>) -> vector<byte>
+  mut salida: vector<byte> = []
+  mut i = 0
+  while i < 32
+    salida.push(datos[i])
+    i += 1
+  salida
+
+_nonce_vector = (datos: array<uint8_t, 12>) -> vector<byte>
+  mut salida: vector<byte> = []
+  mut i = 0
+  while i < 12
+    salida.push(datos[i])
+    i += 1
+  salida
+
+_tag_vector = (datos: array<uint8_t, 16>) -> vector<byte>
+  mut salida: vector<byte> = []
+  mut i = 0
+  while i < 16
+    salida.push(datos[i])
+    i += 1
+  salida
+
+_key_array = (datos: vector<byte>) -> array<uint8_t, 32>
+  mut salida = ZERO_KEY
+  mut i = 0
+  while i < 32
+    salida[i] = datos[i]
+    i += 1
+  salida
+
+_nonce_array = (datos: vector<byte>) -> array<uint8_t, 12>
+  mut salida = ZERO_NONCE
+  mut i = 0
+  while i < 12
+    salida[i] = datos[i]
+    i += 1
+  salida
+
+_tag_array = (datos: vector<byte>) -> array<uint8_t, 16>
+  mut salida = ZERO_TAG
+  mut i = 0
+  while i < 16
+    salida[i] = datos[i]
+    i += 1
+  salida
+
+_ok_key = (bytes: array<uint8_t, 32>) -> KeyResult
+  KeyResult(bytes, none, true)
+
+_err_key = (tipo: AeadErrorKind, mensaje: string) -> KeyResult
+  KeyResult(ZERO_KEY, AeadError(tipo, mensaje), false)
+
+-- Construye una clave AES-256 desde 32 bytes exactos.
+key_from_bytes = (datos: vector<byte>) -> KeyResult
+  if int::try_from(datos.size()).value_or(0) != 32
+    return _err_key(AeadErrorKind::InvalidKey, "la clave AES-256 debe tener 32 bytes")
+  _ok_key(_key_array(datos))
+
+_ok_nonce = (bytes: array<uint8_t, 12>) -> NonceResult
+  NonceResult(bytes, none, true)
+
+_err_nonce = (tipo: AeadErrorKind, mensaje: string) -> NonceResult
+  NonceResult(ZERO_NONCE, AeadError(tipo, mensaje), false)
+
+-- Construye un nonce GCM desde 12 bytes exactos.
+nonce_from_bytes = (datos: vector<byte>) -> NonceResult
+  if int::try_from(datos.size()).value_or(0) != 12
+    return _err_nonce(AeadErrorKind::InvalidNonce, "el nonce GCM debe tener 12 bytes")
+  _ok_nonce(_nonce_array(datos))
+
+-- Genera un nonce nuevo con la entropía del sistema. Úsalo una sola vez por
+-- mensaje y clave; no hay estado global ni contador compartido.
+nonce_random = -> NonceResult
+  azar = sello::random_bytes(12)
+  if azar.is_err()
+    return _err_nonce(AeadErrorKind::EntropyUnavailable, "no hay entropía para generar un nonce GCM")
+  datos = azar.value()
+  if int::try_from(datos.size()).value_or(0) != 12
+    return _err_nonce(AeadErrorKind::BackendFailure, "la fuente de entropía devolvió un tamaño inesperado")
+  _ok_nonce(_nonce_array(datos))
+
+_ok_tag = (bytes: array<uint8_t, 16>) -> TagResult
+  TagResult(bytes, none, true)
+
+_err_tag = (tipo: AeadErrorKind, mensaje: string) -> TagResult
+  TagResult(ZERO_TAG, AeadError(tipo, mensaje), false)
+
+-- Construye un tag GCM desde 16 bytes exactos.
+tag_from_bytes = (datos: vector<byte>) -> TagResult
+  if int::try_from(datos.size()).value_or(0) != 16
+    return _err_tag(AeadErrorKind::InvalidTag, "el tag GCM debe tener 16 bytes")
+  _ok_tag(_tag_array(datos))
+
+_ok_seal = (ciphertext: vector<byte>, tag: array<uint8_t, 16>) -> SealResult
+  SealResult(ciphertext, tag, none, true)
+
+_err_seal = (error: AeadError) -> SealResult
+  SealResult(vector<byte>[], ZERO_TAG, error, false)
+
+_ok_open = (plaintext: vector<byte>) -> OpenResult
+  OpenResult(plaintext, none, true)
+
+_err_open = (error: AeadError) -> OpenResult
+  OpenResult(vector<byte>[], error, false)
+
+encrypt_with_key = (clave: AesKey, nonce: Nonce, aad: vector<byte>, plano: vector<byte>) -> SealResult
+  clave_texto = encoding::bytes_text_raw(_key_vector(clave.bytes()))
+  nonce_texto = encoding::bytes_text_raw(_nonce_vector(nonce.bytes()))
+  aad_texto = encoding::bytes_text_raw(aad)
+  plano_texto = encoding::bytes_text_raw(plano)
+  medido = sello_aes_native::sello_aes_seal_measure(plano_texto, #plano_texto)
+  if medido.ok == 0
+    return _err_seal(_error_from_status(medido.kind))
+  mut buffer = ffi::cstring("", medido.needed)
+  escrito = sello_aes_native::sello_aes_seal(clave_texto, #clave_texto, nonce_texto, #nonce_texto, aad_texto, #aad_texto, plano_texto, #plano_texto, mut ref(buffer), medido.needed)
+  if escrito.ok == 0
+    return _err_seal(_error_from_status(escrito.kind))
+  decodificado = encoding::hex_to_bytes(buffer.text())
+  if decodificado.is_none()
+    return _err_seal(AeadError(AeadErrorKind::BackendFailure, "OpenSSL devolvió una salida hexadecimal inválida"))
+  combinado = decodificado.value()
+  if int::try_from(combinado.size()).value_or(0) < 16
+    return _err_seal(AeadError(AeadErrorKind::BackendFailure, "OpenSSL devolvió un resultado AES-GCM incompleto"))
+  limite = int::try_from(combinado.size()).value_or(0) - 16
+  mut cifrado: vector<byte> = []
+  mut i = 0
+  while i < limite
+    cifrado.push(combinado[i])
+    i += 1
+  mut etiqueta = ZERO_TAG
+  mut j = 0
+  while j < 16
+    etiqueta[j] = combinado[i + j]
+    j += 1
+  _ok_seal(cifrado, etiqueta)
+
+decrypt_with_key = (clave: AesKey, nonce: Nonce, aad: vector<byte>, cifrado: vector<byte>, etiqueta: GcmTag) -> OpenResult
+  clave_texto = encoding::bytes_text_raw(_key_vector(clave.bytes()))
+  nonce_texto = encoding::bytes_text_raw(_nonce_vector(nonce.bytes()))
+  aad_texto = encoding::bytes_text_raw(aad)
+  cifrado_texto = encoding::bytes_text_raw(cifrado)
+  etiqueta_texto = encoding::bytes_text_raw(_tag_vector(etiqueta.bytes()))
+  medido = sello_aes_native::sello_aes_open_measure(cifrado_texto, #cifrado_texto, etiqueta_texto, #etiqueta_texto)
+  if medido.ok == 0
+    return _err_open(_error_from_status(medido.kind))
+  mut buffer = ffi::cstring("", medido.needed)
+  abierto = sello_aes_native::sello_aes_open(clave_texto, #clave_texto, nonce_texto, #nonce_texto, aad_texto, #aad_texto, cifrado_texto, #cifrado_texto, etiqueta_texto, #etiqueta_texto, mut ref(buffer), medido.needed)
+  if abierto.ok == 0
+    return _err_open(_error_from_status(abierto.kind))
+  decodificado = encoding::hex_to_bytes(buffer.text())
+  if decodificado.is_none()
+    return _err_open(AeadError(AeadErrorKind::BackendFailure, "OpenSSL devolvió una salida hexadecimal inválida"))
+  _ok_open(decodificado.value())
+
+-- Funciones libres sin el contenedor `AesGcm`.
+encrypt = (key: AesKey, nonce: Nonce, aad: vector<byte>, plaintext: vector<byte>) -> SealResult
+  encrypt_with_key(key, nonce, aad, plaintext)
+
+decrypt = (key: AesKey, nonce: Nonce, aad: vector<byte>, ciphertext: vector<byte>, tag: GcmTag) -> OpenResult
+  decrypt_with_key(key, nonce, aad, ciphertext, tag)

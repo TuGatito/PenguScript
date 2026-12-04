@@ -6,6 +6,31 @@ sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 
 ## Fase 10: familias de paquetes oficiales
 
+- **F10.4 — `sello-aes` (binding opcional, primer corte)**: añadido
+  `packages/sello-aes`, un paquete `kind = "cpp"` que envuelve AES-256-GCM con
+  EVP de OpenSSL 3 (Apache-2.0). Fija `upstream = "openssl"`, versión 3.0.0 de
+  referencia, fuente y checksum publicado en `[binding]`; no vendoriza el árbol
+  y enlaza la biblioteca del sistema con `links = ["crypto"]`, así que
+  `pengu audit` reporta el checksum como declarativo. Incluye `LICENSE`
+  Apache-2.0, `NOTICE`, `native/` (cabecera y shim), `.d.pengu` generado por
+  `pengu bindgen`, README, ejemplo, benchmark y API generada con `pengu doc`.
+  La API expone `AesKey` (32 bytes), `Nonce` (12), `GcmTag` (16), `AesGcm`,
+  `encrypt`/`decrypt`, `key_from_bytes`, `nonce_from_bytes`, `nonce_random`,
+  `tag_from_bytes`, `backend_major`/`backend_version` y un `AeadErrorKind`
+  estable. `seal` es una palabra clave del lenguaje: la semántica de
+  `seal`/`open` del contrato se ofrece como `encrypt`/`decrypt`. El paquete no
+  modifica la API pura de `sello` y no se presenta como librería pura.
+- `packages/sello-aes` cubre vectores NIST CAVS
+  `gcmEncryptExtIV256.rsp` (AES-256, IV 96, tag 128), plaintext vacío y de
+  1 MiB, AAD, clave/nonce/tag/AAD alterados, ciphertext truncado, longitudes
+  mal formadas, roundtrip, `AesGcm`, nonce aleatorio, borrado de clave y ABI
+  del struct de estado. `tests/packages/sello_aes.test.ts` ejecuta la suite,
+  el ejemplo, la auditoría, `pengu bindgen --check`, el rechazo E0812 en
+  `--target js` y compila el shim con `-Wall -Wextra -Werror`. Documenta que
+  reutilizar un nonce rompe GCM y que no hay promesa de seguridad sobre
+  OpenSSL; no hay TLS ni firmas todavía (`sello-tls` y `sello-sign` siguen
+  pendientes).
+
 - **F10.3 — `sello` puro**: añadido `packages/sello`, un paquete
   `kind = "pengu"` con `Algorithm`, `Digest`, `Secret`, `Uuid`, `ErrorKind`,
   `Error` y los resultados concretos `DigestResult`, `BytesResult`,

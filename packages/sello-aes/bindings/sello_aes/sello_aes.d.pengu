@@ -1,0 +1,20 @@
+-- Enlaces generados por «pengu bindgen» desde sello_aes.h.
+-- Plataforma: linux x64 (LP64).
+-- No edites este archivo a mano: vuelve a ejecutar bindgen.
+
+realm sello_aes_native
+
+invoke "std/ffi"
+
+rune sello_aes_status
+  ok: int
+  kind: int
+  needed: size_t
+
+extern "C"
+  sello_aes_backend_major = () -> int
+  sello_aes_backend_version = () -> string
+  sello_aes_seal_measure = (plaintext: string, plaintext_len: size_t) -> sello_aes_status
+  sello_aes_seal = (key: string, key_len: size_t, nonce: string, nonce_len: size_t, aad: string, aad_len: size_t, plaintext: string, plaintext_len: size_t, mut out: ref<ffi::CString>, cap: size_t) -> sello_aes_status
+  sello_aes_open_measure = (ciphertext: string, ciphertext_len: size_t, tag: string, tag_len: size_t) -> sello_aes_status
+  sello_aes_open = (key: string, key_len: size_t, nonce: string, nonce_len: size_t, aad: string, aad_len: size_t, ciphertext: string, ciphertext_len: size_t, tag: string, tag_len: size_t, mut out: ref<ffi::CString>, cap: size_t) -> sello_aes_status

@@ -1,0 +1,275 @@
+realm sello_aes
+
+-- Tipos públicos de `sello-aes`: clave, nonce, tag, errores y resultados.
+--
+-- El codegen de C++ emite los métodos dentro de la definición de cada rune y
+-- los declara antes de las funciones libres del mismo módulo. Por eso los
+-- métodos de estos tipos solo usan funciones de módulos invocados (std/,
+-- sello y bindings) y las operaciones viven en `ops.pengu`.
+
+invoke "std/assert"
+invoke "std/encoding"
+invoke "std/int"
+invoke "std/optional"
+invoke "std/string"
+invoke "std/vector"
+invoke "../../sello/src/sello"
+
+omen AeadErrorKind
+  InvalidKey
+  InvalidNonce
+  InvalidTag
+  AuthenticationFailed
+  InputTooLarge
+  EntropyUnavailable
+  BackendFailure
+
+enchanting AeadErrorKind
+  name = -> string
+    match @
+      when InvalidKey then "invalid_key"
+      when InvalidNonce then "invalid_nonce"
+      when InvalidTag then "invalid_tag"
+      when AuthenticationFailed then "authentication_failed"
+      when InputTooLarge then "input_too_large"
+      when EntropyUnavailable then "entropy_unavailable"
+      when BackendFailure then "backend_failure"
+
+rune AeadError
+  _kind: AeadErrorKind
+  _message: string
+
+  constructor(kind: AeadErrorKind, message: string)
+    @_kind = kind
+    @_message = message
+
+enchanting AeadError
+  kind = -> AeadErrorKind
+    @_kind
+
+  message = -> string
+    @_message
+
+  to_string = -> string
+    "#{@_kind.name()}: #{@_message}"
+
+rune AesKey
+  _bytes: array<uint8_t, 32>
+
+  constructor(bytes: array<uint8_t, 32>)
+    @_bytes = bytes
+
+enchanting AesKey
+  bytes = -> array<uint8_t, 32>
+    @_bytes
+
+  len = -> int
+    32
+
+  is_empty = -> bool
+    false
+
+  -- Sobrescribe la copia local con ceros mediante la primitiva de borrado de
+  -- `sello`. No puede borrar copias que el runtime, OpenSSL o el llamador ya
+  -- hayan hecho.
+  mut zeroize = -> void
+    mut copia: vector<byte> = []
+    mut i = 0
+    while i < 32
+      copia.push(@_bytes[i])
+      i += 1
+    sello::zeroize( mut copia)
+    i = 0
+    while i < 32
+      @_bytes[i] = copia[i]
+      i += 1
+
+rune KeyResult
+  _key: array<uint8_t, 32>
+  _error: AeadError?
+  _ok: bool
+
+  constructor(key: array<uint8_t, 32>, error: AeadError?, ok: bool)
+    @_key = key
+    @_error = error
+    @_ok = ok
+
+enchanting KeyResult
+  is_ok = -> bool
+    @_ok
+
+  is_err = -> bool
+    not @_ok
+
+  value = -> AesKey
+    if not @_ok
+      assert::fail("KeyResult::value sobre un error")
+    AesKey(@_key)
+
+  error = -> AeadError
+    if @_ok
+      assert::fail("KeyResult::error sobre un valor")
+    @_error.value()
+
+rune Nonce
+  _bytes: array<uint8_t, 12>
+
+  constructor(bytes: array<uint8_t, 12>)
+    @_bytes = bytes
+
+enchanting Nonce
+  bytes = -> array<uint8_t, 12>
+    @_bytes
+
+  len = -> int
+    12
+
+  is_empty = -> bool
+    false
+
+  to_hex = -> string
+    mut salida: vector<byte> = []
+    mut i = 0
+    while i < 12
+      salida.push(@_bytes[i])
+      i += 1
+    encoding::hex_bytes(salida)
+
+rune NonceResult
+  _nonce: array<uint8_t, 12>
+  _error: AeadError?
+  _ok: bool
+
+  constructor(nonce: array<uint8_t, 12>, error: AeadError?, ok: bool)
+    @_nonce = nonce
+    @_error = error
+    @_ok = ok
+
+enchanting NonceResult
+  is_ok = -> bool
+    @_ok
+
+  is_err = -> bool
+    not @_ok
+
+  value = -> Nonce
+    if not @_ok
+      assert::fail("NonceResult::value sobre un error")
+    Nonce(@_nonce)
+
+  error = -> AeadError
+    if @_ok
+      assert::fail("NonceResult::error sobre un valor")
+    @_error.value()
+
+rune GcmTag
+  _bytes: array<uint8_t, 16>
+
+  constructor(bytes: array<uint8_t, 16>)
+    @_bytes = bytes
+
+enchanting GcmTag
+  bytes = -> array<uint8_t, 16>
+    @_bytes
+
+  len = -> int
+    16
+
+  is_empty = -> bool
+    false
+
+  to_hex = -> string
+    mut salida: vector<byte> = []
+    mut i = 0
+    while i < 16
+      salida.push(@_bytes[i])
+      i += 1
+    encoding::hex_bytes(salida)
+
+rune TagResult
+  _tag: array<uint8_t, 16>
+  _error: AeadError?
+  _ok: bool
+
+  constructor(tag: array<uint8_t, 16>, error: AeadError?, ok: bool)
+    @_tag = tag
+    @_error = error
+    @_ok = ok
+
+enchanting TagResult
+  is_ok = -> bool
+    @_ok
+
+  is_err = -> bool
+    not @_ok
+
+  value = -> GcmTag
+    if not @_ok
+      assert::fail("TagResult::value sobre un error")
+    GcmTag(@_tag)
+
+  error = -> AeadError
+    if @_ok
+      assert::fail("TagResult::error sobre un valor")
+    @_error.value()
+
+rune SealResult
+  _ciphertext: vector<byte>
+  _tag: array<uint8_t, 16>
+  _error: AeadError?
+  _ok: bool
+
+  constructor(ciphertext: vector<byte>, tag: array<uint8_t, 16>, error: AeadError?, ok: bool)
+    @_ciphertext = ciphertext
+    @_tag = tag
+    @_error = error
+    @_ok = ok
+
+enchanting SealResult
+  is_ok = -> bool
+    @_ok
+
+  is_err = -> bool
+    not @_ok
+
+  ciphertext = -> vector<byte>
+    if not @_ok
+      assert::fail("SealResult::ciphertext sobre un error")
+    @_ciphertext
+
+  tag = -> GcmTag
+    if not @_ok
+      assert::fail("SealResult::tag sobre un error")
+    GcmTag(@_tag)
+
+  error = -> AeadError
+    if @_ok
+      assert::fail("SealResult::error sobre un valor")
+    @_error.value()
+
+rune OpenResult
+  _plaintext: vector<byte>
+  _error: AeadError?
+  _ok: bool
+
+  constructor(plaintext: vector<byte>, error: AeadError?, ok: bool)
+    @_plaintext = plaintext
+    @_error = error
+    @_ok = ok
+
+enchanting OpenResult
+  is_ok = -> bool
+    @_ok
+
+  is_err = -> bool
+    not @_ok
+
+  value = -> vector<byte>
+    if not @_ok
+      assert::fail("OpenResult::value sobre un error")
+    @_plaintext
+
+  error = -> AeadError
+    if @_ok
+      assert::fail("OpenResult::error sobre un valor")
+    @_error.value()

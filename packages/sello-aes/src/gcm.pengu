@@ -1,0 +1,28 @@
+realm sello_aes
+
+-- Contenedor `AesGcm` del contrato F10.0. Vive en su propio módulo porque el
+-- codegen de C++ declara los métodos dentro del rune antes de las funciones
+-- libres del módulo; así los métodos pueden llamar a `ops.pengu`, que se emite
+-- antes. Guarda los bytes de la clave, no otro rune, porque el codegen exige
+-- un constructor por defecto para los campos de tipo rune.
+
+invoke "./types"
+invoke "./ops"
+
+rune AesGcm
+  _bytes: array<uint8_t, 32>
+
+  constructor(key: AesKey)
+    @_bytes = key.bytes()
+
+enchanting AesGcm
+  key_len = -> int
+    32
+
+  -- Cifra y autentica. Devuelve ciphertext y tag por separado.
+  encrypt = (nonce: Nonce, aad: vector<byte>, plaintext: vector<byte>) -> SealResult
+    encrypt_with_key(AesKey(@_bytes), nonce, aad, plaintext)
+
+  -- Verifica el tag y descifra. Si la autenticación falla no devuelve plaintext.
+  decrypt = (nonce: Nonce, aad: vector<byte>, ciphertext: vector<byte>, tag: GcmTag) -> OpenResult
+    decrypt_with_key(AesKey(@_bytes), nonce, aad, ciphertext, tag)

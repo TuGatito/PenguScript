@@ -1,16 +1,18 @@
 # Librerías y bindings de PenguScript
 
-Estado: **F10.3, `sello` puro implementado; `bruma` y `bruma-yaml` ya
-cerraron sus cortes; `eco`, `vela` y los bindings nativos de `sello` siguen
-pendientes**. F8 fijó la constitución del ecosistema: qué es una librería pura,
-un binding y una capa híbrida. F10.0 clasifica las familias oficiales de la
-fase 10, su inclusión condicional y el contrato de API. `bruma` existe como
-paquete `kind = "pengu"` en `packages/bruma` con JSON, TOML, CSV y esquemas;
-`bruma-yaml` existe como binding `kind = "cpp"` en `packages/bruma-yaml` sobre
-libyaml 0.2.5, con límites, árbol vendorizado y auditoría. `sello` existe como
-paquete `kind = "pengu"` en `packages/sello` con SHA-256/512/SHA3-256, HMAC,
-HKDF, PBKDF2, comparación constante, borrado, entropía y UUID v4/v7; sus
-bindings `sello-tls`, `sello-aes` y `sello-sign` todavía no existen.
+Estado: **F10.4 en curso: `sello-aes` implementado; `sello-tls` y
+`sello-sign` pendientes; `eco` y `vela` pendientes**. F8 fijó la constitución
+del ecosistema: qué es una librería pura, un binding y una capa híbrida. F10.0
+clasifica las familias oficiales de la fase 10, su inclusión condicional y el
+contrato de API. `bruma` existe como paquete `kind = "pengu"` en
+`packages/bruma` con JSON, TOML, CSV y esquemas; `bruma-yaml` existe como
+binding `kind = "cpp"` en `packages/bruma-yaml` sobre libyaml 0.2.5, con
+límites, árbol vendorizado y auditoría. `sello` existe como paquete
+`kind = "pengu"` en `packages/sello` con SHA-256/512/SHA3-256, HMAC, HKDF,
+PBKDF2, comparación constante, borrado, entropía y UUID v4/v7. `sello-aes`
+existe como binding `kind = "cpp"` en `packages/sello-aes` sobre EVP de
+OpenSSL 3 (Apache-2.0), sin vendorizar, con vectores NIST y auditoría
+declarativa; `sello-tls` y `sello-sign` todavía no existen.
 
 No es una lista de deseos. Es el contrato que deben cumplir las librerías
 oficiales y la guía que deben seguir las de terceros.
@@ -476,6 +478,22 @@ los constructores UUID se exponen como funciones libres (`digest_from_hex`,
 `secret_from_bytes`, `uuid_parse`, `uuid_v4`, `uuid_v7`); la semántica y los
 errores son los del contrato.
 
+Implementación F10.4 (primer corte): `packages/sello-aes` es `kind = "cpp"` y
+envuelve la API EVP de OpenSSL 3 (Apache-2.0) con `links = ["crypto"]`. No hay
+árbol vendorizado: `[binding]` fija OpenSSL 3.0.0 como referencia mínima y su
+checksum publicado, que `pengu audit` reporta como declarativo; la versión
+enlazada se consulta con `sello_aes::backend_version()`. La API expone `AesKey`
+(32 bytes), `Nonce` (12), `GcmTag` (16), `AesGcm`, `encrypt`/`decrypt` y
+errores propios (`invalid_key`, `invalid_nonce`, `invalid_tag`,
+`authentication_failed`, `input_too_large`, `entropy_unavailable`,
+`backend_failure`); `seal` es una palabra clave del lenguaje, así que los
+nombres son `encrypt`/`decrypt` con la semántica del contrato. El paquete no
+modifica la API pura de `sello` y no se presenta como puro. La suite cubre
+vectores NIST CAVS `gcmEncryptExtIV256.rsp`, plaintext vacío y de 1 MiB,
+AAD, nonce/clave/tag/AAD alterados, ciphertext truncado, longitudes inválidas,
+ABI del struct de estado y la frontera nativa. No hay paridad JavaScript:
+`--target js` responde E0812.
+
 #### 9.6.3 `eco` — logs y eventos
 
 Realm `eco`, paquete `kind = "pengu"`. No hay logger global: el usuario crea y
@@ -594,7 +612,7 @@ Criterios transversales:
 | F10.1 | `bruma` puro: JSON, TOML y CSV | **Completado**: vectores, límites, ida y vuelta y API docs |
 | F10.2 | `bruma-yaml` como binding opcional | **Completado**: libyaml 0.2.5 fijado, LICENSE/NOTICE, límites y auditoría |
 | F10.3 | `sello` puro: hashes, HMAC, HKDF, PBKDF2, comparación, zeroize, entropía y UUID | **Completado**: vectores FIPS/RFC, fallo de entropía, cero estado global, paridad C++/JS |
-| F10.4 | `sello-tls`, `sello-aes` y `sello-sign` como bindings opcionales | Upstream, versión, checksum, ABI, ciclo de vida y auditoría |
+| F10.4 | `sello-tls`, `sello-aes` y `sello-sign` como bindings opcionales | **En curso**: `sello-aes` entregado con OpenSSL, vectores NIST, ABI, ciclo de vida y auditoría; `sello-tls` y `sello-sign` pendientes |
 | F10.5 | `eco` puro | Niveles, campos, sinks, errores y formato determinista |
 | F10.6 | `vela` puro | Capas, precedencia, procedencia, entorno y tipos |
 | F10.7 | Integración de las cuatro familias | Ejemplos, benchmarks, paridad/divergencia JS, `pengu audit` y CI |

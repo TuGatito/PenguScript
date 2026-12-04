@@ -92,9 +92,10 @@ oficiales de la fase 10 —`bruma`, `sello`, `eco` y `vela`— se instalan como
 paquetes separados y sus núcleos son puros. `bruma` ya está disponible en
 [`packages/bruma`](packages/bruma): JSON, TOML y CSV sin código nativo.
 `bruma-yaml` está disponible en [`packages/bruma-yaml`](packages/bruma-yaml)
-como binding C++ opcional sobre libyaml 0.2.5, con límites y auditoría. Los
-demás bindings opcionales
-(`sello-tls`, `sello-aes`, `sello-sign`) son paquetes
+como binding C++ opcional sobre libyaml 0.2.5, con límites y auditoría.
+`sello-aes` está disponible en [`packages/sello-aes`](packages/sello-aes) como
+binding C++ opcional de AES-256-GCM sobre EVP de OpenSSL 3, con vectores NIST.
+Los demás bindings opcionales (`sello-tls`, `sello-sign`) son paquetes
 independientes: solo añaden código nativo si se declaran como dependencia. El
 contrato de F10.0, la matriz de cobertura y el orden de entrega están en
 [docs/libraries.md](docs/libraries.md#9-fase-10--familias-de-paquetes-oficiales).
