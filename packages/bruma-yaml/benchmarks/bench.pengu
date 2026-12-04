@@ -1,0 +1,55 @@
+invoke "std/int"
+invoke "std/io"
+invoke "std/string"
+invoke "std/time"
+invoke "../../bruma/src/bruma"
+invoke "../src/lib"
+
+yaml_text = "servicio: api\npuerto: 8080\ntags:\n  - prod\n  - eu\nactivo: true\n"
+objeto_text = "base: &b {x: 1, y: [2, 3]}\ncopia: *b\n"
+
+measure = (nombre: string, vueltas: int, trabajo: function<() -> int>) -> int
+  inicio = time::monotonic_millis()
+  mut total = 0
+  mut i = 0
+  while i < vueltas
+    total += trabajo()
+    i += 1
+  fin = time::monotonic_millis()
+  io::println("#{nombre}: #{vueltas} vueltas en #{fin - inicio} ms")
+  total
+
+bench_parse = -> int
+  documento = bruma_yaml::parse_yaml(yaml_text)
+  if documento.is_ok()
+    int::try_from(bruma::length(documento.value())).value_or(0)
+  else
+    0
+
+bench_alias = -> int
+  documento = bruma_yaml::parse_yaml(objeto_text)
+  if documento.is_ok()
+    int::try_from(bruma::length(documento.value())).value_or(0)
+  else
+    0
+
+bench_emit = -> int
+  documento = bruma_yaml::parse_yaml(yaml_text)
+  if documento.is_ok()
+    int::try_from(bruma_yaml::to_yaml(documento.value()).value().char_count()).value_or(0)
+  else
+    0
+
+bench_validate = -> int
+  if bruma_yaml::validate_yaml(yaml_text).is_none()
+    1
+  else
+    0
+
+main = ->
+  mut total = 0
+  total += measure("yaml-parse", 1000, bench_parse)
+  total += measure("yaml-alias", 1000, bench_alias)
+  total += measure("yaml-emit", 1000, bench_emit)
+  total += measure("yaml-validate", 1000, bench_validate)
+  io::println("checksum: #{total}")

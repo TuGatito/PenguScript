@@ -1,0 +1,23 @@
+bruma-yaml
+==========
+
+Este paquete es un binding opcional de PenguScript sobre libyaml.
+
+Upstream: libyaml
+Versión:  0.2.5
+Licencia: MIT (texto en vendor/libyaml/License)
+Fuente:   https://github.com/yaml/libyaml/archive/refs/tags/0.2.5.tar.gz
+Tarball:  sha256:fa240dbf262be053f3898006d502d514936c818e422afdcf33921c63bed9bf2e
+Autor:    Kirill Simonov y colaboradores de libyaml
+
+El árbol vendorizado conserva la licencia y el ReadMe de libyaml. Para
+compilar sin los scripts de configure/CMake se añadieron dos archivos
+generados/localizados:
+
+- vendor/libyaml/src/config.h fija YAML_VERSION_* de 0.2.5.
+- vendor/libyaml/src/yaml_private.h incluye config.h sin la guarda
+  HAVE_CONFIG_H, porque el plan nativo de PenguScript no pasa defines.
+
+El shim native/src/bruma_yaml.c, la cabecera native/include/bruma_yaml.h y
+la capa PenguScript de src/lib.pengu son código de PenguScript bajo MIT.
+Los límites de seguridad y la frontera nativa se documentan en README.md.

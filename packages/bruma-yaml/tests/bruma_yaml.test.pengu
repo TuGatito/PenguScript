@@ -1,0 +1,139 @@
+invoke "std/test"
+invoke "../../bruma/src/bruma"
+invoke "../src/lib"
+
+main = ->
+  -- Opciones seguras por defecto.
+  test::equal<int>(bruma_yaml::YamlOptions::safe().max_depth, 128)
+  test::equal<int>(bruma_yaml::default_options().max_nodes, 100000)
+  test::is_true(bruma_yaml::YamlOptions::safe().reject_duplicate_keys)
+
+  -- Bloque, flujo, escalares y orden de claves.
+  documento = bruma_yaml::parse_yaml("servicio: api\npuerto: 8080\nratio: 1.5\nactivo: true\nnada: null\ntags:\n  - prod\n  - eu\n")
+  test::is_true(documento.is_ok())
+  valor = documento.value()
+  test::equal<string>(bruma::to_json(valor), "{\"servicio\":\"api\",\"puerto\":8080,\"ratio\":1.5,\"activo\":true,\"nada\":null,\"tags\":[\"prod\",\"eu\"]}")
+  test::equal<int>(bruma::as_int(bruma::get(valor, "puerto").value()).value_or(0), 8080)
+
+  flujo = bruma_yaml::parse_yaml("{a: [1, 2], b: {c: d}}")
+  test::is_true(flujo.is_ok())
+  test::equal<string>(bruma::to_json(flujo.value()), "{\"a\":[1,2],\"b\":{\"c\":\"d\"}}")
+
+  -- Textos multilínea literal y plegado.
+  literal = bruma_yaml::parse_yaml("texto: |\n  uno\n  dos\n")
+  test::is_true(literal.is_ok())
+  test::equal<string>(bruma::as_text(bruma::get(literal.value(), "texto").value()).value_or(""), "uno\ndos\n")
+  plegado = bruma_yaml::parse_yaml("texto: >\n  uno\n  dos\n")
+  test::is_true(plegado.is_ok())
+  test::equal<string>(bruma::as_text(bruma::get(plegado.value(), "texto").value()).value_or(""), "uno dos\n")
+
+  -- Anclas y alias: el alias copia el valor anclado.
+  anclas = bruma_yaml::parse_yaml("base: &b {x: 1, y: [2, 3]}\ncopia: *b\n")
+  test::is_true(anclas.is_ok())
+  test::equal<string>(bruma::to_json(bruma::get(anclas.value(), "copia").value()), "{\"x\":1,\"y\":[2,3]}")
+
+  -- Etiquetas estándar y rechazo de etiquetas personalizadas.
+  enteros = bruma_yaml::parse_yaml("a: !!int \"42\"\nb: !!str 42\n")
+  test::is_true(enteros.is_ok())
+  test::equal<int>(bruma::as_int(bruma::get(enteros.value(), "a").value()).value_or(0), 42)
+  test::equal<string>(bruma::as_text(bruma::get(enteros.value(), "b").value()).value_or(""), "42")
+  etiqueta = bruma_yaml::parse_yaml("a: !custom 1\n")
+  test::is_true(etiqueta.is_err())
+  test::equal<string>(etiqueta.error().kind().name(), "unsupported_feature")
+  test::is_true(etiqueta.error().line() >= 1)
+  infinito = bruma_yaml::parse_yaml("a: .inf\n")
+  test::is_true(infinito.is_err())
+  test::equal<string>(infinito.error().kind().name(), "invalid_number")
+  sexagesimal = bruma_yaml::parse_yaml("a: 1:20\n")
+  test::is_true(sexagesimal.is_ok())
+  test::equal<string>(bruma::as_text(bruma::get(sexagesimal.value(), "a").value()).value_or(""), "1:20")
+
+  -- Claves duplicadas y opción explícita para permitirlas.
+  duplicado = bruma_yaml::parse_yaml("a: 1\na: 2\n")
+  test::is_true(duplicado.is_err())
+  test::equal<string>(duplicado.error().kind().name(), "duplicate_key")
+  test::equal<int>(duplicado.error().line(), 2)
+  permitido = bruma_yaml::parse_yaml("a: 1\na: 2\n", bruma_yaml::YamlOptions(128, size_t::from(8388608), 100000, 1000, 1000, false))
+  test::is_true(permitido.is_ok())
+
+  -- Muchas claves: la tabla de duplicados crece sin perder detección.
+  mut muchas = ""
+  mut i = 0
+  while i < 100
+    muchas += "clave#{i}: #{i}\n"
+    i += 1
+  mapa = bruma_yaml::parse_yaml(muchas)
+  test::is_true(mapa.is_ok())
+  test::equal<int>(int::try_from(bruma::length(mapa.value())).value_or(0), 100)
+  repetido = bruma_yaml::parse_yaml(muchas + "clave50: 1\n")
+  test::is_true(repetido.is_err())
+  test::equal<string>(repetido.error().kind().name(), "duplicate_key")
+
+  -- Entrada mal formada con posición.
+  malformado = bruma_yaml::parse_yaml("a: [1, 2\n")
+  test::is_true(malformado.is_err())
+  test::equal<string>(malformado.error().kind().name(), "syntax")
+  test::is_true(malformado.error().line() >= 1)
+  test::is_true(malformado.error().column() >= 1)
+
+  -- Límites de profundidad, tamaño, alias y nodos.
+  profundo = bruma_yaml::parse_yaml("[[[1]]]", bruma_yaml::YamlOptions(2, size_t::from(8388608), 100000, 1000, 1000, true))
+  test::is_true(profundo.is_err())
+  test::equal<string>(profundo.error().kind().name(), "depth_limit")
+  grande = bruma_yaml::parse_yaml("a: 1\n", bruma_yaml::YamlOptions(128, size_t::from(2), 100000, 1000, 1000, true))
+  test::is_true(grande.is_err())
+  test::equal<string>(grande.error().kind().name(), "size_limit")
+  alias_limits = bruma_yaml::parse_yaml("a: &x 1\nb: *x\nc: *x\n", bruma_yaml::YamlOptions(128, size_t::from(8388608), 100000, 1, 1000, true))
+  test::is_true(alias_limits.is_err())
+  test::equal<string>(alias_limits.error().kind().name(), "size_limit")
+  bomba = bruma_yaml::parse_yaml("a: &a [x, x, x, x, x, x, x, x, x, x]\nb: &b [*a, *a, *a, *a, *a, *a, *a, *a, *a, *a]\nc: [*b, *b, *b, *b, *b, *b, *b, *b, *b, *b]\n", bruma_yaml::YamlOptions(128, size_t::from(8388608), 80, 1000, 1000, true))
+  test::is_true(bomba.is_err())
+  test::equal<string>(bomba.error().kind().name(), "size_limit")
+
+  -- Varios documentos y documento vacío.
+  varios = bruma_yaml::parse_all_yaml("---\na: 1\n---\nb: 2\n")
+  test::is_true(varios.is_ok())
+  test::equal<int>(int::try_from(varios.value().size()).value_or(0), 2)
+  test::equal<string>(bruma::to_json(varios.value()[1]), "{\"b\":2}")
+  unico = bruma_yaml::parse_yaml("---\na: 1\n---\nb: 2\n")
+  test::is_true(unico.is_err())
+  test::equal<string>(unico.error().kind().name(), "unsupported_feature")
+  vacio = bruma_yaml::parse_yaml("")
+  test::is_true(vacio.is_err())
+  test::equal<string>(vacio.error().kind().name(), "unexpected_end")
+
+  -- validate_yaml devuelve none o un error posicional.
+  test::is_none(bruma_yaml::validate_yaml("a: 1\n"))
+  fallo_validacion = bruma_yaml::validate_yaml("a: [1, 2\n")
+  test::is_some(fallo_validacion)
+
+  -- Ida y vuelta: Value -> YAML de bloque -> Value.
+  original = bruma_yaml::parse_yaml("nombre: Ana\nedad: 30\nactivo: true\nvacio: []\nobjeto: {}\nhijos:\n  - nombre: Luis\n    edad: 4\n")
+  test::is_true(original.is_ok())
+  emitido = bruma_yaml::to_yaml(original.value())
+  test::is_true(emitido.is_ok())
+  test::is_true(emitido.value().contains("\"nombre\": \"Ana\""))
+  de_vuelta = bruma_yaml::parse_yaml(emitido.value())
+  test::is_true(de_vuelta.is_ok())
+  test::equal<string>(bruma::to_json(de_vuelta.value()), bruma::to_json(original.value()))
+
+  anidado = bruma_yaml::parse_yaml("matriz: [[1, 2], [3]]\n")
+  test::is_true(anidado.is_ok())
+  anidado_yaml = bruma_yaml::to_yaml(anidado.value())
+  test::is_true(anidado_yaml.is_ok())
+  anidado_vuelta = bruma_yaml::parse_yaml(anidado_yaml.value())
+  test::is_true(anidado_vuelta.is_ok())
+  test::equal<string>(bruma::to_json(anidado_vuelta.value()), "{\"matriz\":[[1,2],[3]]}")
+  lista = bruma_yaml::to_yaml(bruma_yaml::parse_yaml("- 1\n- 2\n").value())
+  test::is_true(lista.is_ok())
+  test::equal<string>(lista.value(), "- 1\n- 2\n")
+
+  -- Las fechas YAML se conservan como texto; no se inventan tipos.
+  fecha = bruma_yaml::parse_yaml("cuando: 2020-01-02\n")
+  test::is_true(fecha.is_ok())
+  test::equal<string>(bruma::as_text(bruma::get(fecha.value(), "cuando").value()).value_or(""), "2020-01-02")
+
+  -- Las claves de fusión (`<<`) no se resuelven: se rechazan explícitamente.
+  fusion = bruma_yaml::parse_yaml("base: &b {x: 1}\nobj:\n  <<: *b\n")
+  test::is_true(fusion.is_err())
+  test::equal<string>(fusion.error().kind().name(), "unsupported_feature")

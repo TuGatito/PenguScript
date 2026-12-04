@@ -6,6 +6,29 @@ sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 
 ## Fase 10: familias de paquetes oficiales
 
+- **F10.2 — `bruma-yaml` (binding opcional)**: añadido
+  `packages/bruma-yaml`, un paquete `kind = "cpp"` que envuelve libyaml 0.2.5
+  (MIT) y reutiliza `bruma::Value`. El árbol `vendor/libyaml` queda fijado con
+  versión, fuente y checksum en `[binding]`, con `LICENSE`/`NOTICE`,
+  `bindings/bruma_yaml/bruma_yaml.d.pengu` generado por `pengu bindgen` y
+  `pengu audit` limpio. El shim nativo aplica límites de profundidad, nodos,
+  anclas, alias, tamaño y claves duplicadas, rechaza etiquetas locales y
+  claves de fusión, conserva línea/columna y convierte los errores de libyaml
+  en `bruma::Error`. La API expone `parse_yaml`, `parse_all_yaml`, `to_yaml` y
+  `validate_yaml` (más los alias `parse`, `parse_all` y `stringify`).
+- `packages/bruma-yaml` incluye README, ejemplo, benchmark, API generada con
+  `pengu doc` y una suite con bloques/flujo, multilínea, anclas/alias,
+  etiquetas, duplicados, entrada mal formada, bombas de alias y límites de
+  profundidad/tamaño/nodos, varios documentos, validación e ida y vuelta.
+  `tests/packages/bruma_yaml.test.ts` ejecuta la suite, el ejemplo, la
+  auditoría y `pengu bindgen --check`. El paquete es solo C++: no hay paridad
+  JavaScript y `--target js` falla con E0812.
+- Limitación conocida de F10.2: dentro del monorepositorio el binding invoca
+  `../../bruma/src/bruma`; un checkout Git del repositorio contiene ambos
+  paquetes, pero una copia aislada de solo `packages/bruma-yaml` necesita
+  declarar `bruma` como dependencia y ajustar el `invoke`. `bruma` no depende
+  de `bruma-yaml` y no se duplica código nativo en la familia pura.
+
 - **F10.1 — `bruma` puro**: añadido el paquete `packages/bruma` con
   `Value`/`Member`, `ParseOptions`, `CsvOptions`, `Table`, `ErrorKind`/`Error`
   y los resultados concretos `Result`, `TableResult` y `StringResult`.

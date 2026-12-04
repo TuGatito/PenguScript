@@ -1,0 +1,19 @@
+-- Enlaces generados por «pengu bindgen» desde bruma_yaml.h.
+-- Plataforma: linux x64 (LP64).
+-- No edites este archivo a mano: vuelve a ejecutar bindgen.
+
+realm bruma_yaml_native
+
+invoke "std/ffi"
+
+rune bruma_yaml_status
+  ok: int
+  kind: int
+  line: int
+  column: int
+  needed: size_t
+  documents: int
+
+extern "C"
+  bruma_yaml_measure = (text: string, len: size_t, max_depth: int, max_bytes: size_t, max_nodes: int, max_aliases: int, max_anchors: int, reject_duplicate_keys: int) -> bruma_yaml_status
+  bruma_yaml_emit = (text: string, len: size_t, max_depth: int, max_bytes: size_t, max_nodes: int, max_aliases: int, max_anchors: int, reject_duplicate_keys: int, mut out: ref<ffi::CString>, cap: size_t) -> bruma_yaml_status

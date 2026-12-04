@@ -220,6 +220,15 @@ emite como `new URL(...)`; los `future<T>` de `std/js/fetch` y `std/js/timers`
 se esperan con `await`, y los callbacks (`set_timeout(() -> …, 10)`) se pasan
 como funciones de JavaScript sin envolver.
 
+## Bindings nativos y F10
+
+Un paquete `kind = "cpp"` depende del plan nativo de C++ y no se compila con
+`--target js`: intentarlo es E0812. Esto incluye `bruma-yaml`, el binding
+opcional de YAML sobre libyaml. No hay paridad JavaScript de ese paquete ni se
+promete: `[native]` se ignora en el target JS, pero el paquete `cpp` no entra
+en el grafo de un programa JavaScript. La familia pura `bruma` (JSON, TOML y
+CSV) sí mantiene paridad C++/JavaScript.
+
 ## Opciones
 
 | Opción | Efecto |

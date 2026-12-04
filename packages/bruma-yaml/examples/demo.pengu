@@ -1,0 +1,21 @@
+invoke "std/io"
+invoke "std/string"
+invoke "../../bruma/src/bruma"
+invoke "../src/lib"
+
+main = ->
+  texto = "servicio: api\npuerto: 8080\nactivo: true\ntags:\n  - prod\n  - eu\n"
+  documento = bruma_yaml::parse_yaml(texto)
+  if documento.is_err()
+    io::eprintln("YAML: #{documento.error().to_string()}")
+  else
+    io::println("json: " + bruma::to_json(documento.value()))
+    io::println("yaml:")
+    io::println(bruma_yaml::to_yaml(documento.value()).value().trim_end())
+
+  anclas = bruma_yaml::parse_yaml("base: &b {x: 1}\ncopia: *b\n")
+  if anclas.is_ok()
+    io::println("alias: " + bruma::to_json(anclas.value()))
+
+  invalido = bruma_yaml::validate_yaml("a: [1, 2\n")
+  io::println("valido: #{invalido.is_none()}")

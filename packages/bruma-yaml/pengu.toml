@@ -1,0 +1,33 @@
+[package]
+name = "bruma-yaml"
+version = "0.1.0"
+type = "lib"
+kind = "cpp"
+entry = "src/lib.pengu"
+description = "Binding opcional de YAML para bruma sobre libyaml (MIT), con límites de seguridad"
+license = "MIT"
+
+[native]
+include_dirs = ["native/include", "vendor/libyaml/include", "vendor/libyaml/src"]
+links = ["m"]
+c_sources = [
+  "native/src/bruma_yaml.c",
+  "vendor/libyaml/src/api.c",
+  "vendor/libyaml/src/dumper.c",
+  "vendor/libyaml/src/emitter.c",
+  "vendor/libyaml/src/loader.c",
+  "vendor/libyaml/src/parser.c",
+  "vendor/libyaml/src/reader.c",
+  "vendor/libyaml/src/scanner.c",
+  "vendor/libyaml/src/writer.c",
+]
+
+[binding]
+upstream = "libyaml"
+version = "0.2.5"
+source = "https://github.com/yaml/libyaml/archive/refs/tags/0.2.5.tar.gz"
+checksum = "sha256:501ea20a86449c1d9288b3b822918155d2ead2aaeb0278783bd9bd5a0075c0ee"
+vendored = "vendor/libyaml"
+
+[binding.generated]
+"bindings/bruma_yaml/bruma_yaml.d.pengu" = "sha256:fc3a84d846e99186dd61e189bdad0ff81e72bb2ffca750b96af4ffc00d247dc7"

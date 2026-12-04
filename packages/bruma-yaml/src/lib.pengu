@@ -1,0 +1,228 @@
+realm bruma_yaml
+
+-- API pública del binding opcional `bruma-yaml`.
+--
+-- El parser es libyaml (MIT) a través de `native/src/bruma_yaml.c`; el modelo
+-- de documentos es `bruma::Value`. Este paquete conserva la frontera nativa:
+-- no promete memoria segura ni YAML 1.2 completo. Los límites de profundidad,
+-- nodos, anclas, alias, tamaño y claves duplicadas se aplican antes de
+-- construir el `Value`.
+
+invoke "std/assert"
+invoke "std/ffi"
+invoke "std/optional"
+invoke "std/string"
+invoke "std/vector"
+invoke "../../bruma/src/bruma"
+invoke "../bindings/bruma_yaml/bruma_yaml"
+
+const YAML_OK = 0
+const YAML_SYNTAX = 1
+const YAML_UNEXPECTED_END = 2
+const YAML_INVALID_UTF8 = 3
+const YAML_DUPLICATE_KEY = 4
+const YAML_DEPTH_LIMIT = 5
+const YAML_SIZE_LIMIT = 6
+const YAML_UNSUPPORTED_FEATURE = 7
+const YAML_INVALID_NUMBER = 8
+
+rune YamlOptions
+  max_depth: int
+  max_bytes: size_t
+  max_nodes: int
+  max_aliases: int
+  max_anchors: int
+  reject_duplicate_keys: bool
+
+enchanting YamlOptions
+  safe = -> YamlOptions
+    YamlOptions(128, size_t::from(8388608), 100000, 1000, 1000, true)
+
+const SAFE_YAML_OPTIONS: YamlOptions = YamlOptions(128, size_t::from(8388608), 100000, 1000, 1000, true)
+
+default_options = -> YamlOptions
+  SAFE_YAML_OPTIONS
+
+rune DocumentsResult
+  _value: vector<bruma::Value>?
+  _error: bruma::Error?
+
+  constructor(value: vector<bruma::Value>?, error: bruma::Error?)
+    @_value = value
+    @_error = error
+
+enchanting DocumentsResult
+  is_ok = -> bool
+    @_error.is_none()
+
+  is_err = -> bool
+    @_error.is_some()
+
+  value = -> vector<bruma::Value>
+    if @_error.is_some()
+      assert::fail("DocumentsResult::value sobre un error")
+    @_value.value()
+
+  error = -> bruma::Error
+    if @_value.is_some()
+      assert::fail("DocumentsResult::error sobre un valor")
+    @_error.value()
+
+ok_documents = (valores: vector<bruma::Value>) -> DocumentsResult
+  DocumentsResult(valores, none)
+
+err_documents = (fallo: bruma::Error) -> DocumentsResult
+  DocumentsResult( none, fallo)
+
+bool_to_int = (valor: bool) -> int
+  if valor then 1 else 0
+
+error_kind_for = (kind: int) -> bruma::ErrorKind
+  if kind == YAML_UNEXPECTED_END
+    bruma::ErrorKind::UnexpectedEnd
+  else if kind == YAML_INVALID_UTF8
+    bruma::ErrorKind::InvalidUtf8
+  else if kind == YAML_DUPLICATE_KEY
+    bruma::ErrorKind::DuplicateKey
+  else if kind == YAML_DEPTH_LIMIT
+    bruma::ErrorKind::DepthLimit
+  else if kind == YAML_SIZE_LIMIT
+    bruma::ErrorKind::SizeLimit
+  else if kind == YAML_UNSUPPORTED_FEATURE
+    bruma::ErrorKind::UnsupportedFeature
+  else if kind == YAML_INVALID_NUMBER
+    bruma::ErrorKind::InvalidNumber
+  else
+    bruma::ErrorKind::Syntax
+
+error_message_for = (kind: int) -> string
+  if kind == YAML_SYNTAX
+    "YAML no válido según libyaml"
+  else if kind == YAML_UNEXPECTED_END
+    "el documento YAML terminó antes de tiempo"
+  else if kind == YAML_INVALID_UTF8
+    "el documento YAML no es UTF-8 válido"
+  else if kind == YAML_DUPLICATE_KEY
+    "clave duplicada en un mapa YAML"
+  else if kind == YAML_DEPTH_LIMIT
+    "se superó la profundidad máxima de YAML"
+  else if kind == YAML_SIZE_LIMIT
+    "se superó un límite de tamaño, nodos o alias de YAML"
+  else if kind == YAML_UNSUPPORTED_FEATURE
+    "etiqueta, ancla o construcción YAML no soportada"
+  else if kind == YAML_INVALID_NUMBER
+    "número YAML no válido"
+  else
+    "error nativo de YAML"
+
+error_from_status = (estado: bruma_yaml_native::bruma_yaml_status) -> bruma::Error
+  bruma::Error(error_kind_for(estado.kind), error_message_for(estado.kind), estado.line, estado.column, "$")
+
+measure = (texto: string, opciones: YamlOptions) -> bruma_yaml_native::bruma_yaml_status
+  bruma_yaml_native::bruma_yaml_measure(texto, #texto, opciones.max_depth, opciones.max_bytes, opciones.max_nodes, opciones.max_aliases, opciones.max_anchors, bool_to_int(opciones.reject_duplicate_keys))
+
+-- Valida un único documento y devuelve `none` si es correcto.
+validate_yaml = (texto: string, opciones: YamlOptions = SAFE_YAML_OPTIONS) -> bruma::Error?
+  estado = measure(texto, opciones)
+  if estado.ok == 0
+    return error_from_status(estado)
+  if estado.documents == 0
+    return bruma::Error(bruma::ErrorKind::UnexpectedEnd, "el documento YAML está vacío", 1, 1, "$")
+  if estado.documents > 1
+    return bruma::Error(bruma::ErrorKind::UnsupportedFeature, "validate_yaml espera un solo documento; usa parse_all_yaml", 1, 1, "$")
+  none
+
+-- Parsea todos los documentos de un flujo YAML como un vector de `Value`.
+parse_all_yaml = (texto: string, opciones: YamlOptions = SAFE_YAML_OPTIONS) -> DocumentsResult
+  estado = measure(texto, opciones)
+  if estado.ok == 0
+    return err_documents(error_from_status(estado))
+  mut buffer = ffi::cstring("", estado.needed)
+  emitido = bruma_yaml_native::bruma_yaml_emit(texto, #texto, opciones.max_depth, opciones.max_bytes, opciones.max_nodes, opciones.max_aliases, opciones.max_anchors, bool_to_int(opciones.reject_duplicate_keys), mut ref(buffer), estado.needed)
+  if emitido.ok == 0
+    return err_documents(error_from_status(emitido))
+  parseado = bruma::parse_json(buffer.text(), bruma::ParseOptions(opciones.max_depth + 8, estado.needed, opciones.reject_duplicate_keys))
+  if parseado.is_err()
+    return err_documents(parseado.error())
+  elementos = bruma::as_array(parseado.value())
+  if elementos.is_none()
+    return err_documents(bruma::Error(bruma::ErrorKind::Syntax, "el shim de YAML no produjo un array de documentos", 1, 1, "$"))
+  ok_documents(elementos.value())
+
+-- Parsea exactamente un documento YAML.
+parse_yaml = (texto: string, opciones: YamlOptions = SAFE_YAML_OPTIONS) -> bruma::Result
+  resultado = parse_all_yaml(texto, opciones)
+  if resultado.is_err()
+    return bruma::err_value(resultado.error())
+  valores = resultado.value()
+  if valores.is_empty()
+    return bruma::err_value(bruma::Error(bruma::ErrorKind::UnexpectedEnd, "el documento YAML está vacío", 1, 1, "$"))
+  if valores.size() > 1
+    return bruma::err_value(bruma::Error(bruma::ErrorKind::UnsupportedFeature, "parse_yaml espera un solo documento; usa parse_all_yaml", 1, 1, "$"))
+  bruma::ok_value(valores[0])
+
+-- Alias del contrato F10.0 y nombres explícitos del binding.
+parse = (texto: string, opciones: YamlOptions = SAFE_YAML_OPTIONS) -> bruma::Result
+  parse_yaml(texto, opciones)
+
+parse_all = (texto: string, opciones: YamlOptions = SAFE_YAML_OPTIONS) -> DocumentsResult
+  parse_all_yaml(texto, opciones)
+
+indent = (nivel: int) -> string
+  mut salida = ""
+  mut i = 0
+  while i < nivel
+    salida += "  "
+    i += 1
+  salida
+
+scalar_yaml = (valor: bruma::Value) -> string
+  bruma::to_json(valor)
+
+emit_value = (valor: bruma::Value, nivel: int) -> string
+  elementos = bruma::as_array(valor)
+  if elementos.is_some()
+    if elementos.value().is_empty()
+      return "[]"
+    return "\n" + emit_block(valor, nivel)
+  miembros = bruma::as_object(valor)
+  if miembros.is_some()
+    if miembros.value().is_empty()
+      return "{}"
+    return "\n" + emit_block(valor, nivel)
+  scalar_yaml(valor)
+
+emit_block = (valor: bruma::Value, nivel: int) -> string
+  mut salida = ""
+  elementos = bruma::as_array(valor)
+  if elementos.is_some()
+    for item in elementos.value()
+      render = emit_value(item, nivel + 1)
+      if render.starts_with("\n")
+        salida += indent(nivel) + "-" + render
+      else
+        salida += indent(nivel) + "- " + render + "\n"
+    return salida
+  miembros = bruma::as_object(valor)
+  if miembros.is_some()
+    for item in miembros.value()
+      render = emit_value(item.value(), nivel + 1)
+      clave = scalar_yaml(bruma::text_value(item.key()))
+      if render.starts_with("\n")
+        salida += indent(nivel) + clave + ":" + render
+      else
+        salida += indent(nivel) + clave + ": " + render + "\n"
+    return salida
+  indent(nivel) + scalar_yaml(valor) + "\n"
+
+-- Serializa un `bruma::Value` como YAML de bloque determinista. Los escalares
+-- usan la representación JSON de `bruma`, que es un subconjunto válido de YAML.
+to_yaml = (valor: bruma::Value) -> bruma::StringResult
+  render = emit_value(valor, 0)
+  if render.starts_with("\n")
+    bruma::ok_string(render.substr(1, #render - 1))
+  else
+    bruma::ok_string(render + "\n")
+
+stringify = (valor: bruma::Value) -> bruma::StringResult
+  to_yaml(valor)
