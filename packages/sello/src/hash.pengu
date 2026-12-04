@@ -1,0 +1,15 @@
+realm sello
+
+-- Despacho explícito de algoritmos de hash. No hay autodetección ni estado
+-- global: el algoritmo siempre lo elige el llamador.
+
+invoke "./types"
+invoke "./sha256"
+invoke "./sha512"
+invoke "./sha3"
+
+hash = (algorithm: Algorithm, datos: vector<byte>) -> Digest
+  match algorithm
+    when Sha256 then Digest(Algorithm::Sha256, sha256_bytes(datos))
+    when Sha512 then Digest(Algorithm::Sha512, sha512_bytes(datos))
+    when Sha3_256 then Digest(Algorithm::Sha3_256, sha3_256_bytes(datos))

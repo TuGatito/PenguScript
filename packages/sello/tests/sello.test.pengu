@@ -1,0 +1,150 @@
+invoke "std/crypto"
+invoke "std/encoding"
+invoke "std/test"
+invoke "std/time"
+invoke "std/vector"
+invoke "../src/sello"
+
+repetir = (valor: int, cantidad: int) -> vector<byte>
+  mut salida: vector<byte> = []
+  mut i = 0
+  while i < cantidad
+    salida.push(uint8_t::try_from(valor).value())
+    i += 1
+  salida
+
+fallo_entropia = (longitud: int) -> vector<byte>?
+  none
+
+rango = (desde: int, hasta: int) -> vector<byte>
+  mut salida: vector<byte> = []
+  mut valor = desde
+  while valor <= hasta
+    salida.push(uint8_t::try_from(valor).value())
+    valor += 1
+  salida
+
+main = ->
+  test::equal<string>(sello::sha256(encoding::bytes("")).to_hex(), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+  test::equal<string>(sello::sha256(encoding::bytes("abc")).to_hex(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+  test::equal<string>(sello::sha256(encoding::bytes("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq")).to_hex(), "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1")
+  mut largo = ""
+  mut i = 0
+  while i < 1000
+    largo += "a"
+    i += 1
+  test::equal<string>(sello::sha256(encoding::bytes(largo)).to_hex(), "41edece42d63e8d9bf515a9ba6932e1c20cbc9f5a5d134645adb5db1b9737ea3")
+
+  test::equal<string>(sello::sha512(encoding::bytes("")).to_hex(), "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e")
+  test::equal<string>(sello::sha512(encoding::bytes("abc")).to_hex(), "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f")
+  test::equal<string>(sello::sha512(encoding::bytes("abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu")).to_hex(), "8e959b75dae313da8cf4f72814fc143f8f7779c6eb9f7fa17299aeadb6889018501d289e4900f7e4331b99dec4b5433ac7d329eeb6dd26545e96e55b874be909")
+  test::equal<string>(sello::sha512(encoding::bytes(largo)).to_hex(), "67ba5535a46e3f86dbfbed8cbbaf0125c76ed549ff8b0b9e03e0c88cf90fa634fa7b12b47d77b694de488ace8d9a65967dc96df599727d3292a8d9d447709c97")
+
+  test::equal<string>(sello::sha3_256(encoding::bytes("")).to_hex(), "a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a")
+  test::equal<string>(sello::sha3_256(encoding::bytes("abc")).to_hex(), "3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532")
+  test::equal<string>(sello::sha3_256(encoding::bytes("The quick brown fox jumps over the lazy dog")).to_hex(), "69070dda01975c8c120c3aada1b282394e7f032fa9cf32f4cb2259a0897dfc04")
+  test::equal<string>(sello::sha3_256(encoding::bytes(largo)).to_hex(), "8f3934e6f7a15698fe0f396b95d8c4440929a8fa6eae140171c068b4549fbf81")
+
+  -- RFC 4231: HMAC-SHA-256 y HMAC-SHA-512.
+  test::equal<string>(sello::hmac(sello::Algorithm::Sha256, repetir(0x0b, 20), encoding::bytes("Hi There")).value().to_hex(), "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7")
+  test::equal<string>(sello::hmac(sello::Algorithm::Sha512, repetir(0x0b, 20), encoding::bytes("Hi There")).value().to_hex(), "87aa7cdea5ef619d4ff0b4241a1d6cb02379f4e2ce4ec2787ad0b30545e17cdedaa833b7d6b8a702038b274eaea3f4e4be9d914eeb61f1702e696c203a126854")
+  test::equal<string>(sello::hmac(sello::Algorithm::Sha256, encoding::bytes("Jefe"), encoding::bytes("what do ya want for nothing?")).value().to_hex(), "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843")
+  test::equal<string>(sello::hmac(sello::Algorithm::Sha512, encoding::bytes("Jefe"), encoding::bytes("what do ya want for nothing?")).value().to_hex(), "164b7a7bfcf819e2e395fbe73b56e0a387bd64222e831fd610270cd7ea2505549758bf75c05a994a6d034f65f8f0e6fdcaeab1a34d4a6b4b636e070a38bce737")
+  test::equal<string>(sello::hmac(sello::Algorithm::Sha256, repetir(0xaa, 20), repetir(0xdd, 50)).value().to_hex(), "773ea91e36800e46854db8ebd09181a72959098b3ef8c122d9635514ced565fe")
+  test::equal<string>(sello::hmac(sello::Algorithm::Sha512, repetir(0xaa, 20), repetir(0xdd, 50)).value().to_hex(), "fa73b0089d56a284efb0f0756c890be9b1b5dbdd8ee81a3655f83e33b2279d39bf3e848279a722c806b485a47e67c807b946a337bee8942674278859e13292fb")
+  test::equal<string>(sello::hmac(sello::Algorithm::Sha256, repetir(0xaa, 131), encoding::bytes("Test Using Larger Than Block-Size Key - Hash Key First")).value().to_hex(), "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54")
+  test::equal<string>(sello::hmac(sello::Algorithm::Sha512, repetir(0xaa, 131), encoding::bytes("Test Using Larger Than Block-Size Key - Hash Key First")).value().to_hex(), "80b24263c7c1a3ebb71493c1dd7be8b49b46d1f41b4aeec1121b013783f8f3526b56d037e05f2598bd0fd2215d6a1e5295e64f73f63f0aec8b915a985d786598")
+  -- HMAC-SHA3-256 y claves vacías.
+  test::equal<string>(sello::hmac(sello::Algorithm::Sha3_256, encoding::bytes("key"), encoding::bytes("message")).value().to_hex(), "0f43852a24d5597a8200312a95993991581679d63264f1b1ad4b5ccac7fe8ba4")
+  test::is_true(sello::hmac(sello::Algorithm::Sha256, vector<byte>[], vector<byte>[]).is_ok())
+
+  -- RFC 5869, caso 1: HKDF-SHA256.
+  derivado = sello::hkdf(sello::Algorithm::Sha256, repetir(0x0b, 22), rango(0, 12), rango(0xf0, 0xf9), 42)
+  test::is_true(derivado.is_ok())
+  test::equal<string>(encoding::hex_bytes(derivado.value()), "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865")
+  test::is_true(sello::hkdf(sello::Algorithm::Sha256, repetir(0x0b, 22), vector<byte>[], vector<byte>[], 0).is_ok())
+  test::is_true(sello::hkdf(sello::Algorithm::Sha256, repetir(0x0b, 22), vector<byte>[], vector<byte>[], 255 * 32 + 1).is_err())
+
+  -- RFC 8018 / vectores públicos de PBKDF2-HMAC-SHA256.
+  test::equal<string>(encoding::hex_bytes(sello::pbkdf2(sello::Algorithm::Sha256, encoding::bytes("password"), encoding::bytes("salt"), 1, 32).value()), "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b")
+  test::equal<string>(encoding::hex_bytes(sello::pbkdf2(sello::Algorithm::Sha256, encoding::bytes("password"), encoding::bytes("salt"), 2, 32).value()), "ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43")
+  test::equal<string>(encoding::hex_bytes(sello::pbkdf2(sello::Algorithm::Sha256, encoding::bytes("passwordPASSWORDpassword"), encoding::bytes("saltSALTsaltSALTsaltSALTsaltSALTsalt"), 4096, 40).value()), "348c89dbcbd32b2f32d814b8116e84cf2b17347ebc1800181c4e2a1fb8dd53e1c635518c7dac47e9")
+  test::is_true(sello::pbkdf2(sello::Algorithm::Sha256, vector<byte>[], vector<byte>[], 0, 32).is_err())
+  test::is_true(sello::pbkdf2(sello::Algorithm::Sha256, vector<byte>[], vector<byte>[], 1, 0).is_err())
+
+  -- Comparación en tiempo constante y borrado.
+  test::is_true(sello::constant_time_eq(encoding::bytes("secreto"), encoding::bytes("secreto")))
+  test::is_false(sello::constant_time_eq(encoding::bytes("secreto"), encoding::bytes("secreta")))
+  test::is_false(sello::constant_time_eq(encoding::bytes("a"), encoding::bytes("ab")))
+  mut borrable = repetir(0x7f, 32)
+  sello::zeroize( mut borrable)
+  mut directo = repetir(0x11, 8)
+  crypto::zeroize( mut directo)
+  test::equal<uint8_t>(directo[0], uint8_t::try_from(0).value())
+  mut i = 0
+  while i < 32
+    test::equal<uint8_t>(borrable[i], uint8_t::try_from(0).value())
+    i += 1
+  mut secreto = sello::secret_from_bytes(repetir(0x42, 16))
+  test::equal<int>(secreto.len(), 16)
+  mut copia: vector<byte> = []
+  secreto.copy_to( mut copia)
+  test::equal<int>(int::try_from(copia.size()).value_or(0), 16)
+  secreto.zeroize()
+  test::is_true(secreto.is_empty())
+
+  -- Digest: hexadecimal, base64 y comparación.
+  resumen = sello::sha256(encoding::bytes("abc"))
+  test::equal<int>(resumen.len(), 32)
+  test::equal<string>(resumen.to_base64(), "ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0=")
+  test::is_true(resumen.equals_ct(sello::sha256(encoding::bytes("abc"))))
+  test::is_false(resumen.equals_ct(sello::sha256(encoding::bytes("abd"))))
+  desde_hex = sello::digest_from_hex(sello::Algorithm::Sha256, resumen.to_hex())
+  test::is_true(desde_hex.is_ok())
+  test::equal<string>(desde_hex.value().to_hex(), resumen.to_hex())
+  test::is_true(sello::digest_from_hex(sello::Algorithm::Sha256, "abc").is_err())
+  test::is_true(sello::digest_from_hex(sello::Algorithm::Sha256, "zz").is_err())
+
+  -- Entropía: tamaño, longitud inválida y fallo de la fuente.
+  azar = sello::random_bytes(32)
+  test::is_true(azar.is_ok())
+  test::equal<int>(int::try_from(azar.value().size()).value_or(0), 32)
+  test::is_true(sello::random_bytes(-1).is_err())
+  test::equal<string>(sello::random_bytes(-1).error().kind().name(), "invalid_length")
+  test::is_true(sello::random_secret(16).is_ok())
+  test::equal<int>(sello::random_secret(16).value().len(), 16)
+  test::equal<string>(sello::_bytes_from_source(16, fallo_entropia).error().kind().name(), "entropy_unavailable")
+  test::equal<string>(sello::_uuid_v4_from(fallo_entropia).error().kind().name(), "entropy_unavailable")
+
+  -- UUID: parseo canónico, versión, variante e ida y vuelta.
+  conocido = sello::uuid_parse("f81d4fae-7dec-11d0-a765-00a0c91e6bf6")
+  test::is_true(conocido.is_ok())
+  test::equal<int>(conocido.value().version(), 1)
+  test::equal<int>(conocido.value().variant(), 2)
+  test::equal<string>(conocido.value().to_string(), "f81d4fae-7dec-11d0-a765-00a0c91e6bf6")
+  test::is_true(sello::uuid_parse("f81d4fae7dec11d0a76500a0c91e6bf6").is_err())
+  test::is_true(sello::uuid_parse("f81d4fae-7dec-11d0-a765-00a0c91e6bfg").is_err())
+  test::is_true(sello::uuid_nil().is_nil())
+  test::equal<string>(sello::uuid_nil().to_string(), "00000000-0000-0000-0000-000000000000")
+
+  v4 = sello::uuid_v4()
+  test::is_true(v4.is_ok())
+  test::equal<int>(v4.value().version(), 4)
+  test::equal<int>(v4.value().variant(), 2)
+  test::equal<string>(sello::uuid_parse(v4.value().to_string()).value().to_string(), v4.value().to_string())
+  test::not_equal<string>(v4.value().to_string(), sello::uuid_v4().value().to_string())
+
+  v7 = sello::uuid_v7_at(int64_t::try_from(0x0123456789AB).value())
+  test::is_true(v7.is_ok())
+  test::equal<int>(v7.value().version(), 7)
+  test::equal<int>(v7.value().variant(), 2)
+  test::is_true(v7.value().to_string().starts_with("01234567-89ab-"))
+  test::is_true(sello::uuid_v7_at(int64_t::try_from(-1).value()).is_err())
+
+  mut generador = sello::UuidV7Generator(int64_t::from(time::now_millis()), uint16_t::try_from(0).value())
+  primero = generador.next()
+  segundo = generador.next()
+  test::is_true(primero.is_ok())
+  test::is_true(segundo.is_ok())
+  test::is_true(segundo.value().to_string() > primero.value().to_string())
+  test::equal<int>(segundo.value().version(), 7)

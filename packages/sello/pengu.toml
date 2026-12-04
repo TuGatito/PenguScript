@@ -1,0 +1,8 @@
+[package]
+name = "sello"
+version = "0.1.0"
+type = "lib"
+kind = "pengu"
+entry = "src/sello.pengu"
+description = "Hashes, HMAC, KDF, comparación constante, entropía y UUID en PenguScript puro"
+license = "MIT"

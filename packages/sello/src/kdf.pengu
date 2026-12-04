@@ -1,0 +1,112 @@
+realm sello
+
+-- HKDF (RFC 5869) y PBKDF2 (RFC 8018) sobre HMAC.
+
+invoke "std/int"
+invoke "std/vector"
+invoke "./hmac"
+invoke "./types"
+
+push_int32_be = ( mut destino: vector<byte>, valor: int) -> void
+  destino.push(uint8_t::try_from((valor >> 24) & 0xFF).value())
+  destino.push(uint8_t::try_from((valor >> 16) & 0xFF).value())
+  destino.push(uint8_t::try_from((valor >> 8) & 0xFF).value())
+  destino.push(uint8_t::try_from(valor & 0xFF).value())
+
+bytes_xor_into = ( mut destino: vector<byte>, otro: vector<byte>) -> void
+  mut i: size_t = 0
+  while i < destino.size()
+    destino[i] = uint8_t::try_from((destino[i] as int) ^ (otro[i] as int)).value()
+    i += 1
+
+hkdf = (algorithm: Algorithm, ikm: vector<byte>, salt: vector<byte>, info: vector<byte>, longitud: int) -> BytesResult
+  tamano = algorithm.digest_size()
+  if longitud < 0 or longitud > 255 * tamano
+    return err_bytes(Error(ErrorKind::InvalidOutputLength, "la longitud de HKDF debe estar entre 0 y 255 * digest_size"))
+
+  mut sal: vector<byte> = []
+  if salt.is_empty()
+    mut i = 0
+    while i < tamano
+      sal.push(uint8_t::try_from(0).value())
+      i += 1
+  else
+    for valor in salt
+      sal.push(valor)
+
+  extraido = hmac(algorithm, sal, ikm)
+  if extraido.is_err()
+    return err_bytes(extraido.error())
+  mut prk = extraido.value().bytes()
+
+  mut salida: vector<byte> = []
+  mut bloque: vector<byte> = []
+  mut contador = 1
+  while int::try_from(salida.size()).value_or(0) < longitud
+    mut entrada: vector<byte> = []
+    for valor in bloque
+      entrada.push(valor)
+    for valor in info
+      entrada.push(valor)
+    entrada.push(uint8_t::try_from(contador).value())
+    paso = hmac(algorithm, prk, entrada)
+    if paso.is_err()
+      return err_bytes(paso.error())
+    bloque = paso.value().bytes()
+    for valor in bloque
+      salida.push(valor)
+    contador += 1
+
+  mut recortada: vector<byte> = []
+  mut i = 0
+  while i < longitud
+    recortada.push(salida[i])
+    i += 1
+  zeroize_bytes( mut sal)
+  zeroize_bytes( mut prk)
+  zeroize_bytes( mut bloque)
+  ok_bytes(recortada)
+
+pbkdf2 = (algorithm: Algorithm, password: vector<byte>, salt: vector<byte>, iteraciones: int, longitud: int) -> BytesResult
+  if iteraciones < 1
+    return err_bytes(Error(ErrorKind::InvalidIterations, "PBKDF2 exige al menos una iteración"))
+  if longitud < 1
+    return err_bytes(Error(ErrorKind::InvalidOutputLength, "PBKDF2 exige una longitud positiva"))
+  tamano = algorithm.digest_size()
+  bloques = (longitud + tamano - 1) / tamano
+
+  mut salida: vector<byte> = []
+  mut numero = 1
+  while numero <= bloques
+    mut entrada: vector<byte> = []
+    for valor in salt
+      entrada.push(valor)
+    push_int32_be( mut entrada, numero)
+    primero = hmac(algorithm, password, entrada)
+    if primero.is_err()
+      return err_bytes(primero.error())
+    mut u = primero.value().bytes()
+    mut t = primero.value().bytes()
+
+    mut ronda = 2
+    while ronda <= iteraciones
+      siguiente = hmac(algorithm, password, u)
+      if siguiente.is_err()
+        return err_bytes(siguiente.error())
+      zeroize_bytes( mut u)
+      u = siguiente.value().bytes()
+      bytes_xor_into( mut t, u)
+      ronda += 1
+
+    for valor in t
+      salida.push(valor)
+    zeroize_bytes( mut u)
+    zeroize_bytes( mut t)
+    numero += 1
+
+  mut recortada: vector<byte> = []
+  mut i = 0
+  while i < longitud
+    recortada.push(salida[i])
+    i += 1
+  ok_bytes(recortada)

@@ -151,6 +151,8 @@ export const BUILTIN_FUNCTIONS: Readonly<Record<string, string>> = {
   "process::status_raw": "::pengu::process_status_raw",
   "process::exit_raw": "::pengu::process_exit_raw",
   "crypto::sha256_raw": "::pengu::sha256_hex",
+  "crypto::random_bytes_raw": "::pengu::secure_random_bytes",
+  "crypto::zeroize_raw": "::pengu::secure_zeroize",
   "log::set_level_raw": "::pengu::set_log_level_raw",
   "log::level_raw": "::pengu::log_level_raw",
   "log::enabled_raw": "::pengu::log_enabled_raw",

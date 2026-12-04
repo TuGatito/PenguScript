@@ -1,0 +1,18 @@
+realm sello
+
+-- API pública de `sello`: criptografía y entropía en PenguScript puro.
+--
+-- El paquete no declara `[native]`, no expone `unsafe`, `raw<T>` ni `extern`
+-- y no depende de ningún binding. Solo usa las primitivas auditadas del
+-- runtime para entropía y borrado seguro.
+
+invoke "./types"
+invoke "./ops"
+invoke "./sha256"
+invoke "./sha512"
+invoke "./sha3"
+invoke "./hash"
+invoke "./hmac"
+invoke "./kdf"
+invoke "./random"
+invoke "./uuid"

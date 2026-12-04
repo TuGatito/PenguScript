@@ -61,7 +61,9 @@ desde `main`, así que el resultado se lee como código escrito a mano.
   copia (`rt.clone`), igual que el backend C++.
 - **Enteros**: `int64_t` y `uint64_t` usan `BigInt` (con `--int64 number` para
   IEEE 754, más rápido y con pérdida por encima de 2⁵³); la división entera es
-  `Math.trunc(a / b)`.
+  `Math.trunc(a / b)`. Los algoritmos de 64 bits de `sello` (SHA-512,
+  SHA3-256 y los KDF con SHA-512) solo prometen paridad en el modo `bigint`;
+  con `--int64 number` no se anuncia corrección criptográfica.
 - **Formato de dobles**: `echo`/`println` de un `double` reproduce el `%g` de
   C++ (6 cifras significativas), no el `Number#toString` de JavaScript.
 - **`match` exhaustivo**: un `match` sin variante que coincida termina con

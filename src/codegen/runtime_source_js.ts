@@ -15,6 +15,7 @@ export const RUNTIME_JS = `// Runtime generado por pengu 0.1.0. No editar a mano
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as child_process from "node:child_process";
+import * as node_crypto from "node:crypto";
 
 // --- Presentación de valores -------------------------------------------
 
@@ -994,6 +995,21 @@ export function console_esc(texto) {
 
 export function console_strip(texto) {
   return text_of(texto).replace(/\\u001b\\[[0-9;]*m/g, "");
+}
+
+// --- Entropía y borrado seguro ------------------------------------------
+
+export function secure_random_bytes(longitud) {
+  if (!Number.isInteger(longitud) || longitud < 0) return null;
+  try {
+    return Array.from(node_crypto.randomBytes(longitud));
+  } catch {
+    return null;
+  }
+}
+
+export function secure_zeroize(datos) {
+  for (let i = 0; i < datos.length; i += 1) datos[i] = 0;
 }
 
 // --- Crypto (sha256) ----------------------------------------------------

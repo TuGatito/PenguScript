@@ -1,0 +1,49 @@
+invoke "std/encoding"
+invoke "std/int"
+invoke "std/io"
+invoke "std/time"
+invoke "../src/sello"
+
+datos = encoding::bytes("PenguScript: hashes, HMAC y KDF en un lenguaje con sintaxis indentada.")
+
+measure = (nombre: string, vueltas: int, trabajo: function<() -> int>) -> int
+  inicio = time::monotonic_millis()
+  mut total = 0
+  mut i = 0
+  while i < vueltas
+    total += trabajo()
+    i += 1
+  fin = time::monotonic_millis()
+  io::println("#{nombre}: #{vueltas} vueltas en #{fin - inicio} ms")
+  total
+
+bench_sha256 = -> int
+  sello::sha256(datos).len()
+
+bench_sha512 = -> int
+  sello::sha512(datos).len()
+
+bench_sha3 = -> int
+  sello::sha3_256(datos).len()
+
+bench_hmac = -> int
+  resultado = sello::hmac(sello::Algorithm::Sha256, encoding::bytes("clave"), datos)
+  if resultado.is_ok() then resultado.value().len() else 0
+
+bench_hkdf = -> int
+  resultado = sello::hkdf(sello::Algorithm::Sha256, datos, encoding::bytes("sal"), encoding::bytes("info"), 32)
+  if resultado.is_ok() then int::try_from(resultado.value().size()).value_or(0) else 0
+
+bench_uuid = -> int
+  resultado = sello::uuid_v4()
+  if resultado.is_ok() then 16 else 0
+
+main = ->
+  mut total = 0
+  total += measure("sha256", 2000, bench_sha256)
+  total += measure("sha512", 500, bench_sha512)
+  total += measure("sha3-256", 500, bench_sha3)
+  total += measure("hmac-sha256", 1000, bench_hmac)
+  total += measure("hkdf-sha256", 500, bench_hkdf)
+  total += measure("uuid-v4", 1000, bench_uuid)
+  io::println("checksum: #{total}")

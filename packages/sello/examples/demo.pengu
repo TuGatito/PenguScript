@@ -1,0 +1,34 @@
+invoke "std/encoding"
+invoke "std/io"
+invoke "std/int"
+invoke "../src/sello"
+
+main = ->
+  datos = encoding::bytes("PenguScript")
+  io::println("sha256: " + sello::sha256(datos).to_hex())
+  io::println("sha512: " + sello::sha512(datos).to_hex())
+  io::println("sha3-256: " + sello::sha3_256(datos).to_hex())
+
+  mac = sello::hmac(sello::Algorithm::Sha256, encoding::bytes("clave"), datos)
+  if mac.is_ok()
+    io::println("hmac-sha256: " + mac.value().to_hex())
+
+  sal = encoding::bytes("sal-publica")
+  info = encoding::bytes("contexto")
+  derivada = sello::hkdf(sello::Algorithm::Sha256, datos, sal, info, 32)
+  if derivada.is_ok()
+    io::println("hkdf: " + encoding::hex_bytes(derivada.value()))
+
+  clave = sello::pbkdf2(sello::Algorithm::Sha256, encoding::bytes("contraseña"), encoding::bytes("sal"), 2, 32)
+  if clave.is_ok()
+    io::println("pbkdf2: " + encoding::hex_bytes(clave.value()))
+
+  io::println("iguales: #{sello::constant_time_eq(datos, encoding::bytes("PenguScript"))}")
+
+  cuatro = sello::uuid_v4()
+  if cuatro.is_ok()
+    io::println("uuid-v4: versión=#{cuatro.value().version()} variante=#{cuatro.value().variant()}")
+
+  siete = sello::uuid_v7_at(int64_t::try_from(0x0123456789AB).value())
+  if siete.is_ok()
+    io::println("uuid-v7: versión=#{siete.value().version()} variante=#{siete.value().variant()}")

@@ -1,0 +1,337 @@
+realm sello
+
+-- Tipos públicos de `sello`: algoritmos, digest, secretos, errores y
+-- resultados concretos. No hay estado global ni excepciones del lenguaje.
+--
+-- El codegen de C++ emite los métodos dentro de la definición de cada rune.
+-- Por eso cada resultado se declara después de su valor: un método no puede
+-- devolver un tipo que todavía no está completo. `Digest::from_hex` vive como
+-- función libre `digest_from_hex` por esa misma razón.
+
+invoke "std/assert"
+invoke "std/char"
+invoke "std/crypto"
+invoke "std/encoding"
+invoke "std/int"
+invoke "std/optional"
+invoke "std/string"
+invoke "std/vector"
+
+omen Algorithm
+  Sha256
+  Sha512
+  Sha3_256
+
+enchanting Algorithm
+  name = -> string
+    match @
+      when Sha256 then "sha256"
+      when Sha512 then "sha512"
+      when Sha3_256 then "sha3-256"
+
+  digest_size = -> int
+    match @
+      when Sha256 then 32
+      when Sha512 then 64
+      when Sha3_256 then 32
+
+  -- Tamaño de bloque del HMAC. Para SHA-3 es la tasa de 1088 bits.
+  block_size = -> int
+    match @
+      when Sha256 then 64
+      when Sha512 then 128
+      when Sha3_256 then 136
+
+omen ErrorKind
+  InvalidLength
+  InvalidKey
+  InvalidIterations
+  InvalidOutputLength
+  InvalidEncoding
+  EntropyUnavailable
+  InvalidUuid
+  BackendUnavailable
+  BackendFailure
+
+enchanting ErrorKind
+  name = -> string
+    match @
+      when InvalidLength then "invalid_length"
+      when InvalidKey then "invalid_key"
+      when InvalidIterations then "invalid_iterations"
+      when InvalidOutputLength then "invalid_output_length"
+      when InvalidEncoding then "invalid_encoding"
+      when EntropyUnavailable then "entropy_unavailable"
+      when InvalidUuid then "invalid_uuid"
+      when BackendUnavailable then "backend_unavailable"
+      when BackendFailure then "backend_failure"
+
+rune Error
+  _kind: ErrorKind
+  _message: string
+
+  constructor(kind: ErrorKind, message: string)
+    @_kind = kind
+    @_message = message
+
+enchanting Error
+  kind = -> ErrorKind
+    @_kind
+
+  message = -> string
+    @_message
+
+  to_string = -> string
+    "#{@_kind.name()}: #{@_message}"
+
+  -- Comparación en tiempo constante de longitudes iguales. La longitud no es
+  -- secreta; el contenido sí, y nunca se cortocircuita por un byte distinto.
+bytes_constant_time_eq = (a: vector<byte>, b: vector<byte>) -> bool
+  if a.size() != b.size()
+    return false
+  mut diferencia: uint8_t = uint8_t::try_from(0).value()
+  mut i: size_t = 0
+  while i < a.size()
+    valor = (diferencia as int) | ((a[i] as int) ^ (b[i] as int))
+    diferencia = uint8_t::try_from(valor).value()
+    i += 1
+  diferencia == uint8_t::try_from(0).value()
+
+constant_time_eq = (a: vector<byte>, b: vector<byte>) -> bool
+  bytes_constant_time_eq(a, b)
+
+  -- Borra un vector mediante la primitiva del runtime que no se elimina por
+  -- optimización. No puede borrar copias que el usuario ya haya hecho.
+zeroize_bytes = ( mut datos: vector<byte>) -> void
+  crypto::zeroize_raw( mut datos)
+
+zeroize = ( mut datos: vector<byte>) -> void
+  zeroize_bytes( mut datos)
+
+rune Digest
+  _algorithm: Algorithm
+  _bytes: vector<byte>
+
+  constructor(algorithm: Algorithm, bytes: vector<byte>)
+    @_algorithm = algorithm
+    @_bytes = bytes
+
+enchanting Digest
+  algorithm = -> Algorithm
+    @_algorithm
+
+  bytes = -> vector<byte>
+    @_bytes
+
+  len = -> int
+    int::try_from(@_bytes.size()).value_or(0)
+
+  is_empty = -> bool
+    @_bytes.is_empty()
+
+  to_hex = -> string
+    encoding::hex_bytes(@_bytes)
+
+  to_base64 = -> string
+    mut alfabeto = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    mut salida = ""
+    mut i = 0
+    while i + 2 < int::try_from(@_bytes.size()).value_or(0)
+      valor = ((@_bytes[i] as int) << 16) | ((@_bytes[i + 1] as int) << 8) | (@_bytes[i + 2] as int)
+      salida += alfabeto[(valor >> 18) & 0x3F]
+      salida += alfabeto[(valor >> 12) & 0x3F]
+      salida += alfabeto[(valor >> 6) & 0x3F]
+      salida += alfabeto[valor & 0x3F]
+      i += 3
+    restante = int::try_from(@_bytes.size()).value_or(0) - i
+    if restante == 1
+      valor = (@_bytes[i] as int) << 16
+      salida += alfabeto[(valor >> 18) & 0x3F]
+      salida += alfabeto[(valor >> 12) & 0x3F]
+      salida += "=="
+    else if restante == 2
+      valor = ((@_bytes[i] as int) << 16) | ((@_bytes[i + 1] as int) << 8)
+      salida += alfabeto[(valor >> 18) & 0x3F]
+      salida += alfabeto[(valor >> 12) & 0x3F]
+      salida += alfabeto[(valor >> 6) & 0x3F]
+      salida += "="
+    salida
+
+  equals_ct = (otro: Digest) -> bool
+    if @_algorithm != otro.algorithm()
+      return false
+    otro_bytes = otro.bytes()
+    if @_bytes.size() != otro_bytes.size()
+      return false
+    mut diferencia: uint8_t = uint8_t::try_from(0).value()
+    mut i: size_t = 0
+    while i < @_bytes.size()
+      valor = (diferencia as int) | ((@_bytes[i] as int) ^ (otro_bytes[i] as int))
+      diferencia = uint8_t::try_from(valor).value()
+      i += 1
+    diferencia == uint8_t::try_from(0).value()
+
+rune DigestResult
+  _algorithm: Algorithm
+  _bytes: vector<byte>
+  _error: Error?
+  _ok: bool
+
+  constructor(algorithm: Algorithm, bytes: vector<byte>, error: Error?, ok: bool)
+    @_algorithm = algorithm
+    @_bytes = bytes
+    @_error = error
+    @_ok = ok
+
+enchanting DigestResult
+  is_ok = -> bool
+    @_ok
+
+  is_err = -> bool
+    not @_ok
+
+  value = -> Digest
+    if not @_ok
+      assert::fail("DigestResult::value sobre un error")
+    Digest(@_algorithm, @_bytes)
+
+  error = -> Error
+    if @_ok
+      assert::fail("DigestResult::error sobre un valor")
+    @_error.value()
+
+  value_or = (respaldo: Digest) -> Digest
+    if @_ok
+      return Digest(@_algorithm, @_bytes)
+    respaldo
+
+ok_digest = (value: Digest) -> DigestResult
+  DigestResult(value.algorithm(), value.bytes(), none, true)
+
+err_digest = (algorithm: Algorithm, error: Error) -> DigestResult
+  DigestResult(algorithm, vector<byte>[], error, false)
+
+digest_from_hex = (algorithm: Algorithm, texto: string) -> DigestResult
+  if texto.char_count() % size_t::from(2) != size_t::from(0)
+    return err_digest(algorithm, Error(ErrorKind::InvalidEncoding, "el hexadecimal debe tener un número par de dígitos"))
+  mut salida: vector<byte> = []
+  mut i: size_t = 0
+  while i < texto.char_count()
+    alto = texto[i].hex_value()
+    bajo = texto[i + size_t::from(1)].hex_value()
+    if alto < 0 or bajo < 0
+      return err_digest(algorithm, Error(ErrorKind::InvalidEncoding, "el texto contiene un dígito hexadecimal inválido"))
+    salida.push(uint8_t::try_from(alto * 16 + bajo).value())
+    i += size_t::from(2)
+  ok_digest(Digest(algorithm, salida))
+
+rune BytesResult
+  _bytes: vector<byte>
+  _error: Error?
+  _ok: bool
+
+  constructor(bytes: vector<byte>, error: Error?, ok: bool)
+    @_bytes = bytes
+    @_error = error
+    @_ok = ok
+
+enchanting BytesResult
+  is_ok = -> bool
+    @_ok
+
+  is_err = -> bool
+    not @_ok
+
+  value = -> vector<byte>
+    if not @_ok
+      assert::fail("BytesResult::value sobre un error")
+    @_bytes
+
+  error = -> Error
+    if @_ok
+      assert::fail("BytesResult::error sobre un valor")
+    @_error.value()
+
+  value_or = (respaldo: vector<byte>) -> vector<byte>
+    if @_ok
+      return @_bytes
+    respaldo
+
+ok_bytes = (value: vector<byte>) -> BytesResult
+  BytesResult(value, none, true)
+
+err_bytes = (error: Error) -> BytesResult
+  BytesResult(vector<byte>[], error, false)
+
+rune Secret
+  _bytes: vector<byte>
+
+  constructor(bytes: vector<byte>)
+    @_bytes = bytes
+
+enchanting Secret
+  bytes = -> vector<byte>
+    @_bytes
+
+  len = -> int
+    int::try_from(@_bytes.size()).value_or(0)
+
+  is_empty = -> bool
+    @_bytes.is_empty()
+
+  constant_time_eq = (otro: Secret) -> bool
+    otro_bytes = otro.bytes()
+    if @_bytes.size() != otro_bytes.size()
+      return false
+    mut diferencia: uint8_t = uint8_t::try_from(0).value()
+    mut i: size_t = 0
+    while i < @_bytes.size()
+      valor = (diferencia as int) | ((@_bytes[i] as int) ^ (otro_bytes[i] as int))
+      diferencia = uint8_t::try_from(valor).value()
+      i += 1
+    diferencia == uint8_t::try_from(0).value()
+
+  copy_to = ( mut destino: vector<byte>) -> void
+    destino.clear()
+    for valor in @_bytes
+      destino.push(valor)
+
+  mut zeroize = -> void
+    crypto::zeroize_raw( mut @_bytes)
+    @_bytes.clear()
+
+rune SecretResult
+  _bytes: vector<byte>
+  _error: Error?
+  _ok: bool
+
+  constructor(bytes: vector<byte>, error: Error?, ok: bool)
+    @_bytes = bytes
+    @_error = error
+    @_ok = ok
+
+enchanting SecretResult
+  is_ok = -> bool
+    @_ok
+
+  is_err = -> bool
+    not @_ok
+
+  value = -> Secret
+    if not @_ok
+      assert::fail("SecretResult::value sobre un error")
+    Secret(@_bytes)
+
+  error = -> Error
+    if @_ok
+      assert::fail("SecretResult::error sobre un valor")
+    @_error.value()
+
+secret_from_bytes = (bytes: vector<byte>) -> Secret
+  Secret(bytes)
+
+ok_secret = (value: Secret) -> SecretResult
+  SecretResult(value.bytes(), none, true)
+
+err_secret = (error: Error) -> SecretResult
+  SecretResult(vector<byte>[], error, false)

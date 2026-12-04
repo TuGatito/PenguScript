@@ -1,0 +1,110 @@
+realm sello
+
+-- SHA-512 (FIPS 180-4). Las palabras de 64 bits se normalizan tras cada
+-- operación; el backend JavaScript necesita el modo `bigint` (el valor por
+-- defecto) para no perder precisión.
+
+invoke "std/int"
+invoke "std/vector"
+invoke "./ops"
+invoke "./types"
+
+-- Constantes K de 80 palabras, partidas en cuatro cuartos de 16 bits.
+const K512: array<int, 320> = [17034, 12184, 55080, 44578, 28983, 17553, 9199, 26061, 46528, 64463, 60493, 15151, 59829, 56229, 33161, 56252, 14678, 49755, 62280, 46392, 23025, 4593, 46597, 53273, 37439, 33444, 44825, 20379, 43804, 24277, 55917, 33048, 55303, 43672, 41731, 578, 4739, 23297, 17776, 28606, 9265, 34238, 20196, 45708, 21772, 32195, 54783, 46306, 29374, 23924, 62075, 35183, 32990, 45566, 15126, 38577, 39900, 1703, 9671, 4661, 49563, 61812, 53097, 9876, 58523, 27073, 40689, 19154, 61374, 18310, 14415, 9699, 4033, 40390, 35724, 54709, 9228, 41420, 30636, 40037, 11753, 11375, 22827, 629, 19060, 33962, 28326, 58499, 23728, 43484, 48449, 64468, 30457, 35034, 33553, 21429, 38974, 20818, 61030, 57259, 43057, 50797, 11700, 12816, 45059, 10184, 39163, 8511, 48985, 32711, 48879, 3812, 50912, 3059, 15784, 36802, 54695, 37191, 37642, 42789, 1738, 25425, 57347, 33391, 5161, 10599, 2574, 28272, 10167, 2693, 18130, 12284, 11803, 8504, 23590, 51494, 19756, 28156, 23236, 10989, 21304, 3347, 40341, 46047, 25866, 29524, 35759, 25566, 30314, 2747, 15479, 45736, 33218, 51502, 18413, 44774, 37490, 11397, 5250, 13627, 41663, 59553, 19697, 868, 43034, 26187, 48194, 12289, 49739, 35696, 53496, 38801, 51052, 20899, 1620, 48688, 53650, 59417, 55023, 21016, 54937, 1572, 21861, 43280, 62478, 13701, 22385, 8234, 4202, 41072, 12987, 53688, 6564, 49430, 47314, 53448, 7735, 27656, 20801, 43859, 10056, 30540, 57230, 60313, 13488, 48309, 57755, 18600, 14620, 3251, 50633, 23139, 20184, 43594, 58177, 35531, 23452, 51791, 30563, 58227, 26670, 28659, 54962, 47267, 29839, 33518, 24047, 45820, 30885, 25455, 17175, 12128, 33992, 30740, 41456, 43890, 36039, 520, 6756, 14828, 37054, 65530, 9059, 7720, 42064, 27883, 56962, 48617, 48889, 41975, 45766, 30997, 50801, 30962, 58226, 21291, 51751, 16078, 59942, 24988, 53638, 47303, 8640, 49671, 60122, 32214, 52704, 60190, 62845, 20351, 61038, 53624, 1776, 26538, 29207, 28602, 2659, 32197, 41672, 39078, 4415, 38916, 48889, 3502, 7025, 2869, 4892, 18203, 10459, 30709, 8964, 32132, 13002, 43899, 16583, 9363, 15518, 48650, 5577, 48828, 17181, 26564, 39952, 3404, 19653, 54462, 52030, 17078, 22911, 10652, 64613, 32298, 24523, 28587, 15062, 64236, 27716, 6540, 19015, 22551]
+
+const H512: array<int, 32> = [27145, 58983, 62396, 51464, 47975, 44677, 33994, 42811, 15470, 62322, 65172, 63531, 42319, 62778, 24349, 14065, 20750, 21119, 44518, 33489, 39685, 26764, 11070, 27679, 8067, 55723, 64321, 48491, 23520, 52505, 4990, 8569]
+
+sha512 = (datos: vector<byte>) -> Digest
+  Digest(Algorithm::Sha512, sha512_bytes(datos))
+
+sha512_bytes = (datos: vector<byte>) -> vector<byte>
+  mut mensaje: vector<byte> = []
+  for valor in datos
+    mensaje.push(valor)
+  mensaje.push(uint8_t::try_from(0x80).value())
+  while mensaje.size() % size_t::from(128) != size_t::from(112)
+    mensaje.push(uint8_t::try_from(0).value())
+  bits = uint64_t::from(datos.size()) * uint64_t::from(8)
+  mut salto = 0
+  while salto < 8
+    mensaje.push(uint8_t::try_from(0).value())
+    salto += 1
+  salto = 0
+  while salto < 8
+    mensaje.push(byte_of64(bits, salto))
+    salto += 1
+
+  mut estado: vector<uint64_t> = []
+  mut i = 0
+  while i < 8
+    estado.push(u64_of(H512[i * 4], H512[i * 4 + 1], H512[i * 4 + 2], H512[i * 4 + 3]))
+    i += 1
+
+  mut offset = 0
+  while offset < int::try_from(mensaje.size()).value_or(0)
+    sha512_compress( mut estado, ref(mensaje), offset)
+    offset += 128
+
+  mut salida: vector<byte> = []
+  for palabra in estado
+    mut j = 0
+    while j < 8
+      salida.push(byte_of64(palabra, j))
+      j += 1
+  salida
+
+sha512_compress = ( mut estado: vector<uint64_t>, mensaje: ref<vector<byte>>, offset: int) -> void
+  mut palabras: vector<uint64_t> = []
+  mut i = 0
+  while i < 80
+    palabras.push(norm64(uint64_t::from(0)))
+    i += 1
+
+  i = 0
+  while i < 16
+    base = offset + i * 8
+    palabras[i] = or64(or64(shl64(uint64_t::from(mensaje[base]), 56), shl64(uint64_t::from(mensaje[base + 1]), 48)), or64(or64(shl64(uint64_t::from(mensaje[base + 2]), 40), shl64(uint64_t::from(mensaje[base + 3]), 32)), or64(or64(shl64(uint64_t::from(mensaje[base + 4]), 24), shl64(uint64_t::from(mensaje[base + 5]), 16)), or64(shl64(uint64_t::from(mensaje[base + 6]), 8), uint64_t::from(mensaje[base + 7])))))
+    i += 1
+
+  i = 16
+  while i < 80
+    s0 = xor64(xor64(rotr64(palabras[i - 15], 1), rotr64(palabras[i - 15], 8)), shr64(palabras[i - 15], 7))
+    s1 = xor64(xor64(rotr64(palabras[i - 2], 19), rotr64(palabras[i - 2], 61)), shr64(palabras[i - 2], 6))
+    palabras[i] = add64(add64(add64(palabras[i - 16], s0), add64(palabras[i - 7], s1)), norm64(uint64_t::from(0)))
+    i += 1
+
+  mut a = estado[0]
+  mut b = estado[1]
+  mut c = estado[2]
+  mut d = estado[3]
+  mut e = estado[4]
+  mut f = estado[5]
+  mut g = estado[6]
+  mut h = estado[7]
+
+  i = 0
+  while i < 80
+    s1 = xor64(xor64(rotr64(e, 14), rotr64(e, 18)), rotr64(e, 41))
+    ch = xor64(and64(e, f), and64(not64(e), g))
+    temp1 = add64(add64(add64(h, s1), add64(ch, palabras[i])), u64_of(K512[i * 4], K512[i * 4 + 1], K512[i * 4 + 2], K512[i * 4 + 3]))
+    s0 = xor64(xor64(rotr64(a, 28), rotr64(a, 34)), rotr64(a, 39))
+    maj = xor64(xor64(and64(a, b), and64(a, c)), and64(b, c))
+    temp2 = add64(s0, maj)
+    h = g
+    g = f
+    f = e
+    e = add64(d, temp1)
+    d = c
+    c = b
+    b = a
+    a = add64(temp1, temp2)
+    i += 1
+
+  estado[0] = add64(estado[0], a)
+  estado[1] = add64(estado[1], b)
+  estado[2] = add64(estado[2], c)
+  estado[3] = add64(estado[3], d)
+  estado[4] = add64(estado[4], e)
+  estado[5] = add64(estado[5], f)
+  estado[6] = add64(estado[6], g)
+  estado[7] = add64(estado[7], h)

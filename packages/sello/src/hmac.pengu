@@ -1,0 +1,50 @@
+realm sello
+
+-- HMAC (FIPS 198-1 / RFC 2104) sobre SHA-256, SHA-512 y SHA3-256.
+
+invoke "std/int"
+invoke "std/vector"
+invoke "./hash"
+invoke "./types"
+
+byte_xor = (a: byte, b: byte) -> byte
+  uint8_t::try_from((a as int) ^ (b as int)).value()
+
+hmac = (algorithm: Algorithm, clave: vector<byte>, mensaje: vector<byte>) -> DigestResult
+  bloque = algorithm.block_size()
+  tamano = algorithm.digest_size()
+  if bloque <= 0 or tamano <= 0
+    return err_digest(algorithm, Error(ErrorKind::InvalidKey, "el algoritmo no admite HMAC"))
+
+  mut clave_interna: vector<byte> = []
+  if int::try_from(clave.size()).value_or(0) > bloque
+    resumen_clave = hash(algorithm, clave)
+    for valor in resumen_clave.bytes()
+      clave_interna.push(valor)
+  else
+    for valor in clave
+      clave_interna.push(valor)
+  while int::try_from(clave_interna.size()).value_or(0) < bloque
+    clave_interna.push(uint8_t::try_from(0).value())
+
+  mut ipad: vector<byte> = []
+  mut opad: vector<byte> = []
+  mut i = 0
+  while i < bloque
+    ipad.push(byte_xor(clave_interna[i], uint8_t::try_from(0x36).value()))
+    opad.push(byte_xor(clave_interna[i], uint8_t::try_from(0x5c).value()))
+    i += 1
+
+  for valor in mensaje
+    ipad.push(valor)
+  interior = hash(algorithm, ipad)
+
+  for valor in interior.bytes()
+    opad.push(valor)
+  exterior = hash(algorithm, opad)
+
+  zeroize_bytes( mut clave_interna)
+  zeroize_bytes( mut ipad)
+  zeroize_bytes( mut opad)
+
+  ok_digest(Digest(algorithm, exterior.bytes()))

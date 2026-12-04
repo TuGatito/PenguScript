@@ -1,0 +1,35 @@
+realm sello
+
+-- Entropía del sistema y secretos aleatorios. No hay PRNG propio, semilla
+-- global ni fallback a `std/random`.
+
+invoke "std/crypto"
+invoke "std/int"
+invoke "std/vector"
+invoke "./types"
+
+random_bytes = (longitud: int) -> BytesResult
+  if longitud < 0
+    return err_bytes(Error(ErrorKind::InvalidLength, "la longitud de la entropía no puede ser negativa"))
+  datos = crypto::random_bytes_raw(longitud)
+  if datos.is_none()
+    return err_bytes(Error(ErrorKind::EntropyUnavailable, "el sistema no pudo proporcionar entropía"))
+  ok_bytes(datos.value())
+
+random_secret = (longitud: int) -> SecretResult
+  resultado = random_bytes(longitud)
+  if resultado.is_err()
+    return err_secret(resultado.error())
+  ok_secret(Secret(resultado.value()))
+
+  -- Punto de inyección interno para probar el fallo de entropía sin depender
+  -- de que el sistema operativo falle. No forma parte de la API estable.
+_bytes_from_source = (longitud: int, fuente: function<(int) -> vector<byte>?>) -> BytesResult
+  if longitud < 0
+    return err_bytes(Error(ErrorKind::InvalidLength, "la longitud de la entropía no puede ser negativa"))
+  datos = fuente(longitud)
+  if datos.is_none()
+    return err_bytes(Error(ErrorKind::EntropyUnavailable, "la fuente de entropía no está disponible"))
+  if int::try_from(datos.value().size()).value_or(0) != longitud
+    return err_bytes(Error(ErrorKind::BackendFailure, "la fuente de entropía devolvió un tamaño inesperado"))
+  ok_bytes(datos.value())

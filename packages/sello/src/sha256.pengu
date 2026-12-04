@@ -1,0 +1,109 @@
+realm sello
+
+-- SHA-256 (FIPS 180-4). Sin estado global y con aritmética de 32 bits
+-- normalizada para que C++ y JavaScript coincidan.
+
+invoke "std/int"
+invoke "std/vector"
+invoke "./ops"
+invoke "./types"
+
+-- Constantes K de 64 palabras, partidas en dos mitades de 16 bits.
+const K256: array<int, 128> = [17034, 12184, 28983, 17553, 46528, 64463, 59829, 56229, 14678, 49755, 23025, 4593, 37439, 33444, 43804, 24277, 55303, 43672, 4739, 23297, 9265, 34238, 21772, 32195, 29374, 23924, 32990, 45566, 39900, 1703, 49563, 61812, 58523, 27073, 61374, 18310, 4033, 40390, 9228, 41420, 11753, 11375, 19060, 33962, 23728, 43484, 30457, 35034, 38974, 20818, 43057, 50797, 45059, 10184, 48985, 32711, 50912, 3059, 54695, 37191, 1738, 25425, 5161, 10599, 10167, 2693, 11803, 8504, 19756, 28156, 21304, 3347, 25866, 29524, 30314, 2747, 33218, 51502, 37490, 11397, 41663, 59553, 43034, 26187, 49739, 35696, 51052, 20899, 53650, 59417, 54937, 1572, 62478, 13701, 4202, 41072, 6564, 49430, 7735, 27656, 10056, 30540, 13488, 48309, 14620, 3251, 20184, 43594, 23452, 51791, 26670, 28659, 29839, 33518, 30885, 25455, 33992, 30740, 36039, 520, 37054, 65530, 42064, 27883, 48889, 41975, 50801, 30962]
+
+-- Estado inicial H0, también en mitades de 16 bits.
+const H256: array<int, 16> = [27145, 58983, 47975, 44677, 15470, 62322, 42319, 62778, 20750, 21119, 39685, 26764, 8067, 55723, 23520, 52505]
+
+sha256 = (datos: vector<byte>) -> Digest
+  Digest(Algorithm::Sha256, sha256_bytes(datos))
+
+sha256_bytes = (datos: vector<byte>) -> vector<byte>
+  mut mensaje: vector<byte> = []
+  for valor in datos
+    mensaje.push(valor)
+  mensaje.push(uint8_t::try_from(0x80).value())
+  while mensaje.size() % size_t::from(64) != size_t::from(56)
+    mensaje.push(uint8_t::try_from(0).value())
+  bits = uint64_t::from(datos.size()) * uint64_t::from(8)
+  mut salto = 0
+  while salto < 8
+    mensaje.push(uint8_t::try_from((bits >> uint64_t::from(56 - salto * 8)) & uint64_t::from(255)).value())
+    salto += 1
+
+  mut estado: vector<uint32_t> = []
+  mut i = 0
+  while i < 8
+    estado.push(u32_of(H256[i * 2], H256[i * 2 + 1]))
+    i += 1
+
+  mut offset = 0
+  while offset < int::try_from(mensaje.size()).value_or(0)
+    sha256_compress( mut estado, ref(mensaje), offset)
+    offset += 64
+
+  mut salida: vector<byte> = []
+  for palabra in estado
+    salida.push(byte_of32(palabra, 0))
+    salida.push(byte_of32(palabra, 1))
+    salida.push(byte_of32(palabra, 2))
+    salida.push(byte_of32(palabra, 3))
+  salida
+
+byte_of32 = (x: uint32_t, indice: int) -> uint8_t
+  uint8_t::try_from(shr32(x, 24 - 8 * indice) & uint32_t::from(255)).value()
+
+sha256_compress = ( mut estado: vector<uint32_t>, mensaje: ref<vector<byte>>, offset: int) -> void
+  mut palabras: vector<uint32_t> = []
+  mut i = 0
+  while i < 64
+    palabras.push(ZERO32)
+    i += 1
+
+  i = 0
+  while i < 16
+    base = offset + i * 4
+    palabras[i] = or32(or32(shl32(uint32_t::from(mensaje[base]), 24), shl32(uint32_t::from(mensaje[base + 1]), 16)), or32(shl32(uint32_t::from(mensaje[base + 2]), 8), uint32_t::from(mensaje[base + 3])))
+    i += 1
+
+  i = 16
+  while i < 64
+    s0 = xor32(xor32(rotr32(palabras[i - 15], 7), rotr32(palabras[i - 15], 18)), shr32(palabras[i - 15], 3))
+    s1 = xor32(xor32(rotr32(palabras[i - 2], 17), rotr32(palabras[i - 2], 19)), shr32(palabras[i - 2], 10))
+    palabras[i] = add32(add32(add32(palabras[i - 16], s0), add32(palabras[i - 7], s1)), ZERO32)
+    i += 1
+
+  mut a = estado[0]
+  mut b = estado[1]
+  mut c = estado[2]
+  mut d = estado[3]
+  mut e = estado[4]
+  mut f = estado[5]
+  mut g = estado[6]
+  mut h = estado[7]
+
+  i = 0
+  while i < 64
+    s1 = xor32(xor32(rotr32(e, 6), rotr32(e, 11)), rotr32(e, 25))
+    ch = xor32(and32(e, f), and32(not32(e), g))
+    temp1 = add32(add32(add32(h, s1), add32(ch, palabras[i])), u32_of(K256[i * 2], K256[i * 2 + 1]))
+    s0 = xor32(xor32(rotr32(a, 2), rotr32(a, 13)), rotr32(a, 22))
+    maj = xor32(xor32(and32(a, b), and32(a, c)), and32(b, c))
+    temp2 = add32(s0, maj)
+    h = g
+    g = f
+    f = e
+    e = add32(d, temp1)
+    d = c
+    c = b
+    b = a
+    a = add32(temp1, temp2)
+    i += 1
+
+  estado[0] = add32(estado[0], a)
+  estado[1] = add32(estado[1], b)
+  estado[2] = add32(estado[2], c)
+  estado[3] = add32(estado[3], d)
+  estado[4] = add32(estado[4], e)
+  estado[5] = add32(estado[5], f)
+  estado[6] = add32(estado[6], g)
+  estado[7] = add32(estado[7], h)

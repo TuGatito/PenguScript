@@ -145,7 +145,7 @@ Intrínsecos (`declare`): `esc_raw`, `strip_raw`.
 
 ## `std/crypto`
 
-Criptografía (F8).  SHA-256 en hexadecimal; suficiente para huellas de integridad. Los hashes con clave (HMAC) y las firmas quedan fuera de 0.1.0.
+Criptografía (F8).  SHA-256 en hexadecimal; suficiente para huellas de integridad. Los hashes con clave (HMAC) y las firmas quedan fuera de 0.1.0.  El runtime también expone dos primitivas mínimas que necesita un paquete puro de criptografía: entropía del sistema y borrado que el compilador no puede eliminar. No son un binding de terceros ni una promesa de seguridad sobre el sistema operativo.
 
 Realm: `crypto`.
 
@@ -153,8 +153,10 @@ Funciones:
 
 - `sha256(texto: string) -> string`
 - `sha256_hex(texto: string) -> string`
+- `random_bytes(longitud: int) -> vector<byte>?`
+- `zeroize(mut datos: vector<byte>) -> void`
 
-Intrínsecos (`declare`): `sha256_raw`.
+Intrínsecos (`declare`): `sha256_raw`, `random_bytes_raw`, `zeroize_raw`.
 
 ## `std/deque`
 

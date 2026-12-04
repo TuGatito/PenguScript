@@ -734,6 +734,9 @@ export function check_mut_argument(
   // dentro para encontrar la variable y comprobar que sea `mut`.
   const place = borrowed_place(arg.expr);
   const root = root_ident(place);
+  // `mut ref(@campo)` dentro de un método `mut`: el receptor ya presta el
+  // campo como mutable; no hay una variable local que deba declararse `mut`.
+  if (root === undefined && ctx.self_mutable && is_self_place(place)) return;
   const variable = root === undefined ? undefined : lookup(ctx.scope, root.name);
   if (variable === undefined || !variable.mutable) {
     report_error(
@@ -842,6 +845,19 @@ export function root_ident(expr: ExprNode): Extract<ExprNode, { kind: "ident" }>
   if (expr.kind === "member") return root_ident(expr.object);
   if (expr.kind === "index") return root_ident(expr.object);
   return undefined;
+}
+
+// ¿La expresión es un campo o índice del receptor `@`? El receptor desnudo no
+// cuenta: prestarlo entero como `mut` abriría un alias sobre el propio `self`.
+function is_self_place(expr: ExprNode): boolean {
+  if (expr.kind === "member" || expr.kind === "index") return is_self_root(expr.object);
+  return false;
+}
+
+function is_self_root(expr: ExprNode): boolean {
+  if (expr.kind === "self") return true;
+  if (expr.kind === "member" || expr.kind === "index") return is_self_root(expr.object);
+  return false;
 }
 
 

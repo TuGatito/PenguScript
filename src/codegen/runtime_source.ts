@@ -56,7 +56,11 @@ export const RUNTIME_HEADER = `// Runtime generado por pengu 0.1.0. No editar a 
 #include <filesystem>
 #include <fstream>
 #include <unistd.h>
-#ifndef _WIN32
+#if defined(_WIN32)
+#include <windows.h>
+#include <bcrypt.h>
+#pragma comment(lib, "bcrypt.lib")
+#else
 #include <sys/wait.h>
 #endif
 #include <functional>
@@ -1106,6 +1110,37 @@ inline bool process_status_raw(const std::string& command) {
 
 inline void process_exit_raw(int code) {
   std::exit(code);
+}
+
+// ---- Entropía y borrado seguro ------------------------------------------
+//
+// No son un binding de terceros: son las dos primitivas mínimas que un paquete
+// puro necesita del sistema. secure_random_bytes devuelve nullopt cuando la
+// entropía no está disponible; nunca cae a std::random.
+
+inline std::optional<std::vector<std::uint8_t>> secure_random_bytes(std::int64_t length) {
+  if (length < 0) return std::nullopt;
+  std::vector<std::uint8_t> out(static_cast<std::size_t>(length));
+  if (out.empty()) return out;
+#if defined(_WIN32)
+  const NTSTATUS status = ::BCryptGenRandom(
+      nullptr,
+      reinterpret_cast<PUCHAR>(out.data()),
+      static_cast<ULONG>(out.size()),
+      BCRYPT_USE_SYSTEM_PREFERRED_RNG);
+  if (status != 0) return std::nullopt;
+#else
+  std::ifstream source("/dev/urandom", std::ios::binary);
+  if (!source) return std::nullopt;
+  source.read(reinterpret_cast<char*>(out.data()), static_cast<std::streamsize>(out.size()));
+  if (!source) return std::nullopt;
+#endif
+  return out;
+}
+
+inline void secure_zeroize(std::vector<std::uint8_t>& data) {
+  volatile std::uint8_t* bytes = data.empty() ? nullptr : data.data();
+  for (std::size_t index = 0; index < data.size(); index += 1) bytes[index] = 0;
 }
 
 // ---- SHA-256 (F8) --------------------------------------------------------

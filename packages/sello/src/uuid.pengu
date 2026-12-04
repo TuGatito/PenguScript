@@ -1,0 +1,224 @@
+realm sello
+
+-- UUID v4 y v7 (RFC 9562) con bytes explícitos y sin estado global.
+-- La generación usa la entropía del sistema; el generador v7 conserva su
+-- propio estado y la monotonía dentro del mismo milisegundo.
+
+invoke "std/assert"
+invoke "std/char"
+invoke "std/crypto"
+invoke "std/format"
+invoke "std/int"
+invoke "std/string"
+invoke "std/time"
+invoke "std/vector"
+invoke "./types"
+
+const ZERO_UUID: array<uint8_t, 16> = array<uint8_t, 16>[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+rune Uuid
+  _bytes: array<uint8_t, 16>
+
+  constructor(bytes: array<uint8_t, 16>)
+    @_bytes = bytes
+
+enchanting Uuid
+  bytes = -> array<uint8_t, 16>
+    @_bytes
+
+  version = -> int
+    (@_bytes[6] as int) >> 4
+
+  variant = -> int
+    (@_bytes[8] as int) >> 6
+
+  is_nil = -> bool
+    mut vacio = true
+    mut i = 0
+    while i < 16
+      if @_bytes[i] != uint8_t::try_from(0).value()
+        vacio = false
+        break
+      i += 1
+    vacio
+
+  to_string = -> string
+    mut salida = ""
+    mut i = 0
+    while i < 16
+      if i == 4 or i == 6 or i == 8 or i == 10
+        salida += "-"
+      valor = @_bytes[i] as int
+      salida += format::radix(valor >> 4, 16)
+      salida += format::radix(valor & 0x0F, 16)
+      i += 1
+    salida
+
+rune UuidResult
+  _bytes: array<uint8_t, 16>
+  _error: Error?
+  _ok: bool
+
+  constructor(bytes: array<uint8_t, 16>, error: Error?, ok: bool)
+    @_bytes = bytes
+    @_error = error
+    @_ok = ok
+
+enchanting UuidResult
+  is_ok = -> bool
+    @_ok
+
+  is_err = -> bool
+    not @_ok
+
+  value = -> Uuid
+    if not @_ok
+      assert::fail("UuidResult::value sobre un error")
+    Uuid(@_bytes)
+
+  error = -> Error
+    if @_ok
+      assert::fail("UuidResult::error sobre un valor")
+    @_error.value()
+
+ok_uuid = (bytes: array<uint8_t, 16>) -> UuidResult
+  UuidResult(bytes, none, true)
+
+err_uuid = (error: Error) -> UuidResult
+  UuidResult(ZERO_UUID, error, false)
+
+zero_bytes = -> array<uint8_t, 16>
+  ZERO_UUID
+
+default_entropy = (longitud: int) -> vector<byte>?
+  crypto::random_bytes_raw(longitud)
+
+bytes_from_i64 = (valor: int64_t, desplazamiento: int) -> uint8_t
+  uint8_t::try_from((valor >> int64_t::from(desplazamiento)) & int64_t::from(255)).value()
+
+_uuid_v4_from = (fuente: function<(int) -> vector<byte>?>) -> UuidResult
+  datos = fuente(16)
+  if datos.is_none()
+    return err_uuid(Error(ErrorKind::EntropyUnavailable, "no hay entropía para UUID v4"))
+  if int::try_from(datos.value().size()).value_or(0) != 16
+    return err_uuid(Error(ErrorKind::BackendFailure, "la fuente de entropía devolvió un tamaño inesperado"))
+  mut bytes = zero_bytes()
+  mut i = 0
+  while i < 16
+    bytes[i] = datos.value()[i]
+    i += 1
+  bytes[6] = uint8_t::try_from((bytes[6] as int & 0x0F) | 0x40).value()
+  bytes[8] = uint8_t::try_from((bytes[8] as int & 0x3F) | 0x80).value()
+  ok_uuid(Uuid(bytes).bytes())
+
+uuid_v4 = -> UuidResult
+  _uuid_v4_from(default_entropy)
+
+_uuid_v7_with = (millis: int64_t, rand_a: int, fuente: function<(int) -> vector<byte>?>) -> UuidResult
+  if millis < 0 or millis > int64_t::from(0xFFFFFFFFFFFF)
+    return err_uuid(Error(ErrorKind::InvalidUuid, "el tiempo de UUID v7 no cabe en 48 bits"))
+  datos = fuente(16)
+  if datos.is_none()
+    return err_uuid(Error(ErrorKind::EntropyUnavailable, "no hay entropía para UUID v7"))
+  if int::try_from(datos.value().size()).value_or(0) != 16
+    return err_uuid(Error(ErrorKind::BackendFailure, "la fuente de entropía devolvió un tamaño inesperado"))
+  mut bytes = zero_bytes()
+  mut i = 0
+  while i < 16
+    bytes[i] = datos.value()[i]
+    i += 1
+  i = 0
+  while i < 6
+    bytes[i] = bytes_from_i64(millis, 40 - i * 8)
+    i += 1
+  if rand_a >= 0
+    bytes[6] = uint8_t::try_from(((rand_a >> 8) & 0x0F) | 0x70).value()
+    bytes[7] = uint8_t::try_from(rand_a & 0xFF).value()
+  else
+    bytes[6] = uint8_t::try_from((bytes[6] as int & 0x0F) | 0x70).value()
+  bytes[8] = uint8_t::try_from((bytes[8] as int & 0x3F) | 0x80).value()
+  ok_uuid(Uuid(bytes).bytes())
+
+uuid_v7_at = (unix_millis: int64_t) -> UuidResult
+  _uuid_v7_with(unix_millis, -1, default_entropy)
+
+uuid_v7 = -> UuidResult
+  _uuid_v7_with(int64_t::from(time::now_millis()), -1, default_entropy)
+
+rune UuidV7Generator
+  _last_millis: int64_t
+  _counter: uint16_t
+
+  constructor(last_millis: int64_t, counter: uint16_t)
+    @_last_millis = last_millis
+    @_counter = counter
+
+enchanting UuidV7Generator
+  new = -> UuidV7Generator
+    UuidV7Generator(int64_t::try_from(0).value(), uint16_t::try_from(0).value())
+
+  last_millis = -> int64_t
+    @_last_millis
+
+  counter = -> int
+    int::try_from(@_counter).value_or(0)
+
+  mut next = -> UuidResult
+    mut millis = int64_t::from(time::now_millis())
+    mut ultimo = int64_t::from(@_last_millis)
+    if millis < ultimo
+      millis = ultimo
+    mut contador = int::try_from(@_counter).value_or(0)
+    if millis == ultimo
+      contador += 1
+      if contador > 0x0FFF
+        millis = ultimo + int64_t::from(1)
+        contador = 0
+    else
+      contador = 0
+    @_last_millis = millis
+    @_counter = uint16_t::try_from(contador).value()
+
+    datos = crypto::random_bytes_raw(16)
+    if datos.is_none()
+      return UuidResult(array<uint8_t, 16>[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], Error(ErrorKind::EntropyUnavailable, "no hay entropía para UUID v7"), false)
+    if int::try_from(datos.value().size()).value_or(0) != 16
+      return UuidResult(array<uint8_t, 16>[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], Error(ErrorKind::BackendFailure, "la fuente de entropía devolvió un tamaño inesperado"), false)
+    mut bytes = array<uint8_t, 16>[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    mut i = 0
+    while i < 16
+      bytes[i] = datos.value()[i]
+      i += 1
+    i = 0
+    while i < 6
+      bytes[i] = uint8_t::try_from((millis >> int64_t::from(40 - i * 8)) & int64_t::from(255)).value()
+      i += 1
+    bytes[6] = uint8_t::try_from(((contador >> 8) & 0x0F) | 0x70).value()
+    bytes[7] = uint8_t::try_from(contador & 0xFF).value()
+    bytes[8] = uint8_t::try_from((bytes[8] as int & 0x3F) | 0x80).value()
+    UuidResult(bytes, none, true)
+
+uuid_parse = (texto: string) -> UuidResult
+  if int::try_from(texto.char_count()).value_or(0) != 36
+    return err_uuid(Error(ErrorKind::InvalidUuid, "el UUID debe tener 36 caracteres"))
+  mut bytes = zero_bytes()
+  mut posicion = 0
+  mut indice = 0
+  while posicion < 36
+    if posicion == 8 or posicion == 13 or posicion == 18 or posicion == 23
+      if texto[size_t::from(posicion)] != '-'
+        return err_uuid(Error(ErrorKind::InvalidUuid, "falta un guion en la posición esperada"))
+      posicion += 1
+    if posicion + 1 >= 36
+      return err_uuid(Error(ErrorKind::InvalidUuid, "el UUID termina antes de tiempo"))
+    alto = texto[size_t::from(posicion)].hex_value()
+    bajo = texto[size_t::from(posicion + 1)].hex_value()
+    if alto < 0 or bajo < 0
+      return err_uuid(Error(ErrorKind::InvalidUuid, "el UUID contiene un dígito hexadecimal inválido"))
+    bytes[indice] = uint8_t::try_from(alto * 16 + bajo).value()
+    indice += 1
+    posicion += 2
+  ok_uuid(Uuid(bytes).bytes())
+
+uuid_nil = -> Uuid
+  Uuid(zero_bytes())

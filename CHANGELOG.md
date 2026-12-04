@@ -6,6 +6,37 @@ sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 
 ## Fase 10: familias de paquetes oficiales
 
+- **F10.3 — `sello` puro**: añadido `packages/sello`, un paquete
+  `kind = "pengu"` con `Algorithm`, `Digest`, `Secret`, `Uuid`, `ErrorKind`,
+  `Error` y los resultados concretos `DigestResult`, `BytesResult`,
+  `SecretResult` y `UuidResult`. Implementados SHA-256, SHA-512 y SHA3-256
+  (FIPS 180-4/FIPS 202), HMAC-SHA256/512/SHA3-256 (RFC 2104/FIPS 198-1),
+  HKDF (RFC 5869), PBKDF2 (RFC 8018), comparación en tiempo constante,
+  `zeroize`, entropía del sistema y UUID v4/v7 con generador monótono
+  (RFC 9562). Sin estado global, sin `[native]`, sin `unsafe`/`raw<T>`/`extern`
+  y sin dependencias de bindings.
+- `packages/sello` incluye README, LICENSE MIT, ejemplo ejecutable, benchmark y
+  API generada con `pengu doc`; la suite `pengu test .`, el ejemplo y los
+  vectores tienen paridad C++/JavaScript con `bigint`. La suite cubre FIPS
+  180-4, FIPS 202, RFC 4231, RFC 5869, RFC 8018 y RFC 9562, entradas
+  vacías/largas, chunking, longitudes inválidas, fallo de entropía,
+  comparación constante, borrado y formato/versión/variante de UUID.
+- **Runtime**: añadidas las primitivas auditadas `crypto::random_bytes_raw` y
+  `crypto::zeroize_raw` con implementación C++ (`/dev/urandom`,
+  `BCryptGenRandom`, escritura volátil) y JavaScript (`node:crypto`,
+  borrado explícito). No son un binding de terceros ni un PRNG propio.
+- **Codegen**: los parámetros `mut` de JavaScript ya no se clonan al llamar;
+  `int64_t::try_from` acepta `BigInt`; y el checker permite `mut ref(@campo)`
+  dentro de un método `mut`. Añadido `tests/packages/sello.test.ts`, que
+  ejecuta la suite del paquete, compara la salida del ejemplo en ambos backends
+  y verifica la auditoría y la ausencia de código nativo.
+- Limitación conocida de F10.3: SHA-512, SHA3-256 y los KDF con SHA-512
+  dependen del modo `--int64 bigint` (el valor por defecto). Con
+  `--int64 number` los valores por encima de 2^53 pierden precisión y no se
+  anuncia paridad. `Digest::from_hex`, `Secret::from_bytes` y los constructores
+  UUID se exponen como funciones libres por el orden de emisión del codegen C++;
+  la semántica es la del contrato.
+
 - **F10.2 — `bruma-yaml` (binding opcional)**: añadido
   `packages/bruma-yaml`, un paquete `kind = "cpp"` que envuelve libyaml 0.2.5
   (MIT) y reutiliza `bruma::Value`. El árbol `vendor/libyaml` queda fijado con

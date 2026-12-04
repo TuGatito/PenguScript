@@ -1,0 +1,99 @@
+realm sello
+
+-- SHA3-256 (FIPS 202) sobre Keccak-f[1600]. Sin estado global; las palabras
+-- de 64 bits se normalizan y el backend JavaScript usa `bigint`.
+
+invoke "std/int"
+invoke "std/vector"
+invoke "./ops"
+invoke "./types"
+
+-- Constantes de ronda Iota, en cuartos de 16 bits.
+const RC3: array<int, 96> = [0, 0, 0, 1, 0, 0, 0, 32898, 32768, 0, 0, 32906, 32768, 0, 32768, 32768, 0, 0, 0, 32907, 0, 0, 32768, 1, 32768, 0, 32768, 32897, 32768, 0, 0, 32777, 0, 0, 0, 138, 0, 0, 0, 136, 0, 0, 32768, 32777, 0, 0, 32768, 10, 0, 0, 32768, 32907, 32768, 0, 0, 139, 32768, 0, 0, 32905, 32768, 0, 0, 32771, 32768, 0, 0, 32770, 32768, 0, 0, 128, 0, 0, 0, 32778, 32768, 0, 32768, 10, 32768, 0, 32768, 32897, 32768, 0, 0, 32896, 0, 0, 32768, 1, 32768, 0, 32768, 32776]
+
+const ROT3: array<int, 25> = [0, 1, 62, 28, 27, 36, 44, 6, 55, 20, 3, 10, 43, 25, 39, 41, 45, 15, 21, 8, 18, 2, 61, 56, 14]
+
+sha3_256 = (datos: vector<byte>) -> Digest
+  Digest(Algorithm::Sha3_256, sha3_256_bytes(datos))
+
+sha3_256_bytes = (datos: vector<byte>) -> vector<byte>
+  mut mensaje: vector<byte> = []
+  for valor in datos
+    mensaje.push(valor)
+  mensaje.push(uint8_t::try_from(0x06).value())
+  while mensaje.size() % size_t::from(136) != size_t::from(135)
+    mensaje.push(uint8_t::try_from(0).value())
+  mensaje.push(uint8_t::try_from(0x80).value())
+
+  mut estado: vector<uint64_t> = []
+  mut i = 0
+  while i < 25
+    estado.push(norm64(uint64_t::from(0)))
+    i += 1
+
+  mut offset = 0
+  while offset < int::try_from(mensaje.size()).value_or(0)
+    mut j = 0
+    while j < 136
+      carril = j / 8
+      desplazamiento = (j % 8) * 8
+      estado[carril] = xor64(estado[carril], shl64(uint64_t::from(mensaje[offset + j]), desplazamiento))
+      j += 1
+    sha3_permute( mut estado)
+    offset += 136
+
+  mut salida: vector<byte> = []
+  i = 0
+  while i < 4
+    mut j = 0
+    while j < 8
+      salida.push(byte_of64_le(estado[i], j))
+      j += 1
+    i += 1
+  salida
+
+byte_of64_le = (x: uint64_t, indice: int) -> uint8_t
+  uint8_t::try_from(shr64(x, 8 * indice) & uint64_t::from(255)).value()
+
+sha3_permute = ( mut a: vector<uint64_t>) -> void
+  mut c: vector<uint64_t> = []
+  mut b: vector<uint64_t> = []
+  mut i = 0
+  while i < 25
+    b.push(norm64(uint64_t::from(0)))
+    i += 1
+
+  mut ronda = 0
+  while ronda < 24
+    c.clear()
+    i = 0
+    while i < 5
+      c.push(xor64(xor64(xor64(xor64(a[i], a[i + 5]), a[i + 10]), a[i + 15]), a[i + 20]))
+      i += 1
+
+    i = 0
+    while i < 5
+      d = xor64(c[(i + 4) % 5], rotl64(c[(i + 1) % 5], 1))
+      mut j = 0
+      while j < 5
+        a[i + j * 5] = xor64(a[i + j * 5], d)
+        j += 1
+      i += 1
+
+    i = 0
+    while i < 25
+      x = i % 5
+      y = i / 5
+      destino = y + 5 * ((2 * x + 3 * y) % 5)
+      b[destino] = rotl64(a[i], ROT3[i])
+      i += 1
+
+    i = 0
+    while i < 25
+      x = i % 5
+      y = i / 5
+      a[i] = xor64(b[i], and64(not64(b[(x + 1) % 5 + y * 5]), b[(x + 2) % 5 + y * 5]))
+      i += 1
+
+    a[0] = xor64(a[0], u64_of(RC3[ronda * 4], RC3[ronda * 4 + 1], RC3[ronda * 4 + 2], RC3[ronda * 4 + 3]))
+    ronda += 1

@@ -2,6 +2,11 @@
 --
 -- SHA-256 en hexadecimal; suficiente para huellas de integridad. Los hashes
 -- con clave (HMAC) y las firmas quedan fuera de 0.1.0.
+--
+-- El runtime también expone dos primitivas mínimas que necesita un paquete
+-- puro de criptografía: entropía del sistema y borrado que el compilador no
+-- puede eliminar. No son un binding de terceros ni una promesa de seguridad
+-- sobre el sistema operativo.
 
 realm crypto
 
@@ -10,9 +15,19 @@ invoke "std/string"
 
 declare
   sha256_raw = (texto: string) -> string
+  random_bytes_raw = (longitud: int) -> vector<byte>?
+  zeroize_raw = (mut datos: vector<byte>) -> void
 
 sha256 = (texto: string) -> string
   crypto::sha256_raw(texto)
 
 sha256_hex = (texto: string) -> string
   "sha256:#{sha256(texto)}"
+
+  -- Entropía del sistema. Devuelve `none` si el backend no puede obtenerla.
+random_bytes = (longitud: int) -> vector<byte>?
+  crypto::random_bytes_raw(longitud)
+
+  -- Borra el contenido del vector sin que una optimización lo elimine.
+zeroize = (mut datos: vector<byte>) -> void
+  crypto::zeroize_raw(mut datos)

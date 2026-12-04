@@ -1,0 +1,107 @@
+realm sello
+
+-- Operaciones enteras explícitas de 32 y 64 bits.
+--
+-- C++ envuelve la aritmética sin signo; JavaScript no lo hace para `Number` y
+-- usa `BigInt` para 64 bits. Cada operación normaliza su resultado para que
+-- ambos backends coincidan sin depender de conversiones implícitas.
+
+invoke "std/int"
+
+const MASK64: uint64_t = 0xFFFFFFFFFFFFFFFF
+const ZERO32: uint32_t = 0x00000000
+
+-- 32 bits.
+norm32 = (x: uint32_t) -> uint32_t
+  x >> ZERO32
+
+add32 = (a: uint32_t, b: uint32_t) -> uint32_t
+  norm32(a + b)
+
+xor32 = (a: uint32_t, b: uint32_t) -> uint32_t
+  norm32(a ^ b)
+
+and32 = (a: uint32_t, b: uint32_t) -> uint32_t
+  norm32(a & b)
+
+or32 = (a: uint32_t, b: uint32_t) -> uint32_t
+  norm32(a | b)
+
+not32 = (x: uint32_t) -> uint32_t
+  norm32(~x)
+
+shl32 = (x: uint32_t, n: int) -> uint32_t
+  norm32(x << uint32_t::from(n))
+
+shr32 = (x: uint32_t, n: int) -> uint32_t
+  x >> uint32_t::from(n)
+
+rotr32 = (x: uint32_t, n: int) -> uint32_t
+  if n == 0
+    return norm32(x)
+  or32(shr32(x, n), shl32(x, 32 - n))
+
+rotl32 = (x: uint32_t, n: int) -> uint32_t
+  if n == 0
+    return norm32(x)
+  or32(shl32(x, n), shr32(x, 32 - n))
+
+  -- 64 bits. El modo por defecto de JavaScript es `bigint`; con
+  -- `--int64 number` los valores por encima de 2^53 pierden precisión.
+norm64 = (x: uint64_t) -> uint64_t
+  x & MASK64
+
+add64 = (a: uint64_t, b: uint64_t) -> uint64_t
+  norm64(a + b)
+
+xor64 = (a: uint64_t, b: uint64_t) -> uint64_t
+  norm64(a ^ b)
+
+and64 = (a: uint64_t, b: uint64_t) -> uint64_t
+  norm64(a & b)
+
+or64 = (a: uint64_t, b: uint64_t) -> uint64_t
+  norm64(a | b)
+
+not64 = (x: uint64_t) -> uint64_t
+  norm64(~x)
+
+shl64 = (x: uint64_t, n: int) -> uint64_t
+  if n == 0
+    return norm64(x)
+  norm64(x << uint64_t::from(n))
+
+shr64 = (x: uint64_t, n: int) -> uint64_t
+  if n == 0
+    return norm64(x)
+  norm64(x >> uint64_t::from(n))
+
+rotr64 = (x: uint64_t, n: int) -> uint64_t
+  if n == 0
+    return norm64(x)
+  or64(shr64(x, n), shl64(x, 64 - n))
+
+rotl64 = (x: uint64_t, n: int) -> uint64_t
+  if n == 0
+    return norm64(x)
+  or64(shl64(x, n), shr64(x, 64 - n))
+
+  -- Composición desde cuartos de 16 bits: las tablas constantes se guardan
+  -- como enteros pequeños para que el checker no tenga que representar
+  -- literales de 32/64 bits fuera del rango de `int`.
+u16 = (valor: int) -> uint16_t
+  uint16_t::try_from(valor).value()
+
+u32_of = (alto: int, bajo: int) -> uint32_t
+  or32(shl32(uint32_t::from(u16(alto)), 16), uint32_t::from(u16(bajo)))
+
+u64_of = (a: int, b: int, c: int, d: int) -> uint64_t
+  or64(or64(shl64(uint64_t::from(u16(a)), 48), shl64(uint64_t::from(u16(b)), 32)), or64(shl64(uint64_t::from(u16(c)), 16), uint64_t::from(u16(d))))
+
+  -- Byte `indice` (0 = más significativo) de una palabra de 64 bits.
+byte_of64 = (x: uint64_t, indice: int) -> uint8_t
+  uint8_t::try_from(shr64(x, 56 - 8 * indice) & uint64_t::from(255)).value()
+
+  -- Convierte un byte a `uint64_t` sin signo.
+u64_from_byte = (valor: uint8_t) -> uint64_t
+  uint64_t::from(valor)

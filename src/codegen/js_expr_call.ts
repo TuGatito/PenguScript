@@ -145,14 +145,28 @@ function emit_named_call(
       return "undefined";
     }
     const hostIntrinsic = unit !== undefined && is_host_module_path(unit.module.file);
-    return `${target}(${emit_args(g, info.params.map((param) => param.type), info.variadic, node.args, hostIntrinsic)})`;
+    return `${target}(${emit_args(
+      g,
+      info.params.map((param) => param.type),
+      info.variadic,
+      node.args,
+      hostIntrinsic,
+      info.params.map((param) => param.mutable),
+    )})`;
   }
 
   if (info !== undefined) {
     ensure_function(g, owner, target_name);
     const reference = realm === undefined && is_local_declared(g, name) ? js_identifier(name) : cross_reference(g, owner, target_name);
     const params = info.params.map((param) => param.type);
-    return `${reference}(${emit_args(g, params, info.variadic, node.args)})`;
+    return `${reference}(${emit_args(
+      g,
+      params,
+      info.variadic,
+      node.args,
+      false,
+      info.params.map((param) => param.mutable),
+    )})`;
   }
 
   // Constante que guarda una función (`callback`/primera clase).
@@ -416,6 +430,7 @@ function emit_args(
   variadic: boolean,
   args: readonly ArgNode[],
   host = false,
+  mutable_params?: readonly boolean[],
 ): string {
   const last = params?.[params.length - 1];
   return args
@@ -432,8 +447,10 @@ function emit_args(
         return `${spread}rt.box(${code}, "${box_kind(type_of(g, arg.expr))}")`;
       }
       // C++ pasa por valor: el argumento se copia salvo que sea una celda
-      // (`ref`) o un tipo con identidad (`unique`/`shared`) (§3).
-      if (declared !== undefined && arg.spread !== true && needs_clone(declared) && !is_any(declared)) {
+      // (`ref`), un préstamo `mut` o un tipo con identidad (`unique`/`shared`)
+      // (§3). Clonar un `mut` rompería la mutación que el contrato promete.
+      const mutable = mutable_params?.[index] === true;
+      if (!mutable && declared !== undefined && arg.spread !== true && needs_clone(declared) && !is_any(declared)) {
         runtime_name(g);
         return `${spread}rt.clone(${code})`;
       }
@@ -521,8 +538,12 @@ function emit_type_conversion(
   const code = emit_expr(g, first.expr);
   const converted = coerce_number(g, code, target);
   if (name === "from") return converted;
-  // `try_from` devuelve `T?`: `null` si el valor no es finito.
-  return `((_v) => (typeof _v === "number" && Number.isFinite(_v) ? ${coerce_number(g, "_v", target)} : null))(${converted})`;
+  // `try_from` devuelve `T?`: `null` si el valor no es finito. Los destinos de
+  // 64 bits usan `BigInt`, que también es un valor numérico válido.
+  const check = is_bigint_type(target, g.mode)
+    ? `((typeof _v === "bigint") || (typeof _v === "number" && Number.isFinite(_v)))`
+    : `(typeof _v === "number" && Number.isFinite(_v))`;
+  return `((_v) => (${check} ? ${coerce_number(g, "_v", target)} : null))(${converted})`;
 }
 
 function coerce_number(g: JsContext, code: string, target: PenguType): string {
@@ -677,7 +698,7 @@ function emit_member_call(
         owner.operator === undefined ? member.name : operator_method_name(owner.operator),
       );
       const target = cross_reference(g, owner.realm, exported);
-      const args = emit_args(g, info?.params, info?.variadic ?? false, node.args);
+      const args = emit_args(g, info?.params, info?.variadic ?? false, node.args, false, info?.param_mutables);
       return `${target}(${object}${args.length === 0 ? "" : `, ${args}`})`;
     }
     // `omen`, `seal` y `echo` no tienen prototipo donde colgar métodos: son
@@ -721,7 +742,14 @@ function emit_member_call(
       const unit = g.units.get(found.realm);
       const method = unit === undefined ? undefined : enchanting_method(unit, found.base, member.name);
       if (method !== undefined) {
-        const args = emit_args(g, undefined, method.params.some((param) => param.variadic), node.args);
+        const args = emit_args(
+          g,
+          undefined,
+          method.params.some((param) => param.variadic),
+          node.args,
+          false,
+          method.params.map((param) => param.mutable),
+        );
         const target = cross_reference(g, found.realm, exported);
         return emit_enchanting_call(
           g,

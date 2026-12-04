@@ -13,6 +13,8 @@ const SYSTEM_JS: Readonly<Record<string, string>> = {
   "console::esc_raw": "rt.console_esc",
   "console::strip_raw": "rt.console_strip",
   "crypto::sha256_raw": "rt.sha256_raw",
+  "crypto::random_bytes_raw": "rt.secure_random_bytes",
+  "crypto::zeroize_raw": "rt.secure_zeroize",
   "char::to_upper_raw": "rt.char_upper",
   "char::to_lower_raw": "rt.char_lower",
   "char::code": "rt.char_code",
