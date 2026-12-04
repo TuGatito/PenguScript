@@ -1,0 +1,65 @@
+realm sello_tls
+
+-- Stream TLS cliente bloqueante.
+--
+-- El identificador es un token opaco que el shim valida en una tabla interna;
+-- un valor inventado no se desreferencia y devuelve `closed`. La instancia no
+-- es segura para usarse desde varios hilos a la vez. `close` libera el contexto
+-- y el socket; no hay destructor implícito.
+
+invoke "./types"
+invoke "./native_ops"
+
+rune TlsStream
+  _handle: int64_t
+  _closed: bool
+
+  constructor(handle: int64_t, closed: bool)
+    @_handle = handle
+    @_closed = closed
+
+enchanting TlsStream
+  is_open = -> bool
+    not @_closed
+
+  -- Lee hasta `max_bytes` (máximo 16 MiB por llamada). Un cierre ordenado del
+  -- par devuelve `is_ok` con `eof` verdadero y ningún dato.
+  read = (max_bytes: int) -> TlsReadResult
+    if @_closed
+      return TlsReadResult(vector<byte>[], false, closed_error(), false)
+    read_stream(@_handle, max_bytes)
+
+  -- Escribe todos los bytes. La entrada es binaria y la longitud es explícita.
+  write = (data: vector<byte>) -> TlsWriteResult
+    if @_closed
+      return TlsWriteResult(0, closed_error(), false)
+    write_stream(@_handle, data)
+
+  -- Cierra el stream. Es idempotente sobre esta instancia.
+  mut close = -> TlsCloseResult
+    if @_closed
+      return TlsCloseResult( none, true)
+    resultado = close_stream(@_handle)
+    if resultado.is_ok()
+      @_closed = true
+    resultado
+
+  -- Certificado del par en PEM, con huella SHA-256. El handshake ya verificó
+  -- la cadena y el nombre; este método solo expone el certificado recibido.
+  peer_certificate = -> CertificateResult
+    if @_closed
+      return CertificateResult( none, closed_error(), false)
+    peer_certificate_stream(@_handle)
+
+  -- Protocolo ALPN negociado; vacío si no se negoció ninguno o si el stream
+  -- está cerrado.
+  alpn = -> string
+    if @_closed
+      return ""
+    alpn_of(@_handle)
+
+  -- Versión TLS negociada ("TLSv1.2" o "TLSv1.3"); vacío si está cerrado.
+  version = -> string
+    if @_closed
+      return ""
+    version_of(@_handle)

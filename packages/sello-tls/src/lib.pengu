@@ -1,0 +1,21 @@
+realm sello_tls
+
+-- API pública del binding opcional `sello-tls`.
+--
+-- Cliente TLS bloqueante sobre OpenSSL 3 (Apache-2.0) a través de
+-- `native/src/sello_tls.c`. El paquete conserva la frontera nativa: no promete
+-- memoria segura, no expone `raw<T>`, `unsafe` ni `extern` y no sustituye a la
+-- API pura de `sello`.
+--
+-- La verificación del certificado y del nombre del servidor está activa por
+-- defecto y no se puede desactivar. `ca_file` vacío usa el almacén de confianza
+-- del sistema. El handshake exige TLS 1.2 o 1.3. Este corte es solo cliente:
+-- no hay `accept`, `PrivateKey` ni servidor TLS.
+--
+-- `read` y `write` son bloqueantes y aceptan como máximo 16 MiB por llamada.
+-- Cada `TlsStream` debe cerrarse explícitamente con `close`; no hay destructor.
+
+invoke "./types"
+invoke "./native_ops"
+invoke "./stream"
+invoke "./connect"

@@ -1,0 +1,222 @@
+realm sello_tls
+
+-- Tipos públicos de `sello-tls`: configuración, errores, resultados y
+-- certificado del par.
+--
+-- El codegen de C++ emite los métodos dentro de la definición de cada rune y
+-- los declara antes de las funciones libres del mismo módulo. Por eso estos
+-- métodos solo usan módulos invocados (std/) y las operaciones que cruzan la
+-- frontera nativa viven en `native_ops.pengu`, `stream.pengu` y `connect.pengu`.
+
+invoke "std/assert"
+invoke "std/string"
+invoke "std/vector"
+
+omen TlsErrorKind
+  InvalidHost
+  InvalidPort
+  InvalidCaFile
+  InvalidAlpn
+  InvalidArgument
+  ConnectFailed
+  HandshakeFailed
+  CertificateVerification
+  HostnameMismatch
+  Closed
+  IoFailure
+  InputTooLarge
+  BackendFailure
+
+enchanting TlsErrorKind
+  name = -> string
+    match @
+      when InvalidHost then "invalid_host"
+      when InvalidPort then "invalid_port"
+      when InvalidCaFile then "invalid_ca_file"
+      when InvalidAlpn then "invalid_alpn"
+      when InvalidArgument then "invalid_argument"
+      when ConnectFailed then "connect_failed"
+      when HandshakeFailed then "handshake_failed"
+      when CertificateVerification then "certificate_verification"
+      when HostnameMismatch then "hostname_mismatch"
+      when Closed then "closed"
+      when IoFailure then "io_failure"
+      when InputTooLarge then "input_too_large"
+      when BackendFailure then "backend_failure"
+
+rune TlsError
+  _kind: TlsErrorKind
+  _message: string
+
+  constructor(kind: TlsErrorKind, message: string)
+    @_kind = kind
+    @_message = message
+
+enchanting TlsError
+  kind = -> TlsErrorKind
+    @_kind
+
+  message = -> string
+    @_message
+
+  to_string = -> string
+    "#{@_kind.name()}: #{@_message}"
+
+-- Configuración de un cliente TLS.
+--
+-- `ca_file` vacío usa el almacén de confianza del sistema. Un valor no vacío
+-- es un archivo PEM de CAs. `alpn` es una lista de protocolos separada por
+-- comas en orden de preferencia (`"h2,http/1.1"`); vacío desactiva ALPN.
+-- No existe ninguna opción para desactivar la verificación del certificado ni
+-- del nombre del servidor.
+rune TlsConfig
+  _ca_file: string
+  _alpn: string
+
+  constructor(ca_file: string, alpn: string)
+    @_ca_file = ca_file
+    @_alpn = alpn
+
+enchanting TlsConfig
+  ca_file = -> string
+    @_ca_file
+
+  alpn = -> string
+    @_alpn
+
+  with_ca_file = (ruta: string) -> TlsConfig
+    TlsConfig(ruta, @_alpn)
+
+  with_alpn = (protocolos: string) -> TlsConfig
+    TlsConfig(@_ca_file, protocolos)
+
+-- Configuración para conectar con el almacén de confianza del sistema.
+config = (ca_file: string = "", alpn: string = "") -> TlsConfig
+  TlsConfig(ca_file, alpn)
+
+-- Certificado X.509 del par, en PEM, y su huella SHA-256 en hexadecimal.
+rune Certificate
+  _pem: string
+  _fingerprint_sha256: string
+
+  constructor(pem: string, fingerprint_sha256: string)
+    @_pem = pem
+    @_fingerprint_sha256 = fingerprint_sha256
+
+enchanting Certificate
+  pem = -> string
+    @_pem
+
+  fingerprint_sha256 = -> string
+    @_fingerprint_sha256
+
+  is_empty = -> bool
+    @_pem.is_empty()
+
+rune TlsReadResult
+  _data: vector<byte>
+  _eof: bool
+  _error: TlsError?
+  _ok: bool
+
+  constructor(data: vector<byte>, eof: bool, error: TlsError?, ok: bool)
+    @_data = data
+    @_eof = eof
+    @_error = error
+    @_ok = ok
+
+enchanting TlsReadResult
+  is_ok = -> bool
+    @_ok
+
+  is_err = -> bool
+    not @_ok
+
+  value = -> vector<byte>
+    if not @_ok
+      assert::fail("TlsReadResult::value sobre un error")
+    @_data
+
+  eof = -> bool
+    if not @_ok
+      assert::fail("TlsReadResult::eof sobre un error")
+    @_eof
+
+  error = -> TlsError
+    if @_ok
+      assert::fail("TlsReadResult::error sobre un valor")
+    @_error.value()
+
+rune TlsWriteResult
+  _written: int
+  _error: TlsError?
+  _ok: bool
+
+  constructor(written: int, error: TlsError?, ok: bool)
+    @_written = written
+    @_error = error
+    @_ok = ok
+
+enchanting TlsWriteResult
+  is_ok = -> bool
+    @_ok
+
+  is_err = -> bool
+    not @_ok
+
+  value = -> int
+    if not @_ok
+      assert::fail("TlsWriteResult::value sobre un error")
+    @_written
+
+  error = -> TlsError
+    if @_ok
+      assert::fail("TlsWriteResult::error sobre un valor")
+    @_error.value()
+
+rune TlsCloseResult
+  _error: TlsError?
+  _ok: bool
+
+  constructor(error: TlsError?, ok: bool)
+    @_error = error
+    @_ok = ok
+
+enchanting TlsCloseResult
+  is_ok = -> bool
+    @_ok
+
+  is_err = -> bool
+    not @_ok
+
+  error = -> TlsError
+    if @_ok
+      assert::fail("TlsCloseResult::error sobre un valor")
+    @_error.value()
+
+rune CertificateResult
+  _certificate: Certificate?
+  _error: TlsError?
+  _ok: bool
+
+  constructor(certificate: Certificate?, error: TlsError?, ok: bool)
+    @_certificate = certificate
+    @_error = error
+    @_ok = ok
+
+enchanting CertificateResult
+  is_ok = -> bool
+    @_ok
+
+  is_err = -> bool
+    not @_ok
+
+  value = -> Certificate
+    if not @_ok
+      assert::fail("CertificateResult::value sobre un error")
+    @_certificate.value()
+
+  error = -> TlsError
+    if @_ok
+      assert::fail("CertificateResult::error sobre un valor")
+    @_error.value()

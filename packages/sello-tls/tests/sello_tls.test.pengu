@@ -1,0 +1,81 @@
+invoke "std/string"
+invoke "std/test"
+invoke "std/vector"
+invoke "../src/lib"
+
+-- Pruebas sin red de `sello-tls`: configuración, validación de argumentos y
+-- robustez de los identificadores opacos. El handshake y la E/S reales se
+-- prueban en `tests/integration.pengu` contra un servidor TLS local.
+
+main = ->
+  test::is_true(sello_tls::backend_major() >= 3)
+  test::is_true(sello_tls::backend_version().starts_with("OpenSSL "))
+
+  -- La configuración por defecto usa el almacén del sistema y no activa ALPN.
+  base = sello_tls::config()
+  test::equal<string>(base.ca_file(), "")
+  test::equal<string>(base.alpn(), "")
+  con_ca = base.with_ca_file("ca.pem")
+  test::equal<string>(con_ca.ca_file(), "ca.pem")
+  con_alpn = con_ca.with_alpn("h2,http/1.1")
+  test::equal<string>(con_alpn.alpn(), "h2,http/1.1")
+  test::equal<string>(con_alpn.ca_file(), "ca.pem")
+
+  -- Host y puerto inválidos se rechazan antes de tocar la red.
+  host_vacio = sello_tls::connect(base, "", 443)
+  test::is_true(host_vacio.is_err())
+  test::equal<string>(host_vacio.error().kind().name(), "invalid_host")
+  test::is_true(host_vacio.error().message().contains("host"))
+
+  puerto_cero = sello_tls::connect(base, "localhost", 0)
+  test::is_true(puerto_cero.is_err())
+  test::equal<string>(puerto_cero.error().kind().name(), "invalid_port")
+  puerto_alto = sello_tls::connect(base, "localhost", 65536)
+  test::equal<string>(puerto_alto.error().kind().name(), "invalid_port")
+
+  -- Un CA ilegible es un error de configuración, no un fallo de red.
+  ca_inexistente = sello_tls::connect(sello_tls::config("sello-tls-ca-inexistente.pem"), "localhost", 443)
+  test::is_true(ca_inexistente.is_err())
+  test::equal<string>(ca_inexistente.error().kind().name(), "invalid_ca_file")
+
+  -- ALPN vacío en un elemento, protocolos de más de 255 bytes o lista
+  -- demasiado larga se rechazan.
+  alpn_malo = sello_tls::connect(sello_tls::config("", "h2,,http/1.1"), "localhost", 443)
+  test::equal<string>(alpn_malo.error().kind().name(), "invalid_alpn")
+  test::equal<string>(sello_tls::connect(sello_tls::config("", "h2,"), "localhost", 443).error().kind().name(), "invalid_alpn")
+  test::equal<string>(sello_tls::connect(sello_tls::config("", ","), "localhost", 443).error().kind().name(), "invalid_alpn")
+
+  -- Un identificador inventado no se desreferencia: el shim devuelve `closed`.
+  falso = sello_tls::TlsStream(1, false)
+  test::is_true(falso.is_open())
+  lectura_falsa = falso.read(16)
+  test::is_true(lectura_falsa.is_err())
+  test::equal<string>(lectura_falsa.error().kind().name(), "closed")
+  escritura_falsa = falso.write(vector<byte>[uint8_t::try_from(1).value()])
+  test::is_true(escritura_falsa.is_err())
+  test::equal<string>(escritura_falsa.error().kind().name(), "closed")
+  escritura_vacia_falsa = falso.write(vector<byte>[])
+  test::is_true(escritura_vacia_falsa.is_err())
+  test::equal<string>(escritura_vacia_falsa.error().kind().name(), "closed")
+  certificado_falso = falso.peer_certificate()
+  test::is_true(certificado_falso.is_err())
+  test::equal<string>(certificado_falso.error().kind().name(), "closed")
+  test::equal<string>(falso.alpn(), "")
+  test::equal<string>(falso.version(), "")
+  mut falso_mutable = sello_tls::TlsStream(1, false)
+  cierre_falso = falso_mutable.close()
+  test::is_true(cierre_falso.is_err())
+  test::equal<string>(cierre_falso.error().kind().name(), "closed")
+
+  -- Un stream ya cerrado responde `closed` sin llamar al shim.
+  cerrado = sello_tls::TlsStream(0, true)
+  test::is_false(cerrado.is_open())
+  test::equal<string>(cerrado.read(1).error().kind().name(), "closed")
+  test::equal<string>(cerrado.write(vector<byte>[]).error().kind().name(), "closed")
+  test::equal<string>(cerrado.peer_certificate().error().kind().name(), "closed")
+  mut cerrado_mutable = sello_tls::TlsStream(0, true)
+  test::is_true(cerrado_mutable.close().is_ok())
+
+  -- Tamaños de lectura inválidos.
+  test::equal<string>(falso.read(0).error().kind().name(), "invalid_argument")
+  test::equal<string>(falso.read(-1).error().kind().name(), "invalid_argument")

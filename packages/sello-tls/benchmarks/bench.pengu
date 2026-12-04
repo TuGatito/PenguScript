@@ -1,0 +1,26 @@
+invoke "std/int"
+invoke "std/io"
+invoke "std/time"
+invoke "../src/lib"
+
+-- Benchmark sin red del camino de validación y de la configuración.
+--
+-- El coste dominante de TLS es el handshake y el cifrado de OpenSSL; este
+-- programa mide el sobrecoste de la capa PenguScript y del shim cuando la
+-- entrada se rechaza antes de abrir un socket. Para medir un handshake real,
+-- usa `tests/native/tls_echo_server.c` y `tests/integration.pengu`.
+
+main = ->
+  vueltas = 200000
+  base = sello_tls::config("", "h2,http/1.1")
+  mut inicio = time::monotonic_millis()
+  mut i = 0
+  mut errores = 0
+  while i < vueltas
+    resultado = sello_tls::connect(base, "", 443)
+    if resultado.is_err()
+      errores += 1
+    i += 1
+  mut fin = time::monotonic_millis()
+  io::println("sello-tls validación de host: #{vueltas} llamadas en #{fin - inicio} ms (#{errores} errores estables)")
+  io::println("openssl: " + sello_tls::backend_version())

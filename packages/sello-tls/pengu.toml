@@ -1,0 +1,22 @@
+[package]
+name = "sello-tls"
+version = "0.1.0"
+type = "lib"
+kind = "cpp"
+entry = "src/lib.pengu"
+description = "Binding opcional de cliente TLS para sello sobre OpenSSL 3 (Apache-2.0)"
+license = "Apache-2.0"
+
+[native]
+include_dirs = ["native/include"]
+links = ["ssl", "crypto", "pthread"]
+c_sources = ["native/src/sello_tls.c"]
+
+[binding]
+upstream = "openssl"
+version = "3.0.0"
+source = "https://www.openssl.org/source/openssl-3.0.0.tar.gz"
+checksum = "sha256:59eedfcb46c25214c9bd37ed6078297b4df01d012267fe9e9eee31f61bc70536"
+
+[binding.generated]
+"bindings/sello_tls/sello_tls.d.pengu" = "sha256:a9f78e0af390dfdca9bc97e9b51ee2560a0176c124c93bcd0a39bcebfa332bbc"

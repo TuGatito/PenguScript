@@ -1,0 +1,127 @@
+invoke "std/assert"
+invoke "std/encoding"
+invoke "std/int"
+invoke "std/os"
+invoke "std/string"
+invoke "std/test"
+invoke "std/vector"
+invoke "../src/lib"
+
+-- Integración local contra `tests/native/tls_echo_server.c`.
+--
+-- Argumentos después de `--`:
+--   <puerto_tls> <puerto_plain> <ca.pem> <wrong-ca.pem>
+--
+-- El certificado del servidor está firmado por `ca.pem` para DNS:localhost.
+-- `wrong-ca.pem` es otra CA; `127.0.0.1` no aparece en el SAN del certificado.
+
+patron = (inicio: int, cantidad: int) -> vector<byte>
+  mut salida: vector<byte> = []
+  mut i = 0
+  while i < cantidad
+    salida.push(uint8_t::try_from((inicio + i) % 256).value())
+    i += 1
+  salida
+
+texto = (datos: vector<byte>) -> string
+  encoding::from_bytes(datos).value_or("")
+
+main = ->
+  argumentos = os::args()
+  if argumentos.size() < size_t::from(5)
+    assert::fail("faltan argumentos: <puerto_tls> <puerto_plain> <ca> <wrong-ca>")
+  puerto_tls = argumentos[1].to_int().value_or(0)
+  puerto_plain = argumentos[2].to_int().value_or(0)
+  ruta_ca = argumentos[3]
+  ruta_ca_mala = argumentos[4]
+
+  test::is_true(puerto_tls > 0)
+  test::is_true(puerto_plain > 0)
+
+  -- Handshake correcto, SNI, ALPN, versión y certificado verificado.
+  conectado = sello_tls::connect(sello_tls::config(ruta_ca, "h2,http/1.1"), "localhost", puerto_tls)
+  test::is_true(conectado.is_ok())
+  mut transmision = conectado.value()
+  test::is_true(transmision.is_open())
+  test::is_true(transmision.version() == "TLSv1.3" or transmision.version() == "TLSv1.2")
+  test::equal<string>(transmision.alpn(), "h2")
+
+  certificado = transmision.peer_certificate()
+  test::is_true(certificado.is_ok())
+  test::is_true(certificado.value().pem().contains("-----BEGIN CERTIFICATE-----"))
+  test::is_true(certificado.value().pem().contains("-----END CERTIFICATE-----"))
+  test::equal<string>(certificado.value().fingerprint_sha256(), "7e53e3ca4238f44806a73d4cd6e38edba692336574be3c045902dbadf9b0e725")
+  test::equal<int>(int::try_from(#certificado.value().fingerprint_sha256()).value_or(0), 64)
+
+  saludo = transmision.read(4096)
+  test::is_true(saludo.is_ok())
+  test::is_false(saludo.eof())
+  saludo_texto = texto(saludo.value())
+  test::is_true(saludo_texto.contains("sni=localhost"), saludo_texto)
+  test::is_true(saludo_texto.contains("alpn=h2"), saludo_texto)
+  test::is_true(saludo_texto.contains("version=TLSv1."), saludo_texto)
+
+  -- Ida y vuelta de un mensaje pequeño.
+  mensaje = encoding::bytes("hola TLS desde PenguScript")
+  escrito = transmision.write(mensaje)
+  test::is_true(escrito.is_ok())
+  test::equal<int>(escrito.value(), int::try_from(mensaje.size()).value_or(-1))
+  eco = transmision.read(4096)
+  test::is_true(eco.is_ok())
+  test::is_false(eco.eof())
+  test::equal<string>(encoding::hex_bytes(eco.value()), encoding::hex_bytes(mensaje))
+
+  -- Carga grande: 1 MiB en bloques de 64 KiB. Se escribe y se lee cada
+  -- bloque antes del siguiente para no depender del tamaño de los buffers.
+  mut procesado = 0
+  while procesado < 1048576
+    bloque = patron(procesado, 65536)
+    escrito_bloque = transmision.write(bloque)
+    test::is_true(escrito_bloque.is_ok())
+    test::equal<int>(escrito_bloque.value(), 65536)
+    mut recibido: vector<byte> = []
+    while int::try_from(recibido.size()).value_or(0) < 65536
+      trozo = transmision.read(65536)
+      test::is_true(trozo.is_ok())
+      test::is_false(trozo.eof())
+      for valor in trozo.value()
+        recibido.push(valor)
+    test::equal<string>(encoding::hex_bytes(recibido), encoding::hex_bytes(bloque))
+    procesado += 65536
+
+  cierre = transmision.close()
+  test::is_true(cierre.is_ok())
+  test::is_false(transmision.is_open())
+  test::is_true(transmision.close().is_ok())
+  test::equal<string>(transmision.read(1).error().kind().name(), "closed")
+
+  -- ALPN opcional: sin protocolo común el handshake sigue, pero no se negocia.
+  sin_alpn = sello_tls::connect(sello_tls::config(ruta_ca, "acme"), "localhost", puerto_tls)
+  test::is_true(sin_alpn.is_ok())
+  mut stream_sin_alpn = sin_alpn.value()
+  test::equal<string>(stream_sin_alpn.alpn(), "")
+  saludo_sin_alpn = stream_sin_alpn.read(4096)
+  test::is_true(saludo_sin_alpn.is_ok())
+  test::is_true(texto(saludo_sin_alpn.value()).contains("alpn=-"))
+  test::is_true(stream_sin_alpn.close().is_ok())
+
+  -- La CA equivocada no valida la cadena.
+  fallo_ca = sello_tls::connect(sello_tls::config(ruta_ca_mala), "localhost", puerto_tls)
+  test::is_true(fallo_ca.is_err())
+  test::equal<string>(fallo_ca.error().kind().name(), "certificate_verification")
+
+  -- Sin ca_file se usa el almacén del sistema: un certificado de prueba no
+  -- confiable no se acepta y no hay fallback inseguro.
+  fallo_sistema = sello_tls::connect(sello_tls::config(), "localhost", puerto_tls)
+  test::is_true(fallo_sistema.is_err())
+  test::is_true(fallo_sistema.error().kind().name() == "certificate_verification" or fallo_sistema.error().kind().name() == "invalid_ca_file")
+
+  -- El nombre no coincide: el certificado es para localhost, no para la IP.
+  fallo_nombre = sello_tls::connect(sello_tls::config(ruta_ca), "127.0.0.1", puerto_tls)
+  test::is_true(fallo_nombre.is_err())
+  test::equal<string>(fallo_nombre.error().kind().name(), "hostname_mismatch")
+
+  -- Un servidor en claro no completa el handshake TLS.
+  fallo_plano = sello_tls::connect(sello_tls::config(ruta_ca), "127.0.0.1", puerto_plain)
+  test::is_true(fallo_plano.is_err())
+  test::equal<string>(fallo_plano.error().kind().name(), "handshake_failed")

@@ -226,11 +226,11 @@ como funciones de JavaScript sin envolver.
 
 Un paquete `kind = "cpp"` depende del plan nativo de C++ y no se compila con
 `--target js`: intentarlo es E0812. Esto incluye `bruma-yaml`, el binding
-opcional de YAML sobre libyaml, `sello-aes`, el binding opcional de
-AES-256-GCM sobre OpenSSL, y `sello-sign`, el binding opcional de firmas
-Ed25519 sobre OpenSSL. No hay paridad JavaScript de esos paquetes ni se
-promete: `[native]` se ignora en el target JS, pero el paquete `cpp` no entra
-en el grafo de un programa JavaScript. Las familias puras `bruma` (JSON, TOML
+opcional de YAML sobre libyaml, `sello-tls` (cliente TLS sobre OpenSSL),
+`sello-aes` (AES-256-GCM sobre OpenSSL) y `sello-sign` (firmas Ed25519 sobre
+OpenSSL). No hay paridad JavaScript de esos paquetes ni se promete: `[native]`
+se ignora en el target JS, pero el paquete `cpp` no entra en el grafo de un
+programa JavaScript. Las familias puras `bruma` (JSON, TOML
 y CSV) y `sello` (hashes, HMAC, KDF, entropía y UUID) sí mantienen paridad
 C++/JavaScript.
 

@@ -97,9 +97,12 @@ como binding C++ opcional sobre libyaml 0.2.5, con límites y auditoría.
 binding C++ opcional de AES-256-GCM sobre EVP de OpenSSL 3, con vectores NIST.
 `sello-sign` está disponible en [`packages/sello-sign`](packages/sello-sign)
 como binding C++ opcional de firmas Ed25519 sobre OpenSSL 3, con vectores
-RFC 8032. El binding opcional restante (`sello-tls`) es un paquete
-independiente: solo añade código nativo si se declara como dependencia. El
-contrato de F10.0, la matriz de cobertura y el orden de entrega están en
+RFC 8032. `sello-tls` está disponible en [`packages/sello-tls`](packages/sello-tls)
+como binding C++ opcional de cliente TLS sobre OpenSSL 3: verificación de
+cadena y nombre obligatoria, SNI, TLS 1.2/1.3 y ALPN opcional; el servidor TLS
+queda para un corte posterior. Cada binding es un paquete independiente: solo
+añade código nativo si se declara como dependencia. El contrato de F10.0, la
+matriz de cobertura y el orden de entrega están en
 [docs/libraries.md](docs/libraries.md#9-fase-10--familias-de-paquetes-oficiales).
 
 `tinta`, `umbral` y `faro` pertenecen a F11 y todavía no forman parte de esta

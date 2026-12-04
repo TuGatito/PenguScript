@@ -1,0 +1,29 @@
+sello-tls
+=========
+
+Este paquete es un binding opcional de cliente TLS de PenguScript sobre OpenSSL.
+
+Upstream: OpenSSL
+Versión de referencia: 3.0.0 (API libssl; se requiere OpenSSL >= 3.0)
+Licencia: Apache-2.0 (texto en LICENSE)
+Fuente:   https://www.openssl.org/source/openssl-3.0.0.tar.gz
+Tarball:  sha256:59eedfcb46c25214c9bd37ed6078297b4df01d012267fe9e9eee31f61bc70536
+Autor:    The OpenSSL Project Authors
+
+El paquete no vendoriza el árbol de OpenSSL: enlaza la biblioteca del sistema
+con `links = ["ssl", "crypto", "pthread"]`. La versión y el checksum de
+`[binding]` fijan la referencia mínima de la API libssl; `pengu audit` los
+reporta como declarativos porque no hay árbol vendorizado. La versión realmente
+enlazada se consulta en tiempo de ejecución con `sello_tls::backend_version()`.
+
+Los fixtures de `tests/fixtures/tls/` son certificados de prueba, no material
+de producción: `ca.pem`, `server.pem`, `server-key.pem` y `wrong-ca.pem` solo
+existen para probar el handshake contra un servidor local. El servidor de
+pruebas `tests/native/tls_echo_server.c` tampoco forma parte de la API pública.
+
+El shim `native/src/sello_tls.c`, la cabecera `native/include/sello_tls.h` y la
+capa PenguScript de `src/` son código de PenguScript bajo Apache-2.0. Los
+límites de seguridad y la frontera nativa se documentan en README.md.
+
+This product includes software developed by the OpenSSL Project for use in
+the OpenSSL Toolkit (https://www.openssl.org/).

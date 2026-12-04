@@ -1,0 +1,169 @@
+realm sello_tls
+
+-- Operaciones de bajo nivel de `sello-tls` sobre el shim nativo.
+--
+-- El shim posee los contextos, sockets y certificados; aquí solo se traducen
+-- sus códigos estables a `TlsError` y se copian los buffers hexadecimales. No
+-- se expone ningún puntero, `raw<T>` ni `unsafe`.
+
+invoke "std/encoding"
+invoke "std/ffi"
+invoke "std/int"
+invoke "std/vector"
+invoke "../bindings/sello_tls/sello_tls"
+invoke "./types"
+
+const TLS_OK = 0
+const TLS_INVALID_HOST = 1
+const TLS_INVALID_PORT = 2
+const TLS_INVALID_CA_FILE = 3
+const TLS_INVALID_ALPN = 4
+const TLS_INVALID_ARGUMENT = 5
+const TLS_CONNECT_FAILED = 6
+const TLS_HANDSHAKE_FAILED = 7
+const TLS_CERTIFICATE_VERIFICATION = 8
+const TLS_HOSTNAME_MISMATCH = 9
+const TLS_CLOSED = 10
+const TLS_IO_FAILURE = 11
+const TLS_INPUT_TOO_LARGE = 12
+const TLS_BACKEND_FAILURE = 13
+
+_error_kind = (kind: int) -> TlsErrorKind
+  if kind == TLS_INVALID_HOST
+    TlsErrorKind::InvalidHost
+  else if kind == TLS_INVALID_PORT
+    TlsErrorKind::InvalidPort
+  else if kind == TLS_INVALID_CA_FILE
+    TlsErrorKind::InvalidCaFile
+  else if kind == TLS_INVALID_ALPN
+    TlsErrorKind::InvalidAlpn
+  else if kind == TLS_INVALID_ARGUMENT
+    TlsErrorKind::InvalidArgument
+  else if kind == TLS_CONNECT_FAILED
+    TlsErrorKind::ConnectFailed
+  else if kind == TLS_HANDSHAKE_FAILED
+    TlsErrorKind::HandshakeFailed
+  else if kind == TLS_CERTIFICATE_VERIFICATION
+    TlsErrorKind::CertificateVerification
+  else if kind == TLS_HOSTNAME_MISMATCH
+    TlsErrorKind::HostnameMismatch
+  else if kind == TLS_CLOSED
+    TlsErrorKind::Closed
+  else if kind == TLS_IO_FAILURE
+    TlsErrorKind::IoFailure
+  else if kind == TLS_INPUT_TOO_LARGE
+    TlsErrorKind::InputTooLarge
+  else
+    TlsErrorKind::BackendFailure
+
+_error_message = (kind: int) -> string
+  if kind == TLS_INVALID_HOST
+    "el host TLS está vacío, contiene NUL o supera el máximo admitido"
+  else if kind == TLS_INVALID_PORT
+    "el puerto TLS debe estar entre 1 y 65535"
+  else if kind == TLS_INVALID_CA_FILE
+    "no se pudo cargar el archivo de CAs para verificar el servidor"
+  else if kind == TLS_INVALID_ALPN
+    "la lista ALPN está vacía, tiene un protocolo vacío o supera el límite"
+  else if kind == TLS_INVALID_ARGUMENT
+    "la operación TLS recibió un argumento inválido"
+  else if kind == TLS_CONNECT_FAILED
+    "no se pudo conectar al servidor TLS"
+  else if kind == TLS_HANDSHAKE_FAILED
+    "el handshake TLS falló o el servidor no habla TLS"
+  else if kind == TLS_CERTIFICATE_VERIFICATION
+    "la verificación del certificado del servidor falló"
+  else if kind == TLS_HOSTNAME_MISMATCH
+    "el certificado del servidor no coincide con el nombre esperado"
+  else if kind == TLS_CLOSED
+    "el stream TLS ya está cerrado o el identificador no es válido"
+  else if kind == TLS_IO_FAILURE
+    "la operación de E/S TLS falló"
+  else if kind == TLS_INPUT_TOO_LARGE
+    "la entrada supera el tamaño máximo del binding"
+  else
+    "OpenSSL rechazó la operación TLS"
+
+error_for_kind = (kind: int) -> TlsError
+  TlsError(_error_kind(kind), _error_message(kind))
+
+error_for_status = (kind: int) -> TlsError
+  error_for_kind(kind)
+
+closed_error = -> TlsError
+  error_for_kind(TLS_CLOSED)
+
+backend_major = -> int
+  sello_tls_native::sello_tls_backend_major()
+
+backend_version = -> string
+  sello_tls_native::sello_tls_backend_version()
+
+read_stream = (handle: int64_t, max_bytes: int) -> TlsReadResult
+  cantidad = size_t::try_from(max_bytes).value_or(0)
+  medido = sello_tls_native::sello_tls_read_measure(cantidad)
+  if medido.ok == 0
+    return TlsReadResult(vector<byte>[], false, error_for_status(medido.kind), false)
+  mut buffer = ffi::cstring("", medido.needed)
+  leido = sello_tls_native::sello_tls_read(handle, cantidad, mut ref(buffer), medido.needed)
+  if leido.ok == 0
+    return TlsReadResult(vector<byte>[], false, error_for_status(leido.kind), false)
+  if leido.eof != 0
+    return TlsReadResult(vector<byte>[], true, none, true)
+  decodificado = encoding::hex_to_bytes(buffer.text())
+  if decodificado.is_none()
+    return TlsReadResult(vector<byte>[], false, error_for_kind(TLS_BACKEND_FAILURE), false)
+  TlsReadResult(decodificado.value(), false, none, true)
+
+write_stream = (handle: int64_t, data: vector<byte>) -> TlsWriteResult
+  texto = encoding::bytes_text_raw(data)
+  escrito = sello_tls_native::sello_tls_write(handle, texto, #texto)
+  if escrito.ok == 0
+    return TlsWriteResult(0, error_for_status(escrito.kind), false)
+  total = int::try_from(escrito.written).value_or(-1)
+  if total < 0
+    return TlsWriteResult(0, error_for_kind(TLS_INPUT_TOO_LARGE), false)
+  TlsWriteResult(total, none, true)
+
+close_stream = (handle: int64_t) -> TlsCloseResult
+  cerrado = sello_tls_native::sello_tls_close(handle)
+  if cerrado.ok == 0
+    return TlsCloseResult(error_for_status(cerrado.kind), false)
+  TlsCloseResult( none, true)
+
+peer_certificate_stream = (handle: int64_t) -> CertificateResult
+  medido = sello_tls_native::sello_tls_peer_certificate_measure(handle)
+  if medido.ok == 0
+    return CertificateResult( none, error_for_status(medido.kind), false)
+  mut buffer = ffi::cstring("", medido.needed)
+  escrito = sello_tls_native::sello_tls_peer_certificate_write(handle, mut ref(buffer), medido.needed)
+  if escrito.ok == 0
+    return CertificateResult( none, error_for_status(escrito.kind), false)
+  huella_medida = sello_tls_native::sello_tls_peer_fingerprint_measure(handle)
+  if huella_medida.ok == 0
+    return CertificateResult( none, error_for_status(huella_medida.kind), false)
+  mut huella_buffer = ffi::cstring("", huella_medida.needed)
+  huella_escrita = sello_tls_native::sello_tls_peer_fingerprint_write(handle, mut ref(huella_buffer), huella_medida.needed)
+  if huella_escrita.ok == 0
+    return CertificateResult( none, error_for_status(huella_escrita.kind), false)
+  CertificateResult(Certificate(buffer.text(), huella_buffer.text()), none, true)
+
+alpn_of = (handle: int64_t) -> string
+  medido = sello_tls_native::sello_tls_alpn_measure(handle)
+  if medido.ok == 0
+    return ""
+  mut buffer = ffi::cstring("", medido.needed)
+  escrito = sello_tls_native::sello_tls_alpn_write(handle, mut ref(buffer), medido.needed)
+  if escrito.ok == 0
+    return ""
+  buffer.text()
+
+version_of = (handle: int64_t) -> string
+  medido = sello_tls_native::sello_tls_version_measure(handle)
+  if medido.ok == 0
+    return ""
+  mut buffer = ffi::cstring("", medido.needed)
+  escrito = sello_tls_native::sello_tls_version_write(handle, mut ref(buffer), medido.needed)
+  if escrito.ok == 0
+    return ""
+  buffer.text()

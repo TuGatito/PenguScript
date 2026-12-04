@@ -1,0 +1,56 @@
+realm sello_tls
+
+-- Conexión TLS cliente.
+--
+-- No hay `accept` ni servidor TLS en este corte. La verificación del
+-- certificado y del nombre del servidor está siempre activa; `ca_file` vacío
+-- usa el almacén de confianza del sistema. El handshake exige TLS 1.2 o 1.3.
+
+invoke "std/assert"
+invoke "../bindings/sello_tls/sello_tls"
+invoke "./types"
+invoke "./native_ops"
+invoke "./stream"
+
+rune ConnectResult
+  _stream: TlsStream?
+  _error: TlsError?
+  _ok: bool
+
+  constructor(stream: TlsStream?, error: TlsError?, ok: bool)
+    @_stream = stream
+    @_error = error
+    @_ok = ok
+
+enchanting ConnectResult
+  is_ok = -> bool
+    @_ok
+
+  is_err = -> bool
+    not @_ok
+
+  value = -> TlsStream
+    if not @_ok
+      assert::fail("ConnectResult::value sobre un error")
+    @_stream.value()
+
+  stream = -> TlsStream
+    if not @_ok
+      assert::fail("ConnectResult::stream sobre un error")
+    @_stream.value()
+
+  error = -> TlsError
+    if @_ok
+      assert::fail("ConnectResult::error sobre un valor")
+    @_error.value()
+
+-- Conecta y hace el handshake con `host` y `port`. `host` puede ser un nombre
+-- DNS (se envía SNI y se verifica contra el certificado) o una IP literal (se
+-- verifica contra el SAN de IP y no se envía SNI).
+connect = (config: TlsConfig, servidor: string, port: int) -> ConnectResult
+  ca = config.ca_file()
+  alpn = config.alpn()
+  resultado = sello_tls_native::sello_tls_connect(servidor, #servidor, port, ca, #ca, alpn, #alpn)
+  if resultado.ok == 0
+    return ConnectResult( none, error_for_status(resultado.kind), false)
+  ConnectResult(TlsStream(resultado.handle, false), none, true)

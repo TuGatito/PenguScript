@@ -1,7 +1,8 @@
 # Librerías y bindings de PenguScript
 
-Estado: **F10.4 en curso: `sello-aes` y `sello-sign` implementados;
-`sello-tls` pendiente; `eco` y `vela` pendientes**. F8 fijó la constitución
+Estado: **F10.4 en curso: `sello-tls` (cliente), `sello-aes` y
+`sello-sign` implementados; el servidor TLS, `eco` y `vela` pendientes**.
+F8 fijó la constitución
 del ecosistema: qué es una librería pura, un binding y una capa híbrida. F10.0
 clasifica las familias oficiales de la fase 10, su inclusión condicional y el
 contrato de API. `bruma` existe como paquete `kind = "pengu"` en
@@ -14,7 +15,11 @@ existe como binding `kind = "cpp"` en `packages/sello-aes` sobre EVP de
 OpenSSL 3 (Apache-2.0), sin vendorizar, con vectores NIST y auditoría
 declarativa. `sello-sign` existe como binding `kind = "cpp"` en
 `packages/sello-sign` sobre Ed25519 de OpenSSL 3, con vectores RFC 8032 y
-auditoría declarativa; `sello-tls` todavía no existe.
+auditoría declarativa. `sello-tls` existe como binding `kind = "cpp"` en
+`packages/sello-tls` con el cliente TLS bloqueante sobre OpenSSL 3, CA del
+sistema o archivo PEM, SNI, verificación de nombre, TLS 1.2/1.3, ALPN opcional
+y auditoría declarativa; el servidor TLS (`accept`, `PrivateKey`) queda fuera
+de este corte.
 
 No es una lista de deseos. Es el contrato que deben cumplir las librerías
 oficiales y la guía que deben seguir las de terceros.
@@ -448,7 +453,7 @@ Bindings opcionales de `sello` (todos `kind = "cpp"`, nunca puros):
 
 | Paquete | Upstream y licencia | API F10 | Límite explícito |
 | --- | --- | --- | --- |
-| `sello-tls` | OpenSSL 3.x, Apache-2.0 | `TlsConfig`, `TlsStream`, `Certificate`, `PrivateKey`; `connect`, `accept`, `read`, `write`, `close`, `peer_certificate`, `set_alpn` | TLS sobre OpenSSL; no sustituye a la validación de certificados del usuario; no promete seguridad del código nativo |
+| `sello-tls` | OpenSSL 3.x, Apache-2.0 | `TlsConfig`, `TlsStream`, `Certificate`; `connect`, `read`, `write`, `close`, `peer_certificate`, `alpn` (solo cliente; `accept`, `PrivateKey` y servidor pendientes) | TLS sobre OpenSSL; no sustituye a la validación de certificados del usuario; no promete seguridad del código nativo |
 | `sello-aes` | OpenSSL 3.x EVP, Apache-2.0 | `AesKey`, `AesGcm`; `seal(nonce, aad, plaintext)`, `open(nonce, aad, ciphertext)` con AES-256-GCM | Solo AEAD; no se exponen ECB, CBC sin autenticación ni modos obsoletos |
 | `sello-sign` | OpenSSL 3.x EVP Ed25519, Apache-2.0 | `SigningKey`, `VerifyKey`, `Signature`; `generate_keypair`, `sign`, `verify` | Solo Ed25519 puro; no se inventan formatos de firma ni se reescribe la criptografía |
 
@@ -514,6 +519,35 @@ cubre los vectores 1–3 de RFC 8032 §7.1, mensaje vacío y de 1 MiB, firma
 determinista, mensaje/firma alterados, clave incorrecta, longitudes inválidas,
 generación y derivación de claves, ABI del struct de estado y la frontera
 nativa. No hay paridad JavaScript: `--target js` responde E0812.
+
+Implementación F10.4 (tercer corte): `packages/sello-tls` es `kind = "cpp"` y
+envuelve la API libssl de OpenSSL 3 (Apache-2.0) con
+`links = ["ssl", "crypto", "pthread"]`. No hay árbol vendorizado: `[binding]`
+fija OpenSSL 3.0.0 como referencia mínima y su checksum publicado, que
+`pengu audit` reporta como declarativo; la versión enlazada se consulta con
+`sello_tls::backend_version()`. Este corte es **solo cliente**: no implementa
+`accept`, `PrivateKey` ni certificados de cliente. La API expone `TlsConfig`,
+`TlsStream`, `Certificate`, `connect`, `read`, `write`, `close`,
+`peer_certificate`, `alpn`, `version` y errores propios (`invalid_host`,
+`invalid_port`, `invalid_ca_file`, `invalid_alpn`, `invalid_argument`,
+`connect_failed`, `handshake_failed`, `certificate_verification`,
+`hostname_mismatch`, `closed`, `io_failure`, `input_too_large`,
+`backend_failure`). La verificación del certificado y del nombre está activa
+siempre: no existe un flag inseguro. `ca_file` vacío usa el almacén del sistema;
+un archivo PEM lo sustituye. SNI se envía para nombres DNS; una IP literal se
+verifica contra los SAN de IP. El handshake exige TLS 1.2 o 1.3. ALPN se
+configura antes del handshake con `TlsConfig::with_alpn` y se consulta después
+con `TlsStream::alpn`; no hay `set_alpn` posterior porque OpenSSL no permite
+negociarlo tras el handshake. El shim usa un identificador opaco validado en una
+tabla con generación y referencias, no expone `raw<T>`/`unsafe`/`extern` y
+limita cada lectura o escritura a 16 MiB. La suite sin red cubre configuración y
+validación; `tests/packages/sello_tls.test.ts` compila un servidor TLS local,
+usa una CA y un certificado de prueba con `SAN=DNS:localhost`, y cubre
+handshake, SNI, ALPN, TLS 1.2/1.3, certificado, huella, mensaje pequeño, 1 MiB
+en bloques de 64 KiB, cierre idempotente, CA equivocada, nombre incorrecto,
+almacén del sistema sin confianza, servidor en claro, ABI de los cuatro structs
+de estado y `-Wall -Wextra -Werror`. No hay paridad JavaScript: `--target js`
+responde E0812.
 
 #### 9.6.3 `eco` — logs y eventos
 
@@ -633,7 +667,7 @@ Criterios transversales:
 | F10.1 | `bruma` puro: JSON, TOML y CSV | **Completado**: vectores, límites, ida y vuelta y API docs |
 | F10.2 | `bruma-yaml` como binding opcional | **Completado**: libyaml 0.2.5 fijado, LICENSE/NOTICE, límites y auditoría |
 | F10.3 | `sello` puro: hashes, HMAC, HKDF, PBKDF2, comparación, zeroize, entropía y UUID | **Completado**: vectores FIPS/RFC, fallo de entropía, cero estado global, paridad C++/JS |
-| F10.4 | `sello-tls`, `sello-aes` y `sello-sign` como bindings opcionales | **En curso**: `sello-aes` y `sello-sign` entregados con OpenSSL, vectores NIST/RFC 8032, ABI, ciclo de vida y auditoría; `sello-tls` pendiente |
+| F10.4 | `sello-tls`, `sello-aes` y `sello-sign` como bindings opcionales | **En curso**: cliente TLS, AES y firmas entregados con OpenSSL, vectores NIST/RFC 8032, handshake local, ABI, ciclo de vida y auditoría; servidor TLS (`accept`, `PrivateKey`) pendiente |
 | F10.5 | `eco` puro | Niveles, campos, sinks, errores y formato determinista |
 | F10.6 | `vela` puro | Capas, precedencia, procedencia, entorno y tipos |
 | F10.7 | Integración de las cuatro familias | Ejemplos, benchmarks, paridad/divergencia JS, `pengu audit` y CI |

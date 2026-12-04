@@ -6,6 +6,44 @@ sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 
 ## Fase 10: familias de paquetes oficiales
 
+- **F10.4 — `sello-tls` (binding de cliente TLS)**: añadido
+  `packages/sello-tls`, un paquete `kind = "cpp"` que envuelve libssl de
+  OpenSSL 3 (Apache-2.0) con `links = ["ssl", "crypto", "pthread"]`. Fija
+  `upstream = "openssl"`, versión 3.0.0 de referencia, fuente y checksum
+  publicado en `[binding]`; no vendoriza el árbol y `pengu audit` reporta el
+  checksum como declarativo. Este corte es **solo cliente**: no implementa
+  `accept`, `PrivateKey`, servidor TLS ni certificados de cliente. Incluye
+  `LICENSE` Apache-2.0, `NOTICE`, `native/` (cabecera y shim), `.d.pengu`
+  generado por `pengu bindgen`, README, ejemplo, benchmark, API generada con
+  `pengu doc`, fixtures de CA/certificado locales y `tests/`.
+- La API de `packages/sello-tls` expone `TlsConfig`, `TlsStream`,
+  `Certificate`, `connect`, `read`, `write`, `close`, `peer_certificate`,
+  `alpn`, `version`, `backend_major`/`backend_version` y errores propios
+  (`invalid_host`, `invalid_port`, `invalid_ca_file`, `invalid_alpn`,
+  `invalid_argument`, `connect_failed`, `handshake_failed`,
+  `certificate_verification`, `hostname_mismatch`, `closed`, `io_failure`,
+  `input_too_large`, `backend_failure`). La verificación del certificado y del
+  nombre está activa siempre: `ca_file` vacío usa el almacén del sistema y un
+  PEM lo sustituye; no existe un flag inseguro. Se envía SNI para nombres DNS,
+  una IP se verifica contra los SAN de IP, el handshake exige TLS 1.2/1.3 y
+  ALPN se configura antes del handshake (`TlsConfig::with_alpn`) y se consulta
+  después (`TlsStream::alpn`). El identificador del stream es opaco y se valida
+  en una tabla; no se expone `raw<T>`, `unsafe` ni `extern`.
+- `packages/sello-tls` separa la suite sin red (configuración y validación) de
+  la integración `tests/packages/sello_tls.test.ts`, que compila
+  `tests/native/tls_echo_server.c` y usa una CA y un certificado propios con
+  `SAN=DNS:localhost`. Cubre handshake, SNI, ALPN, TLS 1.2/1.3, certificado y
+  huella, mensaje pequeño, 1 MiB en bloques de 64 KiB, cierre idempotente,
+  CA equivocada, nombre incorrecto, almacén del sistema sin confianza, servidor
+  en claro, ALPN sin protocolo común, `pengu audit`, `pengu bindgen --check`,
+  E0812 en `--target js`, ABI de los cuatro structs de estado y
+  `-Wall -Wextra -Werror`.
+- Limitaciones conocidas de este corte: no hay servidor TLS, `accept`,
+  `PrivateKey`, certificados de cliente, revocación OCSP/CRL, pinning,
+  timeouts ni paridad JavaScript. Cada `read`/`write` admite como máximo
+  16 MiB y el stream debe cerrarse explícitamente. Plataforma probada: Linux
+  x86-64 con OpenSSL 4.0.3 del sistema; la API exige OpenSSL 3.0 o posterior.
+
 - **F10.4 — `sello-sign` (binding opcional)**: añadido
   `packages/sello-sign`, un paquete `kind = "cpp"` que envuelve Ed25519 (RFC
   8032) con EVP de OpenSSL 3 (Apache-2.0). Fija `upstream = "openssl"`, versión

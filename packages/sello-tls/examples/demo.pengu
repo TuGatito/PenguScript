@@ -1,0 +1,58 @@
+invoke "std/encoding"
+invoke "std/int"
+invoke "std/io"
+invoke "std/os"
+invoke "std/string"
+invoke "../src/lib"
+
+-- Cliente TLS mínimo contra un servidor local.
+--
+-- Uso:
+--   pengu run examples/demo.pengu -- <host> <puerto> <ca.pem>
+--
+-- El servidor debe presentar un certificado válido para <host>. El ejemplo
+-- verifica la cadena y el nombre; no hay opción para desactivarlo.
+
+main = ->
+  argumentos = os::args()
+  if argumentos.size() < size_t::from(4)
+    io::eprintln("uso: demo <host> <puerto> <ca.pem>")
+    os::exit(2)
+  servidor = argumentos[1]
+  puerto = argumentos[2].to_int().value_or(0)
+  ruta_ca = argumentos[3]
+
+  conectado = sello_tls::connect(sello_tls::config(ruta_ca, "http/1.1"), servidor, puerto)
+  if conectado.is_err()
+    io::eprintln("conexión: #{conectado.error().to_string()}")
+    os::exit(1)
+  mut stream = conectado.value()
+  io::println("openssl: " + sello_tls::backend_version())
+  io::println("tls: #{stream.version()} alpn=#{stream.alpn()}")
+
+  certificado = stream.peer_certificate()
+  if certificado.is_ok()
+    io::println("certificado sha256: #{certificado.value().fingerprint_sha256()}")
+
+  saludo = stream.read(4096)
+  if saludo.is_err()
+    io::eprintln("lectura: #{saludo.error().to_string()}")
+    os::exit(1)
+  io::println("servidor: " + encoding::from_bytes(saludo.value()).value_or("<no utf-8>").trim())
+
+  mensaje = encoding::bytes("hola desde sello-tls")
+  escrito = stream.write(mensaje)
+  if escrito.is_err()
+    io::eprintln("escritura: #{escrito.error().to_string()}")
+    os::exit(1)
+  eco = stream.read(4096)
+  if eco.is_err()
+    io::eprintln("eco: #{eco.error().to_string()}")
+    os::exit(1)
+  io::println("eco: " + encoding::from_bytes(eco.value()).value_or("<no utf-8>"))
+
+  cierre = stream.close()
+  if cierre.is_err()
+    io::eprintln("cierre: #{cierre.error().to_string()}")
+    os::exit(1)
+  io::println("cerrado")

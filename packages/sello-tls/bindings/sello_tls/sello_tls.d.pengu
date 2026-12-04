@@ -1,0 +1,45 @@
+-- Enlaces generados por «pengu bindgen» desde sello_tls.h.
+-- Plataforma: linux x64 (LP64).
+-- No edites este archivo a mano: vuelve a ejecutar bindgen.
+
+realm sello_tls_native
+
+invoke "std/ffi"
+
+rune sello_tls_status
+  ok: int
+  kind: int
+  needed: size_t
+
+rune sello_tls_connect_result
+  ok: int
+  kind: int
+  handle: int64_t
+
+rune sello_tls_read_result
+  ok: int
+  kind: int
+  needed: size_t
+  eof: int
+
+rune sello_tls_write_result
+  ok: int
+  kind: int
+  written: size_t
+
+extern "C"
+  sello_tls_backend_major = () -> int
+  sello_tls_backend_version = () -> string
+  sello_tls_connect = (host_: string, host_len: size_t, port: int, ca_file: string, ca_len: size_t, alpn: string, alpn_len: size_t) -> sello_tls_connect_result
+  sello_tls_read_measure = (max_bytes: size_t) -> sello_tls_status
+  sello_tls_read = (handle: int64_t, max_bytes: size_t, mut out: ref<ffi::CString>, cap: size_t) -> sello_tls_read_result
+  sello_tls_write = (handle: int64_t, data: string, data_len: size_t) -> sello_tls_write_result
+  sello_tls_close = (handle: int64_t) -> sello_tls_status
+  sello_tls_peer_certificate_measure = (handle: int64_t) -> sello_tls_status
+  sello_tls_peer_certificate_write = (handle: int64_t, mut out: ref<ffi::CString>, cap: size_t) -> sello_tls_status
+  sello_tls_peer_fingerprint_measure = (handle: int64_t) -> sello_tls_status
+  sello_tls_peer_fingerprint_write = (handle: int64_t, mut out: ref<ffi::CString>, cap: size_t) -> sello_tls_status
+  sello_tls_alpn_measure = (handle: int64_t) -> sello_tls_status
+  sello_tls_alpn_write = (handle: int64_t, mut out: ref<ffi::CString>, cap: size_t) -> sello_tls_status
+  sello_tls_version_measure = (handle: int64_t) -> sello_tls_status
+  sello_tls_version_write = (handle: int64_t, mut out: ref<ffi::CString>, cap: size_t) -> sello_tls_status
