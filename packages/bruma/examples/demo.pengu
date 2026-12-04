@@ -1,0 +1,32 @@
+invoke "std/io"
+invoke "std/string"
+invoke "../src/bruma"
+
+main = ->
+  documento = bruma::parse_json("{\"servicio\":\"api\",\"puerto\":8080,\"tags\":[\"prod\",\"eu\"]}")
+  if documento.is_err()
+    io::eprintln("JSON: #{documento.error().to_string()}")
+  else
+    io::println("json: " + bruma::to_json(documento.value()))
+
+  configuracion = bruma::parse_toml("[servidor]\npuerto = 8080\nactivo = true\n")
+  if configuracion.is_err()
+    io::eprintln("TOML: #{configuracion.error().to_string()}")
+  else
+    io::println("toml: " + bruma::to_json(configuracion.value()))
+
+  tabla = bruma::parse_csv("nombre,edad\nAna,30\nLuis,40\n")
+  if tabla.is_err()
+    io::eprintln("CSV: #{tabla.error().to_string()}")
+  else
+    io::println("csv: #{tabla.value().cell(1, 0).value_or("?")}")
+    io::println(bruma::to_csv(tabla.value()).trim_end())
+
+  if documento.is_ok()
+    esquema = bruma::schema(vector<bruma::SchemaField>[
+      bruma::field("servicio"),
+      bruma::default("activo", bruma::bool_value(true))
+    ])
+    validado = bruma::validate(documento.value(), esquema)
+    if validado.is_ok()
+      io::println("validado: " + bruma::to_json(validado.value()))

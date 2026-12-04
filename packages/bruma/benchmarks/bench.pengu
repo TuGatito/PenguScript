@@ -1,0 +1,56 @@
+invoke "std/int"
+invoke "std/io"
+invoke "std/string"
+invoke "std/time"
+invoke "../src/bruma"
+
+json_text = "{\"servicio\":\"api\",\"puerto\":8080,\"tags\":[\"prod\",\"eu\"],\"activo\":true}"
+toml_text = "[servidor]\npuerto = 8080\nactivo = true\nnombre = \"api\"\n"
+csv_text = "nombre,edad,ciudad\nAna,30,Madrid\nLuis,40,Barcelona\nEva,25,Valencia\n"
+
+measure = (nombre: string, vueltas: int, trabajo: function<() -> int>) -> int
+  inicio = time::monotonic_millis()
+  mut total = 0
+  mut i = 0
+  while i < vueltas
+    total += trabajo()
+    i += 1
+  fin = time::monotonic_millis()
+  io::println("#{nombre}: #{vueltas} vueltas en #{fin - inicio} ms")
+  total
+
+bench_json = -> int
+  documento = bruma::parse_json(json_text)
+  if documento.is_ok()
+    int::try_from(bruma::length(documento.value())).value_or(0)
+  else
+    0
+
+bench_toml = -> int
+  documento = bruma::parse_toml(toml_text)
+  if documento.is_ok()
+    int::try_from(bruma::length(documento.value())).value_or(0)
+  else
+    0
+
+bench_csv = -> int
+  tabla = bruma::parse_csv(csv_text)
+  if tabla.is_ok()
+    tabla.value().row_count()
+  else
+    0
+
+bench_stringify = -> int
+  documento = bruma::parse_json(json_text)
+  if documento.is_ok()
+    int::try_from(bruma::to_json(documento.value()).char_count()).value_or(0)
+  else
+    0
+
+main = ->
+  mut total = 0
+  total += measure("json-parse", 10000, bench_json)
+  total += measure("toml-parse", 10000, bench_toml)
+  total += measure("csv-parse", 10000, bench_csv)
+  total += measure("json-stringify", 10000, bench_stringify)
+  io::println("checksum: #{total}")

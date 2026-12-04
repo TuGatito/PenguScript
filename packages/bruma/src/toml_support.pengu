@@ -1,0 +1,352 @@
+realm bruma
+
+-- Soporte de rutas, fechas y números para el analizador TOML.
+--
+-- Estas funciones se emiten antes de `TomlParser` para que sus métodos puedan
+-- llamarlas sin depender del orden de las declaraciones.
+
+invoke "std/char"
+invoke "std/double"
+invoke "std/int"
+invoke "std/math"
+invoke "std/string"
+invoke "std/vector"
+invoke "./value"
+invoke "./text"
+
+    -- Utilidades de rutas: recorren objetos y, al encontrar un array de
+    -- tablas, descienden siempre a su último elemento.
+slice_from = (segmentos: vector<string>, inicio: size_t) -> vector<string>
+  mut salida = vector<string>[]
+  mut i = inicio
+  while i < segmentos.size()
+    salida.push(segmentos[i])
+    i += size_t::from(1)
+  salida
+
+path_key = (segmentos: vector<string>) -> string
+  mut salida = ""
+  mut primero = true
+  for segmento in segmentos
+    if primero
+      primero = false
+    else
+      salida += "\u{1f}"
+    salida += segmento
+  salida
+
+last_object = (elementos: vector<Value>) -> Value?
+  if elementos.is_empty()
+    return none
+  ultimo = elementos[elementos.size() - size_t::from(1)]
+  match ultimo
+    when Object(_) then ultimo
+    else
+      none
+
+get_at = (nodo: Value, ruta: vector<string>) -> Value?
+  mut actual = nodo
+  for segmento in ruta
+    elementos = as_array(actual)
+    if elementos.is_some()
+      ultimo = last_object(elementos.value())
+      if ultimo.is_none()
+        return none
+      actual = ultimo.value()
+    siguiente = get(actual, segmento)
+    if siguiente.is_none()
+      return none
+    actual = siguiente.value()
+  actual
+
+ensure_object = (nodo: Value, ruta: vector<string>) -> Value?
+  if ruta.is_empty()
+    if as_object(nodo).is_some()
+      return nodo
+    return none
+  clave = ruta[0]
+  resto = slice_from(ruta, size_t::from(1))
+  match nodo
+    when Object(miembros) then
+      indice = object_index(nodo, clave)
+      if resto.is_empty()
+        if indice.is_some()
+          existente = miembros[size_t::from(indice.value())].value()
+          if as_object(existente).is_some()
+            return existente
+          return none
+        return object_with(nodo, clave, Value::Object(vector<Member>[]))
+      if indice.is_some()
+        existente = miembros[size_t::from(indice.value())].value()
+        actualizado = ensure_object(existente, resto)
+        if actualizado.is_none()
+          return none
+        return object_with(nodo, clave, actualizado.value())
+      creado = ensure_object(Value::Object(vector<Member>[]), resto)
+      if creado.is_none()
+        return none
+      object_with(nodo, clave, creado.value())
+    when Array(elementos) then
+      ultimo = last_object(elementos)
+      if ultimo.is_none()
+        return none
+      actualizado = ensure_object(ultimo.value(), ruta)
+      if actualizado.is_none()
+        return none
+      mut nuevos = vector<Value>[]
+      mut posicion = 0
+      for elemento in elementos
+        if posicion + 1 == elementos.size()
+          nuevos.push(actualizado.value())
+        else
+          nuevos.push(elemento)
+        posicion += 1
+      Value::Array(nuevos)
+    else
+      none
+
+set_at = (nodo: Value, ruta: vector<string>, hijo: Value) -> Value?
+  if ruta.is_empty()
+    return hijo
+  clave = ruta[0]
+  resto = slice_from(ruta, size_t::from(1))
+  match nodo
+    when Object(miembros) then
+      indice = object_index(nodo, clave)
+      if resto.is_empty()
+        if indice.is_some()
+          return none
+        return object_with(nodo, clave, hijo)
+      if indice.is_some()
+        existente = miembros[size_t::from(indice.value())].value()
+        actualizado = set_at(existente, resto, hijo)
+        if actualizado.is_none()
+          return none
+        return object_with(nodo, clave, actualizado.value())
+      creado = set_at(Value::Object(vector<Member>[]), resto, hijo)
+      if creado.is_none()
+        return none
+      object_with(nodo, clave, creado.value())
+    when Array(elementos) then
+      ultimo = last_object(elementos)
+      if ultimo.is_none()
+        return none
+      actualizado = set_at(ultimo.value(), ruta, hijo)
+      if actualizado.is_none()
+        return none
+      mut nuevos = vector<Value>[]
+      mut posicion = 0
+      for elemento in elementos
+        if posicion + 1 == elementos.size()
+          nuevos.push(actualizado.value())
+        else
+          nuevos.push(elemento)
+        posicion += 1
+      Value::Array(nuevos)
+    else
+      none
+
+append_at = (nodo: Value, ruta: vector<string>) -> Value?
+  if ruta.is_empty()
+    return none
+  clave = ruta[0]
+  resto = slice_from(ruta, size_t::from(1))
+  match nodo
+    when Object(miembros) then
+      indice = object_index(nodo, clave)
+      if resto.is_empty()
+        if indice.is_none()
+          return object_with(nodo, clave, Value::Array(vector<Value>[Value::Object(vector<Member>[])]))
+        existente = miembros[size_t::from(indice.value())].value()
+        elementos = as_array(existente)
+        if elementos.is_some()
+          mut nuevos = elementos.value()
+          nuevos.push(Value::Object(vector<Member>[]))
+          return object_with(nodo, clave, Value::Array(nuevos))
+        return none
+      if indice.is_none()
+        creado = append_at(Value::Object(vector<Member>[]), resto)
+        if creado.is_none()
+          return none
+        return object_with(nodo, clave, creado.value())
+      existente = miembros[size_t::from(indice.value())].value()
+      actualizado = append_at(existente, resto)
+      if actualizado.is_none()
+        return none
+      object_with(nodo, clave, actualizado.value())
+    when Array(elementos) then
+      ultimo = last_object(elementos)
+      if ultimo.is_none()
+        return none
+      actualizado = append_at(ultimo.value(), ruta)
+      if actualizado.is_none()
+        return none
+      mut nuevos = vector<Value>[]
+      mut posicion = 0
+      for elemento in elementos
+        if posicion + 1 == elementos.size()
+          nuevos.push(actualizado.value())
+        else
+          nuevos.push(elemento)
+        posicion += 1
+      Value::Array(nuevos)
+    else
+      none
+
+    -- Validación de fechas y horas TOML.
+all_digits = (texto: string) -> bool
+  if texto.is_empty()
+    return false
+  for c in texto.chars()
+    if not c.is_digit()
+      return false
+  true
+
+number_part = (texto: string) -> int?
+  if not all_digits(texto)
+    return none
+  texto.to_int()
+
+is_date = (texto: string) -> bool
+  if #texto != 10
+    return false
+  if texto[4] != '-' or texto[7] != '-'
+    return false
+  anio = number_part(texto.substring(size_t::from(0), size_t::from(4)))
+  mes = number_part(texto.substring(size_t::from(5), size_t::from(7)))
+  dia = number_part(texto.substring(size_t::from(8), size_t::from(10)))
+  if anio.is_none() or mes.is_none() or dia.is_none()
+    return false
+  mes.value() >= 1 and mes.value() <= 12 and dia.value() >= 1 and dia.value() <= 31
+
+is_time = (texto: string) -> bool
+  if #texto < 8
+    return false
+  if texto[2] != ':' or texto[5] != ':'
+    return false
+  hora = number_part(texto.substring(size_t::from(0), size_t::from(2)))
+  minuto = number_part(texto.substring(size_t::from(3), size_t::from(5)))
+  segundo = number_part(texto.substring(size_t::from(6), size_t::from(8)))
+  if hora.is_none() or minuto.is_none() or segundo.is_none()
+    return false
+  if hora.value() > 23 or minuto.value() > 59 or segundo.value() > 60
+    return false
+  if #texto == 8
+    return true
+  if texto[8] != '.'
+    return false
+  all_digits(texto.substring(size_t::from(9), #texto))
+
+is_offset = (texto: string) -> bool
+  if texto == "Z" or texto == "z"
+    return true
+  if #texto != 6
+    return false
+  if texto[0] != '+' and texto[0] != '-'
+    return false
+  if texto[3] != ':'
+    return false
+  hora = number_part(texto.substring(size_t::from(1), size_t::from(3)))
+  minuto = number_part(texto.substring(size_t::from(4), size_t::from(6)))
+  hora.is_some() and minuto.is_some() and hora.value() <= 23 and minuto.value() <= 59
+
+canonical_datetime = (texto: string) -> string?
+  if is_date(texto)
+    return texto
+  if is_time(texto)
+    return texto
+  if #texto < 16
+    return none
+  fecha = texto.substring(size_t::from(0), size_t::from(10))
+  if not is_date(fecha)
+    return none
+  separador = texto[10]
+  if separador != 'T' and separador != 't' and separador != ' '
+    return none
+  mut final_tiempo = #texto
+  mut desplazamiento = ""
+  if texto.ends_with("Z") or texto.ends_with("z")
+    final_tiempo -= 1
+    desplazamiento = "Z"
+  else if #texto >= 6 and (texto[#texto - 6] == '+' or texto[#texto - 6] == '-') and texto[#texto - 3] == ':'
+    final_tiempo -= 6
+    desplazamiento = texto.substring(#texto - size_t::from(6), #texto)
+  tiempo = texto.substring(size_t::from(11), final_tiempo)
+  if not is_time(tiempo)
+    return none
+  if not desplazamiento.is_empty() and not is_offset(desplazamiento)
+    return none
+  fecha + "T" + tiempo + desplazamiento
+
+is_bare_key_char = (c: char) -> bool
+  c.is_alphanumeric() or c == '_' or c == '-'
+
+remove_underscores = (texto: string) -> string
+  mut salida = ""
+  for c in texto.chars()
+    if c != '_'
+      salida += "#{c}"
+  salida
+
+parse_toml_integer = (texto: string) -> int?
+  mut limpio = remove_underscores(texto)
+  mut signo = 1
+  if limpio.starts_with("+")
+    limpio = limpio.substring(size_t::from(1), #limpio)
+  else if limpio.starts_with("-")
+    signo = -1
+    limpio = limpio.substring(size_t::from(1), #limpio)
+  if limpio.is_empty()
+    return none
+  mut base = 10
+  if limpio.starts_with("0x")
+    base = 16
+    limpio = limpio.substring(size_t::from(2), #limpio)
+  else if limpio.starts_with("0o")
+    base = 8
+    limpio = limpio.substring(size_t::from(2), #limpio)
+  else if limpio.starts_with("0b")
+    base = 2
+    limpio = limpio.substring(size_t::from(2), #limpio)
+  if limpio.is_empty()
+    return none
+  mut valor: int64_t = 0
+  for c in limpio.chars()
+    if not c.is_digit() and not c.is_hex_digit()
+      return none
+    mut digito = c.digit_value()
+    if c.is_alpha()
+      codigo = c.code()
+      if codigo >= 97
+        digito = codigo - 87
+      else
+        digito = codigo - 55
+    if digito < 0 or digito >= base
+      return none
+    valor = valor * int64_t::from(base) + int64_t::from(digito)
+    if valor > 2147483648
+      return none
+  if signo < 0
+    return int::try_from(0 - valor)
+  int::try_from(valor)
+
+parse_toml_number = (texto: string) -> Value?
+  if texto == "inf" or texto == "+inf"
+    return Value::Float(math::infinite())
+  if texto == "-inf"
+    return Value::Float(0.0 - math::infinite())
+  if texto == "nan" or texto == "+nan" or texto == "-nan"
+    return Value::Float(math::not_a_number())
+  limpio = remove_underscores(texto)
+  if limpio.contains(".") or limpio.contains("e") or limpio.contains("E")
+    numero = limpio.to_double()
+    if numero.is_none()
+      return none
+    if numero.value().is_nan() or numero.value().is_infinite()
+      return none
+    return Value::Float(numero.value())
+  entero = parse_toml_integer(texto)
+  if entero.is_none()
+    return none
+  Value::Int(entero.value())
+

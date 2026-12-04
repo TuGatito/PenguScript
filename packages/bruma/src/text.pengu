@@ -1,0 +1,52 @@
+realm bruma
+
+-- Conversión de puntos de código y escape JSON.
+--
+-- Vive en su propio módulo para que las funciones estén definidas antes de
+-- los métodos de los analizadores. No expone estado global ni intrinsics.
+
+invoke "std/encoding"
+invoke "std/format"
+invoke "std/string"
+
+codepoint_text = (punto: int) -> string
+  mut datos = vector<byte>[]
+  if punto < 0 or punto > 1114111
+    return ""
+  if punto <= 127
+    datos.push(byte::try_from(punto).value_or(0))
+  else if punto <= 2047
+    datos.push(byte::try_from(192 + (punto / 64)).value_or(0))
+    datos.push(byte::try_from(128 + (punto % 64)).value_or(0))
+  else if punto <= 65535
+    datos.push(byte::try_from(224 + (punto / 4096)).value_or(0))
+    datos.push(byte::try_from(128 + ((punto / 64) % 64)).value_or(0))
+    datos.push(byte::try_from(128 + (punto % 64)).value_or(0))
+  else
+    datos.push(byte::try_from(240 + (punto / 262144)).value_or(0))
+    datos.push(byte::try_from(128 + ((punto / 4096) % 64)).value_or(0))
+    datos.push(byte::try_from(128 + ((punto / 64) % 64)).value_or(0))
+    datos.push(byte::try_from(128 + (punto % 64)).value_or(0))
+  encoding::from_bytes(datos).value_or("")
+
+json_escape = (texto: string) -> string
+  mut salida = ""
+  for caracter in texto.chars()
+    mut codigo = caracter as int
+    if codigo < 0
+      codigo += 256
+    if caracter == '"'
+      salida += "\\\""
+    else if caracter == '\\'
+      salida += "\\\\"
+    else if caracter == '\n'
+      salida += "\\n"
+    else if caracter == '\r'
+      salida += "\\r"
+    else if caracter == '\t'
+      salida += "\\t"
+    else if codigo < 32
+      salida += "\\u" + format::pad_left_with(format::radix(codigo, 16), size_t::from(4), '0')
+    else
+      salida += "#{caracter}"
+  salida

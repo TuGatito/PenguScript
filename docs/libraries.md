@@ -1,10 +1,12 @@
 # Librerías y bindings de PenguScript
 
-Estado: **F10.0, contrato de familias oficiales**. F8 fijó la constitución del
-ecosistema: qué es una librería pura, un binding y una capa híbrida. F10.0
-clasifica las familias oficiales de la fase 10, su inclusión condicional y el
-contrato de API que deberán cumplir. **Las librerías de F10 todavía no están
-implementadas**: este documento es el contrato, no el anuncio de una entrega.
+Estado: **F10.1, `bruma` puro implementado; el resto del contrato de F10 sigue
+pendiente**. F8 fijó la constitución del ecosistema: qué es una librería pura,
+un binding y una capa híbrida. F10.0 clasifica las familias oficiales de la
+fase 10, su inclusión condicional y el contrato de API. `bruma` ya existe como
+paquete `kind = "pengu"` en `packages/bruma` con JSON, TOML, CSV y esquemas;
+`sello`, `eco`, `vela` y los bindings opcionales todavía no están
+implementados.
 
 No es una lista de deseos. Es el contrato que deben cumplir las librerías
 oficiales y la guía que deben seguir las de terceros.
@@ -563,7 +565,7 @@ Criterios transversales:
 | Corte | Entrega | Puerta de salida |
 | --- | --- | --- |
 | F10.0 | Este contrato, el test de documentación y los enlaces de README/AGENTS | Sin implementación, sin nativos, sin diagnósticos nuevos |
-| F10.1 | `bruma` puro: JSON, TOML y CSV | Vectores, límites, ida y vuelta y API docs |
+| F10.1 | `bruma` puro: JSON, TOML y CSV | **Completado**: vectores, límites, ida y vuelta y API docs |
 | F10.2 | `bruma-yaml` como binding opcional | libyaml fijado, LICENSE/NOTICE, límites y auditoría |
 | F10.3 | `sello` puro: hashes, HMAC, HKDF, PBKDF2, comparación, zeroize, entropía y UUID | Vectores, fallo de entropía, cero estado global |
 | F10.4 | `sello-tls`, `sello-aes` y `sello-sign` como bindings opcionales | Upstream, versión, checksum, ABI, ciclo de vida y auditoría |

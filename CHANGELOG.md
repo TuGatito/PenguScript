@@ -6,6 +6,27 @@ sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 
 ## Fase 10: familias de paquetes oficiales
 
+- **F10.1 — `bruma` puro**: añadido el paquete `packages/bruma` con
+  `Value`/`Member`, `ParseOptions`, `CsvOptions`, `Table`, `ErrorKind`/`Error`
+  y los resultados concretos `Result`, `TableResult` y `StringResult`.
+  Implementados JSON RFC 8259, TOML 1.0 (tablas, arrays de tablas, claves
+  punteadas, textos multilínea, fechas y números) y CSV RFC 4180 con límites de
+  profundidad/tamaño, claves duplicadas, UTF-8, errores con línea/columna/ruta
+  e ida y vuelta. Añadidos `parse`, `stringify`, `to_json`, `to_toml`, `to_csv`,
+  `pretty`, `compact`, constructores/accesores y los esquemas
+  `field`/`required`/`optional`/`default`/`schema`/`validate`.
+- `packages/bruma` incluye README, LICENSE MIT, ejemplo ejecutable, benchmark y
+  API generada con `pengu doc`; la suite `pengu test .` y el ejemplo tienen
+  paridad C++/JavaScript. No hay YAML, código nativo, `unsafe`, `raw<T>` ni
+  `extern` público.
+- **Codegen**: las runes recursivas reciben declaración adelantada, los
+  constructores de omens algebraicos se definen después de completar los tipos,
+  los métodos de omens genéricos y las funciones asociadas sin `@` se emiten
+  con su firma correcta, el hash sintetizado respeta omens con payload no
+  hashable y el backend JS fusiona archivos que reabren el mismo realm.
+- Añadido `tests/packages/bruma.test.ts`, que ejecuta la suite PenguScript del
+  paquete y compara la salida del ejemplo en ambos backends.
+
 - **F10.0 — contrato**: ampliado `docs/libraries.md` con la separación entre
   núcleo estándar, paquetes oficiales puros y bindings opcionales; la inclusión
   condicional del código nativo; la política cerrada de licencias (MIT,

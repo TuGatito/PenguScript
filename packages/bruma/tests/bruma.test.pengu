@@ -1,0 +1,134 @@
+invoke "std/test"
+invoke "../src/bruma"
+
+main = ->
+  test::equal<int>(bruma::default_parse_options().max_depth, 128)
+  test::equal<int>(int::try_from(bruma::default_parse_options().max_bytes).value_or(0), 8388608)
+  test::equal<char>(bruma::default_csv_options().delimiter, ',')
+  test::is_true(bruma::default_csv_options().has_header)
+
+  -- Value: constructores y accesos estrictos.
+  test::is_true(bruma::is_null(bruma::null_value()))
+  test::equal<int>(bruma::as_int(bruma::int_value(7)).value_or(0), 7)
+  test::is_none(bruma::as_text(bruma::int_value(7)))
+  test::equal<string>(
+    bruma::type_name(bruma::object_value(vector<bruma::Member>[bruma::Member("a", bruma::int_value(1))])),
+    "object"
+  )
+
+  -- JSON RFC 8259: objetos, vectores, escapes y números.
+  r = bruma::parse_json("{\"name\":\"Ana\",\"age\":30,\"active\":true,\"tags\":[\"a\",\"b\"],\"x\":1.5}")
+  test::is_true(r.is_ok())
+  v = r.value()
+  test::equal<string>(bruma::to_json(v), "{\"name\":\"Ana\",\"age\":30,\"active\":true,\"tags\":[\"a\",\"b\"],\"x\":1.5}")
+  test::equal<int>(bruma::as_int(bruma::get(v, "age").value()).value_or(0), 30)
+  test::equal<string>(bruma::as_text(bruma::at(bruma::get(v, "tags").value(), 1).value()).value_or(""), "b")
+  test::is_true(bruma::to_json(v, true).contains("\n"))
+
+  -- Enteros frente a flotantes, exponentes y UTF-8 escapado.
+  test::equal<string>(bruma::to_json(bruma::parse_json("1").value()), "1")
+  test::equal<string>(bruma::to_json(bruma::parse_json("1.0").value()), "1.0")
+  test::equal<string>(bruma::to_json(bruma::parse_json("\"\\u00e9\\uD83D\\uDE00\"").value()), "\"é😀\"")
+  test::equal<string>(bruma::to_json(bruma::parse_json("[]").value()), "[]")
+  test::equal<string>(bruma::to_json(bruma::parse_json("{}").value()), "{}")
+
+  -- Errores posicionales: duplicados, UTF-8, sintaxis y límites.
+  dup = bruma::parse_json("{\"a\":1,\"a\":2}")
+  test::is_true(dup.is_err())
+  test::equal<string>(dup.error().kind().name(), "duplicate_key")
+  test::equal<int>(dup.error().line(), 1)
+  bad = bruma::parse_json("{\"a\":}")
+  test::is_true(bad.is_err())
+  test::equal<string>(bad.error().path(), "$.a")
+  small = bruma::parse_json("[1,2,3]", bruma::ParseOptions(8, size_t::from(3), true))
+  test::is_true(small.is_err())
+  test::equal<string>(small.error().kind().name(), "size_limit")
+  deep = bruma::parse_json("[[[0]]]", bruma::ParseOptions(1, size_t::from(1024), true))
+  test::is_true(deep.is_err())
+  test::equal<string>(deep.error().kind().name(), "depth_limit")
+  trailing = bruma::parse_json("[1,2,]")
+  test::is_true(trailing.is_err())
+  no_dup = bruma::parse_json("{\"a\":1,\"a\":2}", bruma::ParseOptions(128, size_t::from(1024), false))
+  test::is_true(no_dup.is_ok())
+
+  -- TOML 1.0: tablas, claves punteadas, arrays, arrays de tablas, fechas y números.
+  t = bruma::parse_toml(
+    "title = \"Hola\"\n[owner]\nname = \"Ana\"\nage = 30\nwhen = 1979-05-27T07:32:00Z\nnums = [1, 2, 3,]\n[[products]]\nname = \"a\"\n[[products]]\nname = \"b\"\n"
+  )
+  test::is_true(t.is_ok())
+  tv = t.value()
+  test::equal<string>(bruma::to_json(bruma::get(tv, "title").value()), "\"Hola\"")
+  test::equal<int>(bruma::as_int(bruma::get(bruma::get(tv, "owner").value(), "age").value()).value_or(0), 30)
+  test::equal<string>(
+    bruma::as_datetime(bruma::get(bruma::get(tv, "owner").value(), "when").value()).value_or(""),
+    "1979-05-27T07:32:00Z"
+  )
+  products = bruma::as_array(bruma::get(tv, "products").value()).value()
+  test::equal<size_t>(products.size(), size_t::from(2))
+  test::equal<string>(bruma::as_text(bruma::get(products[1], "name").value()).value_or(""), "b")
+  test::equal<string>(bruma::to_json(bruma::parse_toml("a.b.c = 1").value()), "{\"a\":{\"b\":{\"c\":1}}}")
+  test::equal<string>(bruma::to_json(bruma::parse_toml("n = 0x10\nf = 1_000.5\n").value()), "{\"n\":16,\"f\":1000.5}")
+  test::equal<string>(bruma::to_json(bruma::parse_toml("s = \"a\\tb\"\n").value()), "{\"s\":\"a\\tb\"}")
+  test::equal<string>(bruma::to_json(bruma::parse_toml("ml = \"\"\"\nuno\ndos\"\"\"\n").value()), "{\"ml\":\"uno\\ndos\"}")
+  toml_dup = bruma::parse_toml("[a]\n[a]\n")
+  test::is_true(toml_dup.is_err())
+  test::equal<string>(toml_dup.error().kind().name(), "duplicate_key")
+  toml_dup_key = bruma::parse_toml("x = 1\nx = 2\n")
+  test::is_true(toml_dup_key.is_err())
+  toml_bad = bruma::parse_toml("x = nope\n")
+  test::is_true(toml_bad.is_err())
+  test::equal<string>(toml_bad.error().kind().name(), "invalid_number")
+  toml_sealed = bruma::parse_toml("a.b = 1\n[a]\n")
+  test::is_true(toml_sealed.is_err())
+
+  -- Ida y vuelta TOML: los objetos anidados se escriben como tablas inline.
+  rendered = bruma::to_toml(tv)
+  test::is_true(rendered.is_ok())
+  again = bruma::parse_toml(rendered.value())
+  test::is_true(again.is_ok())
+  test::equal<string>(bruma::to_json(again.value()), bruma::to_json(tv))
+
+  -- CSV RFC 4180: comillas, comas y saltos embebidos.
+  csv = bruma::parse_csv("name,note\nAna,\"hola, mundo\"\nLuis,\"linea1\nlinea2\"\n")
+  test::is_true(csv.is_ok())
+  table = csv.value()
+  test::equal<int>(table.row_count(), 2)
+  test::equal<int>(table.column_count(), 2)
+  test::equal<string>(table.cell(0, 1).value_or(""), "hola, mundo")
+  test::equal<string>(table.cell(1, 1).value_or(""), "linea1\nlinea2")
+  quoted = bruma::to_csv(table)
+  test::equal<string>(quoted, "name,note\r\nAna,\"hola, mundo\"\r\nLuis,\"linea1\nlinea2\"\r\n")
+  csv_again = bruma::parse_csv(quoted)
+  test::is_true(csv_again.is_ok())
+  test::equal<string>(bruma::to_json(csv_again.value().to_object_rows()[0]), "{\"name\":\"Ana\",\"note\":\"hola, mundo\"}")
+
+  -- CSV sin cabecera y filas irregulares.
+  sin_cabecera = bruma::parse_csv("a,b\n1,2\n", bruma::CsvOptions(',', '"', false, false))
+  test::is_true(sin_cabecera.is_ok())
+  test::equal<int>(sin_cabecera.value().row_count(), 2)
+  test::is_true(sin_cabecera.value().header.is_empty())
+  ragged = bruma::parse_csv("a,b\n1\n")
+  test::is_true(ragged.is_err())
+  test::equal<string>(ragged.error().kind().name(), "csv_shape")
+  ragged_ok = bruma::parse_csv("a,b\n1\n", bruma::CsvOptions(',', '"', true, true))
+  test::is_true(ragged_ok.is_ok())
+  unterminated = bruma::parse_csv("a\n\"x\n")
+  test::is_true(unterminated.is_err())
+
+  -- Formato explícito.
+  test::equal<string>(bruma::to_json(bruma::parse("{\"a\":1}", bruma::Format::Json).value()), "{\"a\":1}")
+  test::equal<string>(bruma::stringify(bruma::parse_json("{\"a\":1}").value(), bruma::Format::Json).value(), "{\"a\":1}")
+
+  -- Esquema: obligatorio, opcional, default y validación.
+  esquema = bruma::schema(vector<bruma::SchemaField>[
+    bruma::field("name"),
+    bruma::optional("nick"),
+    bruma::default("active", bruma::bool_value(true))
+  ])
+  validado = bruma::validate(bruma::parse_json("{\"name\":\"Ana\"}").value(), esquema)
+  test::is_true(validado.is_ok())
+  test::equal<string>(bruma::to_json(validado.value()), "{\"name\":\"Ana\",\"active\":true}")
+  falta = bruma::validate(bruma::parse_json("{}").value(), esquema)
+  test::is_true(falta.is_err())
+  test::equal<string>(falta.error().path(), "$.name")
+

@@ -1,0 +1,583 @@
+realm bruma
+
+-- TOML 1.0 sobre el modelo `Value`.
+--
+-- Tablas, claves punteadas, arrays de tablas, textos básicos/literales y
+-- multilínea, números con prefijo y fechas/horas locales se representan con
+-- el mismo árbol que JSON. Las fechas se guardan como `Datetime` canónico.
+
+invoke "std/char"
+invoke "std/double"
+invoke "std/encoding"
+invoke "std/format"
+invoke "std/int"
+invoke "std/math"
+invoke "std/string"
+invoke "std/vector"
+invoke "./value"
+invoke "./text"
+invoke "./toml_support"
+
+rune TomlParser
+  texto: string
+  indice: size_t
+  opciones: ParseOptions
+  fallado: bool
+  clase: ErrorKind
+  mensaje: string
+  posicion: size_t
+  ruta_error: string
+  root: Value
+  actual_path: vector<string>
+  explicitas: vector<string>
+  arreglos: vector<string>
+
+  constructor(contenido: string, opciones: ParseOptions)
+    @texto = contenido
+    @indice = size_t::from(0)
+    @opciones = opciones
+    @fallado = false
+    @clase = ErrorKind::Syntax
+    @mensaje = ""
+    @posicion = size_t::from(0)
+    @ruta_error = "$"
+    @root = Value::Object(vector<Member>[])
+    @actual_path = vector<string>[]
+    @explicitas = vector<string>[]
+    @arreglos = vector<string>[]
+
+enchanting TomlParser
+  mut fallar = (clase: ErrorKind, mensaje: string) -> void
+    if @fallado
+      return
+    @fallado = true
+    @clase = clase
+    @mensaje = mensaje
+    @posicion = @indice
+    @ruta_error = path_key(@actual_path)
+
+  terminado = -> bool
+    @indice >= @texto.char_count()
+
+  actual = -> char
+    @texto.get(@indice).value_or(' ')
+
+  mut avanzar = -> void
+    @indice += size_t::from(1)
+
+  mut saltar_espacios = -> void
+    while not @terminado() and (@actual() == ' ' or @actual() == '\t')
+      @avanzar()
+
+  mut saltar_comentario = -> void
+    if not @terminado() and @actual() == '#'
+      while not @terminado() and @actual() != '\n'
+        @avanzar()
+
+  mut saltar_blancos = -> void
+    while not @terminado()
+      c = @actual()
+      if c == ' ' or c == '\t' or c == '\r' or c == '\n'
+        @avanzar()
+      else if c == '#'
+        @saltar_comentario()
+      else
+        return
+
+  mut fin_instruccion = -> bool
+    @saltar_espacios()
+    @saltar_comentario()
+    if @terminado()
+      return true
+    if @actual() == '\r'
+      @avanzar()
+    if @terminado()
+      return true
+    if @actual() == '\n'
+      @avanzar()
+      return true
+    @fallar(ErrorKind::Syntax, "se esperaba un salto de línea")
+    false
+
+  mut parsear_texto_basico = -> string?
+    if not @terminado() and @actual() == '"' and @indice + size_t::from(1) < @texto.char_count()
+      if @texto[@indice + size_t::from(1)] == '"' and @indice + size_t::from(2) < @texto.char_count()
+        if @texto[@indice + size_t::from(2)] == '"'
+          return @parsear_texto_multilinea_basico()
+    @avanzar()
+    mut salida = ""
+    while not @terminado()
+      c = @actual()
+      @avanzar()
+      if c == '"'
+        return salida
+      if c == '\n'
+        @fallar(ErrorKind::Syntax, "texto básico sin cerrar")
+        return none
+      if c == '\\'
+        if @terminado()
+          @fallar(ErrorKind::UnexpectedEnd, "escape sin terminar")
+          return none
+        escape = @actual()
+        @avanzar()
+        if escape == 'b'
+          salida += codepoint_text(8)
+        else if escape == 't'
+          salida += "\t"
+        else if escape == 'n'
+          salida += "\n"
+        else if escape == 'f'
+          salida += codepoint_text(12)
+        else if escape == 'r'
+          salida += "\r"
+        else if escape == '"'
+          salida += "\""
+        else if escape == '\\'
+          salida += "\\"
+        else if escape == 'u'
+          if @indice + size_t::from(4) > @texto.char_count()
+            @fallar(ErrorKind::UnexpectedEnd, "\\u incompleto")
+            return none
+          mut punto = 0
+          mut cuenta = 0
+          while cuenta < 4
+            digito = @actual().hex_value()
+            if digito < 0
+              @fallar(ErrorKind::Syntax, "\\u con dígito no hexadecimal")
+              return none
+            punto = punto * 16 + digito
+            @avanzar()
+            cuenta += 1
+          salida += codepoint_text(punto)
+        else if escape == 'U'
+          if @indice + size_t::from(8) > @texto.char_count()
+            @fallar(ErrorKind::UnexpectedEnd, "\\U incompleto")
+            return none
+          mut punto = 0
+          mut cuenta = 0
+          while cuenta < 8
+            digito = @actual().hex_value()
+            if digito < 0
+              @fallar(ErrorKind::Syntax, "\\U con dígito no hexadecimal")
+              return none
+            punto = punto * 16 + digito
+            @avanzar()
+            cuenta += 1
+          salida += codepoint_text(punto)
+        else
+          @fallar(ErrorKind::Syntax, "escape desconocido en TOML")
+          return none
+      else
+        salida += "#{c}"
+    @fallar(ErrorKind::UnexpectedEnd, "texto sin cerrar")
+    none
+
+  mut parsear_texto_multilinea_basico = -> string?
+    @indice += size_t::from(3)
+    if not @terminado() and @actual() == '\r'
+      @avanzar()
+    if not @terminado() and @actual() == '\n'
+      @avanzar()
+    mut salida = ""
+    while not @terminado()
+      if @indice + size_t::from(2) < @texto.char_count()
+        if @texto[@indice] == '"' and @texto[@indice + size_t::from(1)] == '"' and @texto[@indice + size_t::from(2)] == '"'
+          @indice += size_t::from(3)
+          return salida
+      c = @actual()
+      @avanzar()
+      if c == '\\'
+        if not @terminado()
+          if @actual() == '\n'
+            @avanzar()
+            while not @terminado() and (@actual() == ' ' or @actual() == '\t' or @actual() == '\r' or @actual() == '\n')
+              @avanzar()
+          else if @actual() == '\r'
+            @avanzar()
+            if not @terminado() and @actual() == '\n'
+              @avanzar()
+            while not @terminado() and (@actual() == ' ' or @actual() == '\t' or @actual() == '\r' or @actual() == '\n')
+              @avanzar()
+          else
+            salida += "\\"
+            @indice -= size_t::from(1)
+        else
+          @fallar(ErrorKind::UnexpectedEnd, "escape sin terminar")
+          return none
+      else
+        salida += "#{c}"
+    @fallar(ErrorKind::UnexpectedEnd, "texto multilínea sin cerrar")
+    none
+
+  mut parsear_texto_literal = -> string?
+    if not @terminado() and @actual() == '\'' and @indice + size_t::from(1) < @texto.char_count()
+      if @texto[@indice + size_t::from(1)] == '\'' and @indice + size_t::from(2) < @texto.char_count()
+        if @texto[@indice + size_t::from(2)] == '\''
+          return @parsear_texto_multilinea_literal()
+    @avanzar()
+    mut salida = ""
+    while not @terminado()
+      c = @actual()
+      @avanzar()
+      if c == '\''
+        return salida
+      if c == '\n'
+        @fallar(ErrorKind::Syntax, "texto literal sin cerrar")
+        return none
+      salida += "#{c}"
+    @fallar(ErrorKind::UnexpectedEnd, "texto literal sin cerrar")
+    none
+
+  mut parsear_texto_multilinea_literal = -> string?
+    @indice += size_t::from(3)
+    if not @terminado() and @actual() == '\r'
+      @avanzar()
+    if not @terminado() and @actual() == '\n'
+      @avanzar()
+    mut salida = ""
+    while not @terminado()
+      if @indice + size_t::from(2) < @texto.char_count()
+        if @texto[@indice] == '\'' and @texto[@indice + size_t::from(1)] == '\'' and @texto[@indice + size_t::from(2)] == '\''
+          @indice += size_t::from(3)
+          return salida
+      salida += "#{@actual()}"
+      @avanzar()
+    @fallar(ErrorKind::UnexpectedEnd, "texto literal multilínea sin cerrar")
+    none
+
+  mut parsear_segmento = -> string?
+    @saltar_espacios()
+    if @terminado()
+      @fallar(ErrorKind::UnexpectedEnd, "se esperaba una clave")
+      return none
+    c = @actual()
+    if c == '"'
+      return @parsear_texto_basico()
+    if c == '\''
+      return @parsear_texto_literal()
+    mut salida = ""
+    while not @terminado() and is_bare_key_char(@actual())
+      salida += "#{@actual()}"
+      @avanzar()
+    if salida.is_empty()
+      @fallar(ErrorKind::Syntax, "clave vacía o carácter no admitido")
+      return none
+    salida
+
+  mut parsear_ruta = -> vector<string>?
+    mut salida = vector<string>[]
+    while true
+      segmento = @parsear_segmento()
+      if segmento.is_none()
+        return none
+      salida.push(segmento.value())
+      @saltar_espacios()
+      if not @terminado() and @actual() == '.'
+        @avanzar()
+        continue
+      return salida
+    none
+
+  mut parsear_array = (profundidad: int) -> Value?
+    if profundidad > @opciones.max_depth
+      @fallar(ErrorKind::DepthLimit, "profundidad máxima excedida")
+      return none
+    @avanzar()
+    mut elementos = vector<Value>[]
+    while true
+      @saltar_blancos()
+      if @terminado()
+        @fallar(ErrorKind::UnexpectedEnd, "array sin cerrar")
+        return none
+      if @actual() == ']'
+        @avanzar()
+        return Value::Array(elementos)
+      valor = @parsear_valor(profundidad + 1)
+      if valor.is_none()
+        return none
+      elementos.push(valor.value())
+      @saltar_blancos()
+      if @terminado()
+        @fallar(ErrorKind::UnexpectedEnd, "array sin cerrar")
+        return none
+      if @actual() == ','
+        @avanzar()
+        continue
+      if @actual() == ']'
+        @avanzar()
+        return Value::Array(elementos)
+      @fallar(ErrorKind::Syntax, "se esperaba «,» o «]»")
+      return none
+    none
+
+  mut parsear_inline = (profundidad: int) -> Value?
+    if profundidad > @opciones.max_depth
+      @fallar(ErrorKind::DepthLimit, "profundidad máxima excedida")
+      return none
+    @avanzar()
+    mut objeto = Value::Object(vector<Member>[])
+    @saltar_espacios()
+    if not @terminado() and @actual() == '}'
+      @avanzar()
+      return objeto
+    while true
+      @saltar_espacios()
+      ruta = @parsear_ruta()
+      if ruta.is_none()
+        return none
+      @saltar_espacios()
+      if not @terminado() and @actual() == '='
+        @avanzar()
+      else
+        @fallar(ErrorKind::Syntax, "se esperaba «=» en la tabla inline")
+        return none
+      valor = @parsear_valor(profundidad + 1)
+      if valor.is_none()
+        return none
+      actualizado = set_at(objeto, ruta.value(), valor.value())
+      if actualizado.is_none()
+        @fallar(ErrorKind::DuplicateKey, "clave duplicada en tabla inline")
+        return none
+      objeto = actualizado.value()
+      @saltar_espacios()
+      if @terminado()
+        @fallar(ErrorKind::UnexpectedEnd, "tabla inline sin cerrar")
+        return none
+      if @actual() == ','
+        @avanzar()
+        continue
+      if @actual() == '}'
+        @avanzar()
+        return objeto
+      @fallar(ErrorKind::Syntax, "se esperaba «,» o «}» en tabla inline")
+      return none
+    none
+
+  mut parsear_bare = -> string
+    mut salida = ""
+    while not @terminado()
+      c = @actual()
+      if c == ',' or c == ']' or c == '}' or c == '#' or c == '\n' or c == '\r'
+        return salida.trim_end()
+      salida += "#{c}"
+      @avanzar()
+    salida.trim_end()
+
+  mut parsear_valor = (profundidad: int) -> Value?
+    @saltar_espacios()
+    if @terminado()
+      @fallar(ErrorKind::UnexpectedEnd, "se esperaba un valor")
+      return none
+    c = @actual()
+    if c == '"'
+      texto = @parsear_texto_basico()
+      if texto.is_none()
+        return none
+      return Value::Text(texto.value())
+    if c == '\''
+      texto = @parsear_texto_literal()
+      if texto.is_none()
+        return none
+      return Value::Text(texto.value())
+    if c == '['
+      return @parsear_array(profundidad)
+    if c == '{'
+      return @parsear_inline(profundidad)
+    token = @parsear_bare()
+    if token.is_empty()
+      @fallar(ErrorKind::Syntax, "valor vacío")
+      return none
+    if token == "true"
+      return Value::Bool(true)
+    if token == "false"
+      return Value::Bool(false)
+    fecha = canonical_datetime(token)
+    if fecha.is_some()
+      return Value::Datetime(fecha.value())
+    numero = parse_toml_number(token)
+    if numero.is_some()
+      return numero.value()
+    @fallar(ErrorKind::InvalidNumber, "valor TOML no reconocido: #{token}")
+    none
+
+  mut parsear_cabecera = -> void
+    @avanzar()
+    mut arreglo = false
+    if not @terminado() and @actual() == '['
+      arreglo = true
+      @avanzar()
+    ruta = @parsear_ruta()
+    if ruta.is_none()
+      return
+    @saltar_espacios()
+    if @terminado() or @actual() != ']'
+      @fallar(ErrorKind::Syntax, "cabecera de tabla sin cerrar")
+      return
+    @avanzar()
+    if arreglo
+      if @terminado() or @actual() != ']'
+        @fallar(ErrorKind::Syntax, "cabecera de array de tablas sin cerrar")
+        return
+      @avanzar()
+    llave = path_key(ruta.value())
+    if arreglo
+      actualizado = append_at(@root, ruta.value())
+      if actualizado.is_none()
+        @fallar(ErrorKind::Syntax, "no se puede crear el array de tablas «#{llave}»")
+        return
+      @root = actualizado.value()
+      if not @arreglos.contains(llave)
+        @arreglos.push(llave)
+    else
+      if @explicitas.contains(llave) or @arreglos.contains(llave)
+        @fallar(ErrorKind::DuplicateKey, "tabla duplicada: «#{llave}»")
+        return
+      actualizado = ensure_object(@root, ruta.value())
+      if actualizado.is_none()
+        @fallar(ErrorKind::Syntax, "la tabla «#{llave}» choca con un valor existente")
+        return
+      @root = actualizado.value()
+      @explicitas.push(llave)
+    @actual_path = ruta.value()
+    if not @fin_instruccion()
+      return
+
+  mut parsear_clave_valor = -> void
+    ruta = @parsear_ruta()
+    if ruta.is_none()
+      return
+    @saltar_espacios()
+    if @terminado() or @actual() != '='
+      @fallar(ErrorKind::Syntax, "se esperaba «=»")
+      return
+    @avanzar()
+    valor = @parsear_valor(0)
+    if valor.is_none()
+      return
+    mut completa = @actual_path
+    for segmento in ruta.value()
+      completa.push(segmento)
+    mut prefijo = @actual_path
+    if ruta.value().size() > size_t::from(1)
+      mut posicion = size_t::from(0)
+      while posicion + size_t::from(1) < ruta.value().size()
+        prefijo.push(ruta.value()[posicion])
+        llave = path_key(prefijo)
+        if not @explicitas.contains(llave)
+          @explicitas.push(llave)
+        posicion += size_t::from(1)
+    actualizado = set_at(@root, completa, valor.value())
+    if actualizado.is_none()
+      @fallar(ErrorKind::DuplicateKey, "clave duplicada o incompatible: «#{path_key(completa)}»")
+      return
+    @root = actualizado.value()
+    @fin_instruccion()
+
+  finalizar = -> Error
+    mut linea = 1
+    mut columna = 1
+    mut i = size_t::from(0)
+    while i < @posicion and i < @texto.char_count()
+      if @texto[i] == '\n'
+        linea += 1
+        columna = 1
+      else
+        columna += 1
+      i += size_t::from(1)
+    Error(@clase, @mensaje, linea, columna, @ruta_error)
+
+parse_toml = (texto: string, opciones: ParseOptions = DEFAULT_PARSE_OPTIONS) -> Result
+  if not encoding::is_utf8(texto)
+    return err_value(Error(ErrorKind::InvalidUtf8, "el texto no es UTF-8 válido", 1, 1, "$"))
+  if size_t::from(#texto) > opciones.max_bytes
+    return err_value(Error(ErrorKind::SizeLimit, "el texto supera el límite de bytes", 1, 1, "$"))
+  mut analizador = TomlParser(texto, opciones)
+  while true
+    analizador.saltar_blancos()
+    if analizador.terminado()
+      break
+    if analizador.fallado
+      break
+    if analizador.actual() == '['
+      analizador.parsear_cabecera()
+    else
+      analizador.parsear_clave_valor()
+  if analizador.fallado
+    return err_value(analizador.finalizar())
+  ok_value(analizador.root)
+
+    -- Serialización TOML. Los objetos anidados se emiten como tablas
+    -- inline: es TOML 1.0 válido y conserva el orden del documento.
+toml_key = (texto: string) -> string
+  if texto.is_empty()
+    return "\"\""
+  for c in texto.chars()
+    if not is_bare_key_char(c)
+      return "\"#{json_escape(texto)}\""
+  texto
+
+toml_float = (numero: double) -> string
+  if numero.is_nan()
+    return "nan"
+  if numero.is_infinite()
+    if numero < 0.0
+      return "-inf"
+    return "inf"
+  if numero == 0.0
+    return "0.0"
+  absoluto = math::abs(numero)
+  if absoluto >= 1000000000000000.0 or absoluto < 0.0001
+    mut bruto = format::scientific(numero, 15)
+    partes = bruto.split("e")
+    mut mantisa = partes[0].trim_end_matches('0').trim_end_matches('.')
+    if not mantisa.contains(".")
+      mantisa += ".0"
+    return mantisa + "e" + partes[1]
+  mut bruto = format::fixed(numero, 15).trim_end_matches('0').trim_end_matches('.')
+  if not bruto.contains(".")
+    bruto += ".0"
+  bruto
+
+toml_value = (valor: Value) -> StringResult
+  match valor
+    when Null then err_string(Error(ErrorKind::UnsupportedFeature, "TOML no representa null", 1, 1, "$"))
+    when Bool(dato) then ok_string(if dato then "true" else "false")
+    when Int(dato) then ok_string("#{dato}")
+    when Float(dato) then ok_string(toml_float(dato))
+    when Text(dato) then ok_string("\"#{json_escape(dato)}\"")
+    when Datetime(dato) then ok_string(dato)
+    when Array(elementos) then
+      mut partes = vector<string>[]
+      for elemento in elementos
+        escrito = toml_value(elemento)
+        if escrito.is_err()
+          return escrito
+        partes.push(escrito.value())
+      ok_string("[" + partes.join(", ") + "]")
+    when Object(miembros) then
+      mut partes = vector<string>[]
+      for item in miembros
+        escrito = toml_value(item.value())
+        if escrito.is_err()
+          return escrito
+        partes.push(toml_key(item.key()) + " = " + escrito.value())
+      ok_string("{ " + partes.join(", ") + " }")
+
+stringify_toml = (valor: Value) -> StringResult
+  miembros = as_object(valor)
+  if miembros.is_none()
+    return err_string(
+      Error(ErrorKind::UnsupportedFeature, "la raíz de un documento TOML debe ser un objeto", 1, 1, "$")
+    )
+  mut lineas = vector<string>[]
+  for item in miembros.value()
+    escrito = toml_value(item.value())
+    if escrito.is_err()
+      return escrito
+    lineas.push(toml_key(item.key()) + " = " + escrito.value())
+  if lineas.is_empty()
+    return ok_string("")
+  ok_string(lineas.join("\n") + "\n")
+
+to_toml = (valor: Value) -> StringResult
+  stringify_toml(valor)

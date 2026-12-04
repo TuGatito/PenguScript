@@ -1,0 +1,22 @@
+realm bruma
+
+-- API pública de `bruma`: JSON, TOML y CSV puros.
+--
+-- El paquete no declara `[native]`, no expone `unsafe`, `raw<T>` ni `extern`
+-- y no depende de ningún binding. La autodetección de formato pertenece a
+-- `vela`; aquí el formato es siempre explícito.
+
+invoke "./value"
+invoke "./json"
+invoke "./toml"
+invoke "./csv"
+
+parse = (texto: string, formato: Format, opciones: ParseOptions = DEFAULT_PARSE_OPTIONS) -> Result
+  match formato
+    when Json then parse_json(texto, opciones)
+    when Toml then parse_toml(texto, opciones)
+
+stringify = (valor: Value, formato: Format, pretty: bool = false) -> StringResult
+  match formato
+    when Json then ok_string(stringify_json(valor, pretty))
+    when Toml then stringify_toml(valor)

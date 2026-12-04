@@ -1,0 +1,464 @@
+realm bruma
+
+-- JSON RFC 8259 con errores posicionales y límites explícitos.
+--
+-- El analizador es propio de `bruma`; los límites, la posición del error y
+-- las claves duplicadas forman parte de su contrato, no del de `std/json`.
+
+invoke "std/char"
+invoke "std/encoding"
+invoke "std/double"
+invoke "std/format"
+invoke "std/int"
+invoke "std/math"
+invoke "std/string"
+invoke "std/vector"
+invoke "./value"
+invoke "./text"
+
+rune JsonParser
+  texto: string
+  indice: size_t
+  profundidad: int
+  opciones: ParseOptions
+  fallado: bool
+  clase: ErrorKind
+  mensaje: string
+  posicion: size_t
+  ruta: string
+  ruta_error: string
+
+  constructor(contenido: string, opciones: ParseOptions)
+    @texto = contenido
+    @indice = size_t::from(0)
+    @profundidad = 0
+    @opciones = opciones
+    @fallado = false
+    @clase = ErrorKind::Syntax
+    @mensaje = ""
+    @posicion = size_t::from(0)
+    @ruta = "$"
+    @ruta_error = "$"
+
+enchanting JsonParser
+  mut fallar = (clase: ErrorKind, mensaje: string) -> void
+    if @fallado
+      return
+    @fallado = true
+    @clase = clase
+    @mensaje = mensaje
+    @posicion = @indice
+    @ruta_error = @ruta
+
+  mut fallar_en = (clase: ErrorKind, mensaje: string, posicion: size_t) -> void
+    if @fallado
+      return
+    @fallado = true
+    @clase = clase
+    @mensaje = mensaje
+    @posicion = posicion
+    @ruta_error = @ruta
+
+  terminado = -> bool
+    @indice >= @texto.char_count()
+
+  actual = -> char
+    @texto.get(@indice).value_or(' ')
+
+  mut avanzar = -> void
+    @indice += size_t::from(1)
+
+  mut saltar = -> void
+    while not @terminado()
+      c = @actual()
+      if c == ' ' or c == '\t' or c == '\n' or c == '\r'
+        @avanzar()
+      else
+        return
+
+  mut esperar = (c: char) -> bool
+    if @terminado()
+      @fallar(ErrorKind::UnexpectedEnd, "fin inesperado; se esperaba «#{c}»")
+      return false
+    if @actual() != c
+      @fallar(ErrorKind::Syntax, "se esperaba «#{c}» y se encontró «#{@actual()}»")
+      return false
+    @avanzar()
+    true
+
+  digito_hex = (c: char) -> int
+    codigo = c.code()
+    if codigo >= 48 and codigo <= 57
+      return codigo - 48
+    if codigo >= 97 and codigo <= 102
+      return codigo - 87
+    if codigo >= 65 and codigo <= 70
+      return codigo - 55
+    0 - 1
+
+  mut leer_hex4 = -> int?
+    if @indice + size_t::from(4) > @texto.char_count()
+      @fallar(ErrorKind::UnexpectedEnd, "escape \\u incompleto")
+      return none
+    mut valor = 0
+    mut cuenta = 0
+    while cuenta < 4
+      digito = @digito_hex(@actual())
+      if digito < 0
+        @fallar(ErrorKind::Syntax, "escape \\u con un dígito no hexadecimal")
+        return none
+      valor = valor * 16 + digito
+      @avanzar()
+      cuenta += 1
+    valor
+
+  mut parsear_texto = -> string?
+    if not @esperar('"')
+      return none
+    mut salida = ""
+    while not @terminado()
+      c = @actual()
+      @avanzar()
+      if c == '"'
+        return salida
+      if c.code() < 32
+        @fallar(ErrorKind::Syntax, "carácter de control sin escapar en un texto")
+        return none
+      if c == '\\'
+        if @terminado()
+          @fallar(ErrorKind::UnexpectedEnd, "escape sin terminar")
+          return none
+        escape = @actual()
+        @avanzar()
+        if escape == '"'
+          salida += "\""
+        else if escape == '\\'
+          salida += "\\"
+        else if escape == '/'
+          salida += "/"
+        else if escape == 'n'
+          salida += "\n"
+        else if escape == 't'
+          salida += "\t"
+        else if escape == 'r'
+          salida += "\r"
+        else if escape == 'b'
+          salida += codepoint_text(8)
+        else if escape == 'f'
+          salida += codepoint_text(12)
+        else if escape == 'u'
+          primera = @leer_hex4()
+          if primera.is_none()
+            return none
+          mut punto = primera.value()
+          if punto >= 55296 and punto <= 56319
+            if not @esperar('\\')
+              return none
+            if not @esperar('u')
+              return none
+            segunda = @leer_hex4()
+            if segunda.is_none()
+              return none
+            if segunda.value() < 56320 or segunda.value() > 57343
+              @fallar(ErrorKind::Syntax, "par sustituto incompleto en \\u")
+              return none
+            punto = 65536 + (punto - 55296) * 1024 + (segunda.value() - 56320)
+          else if punto >= 56320 and punto <= 57343
+            @fallar(ErrorKind::Syntax, "surrogate bajo sin surrogate alto en \\u")
+            return none
+          if punto > 1114111
+            @fallar(ErrorKind::Syntax, "punto de código fuera de Unicode en \\u")
+            return none
+          salida += codepoint_text(punto)
+        else
+          @fallar(ErrorKind::Syntax, "escape desconocido: \\#{escape}")
+          return none
+      else
+        salida += "#{c}"
+    @fallar(ErrorKind::UnexpectedEnd, "texto sin cerrar")
+    none
+
+  mut parsear_numero = -> Value?
+    inicio = @indice
+    if @actual() == '-'
+      @avanzar()
+    if @terminado()
+      @fallar(ErrorKind::UnexpectedEnd, "número incompleto")
+      return none
+    if @actual() == '0'
+      @avanzar()
+      if not @terminado() and @actual().is_digit()
+        @fallar(ErrorKind::InvalidNumber, "un número no puede empezar por cero")
+        return none
+    else if @actual().is_digit()
+      while not @terminado() and @actual().is_digit()
+        @avanzar()
+    else
+      @fallar(ErrorKind::InvalidNumber, "se esperaba un número")
+      return none
+    mut decimal = false
+    if not @terminado() and @actual() == '.'
+      decimal = true
+      @avanzar()
+      if @terminado() or not @actual().is_digit()
+        @fallar(ErrorKind::InvalidNumber, "falta la parte decimal")
+        return none
+      while not @terminado() and @actual().is_digit()
+        @avanzar()
+    if not @terminado() and (@actual() == 'e' or @actual() == 'E')
+      decimal = true
+      @avanzar()
+      if not @terminado() and (@actual() == '+' or @actual() == '-')
+        @avanzar()
+      if @terminado() or not @actual().is_digit()
+        @fallar(ErrorKind::InvalidNumber, "falta el exponente")
+        return none
+      while not @terminado() and @actual().is_digit()
+        @avanzar()
+    fragmento = @texto.substring(inicio, @indice)
+    if decimal
+      numero = fragmento.to_double()
+      if numero.is_none()
+        @fallar(ErrorKind::InvalidNumber, "número decimal inválido: #{fragmento}")
+        return none
+      return Value::Float(numero.value())
+    entero = fragmento.to_int()
+    if entero.is_none()
+      @fallar(ErrorKind::InvalidNumber, "entero fuera del rango de «int»: #{fragmento}")
+      return none
+    Value::Int(entero.value())
+
+  mut parsear_literal = (texto: string, valor: Value) -> Value?
+    if @indice + size_t::from(texto.char_count()) > @texto.char_count()
+      @fallar(ErrorKind::UnexpectedEnd, "literal incompleto: #{texto}")
+      return none
+    fragmento = @texto.substring(@indice, @indice + size_t::from(texto.char_count()))
+    if fragmento != texto
+      @fallar(ErrorKind::Syntax, "literal desconocido")
+      return none
+    @indice += size_t::from(texto.char_count())
+    valor
+
+  mut parsear_objeto = (profundidad: int) -> Value?
+    if not @esperar('{')
+      return none
+    @saltar()
+    mut miembros = vector<Member>[]
+    if not @terminado() and @actual() == '}'
+      @avanzar()
+      return Value::Object(miembros)
+    while true
+      @saltar()
+      if @terminado()
+        @fallar(ErrorKind::UnexpectedEnd, "objeto sin cerrar")
+        return none
+      clave = @parsear_texto()
+      if clave.is_none()
+        return none
+      if @opciones.reject_duplicate_keys
+        for item in miembros
+          if item.key() == clave.value()
+            @fallar(ErrorKind::DuplicateKey, "clave duplicada: «#{clave.value()}»")
+            return none
+      @saltar()
+      if not @esperar(':')
+        return none
+      anterior = @ruta
+      @ruta = anterior + "." + clave.value()
+      valor = @parsear_valor(profundidad + 1)
+      @ruta = anterior
+      if valor.is_none()
+        return none
+      miembros.push(Member(clave.value(), valor.value()))
+      @saltar()
+      if @terminado()
+        @fallar(ErrorKind::UnexpectedEnd, "objeto sin cerrar")
+        return none
+      if @actual() == ','
+        @avanzar()
+        continue
+      if @actual() == '}'
+        @avanzar()
+        return Value::Object(miembros)
+      @fallar(ErrorKind::Syntax, "se esperaba «,» o «}»")
+      return none
+    none
+
+  mut parsear_vector = (profundidad: int) -> Value?
+    if not @esperar('[')
+      return none
+    @saltar()
+    mut elementos = vector<Value>[]
+    if not @terminado() and @actual() == ']'
+      @avanzar()
+      return Value::Array(elementos)
+    while true
+      anterior = @ruta
+      @ruta = anterior + "[" + "#{elementos.size()}" + "]"
+      elemento = @parsear_valor(profundidad + 1)
+      @ruta = anterior
+      if elemento.is_none()
+        return none
+      elementos.push(elemento.value())
+      @saltar()
+      if @terminado()
+        @fallar(ErrorKind::UnexpectedEnd, "vector sin cerrar")
+        return none
+      if @actual() == ','
+        @avanzar()
+        continue
+      if @actual() == ']'
+        @avanzar()
+        return Value::Array(elementos)
+      @fallar(ErrorKind::Syntax, "se esperaba «,» o «]»")
+      return none
+    none
+
+  mut parsear_valor = (profundidad: int) -> Value?
+    if @fallado
+      return none
+    if profundidad > @opciones.max_depth
+      @fallar(ErrorKind::DepthLimit, "profundidad máxima excedida (#{@opciones.max_depth})")
+      return none
+    @saltar()
+    if @terminado()
+      @fallar(ErrorKind::UnexpectedEnd, "se esperaba un valor")
+      return none
+    c = @actual()
+    if c == '{'
+      return @parsear_objeto(profundidad)
+    if c == '['
+      return @parsear_vector(profundidad)
+    if c == '"'
+      texto = @parsear_texto()
+      if texto.is_none()
+        return none
+      return Value::Text(texto.value())
+    if c == 't'
+      return @parsear_literal("true", Value::Bool(true))
+    if c == 'f'
+      return @parsear_literal("false", Value::Bool(false))
+    if c == 'n'
+      return @parsear_literal("null", Value::Null)
+    if c == '-' or c.is_digit()
+      return @parsear_numero()
+    @fallar(ErrorKind::Syntax, "valor no reconocido")
+    none
+
+  finalizar = -> Error
+    mut linea = 1
+    mut columna = 1
+    mut i = size_t::from(0)
+    while i < @posicion and i < @texto.char_count()
+      if @texto[i] == '\n'
+        linea += 1
+        columna = 1
+      else
+        columna += 1
+      i += size_t::from(1)
+    Error(@clase, @mensaje, linea, columna, @ruta_error)
+
+parse_json = (texto: string, opciones: ParseOptions = DEFAULT_PARSE_OPTIONS) -> Result
+  if not encoding::is_utf8(texto)
+    return err_value(Error(ErrorKind::InvalidUtf8, "el texto no es UTF-8 válido", 1, 1, "$"))
+  if size_t::from(#texto) > opciones.max_bytes
+    return err_value(
+      Error(ErrorKind::SizeLimit, "el texto supera el límite de #{opciones.max_bytes} bytes", 1, 1, "$")
+    )
+  mut analizador = JsonParser(texto, opciones)
+  valor = analizador.parsear_valor(0)
+  if valor.is_none()
+    return err_value(analizador.finalizar())
+  analizador.saltar()
+  if not analizador.terminado()
+    analizador.fallar(ErrorKind::Syntax, "contenido sobrante tras el valor")
+    return err_value(analizador.finalizar())
+  ok_value(valor.value())
+
+    -- Serialización JSON determinista.
+escribir_numero = (numero: double) -> string
+  if numero.is_nan() or numero.is_infinite()
+    return "null"
+  if numero == 0.0
+    return "0.0"
+  absoluto = math::abs(numero)
+  if absoluto >= 1000000000000000.0 or absoluto < 0.0001
+    bruto = format::scientific(numero, 15)
+    partes = bruto.split("e")
+    mut mantisa = partes[0].trim_end_matches('0').trim_end_matches('.')
+    if mantisa.is_empty()
+      mantisa = "0"
+    return mantisa + "e" + partes[1]
+  mut bruto = format::fixed(numero, 15).trim_end_matches('0').trim_end_matches('.')
+  if bruto == "-0"
+    return "0.0"
+  if not bruto.contains(".")
+    bruto += ".0"
+  bruto
+
+escribir_valor = (valor: Value) -> string
+  match valor
+    when Null then "null"
+    when Bool(dato) then if dato then "true" else "false"
+    when Int(dato) then "#{dato}"
+    when Float(dato) then escribir_numero(dato)
+    when Text(dato) then "\"#{json_escape(dato)}\""
+    when Datetime(dato) then "\"#{json_escape(dato)}\""
+    when Array(elementos) then
+      mut partes = vector<string>[]
+      for elemento in elementos
+        partes.push(escribir_valor(elemento))
+      "[" + partes.join(",") + "]"
+    when Object(miembros) then
+      mut partes = vector<string>[]
+      for item in miembros
+        partes.push("\"#{json_escape(item.key())}\":" + escribir_valor(item.value()))
+      "{" + partes.join(",") + "}"
+
+sangria = (nivel: int) -> string
+  mut salida = ""
+  mut i = 0
+  while i < nivel * 2
+    salida += " "
+    i += 1
+  salida
+
+escribir_bonito = (valor: Value, nivel: int) -> string
+  match valor
+    when Array(elementos) then
+      if elementos.is_empty()
+        return "[]"
+      mut partes = vector<string>[]
+      for elemento in elementos
+        partes.push(sangria(nivel + 1) + escribir_bonito(elemento, nivel + 1))
+      "[\n" + partes.join(",\n") + "\n" + sangria(nivel) + "]"
+    when Object(miembros) then
+      if miembros.is_empty()
+        return "{}"
+      mut partes = vector<string>[]
+      for item in miembros
+        partes.push(
+          sangria(nivel + 1)
+            + "\"#{json_escape(item.key())}\": "
+            + escribir_bonito(item.value(), nivel + 1)
+        )
+      "{\n" + partes.join(",\n") + "\n" + sangria(nivel) + "}"
+    else
+      escribir_valor(valor)
+
+stringify_json = (valor: Value, pretty: bool = false) -> string
+  if pretty
+    return escribir_bonito(valor, 0)
+  escribir_valor(valor)
+
+to_json = (valor: Value, pretty: bool = false) -> string
+  stringify_json(valor, pretty)
+
+compact = (valor: Value) -> string
+  stringify_json(valor, false)
+
+pretty = (valor: Value) -> string
+  stringify_json(valor, true)
+
+    -- Pruebas rápidas del propio módulo (no se exporta nada privado: todo es
+    -- público por convención, pero estos nombres llevan prefijo `_`).

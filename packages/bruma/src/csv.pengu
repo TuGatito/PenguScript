@@ -1,0 +1,160 @@
+realm bruma
+
+-- CSV RFC 4180 con comillas, delimitadores y saltos embebidos.
+--
+-- `Table` no se mezcla con `Value`: un CSV es tabular por contrato. Las filas
+-- irregulares se rechazan salvo que `allow_ragged` sea verdadero.
+
+invoke "std/encoding"
+invoke "std/int"
+invoke "std/string"
+invoke "std/vector"
+invoke "./value"
+
+rows_from = (filas: vector<vector<string>>, inicio: size_t) -> vector<vector<string>>
+  mut salida = vector<vector<string>>[]
+  mut i = inicio
+  while i < filas.size()
+    salida.push(filas[i])
+    i += size_t::from(1)
+  salida
+
+validate_csv_options = (opciones: CsvOptions) -> bool
+  if opciones.delimiter == opciones.quote
+    return false
+  if opciones.delimiter == '\n' or opciones.delimiter == '\r'
+    return false
+  if opciones.quote == '\n' or opciones.quote == '\r'
+    return false
+  true
+
+parse_csv = (texto: string, opciones: CsvOptions = DEFAULT_CSV_OPTIONS) -> TableResult
+  if not encoding::is_utf8(texto)
+    return err_table(Error(ErrorKind::InvalidUtf8, "el texto no es UTF-8 válido", 1, 1, "$"))
+  if not validate_csv_options(opciones)
+    return err_table(Error(ErrorKind::CsvShape, "delimitador o comilla inválidos", 1, 1, "$"))
+  mut filas = vector<vector<string>>[]
+  mut fila = vector<string>[]
+  mut campo = ""
+  mut entre_comillas = false
+  mut tras_comilla = false
+  mut i = size_t::from(0)
+  while i < texto.char_count()
+    c = texto[i]
+    if entre_comillas
+      if c == opciones.quote
+        if i + size_t::from(1) < texto.char_count() and texto[i + size_t::from(1)] == opciones.quote
+          campo += "#{opciones.quote}"
+          i += size_t::from(2)
+        else
+          entre_comillas = false
+          tras_comilla = true
+          i += size_t::from(1)
+      else
+        campo += "#{c}"
+        i += size_t::from(1)
+    else if tras_comilla
+      if c == opciones.delimiter
+        fila.push(campo)
+        campo = ""
+        tras_comilla = false
+        i += size_t::from(1)
+      else if c == '\n' or c == '\r'
+        fila.push(campo)
+        filas.push(fila)
+        fila = vector<string>[]
+        campo = ""
+        tras_comilla = false
+        if c == '\r' and i + size_t::from(1) < texto.char_count() and texto[i + size_t::from(1)] == '\n'
+          i += size_t::from(2)
+        else
+          i += size_t::from(1)
+      else
+        return err_table(
+          Error(ErrorKind::CsvShape, "contenido después de una comilla de cierre", 1, int::try_from(i).value_or(1), "$")
+        )
+    else if c == opciones.quote
+      if not campo.is_empty()
+        return err_table(
+          Error(ErrorKind::CsvShape, "comilla dentro de un campo sin comillas", 1, int::try_from(i).value_or(1), "$")
+        )
+      entre_comillas = true
+      i += size_t::from(1)
+    else if c == opciones.delimiter
+      fila.push(campo)
+      campo = ""
+      i += size_t::from(1)
+    else if c == '\n' or c == '\r'
+      fila.push(campo)
+      filas.push(fila)
+      fila = vector<string>[]
+      campo = ""
+      if c == '\r' and i + size_t::from(1) < texto.char_count() and texto[i + size_t::from(1)] == '\n'
+        i += size_t::from(2)
+      else
+        i += size_t::from(1)
+    else
+      campo += "#{c}"
+      i += size_t::from(1)
+  if entre_comillas
+    return err_table(Error(ErrorKind::UnexpectedEnd, "comilla sin cerrar", 1, 1, "$"))
+  if tras_comilla or not campo.is_empty() or not fila.is_empty()
+    fila.push(campo)
+    filas.push(fila)
+  if filas.is_empty()
+    return ok_table(Table(vector<string>[], vector<vector<string>>[]))
+  mut cabecera = vector<string>[]
+  mut datos = filas
+  if opciones.has_header
+    cabecera = filas[0]
+    if filas.size() > size_t::from(1)
+      datos = rows_from(filas, size_t::from(1))
+    else
+      datos = vector<vector<string>>[]
+  if not opciones.allow_ragged
+    mut ancho = 0
+    if opciones.has_header
+      ancho = int::try_from(cabecera.size()).value_or(0)
+    else if not filas.is_empty()
+      ancho = int::try_from(filas[0].size()).value_or(0)
+    for actual in datos
+      if int::try_from(actual.size()).value_or(0) != ancho
+        return err_table(
+          Error(ErrorKind::CsvShape, "fila con un número de columnas distinto", 1, 1, "$")
+        )
+  ok_table(Table(cabecera, datos))
+
+quote_csv_field = (campo: string, opciones: CsvOptions) -> string
+  mut necesita = false
+  if campo.contains("#{opciones.delimiter}") or campo.contains("#{opciones.quote}") or campo.contains("\n") or campo.contains("\r")
+    necesita = true
+  if campo.starts_with(" ") or campo.ends_with(" ")
+    necesita = true
+  if not necesita
+    return campo
+  mut escapado = ""
+  for c in campo.chars()
+    if c == opciones.quote
+      escapado += "#{opciones.quote}#{opciones.quote}"
+    else
+      escapado += "#{c}"
+  "#{opciones.quote}#{escapado}#{opciones.quote}"
+
+stringify_csv = (tabla: Table, opciones: CsvOptions = DEFAULT_CSV_OPTIONS) -> string
+  mut lineas = vector<string>[]
+  if not tabla.header.is_empty()
+    mut campos = vector<string>[]
+    for columna in tabla.header
+      campos.push(quote_csv_field(columna, opciones))
+    lineas.push(campos.join("#{opciones.delimiter}"))
+  for fila in tabla.rows
+    mut campos = vector<string>[]
+    for columna in fila
+      campos.push(quote_csv_field(columna, opciones))
+    lineas.push(campos.join("#{opciones.delimiter}"))
+  if lineas.is_empty()
+    return ""
+  lineas.join("\r\n") + "\r\n"
+
+to_csv = (tabla: Table, opciones: CsvOptions = DEFAULT_CSV_OPTIONS) -> string
+  stringify_csv(tabla, opciones)

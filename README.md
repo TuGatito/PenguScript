@@ -89,7 +89,9 @@ La referencia completa está en [docs/packages.md](docs/packages.md) y
 
 La biblioteca estándar (`std/`) es el núcleo siempre presente. Las familias
 oficiales de la fase 10 —`bruma`, `sello`, `eco` y `vela`— se instalan como
-paquetes separados y sus núcleos son puros. Los bindings opcionales
+paquetes separados y sus núcleos son puros. `bruma` ya está disponible en
+[`packages/bruma`](packages/bruma): JSON, TOML y CSV sin código nativo. Los
+bindings opcionales
 (`bruma-yaml`, `sello-tls`, `sello-aes`, `sello-sign`) son paquetes
 independientes: solo añaden código nativo si se declaran como dependencia. El
 contrato de F10.0, la matriz de cobertura y el orden de entrega están en

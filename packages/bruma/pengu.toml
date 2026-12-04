@@ -1,0 +1,8 @@
+[package]
+name = "bruma"
+version = "0.1.0"
+type = "lib"
+kind = "pengu"
+entry = "src/bruma.pengu"
+description = "JSON, TOML y CSV en PenguScript puro: modelo de documentos, parseo y esquemas"
+license = "MIT"

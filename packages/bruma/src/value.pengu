@@ -1,0 +1,529 @@
+realm bruma
+
+-- Modelo de documentos de `bruma`: un `Value` recursivo, sin estado global.
+--
+-- JSON, TOML y CSV comparten este árbol. Un `Object` conserva el orden de
+-- inserción; un `Datetime` es texto canónico y no se reinterpreta al releer.
+
+invoke "std/int"
+invoke "std/assert"
+invoke "std/optional"
+invoke "std/string"
+invoke "std/vector"
+
+omen Value
+  Null
+  Bool(bool)
+  Int(int)
+  Float(double)
+  Text(string)
+  Datetime(string)
+  Array(vector<Value>)
+  Object(vector<Member>)
+
+rune Member
+  _key: string
+  _value: Value
+
+  constructor(clave: string, valor: Value)
+    @_key = clave
+    @_value = valor
+
+enchanting Member
+  key = -> string
+    @_key
+
+  value = -> Value
+    @_value
+
+    -- Constructores sin estado global.
+null_value = -> Value
+  Value::Null
+
+bool_value = (valor: bool) -> Value
+  Value::Bool(valor)
+
+int_value = (valor: int) -> Value
+  Value::Int(valor)
+
+float_value = (valor: double) -> Value
+  Value::Float(valor)
+
+text_value = (valor: string) -> Value
+  Value::Text(valor)
+
+datetime_value = (valor: string) -> Value
+  Value::Datetime(valor)
+
+array_value = (elementos: vector<Value>) -> Value
+  Value::Array(elementos)
+
+object_value = (miembros: vector<Member>) -> Value
+  Value::Object(miembros)
+
+empty_object = -> Value
+  Value::Object(vector<Member>[])
+
+empty_array = -> Value
+  Value::Array(vector<Value>[])
+
+member = (clave: string, valor: Value) -> Member
+  Member(clave, valor)
+
+    -- Accesos. Ninguno convierte en silencio: `as_int` solo acepta `Int`.
+is_null = (valor: Value) -> bool
+  match valor
+    when Null then true
+    else
+      false
+
+as_bool = (valor: Value) -> bool?
+  match valor
+    when Bool(dato) then dato
+    else
+      none
+
+as_int = (valor: Value) -> int?
+  match valor
+    when Int(dato) then dato
+    else
+      none
+
+as_float = (valor: Value) -> double?
+  match valor
+    when Float(dato) then dato
+    when Int(dato) then dato as double
+    else
+      none
+
+as_number = (valor: Value) -> double?
+  as_float(valor)
+
+as_text = (valor: Value) -> string?
+  match valor
+    when Text(dato) then dato
+    else
+      none
+
+as_datetime = (valor: Value) -> string?
+  match valor
+    when Datetime(dato) then dato
+    else
+      none
+
+as_array = (valor: Value) -> vector<Value>?
+  match valor
+    when Array(datos) then datos
+    else
+      none
+
+as_object = (valor: Value) -> vector<Member>?
+  match valor
+    when Object(datos) then datos
+    else
+      none
+
+get = (valor: Value, clave: string) -> Value?
+  miembros = as_object(valor)
+  if miembros.is_none()
+    return none
+  for item in miembros.value()
+    if item.key() == clave
+      return item.value()
+  none
+
+at = (valor: Value, indice: int) -> Value?
+  match valor
+    when Array(elementos) then
+      if indice < 0 or indice >= int::try_from(elementos.size()).value_or(0)
+        return none
+      elementos[size_t::from(indice)]
+    else
+      none
+
+length = (valor: Value) -> size_t
+  match valor
+    when Text(dato) then dato.char_count()
+    when Array(elementos) then elementos.size()
+    when Object(miembros) then miembros.size()
+    else
+      size_t::from(0)
+
+type_name = (valor: Value) -> string
+  match valor
+    when Null then "null"
+    when Bool(_) then "bool"
+    when Int(_) then "int"
+    when Float(_) then "float"
+    when Text(_) then "text"
+    when Datetime(_) then "datetime"
+    when Array(_) then "array"
+    when Object(_) then "object"
+
+object_index = (valor: Value, clave: string) -> int?
+  miembros = as_object(valor)
+  if miembros.is_none()
+    return none
+  mut indice = 0
+  for item in miembros.value()
+    if item.key() == clave
+      return indice
+    indice += 1
+  none
+
+object_has = (valor: Value, clave: string) -> bool
+  object_index(valor, clave).is_some()
+
+object_with = (valor: Value, clave: string, hijo: Value) -> Value
+  match valor
+    when Object(miembros) then
+      mut salida = vector<Member>[]
+      mut reemplazado = false
+      for item in miembros
+        if item.key() == clave
+          salida.push(Member(clave, hijo))
+          reemplazado = true
+        else
+          salida.push(item)
+      if not reemplazado
+        salida.push(Member(clave, hijo))
+      Value::Object(salida)
+    else
+      Value::Object(vector<Member>[Member(clave, hijo)])
+
+object_remove = (valor: Value, clave: string) -> Value
+  match valor
+    when Object(miembros) then
+      mut salida = vector<Member>[]
+      for item in miembros
+        if item.key() != clave
+          salida.push(item)
+      Value::Object(salida)
+    else
+      valor
+
+    -- Opciones comunes de JSON y TOML.
+rune ParseOptions
+  max_depth: int
+  max_bytes: size_t
+  reject_duplicate_keys: bool
+
+enchanting ParseOptions
+  default = -> ParseOptions
+    ParseOptions(128, size_t::from(8388608), true)
+
+    -- Formato explícito: no hay autodetección por extensión.
+omen Format
+  Json
+  Toml
+
+enchanting Format
+  name = -> string
+    match @
+      when Json then "json"
+      when Toml then "toml"
+
+omen ErrorKind
+  Syntax
+  UnexpectedEnd
+  InvalidUtf8
+  DuplicateKey
+  DepthLimit
+  SizeLimit
+  UnsupportedFeature
+  InvalidNumber
+  CsvShape
+
+enchanting ErrorKind
+  name = -> string
+    match @
+      when Syntax then "syntax"
+      when UnexpectedEnd then "unexpected_end"
+      when InvalidUtf8 then "invalid_utf8"
+      when DuplicateKey then "duplicate_key"
+      when DepthLimit then "depth_limit"
+      when SizeLimit then "size_limit"
+      when UnsupportedFeature then "unsupported_feature"
+      when InvalidNumber then "invalid_number"
+      when CsvShape then "csv_shape"
+
+rune Error
+  _kind: ErrorKind
+  _message: string
+  _line: int
+  _column: int
+  _path: string
+
+  constructor(kind: ErrorKind, message: string, line: int, column: int, path: string)
+    @_kind = kind
+    @_message = message
+    @_line = line
+    @_column = column
+    @_path = path
+
+enchanting Error
+  kind = -> ErrorKind
+    @_kind
+
+  message = -> string
+    @_message
+
+  line = -> int
+    @_line
+
+  column = -> int
+    @_column
+
+  path = -> string
+    @_path
+
+  to_string = -> string
+    "#{@_kind.name()} en línea #{@_line}, columna #{@_column} (#{@_path}): #{@_message}"
+
+    -- Opciones de CSV (RFC 4180).
+rune CsvOptions
+  delimiter: char
+  quote: char
+  has_header: bool
+  allow_ragged: bool
+
+enchanting CsvOptions
+  default = -> CsvOptions
+    CsvOptions(',', '"', true, false)
+
+  rfc4180 = -> CsvOptions
+    CsvOptions(',', '"', true, false)
+
+const DEFAULT_PARSE_OPTIONS: ParseOptions = ParseOptions(128, size_t::from(8388608), true)
+const DEFAULT_CSV_OPTIONS: CsvOptions = CsvOptions(',', '"', true, false)
+
+default_parse_options = -> ParseOptions
+  DEFAULT_PARSE_OPTIONS
+
+default_csv_options = -> CsvOptions
+  DEFAULT_CSV_OPTIONS
+
+rfc4180_options = -> CsvOptions
+  CsvOptions(',', '"', true, false)
+
+rune Table
+  header: vector<string>
+  rows: vector<vector<string>>
+
+enchanting Table
+  row_count = -> int
+    int::try_from(@.rows.size()).value_or(0)
+
+  column_count = -> int
+    if not @.header.is_empty()
+      return int::try_from(@.header.size()).value_or(0)
+    if @.rows.is_empty()
+      return 0
+    int::try_from(@.rows[0].size()).value_or(0)
+
+  column_index = (nombre: string) -> int?
+    mut indice = 0
+    for columna in @.header
+      if columna == nombre
+        return indice
+      indice += 1
+    none
+
+  cell = (fila: int, columna: int) -> string?
+    if fila < 0 or columna < 0
+      return none
+    if fila >= @.row_count()
+      return none
+    datos = @.rows[size_t::from(fila)]
+    if columna >= int::try_from(datos.size()).value_or(0)
+      return none
+    datos[size_t::from(columna)]
+
+  row = (fila: int) -> vector<string>?
+    if fila < 0 or fila >= @.row_count()
+      return none
+    @.rows[size_t::from(fila)]
+
+  to_object_rows = -> vector<Value>
+    mut salida = vector<Value>[]
+    if @.header.is_empty()
+      return salida
+    for datos in @.rows
+      mut miembros = vector<Member>[]
+      mut posicion = 0
+      for nombre in @.header
+        if posicion < int::try_from(datos.size()).value_or(0)
+          miembros.push(Member(nombre, Value::Text(datos[posicion])))
+        posicion += 1
+      salida.push(Value::Object(miembros))
+    salida
+
+    -- Resultados explícitos de `bruma`. El error siempre es `Error`; el tipo
+    -- concreto evita que un genérico sin restricciones se escape al consumidor
+    -- y mantiene métodos directos en ambos backends.
+rune Result
+  _value: Value?
+  _error: Error?
+
+  constructor(value: Value?, error: Error?)
+    @_value = value
+    @_error = error
+
+enchanting Result
+  is_ok = -> bool
+    @_error.is_none()
+
+  is_err = -> bool
+    @_error.is_some()
+
+  value = -> Value
+    if @_error.is_some()
+      assert::fail("Result::value sobre un error")
+    @_value.value()
+
+  error = -> Error
+    if @_value.is_some()
+      assert::fail("Result::error sobre un valor")
+    @_error.value()
+
+  value_or = (respaldo: Value) -> Value
+    if @_value.is_some()
+      return @_value.value()
+    respaldo
+
+rune TableResult
+  _value: Table?
+  _error: Error?
+
+  constructor(value: Table?, error: Error?)
+    @_value = value
+    @_error = error
+
+enchanting TableResult
+  is_ok = -> bool
+    @_error.is_none()
+
+  is_err = -> bool
+    @_error.is_some()
+
+  value = -> Table
+    if @_error.is_some()
+      assert::fail("TableResult::value sobre un error")
+    @_value.value()
+
+  error = -> Error
+    if @_value.is_some()
+      assert::fail("TableResult::error sobre un valor")
+    @_error.value()
+
+rune StringResult
+  _value: string?
+  _error: Error?
+
+  constructor(value: string?, error: Error?)
+    @_value = value
+    @_error = error
+
+enchanting StringResult
+  is_ok = -> bool
+    @_error.is_none()
+
+  is_err = -> bool
+    @_error.is_some()
+
+  value = -> string
+    if @_error.is_some()
+      assert::fail("StringResult::value sobre un error")
+    @_value.value()
+
+  error = -> Error
+    if @_value.is_some()
+      assert::fail("StringResult::error sobre un valor")
+    @_error.value()
+
+ok_value = (dato: Value) -> Result
+  Result(dato, none)
+
+err_value = (fallo: Error) -> Result
+  Result(none, fallo)
+
+ok_table = (dato: Table) -> TableResult
+  TableResult(dato, none)
+
+err_table = (fallo: Error) -> TableResult
+  TableResult(none, fallo)
+
+ok_string = (dato: string) -> StringResult
+  StringResult(dato, none)
+
+err_string = (fallo: Error) -> StringResult
+  StringResult(none, fallo)
+
+    -- Esquema de validación explícito para documentos ya construidos.
+rune SchemaField
+  _name: string
+  _required: bool
+  _has_default: bool
+  _default: Value
+
+  constructor(nombre: string, obligatorio: bool, con_default: bool, valor: Value)
+    @_name = nombre
+    @_required = obligatorio
+    @_has_default = con_default
+    @_default = valor
+
+enchanting SchemaField
+  name = -> string
+    @_name
+
+  required = -> bool
+    @_required
+
+  has_default = -> bool
+    @_has_default
+
+  default_value = -> Value
+    @_default
+
+    -- Un campo obligatorio de cualquier tipo.
+field = (nombre: string) -> SchemaField
+  SchemaField(nombre, true, false, Value::Null)
+
+    -- Alias explícito de `field`.
+required = (nombre: string) -> SchemaField
+  SchemaField(nombre, true, false, Value::Null)
+
+    -- Un campo que puede faltar.
+optional = (nombre: string) -> SchemaField
+  SchemaField(nombre, false, false, Value::Null)
+
+    -- Un campo opcional con valor por defecto.
+default = (nombre: string, valor: Value) -> SchemaField
+  SchemaField(nombre, false, true, valor)
+
+rune Schema
+  fields: vector<SchemaField>
+
+schema = (campos: vector<SchemaField>) -> Schema
+  Schema(campos)
+
+validate = (valor: Value, esquema: Schema) -> Result
+  miembros = as_object(valor)
+  if miembros.is_none()
+    return err_value(Error(ErrorKind::Syntax, "se esperaba un objeto para validar el esquema", 1, 1, "$"))
+  mut salida = Value::Object(miembros.value())
+  for campo in esquema.fields
+    actual = object_get(salida, campo.name())
+    if actual.is_some()
+      continue
+    if campo.has_default()
+      salida = object_with(salida, campo.name(), campo.default_value())
+      continue
+    if campo.required()
+      return err_value(
+        Error(ErrorKind::Syntax, "falta el campo requerido «#{campo.name()}»", 1, 1, "$.#{campo.name()}")
+      )
+  ok_value(salida)
+
+object_get = (valor: Value, clave: string) -> Value?
+  get(valor, clave)
