@@ -1,0 +1,117 @@
+realm tinta
+
+-- Colección de cabeceras HTTP. El nombre se normaliza a minúsculas para todas
+-- las operaciones; los valores conservan su texto y pueden repetirse.
+
+invoke "std/assert"
+invoke "std/string"
+invoke "std/vector"
+invoke "./base"
+
+rune HeaderResult
+  _error: HttpError?
+
+  constructor(error: HttpError?)
+    @_error = error
+
+enchanting HeaderResult
+  is_ok = -> bool
+    @_error.is_none()
+
+  is_err = -> bool
+    @_error.is_some()
+
+  error = -> HttpError
+    if @_error.is_none()
+      assert::fail("HeaderResult::error sobre un valor")
+    @_error.value()
+
+rune Headers
+  _entries: vector<Header>
+
+  constructor(entries: vector<Header> = vector<Header>[])
+    @_entries = entries
+
+enchanting Headers
+  get = (nombre: string) -> string?
+    normal = nombre.trim().to_lower()
+    for entrada in @_entries
+      if entrada.name() == normal
+        return entrada.value()
+    none
+
+  get_all = (nombre: string) -> vector<string>
+    normal = nombre.trim().to_lower()
+    mut salida = vector<string>[]
+    for entrada in @_entries
+      if entrada.name() == normal
+        salida.push(entrada.value())
+    salida
+
+  has = (nombre: string) -> bool
+    @.get(nombre).is_some()
+
+  mut remove = (nombre: string) -> bool
+    normal = nombre.trim().to_lower()
+    mut salida = vector<Header>[]
+    mut borrado = false
+    for entrada in @_entries
+      if entrada.name() == normal
+        borrado = true
+      else
+        salida.push(entrada)
+    @_entries = salida
+    borrado
+
+  mut set = (nombre: string, valor: string) -> HeaderResult
+    fallo = validate_header(nombre, valor)
+    if fallo.is_some()
+      return HeaderResult(fallo)
+    normal = nombre.trim().to_lower()
+    mut salida = vector<Header>[]
+    mut reemplazado = false
+    for entrada in @_entries
+      if entrada.name() == normal
+        if not reemplazado
+          salida.push(Header(normal, valor))
+          reemplazado = true
+      else
+        salida.push(entrada)
+    if not reemplazado
+      salida.push(Header(normal, valor))
+    @_entries = salida
+    HeaderResult( none)
+
+  mut add = (nombre: string, valor: string) -> HeaderResult
+    fallo = validate_header(nombre, valor)
+    if fallo.is_some()
+      return HeaderResult(fallo)
+    normal = nombre.trim().to_lower()
+    mut salida = vector<Header>[]
+    for entrada in @_entries
+      salida.push(entrada)
+    salida.push(Header(normal, valor))
+    @_entries = salida
+    HeaderResult( none)
+
+  keys = -> vector<string>
+    mut salida = vector<string>[]
+    for entrada in @_entries
+      if not salida.contains(entrada.name())
+        salida.push(entrada.name())
+    salida
+
+  len = -> size_t
+    size_t::from(#@_entries)
+
+  entries = -> vector<Header>
+    @_entries
+
+headers_new = -> Headers
+  Headers(vector<Header>[])
+
+ok_headers = -> HeaderResult
+  HeaderResult( none)
+
+err_headers = (fallo: HttpError) -> HeaderResult
+  HeaderResult(fallo)

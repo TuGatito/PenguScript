@@ -1,0 +1,164 @@
+realm tinta
+
+-- Utilidades internas de URL: porcentaje, puertos, hosts y normalización de
+-- rutas. Viven antes de `url.pengu` porque los métodos de `Url` se emiten
+-- dentro del struct y necesitan estas funciones ya declaradas.
+
+invoke "std/char"
+invoke "std/encoding"
+invoke "std/int"
+invoke "std/string"
+invoke "std/vector"
+
+byte_value = (caracter: char) -> int
+  mut valor = caracter.code()
+  if valor < 0
+    valor += 256
+  valor
+
+default_port = (scheme: string) -> int
+  if scheme == "https"
+    443
+  else
+    80
+
+reserved_byte = (codigo: int) -> bool
+  (codigo >= 65 and codigo <= 90) or(codigo >= 97 and codigo <= 122) or(codigo >= 48 and codigo <= 57) or codigo == 45 or codigo == 46 or codigo == 95 or codigo == 126
+
+hex_digit = (valor: int) -> char
+  digitos = "0123456789ABCDEF"
+  digitos[valor]
+
+hex_value_code = (codigo: int) -> int
+  if codigo >= 48 and codigo <= 57
+    return codigo - 48
+  if codigo >= 97 and codigo <= 102
+    return codigo - 97 + 10
+  if codigo >= 65 and codigo <= 70
+    return codigo - 65 + 10
+  255
+
+hex_value = (caracter: char) -> int
+  hex_value_code(byte_value(caracter))
+
+valid_percent = (texto: string) -> bool
+  datos = encoding::bytes(texto)
+  mut i: size_t = 0
+  while i < #datos
+    if int::try_from(datos[i]).value_or(0) == 37
+      if i + 2 >= #datos
+        return false
+      alto = hex_value_code(int::try_from(datos[i + 1]).value_or(255))
+      bajo = hex_value_code(int::try_from(datos[i + 2]).value_or(255))
+      if alto == 255 or bajo == 255
+        return false
+      i += 3
+    else
+      i += 1
+  true
+
+valid_component = (texto: string) -> bool
+  for valor in encoding::bytes(texto)
+    codigo = int::try_from(valor).value_or(0)
+    if codigo <= 32 or codigo == 127
+      return false
+  valid_percent(texto)
+
+percent_encode = (texto: string) -> string
+  mut salida = ""
+  for valor in encoding::bytes(texto)
+    codigo = int::try_from(valor).value_or(0)
+    if reserved_byte(codigo)
+      salida += encoding::from_bytes(vector<byte>[valor]).value_or("")
+    else
+      alto = codigo / 16
+      bajo = codigo % 16
+      salida += "%" + "#{hex_digit(alto)}" + "#{hex_digit(bajo)}"
+  salida
+
+percent_decode = (texto: string) -> string?
+  datos_texto = encoding::bytes(texto)
+  mut datos = vector<byte>[]
+  mut i: size_t = 0
+  while i < #datos_texto
+    codigo = int::try_from(datos_texto[i]).value_or(0)
+    if codigo == 37
+      if i + 2 >= #datos_texto
+        return none
+      alto = hex_value_code(int::try_from(datos_texto[i + 1]).value_or(255))
+      bajo = hex_value_code(int::try_from(datos_texto[i + 2]).value_or(255))
+      if alto == 255 or bajo == 255
+        return none
+      datos.push(byte::try_from(alto * 16 + bajo).value())
+      i += 3
+    else
+      datos.push(byte::try_from(codigo).value())
+      i += 1
+  encoding::from_bytes(datos)
+
+valid_host = (servidor: string) -> bool
+  if servidor.is_empty()
+    return false
+  if servidor.starts_with("[")
+    if not servidor.ends_with("]")
+      return false
+    if #servidor < 3
+      return false
+    return true
+  if servidor.contains("[") or servidor.contains("]")
+    return false
+  for valor in encoding::bytes(servidor)
+    codigo = int::try_from(valor).value_or(0)
+    if codigo == 64 or codigo == 47 or codigo == 63 or codigo == 35
+      return false
+    if codigo <= 32 or codigo == 127
+      return false
+  true
+
+parse_port = (texto: string) -> int?
+  if texto.is_empty()
+    return none
+  for caracter in texto.chars()
+    if not caracter.is_digit()
+      return none
+  valor = texto.to_int()
+  if valor.is_none()
+    return none
+  if valor.value() < 1 or valor.value() > 65535
+    return none
+  valor
+
+normalize_path = (camino: string) -> string
+  mut ruta = camino
+  if ruta.is_empty()
+    return "/"
+  if not ruta.starts_with("/")
+    ruta = "/" + ruta
+  tenia_final = ruta.ends_with("/") and ruta != "/"
+  partes = ruta.split("/")
+  mut segmentos = vector<string>[]
+  for parte in partes
+    if parte.is_empty() or parte == "."
+      continue
+    if parte == ".."
+      if #segmentos > 0
+        mut descartado = segmentos.pop()
+    else
+      segmentos.push(parte)
+  mut salida = "/" + segmentos.join("/")
+  if salida.is_empty()
+    salida = "/"
+  if tenia_final and salida != "/" and not salida.ends_with("/")
+    salida += "/"
+  salida
+
+join_path = (base: string, referencia: string) -> string
+  if referencia.starts_with("/")
+    return normalize_path(referencia)
+  if base.is_empty()
+    return normalize_path(referencia)
+  posicion = base.rfind("/")
+  if posicion.is_none()
+    return normalize_path(referencia)
+  prefijo = base.substr(0, posicion.value() + 1)
+  normalize_path(prefijo + referencia)

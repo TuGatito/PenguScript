@@ -1,0 +1,226 @@
+realm tinta
+
+-- URLs HTTP puras: parseo absoluto, resolución de referencias, porcentaje y
+-- serialización canónica. No se resuelve DNS ni se abre ninguna conexión.
+
+invoke "std/assert"
+invoke "std/char"
+invoke "std/string"
+invoke "std/vector"
+invoke "./base"
+invoke "./url_support"
+
+rune Url
+  _scheme: string
+  _host: string
+  _port: int
+  _explicit_port: bool
+  _path: string
+  _query: string
+  _fragment: string
+
+  constructor(scheme: string = "", servidor: string = "", port: int = 0, explicit_port: bool = false, path: string = "", query: string = "", fragment: string = "")
+    @_scheme = scheme
+    @_host = servidor
+    @_port = port
+    @_explicit_port = explicit_port
+    @_path = path
+    @_query = query
+    @_fragment = fragment
+
+enchanting Url
+  scheme = -> string
+    @_scheme
+
+  host_name = -> string
+    @_host
+
+  port = -> int
+    @_port
+
+  explicit_port = -> int?
+    if @_explicit_port
+      return @_port
+    none
+
+  path = -> string
+    @_path
+
+  query = -> string
+    @_query
+
+  fragment = -> string
+    @_fragment
+
+  to_string = -> string
+    mut salida = @_scheme + "://" + @_host
+    if @_port != default_port(@_scheme)
+      salida += ":#{@_port}"
+    salida += @_path
+    if not @_query.is_empty()
+      salida += "?" + @_query
+    if not @_fragment.is_empty()
+      salida += "#" + @_fragment
+    salida
+
+rune UrlResult
+  _url: Url?
+  _error: HttpError?
+
+  constructor(url: Url?, error: HttpError?)
+    @_url = url
+    @_error = error
+
+enchanting UrlResult
+  is_ok = -> bool
+    @_error.is_none()
+
+  is_err = -> bool
+    @_error.is_some()
+
+  value = -> Url
+    if @_error.is_some()
+      assert::fail("UrlResult::value sobre un error")
+    @_url.value()
+
+  error = -> HttpError
+    if @_url.is_some()
+      assert::fail("UrlResult::error sobre un valor")
+    @_error.value()
+
+ok_url = (url: Url) -> UrlResult
+  UrlResult(url, none)
+
+err_url = (fallo: HttpError) -> UrlResult
+  UrlResult( none, fallo)
+
+parse_url = (texto: string) -> UrlResult
+  if texto.is_empty()
+    return err_url(HttpError(HttpErrorKind::InvalidUrl, "la URL está vacía", ""))
+  for caracter in texto.chars()
+    codigo = byte_value(caracter)
+    if codigo <= 32 or codigo == 127
+      return err_url(HttpError(HttpErrorKind::InvalidUrl, "la URL contiene espacio o un carácter de control", texto))
+  separador = texto.find("://")
+  if separador.is_none()
+    return err_url(HttpError(HttpErrorKind::RelativeUrl, "se esperaba una URL absoluta http:// o https://", texto))
+  scheme = texto.substr(0, separador.value()).to_lower()
+  if scheme != "http" and scheme != "https"
+    return err_url(HttpError(HttpErrorKind::UnsupportedScheme, "solo se admiten los esquemas http y https", scheme))
+  mut resto = texto.substr(separador.value() + 3, #texto - separador.value() - 3)
+  mut fragmento = ""
+  pos_fragmento = resto.find("#")
+  if pos_fragmento.is_some()
+    fragmento = resto.substr(pos_fragmento.value() + 1, #resto - pos_fragmento.value() - 1)
+    resto = resto.substr(0, pos_fragmento.value())
+  mut consulta = ""
+  pos_consulta = resto.find("?")
+  if pos_consulta.is_some()
+    consulta = resto.substr(pos_consulta.value() + 1, #resto - pos_consulta.value() - 1)
+    resto = resto.substr(0, pos_consulta.value())
+  mut autoridad = resto
+  mut camino = ""
+  pos_barra = resto.find("/")
+  if pos_barra.is_some()
+    autoridad = resto.substr(0, pos_barra.value())
+    camino = resto.substr(pos_barra.value(), #resto - pos_barra.value())
+  if camino.is_empty()
+    camino = "/"
+  if not valid_component(camino)
+    return err_url(HttpError(HttpErrorKind::InvalidPath, "la ruta contiene espacio, control o un escape de porcentaje inválido", camino))
+  if not valid_component(consulta)
+    return err_url(HttpError(HttpErrorKind::InvalidEscape, "la query contiene espacio, control o un escape de porcentaje inválido", consulta))
+  if not valid_component(fragmento)
+    return err_url(HttpError(HttpErrorKind::InvalidEscape, "el fragmento contiene espacio, control o un escape de porcentaje inválido", fragmento))
+  if autoridad.is_empty()
+    return err_url(HttpError(HttpErrorKind::InvalidHost, "la URL no tiene host", texto))
+  mut servidor = ""
+  mut puerto = default_port(scheme)
+  mut puerto_explicito = false
+  if autoridad.starts_with("[")
+    cierre = autoridad.find("]")
+    if cierre.is_none()
+      return err_url(HttpError(HttpErrorKind::InvalidHost, "el literal IPv6 no cierra el corchete", autoridad))
+    servidor = autoridad.substr(0, cierre.value() + 1).to_lower()
+    resto_puerto = autoridad.substr(cierre.value() + 1, #autoridad - cierre.value() - 1)
+    if not resto_puerto.is_empty()
+      if not resto_puerto.starts_with(":")
+        return err_url(HttpError(HttpErrorKind::InvalidHost, "el host IPv6 tiene texto después del corchete", autoridad))
+      texto_puerto = resto_puerto.substr(1, #resto_puerto - 1)
+      valor = parse_port(texto_puerto)
+      if valor.is_none()
+        return err_url(HttpError(HttpErrorKind::InvalidPort, "el puerto debe ser un entero entre 1 y 65535", texto_puerto))
+      puerto = valor.value()
+      puerto_explicito = true
+  else
+    if autoridad.contains(":")
+      pos_puerto = autoridad.find(":")
+      servidor = autoridad.substr(0, pos_puerto.value()).to_lower()
+      texto_puerto = autoridad.substr(pos_puerto.value() + 1, #autoridad - pos_puerto.value() - 1)
+      if texto_puerto.contains(":")
+        return err_url(HttpError(HttpErrorKind::InvalidHost, "un host IPv6 debe ir entre corchetes", autoridad))
+      valor = parse_port(texto_puerto)
+      if valor.is_none()
+        return err_url(HttpError(HttpErrorKind::InvalidPort, "el puerto debe ser un entero entre 1 y 65535", texto_puerto))
+      puerto = valor.value()
+      puerto_explicito = true
+    else
+      servidor = autoridad.to_lower()
+  if not valid_host(servidor)
+    return err_url(HttpError(HttpErrorKind::InvalidHost, "el host no es válido", servidor))
+  ok_url(Url(scheme, servidor, puerto, puerto_explicito, camino, consulta, fragmento))
+
+url_parse = (texto: string) -> UrlResult
+  parse_url(texto)
+
+url_join = (base: Url, referencia: string) -> UrlResult
+  if referencia.is_empty()
+    return ok_url(Url(base.scheme(), base.host_name(), base.port(), base.explicit_port().is_some(), base.path(), base.query(), ""))
+  for caracter in referencia.chars()
+    codigo = byte_value(caracter)
+    if codigo <= 32 or codigo == 127
+      return err_url(HttpError(HttpErrorKind::InvalidUrl, "la referencia contiene espacio o control", referencia))
+  if referencia.contains("://")
+    return parse_url(referencia)
+  mut resto = referencia
+  mut fragmento = ""
+  mut tiene_fragmento = false
+  pos_fragmento = resto.find("#")
+  if pos_fragmento.is_some()
+    tiene_fragmento = true
+    fragmento = resto.substr(pos_fragmento.value() + 1, #resto - pos_fragmento.value() - 1)
+    resto = resto.substr(0, pos_fragmento.value())
+  mut consulta = ""
+  mut tiene_consulta = false
+  pos_consulta = resto.find("?")
+  if pos_consulta.is_some()
+    tiene_consulta = true
+    consulta = resto.substr(pos_consulta.value() + 1, #resto - pos_consulta.value() - 1)
+    resto = resto.substr(0, pos_consulta.value())
+  if resto.starts_with("//")
+    mut reconstruida = base.scheme() + ":" + resto
+    if tiene_consulta
+      reconstruida += "?" + consulta
+    if tiene_fragmento
+      reconstruida += "#" + fragmento
+    return parse_url(reconstruida)
+  if not valid_component(resto)
+    return err_url(HttpError(HttpErrorKind::InvalidPath, "la ruta relativa contiene espacio, control o un escape inválido", resto))
+  if not valid_component(consulta)
+    return err_url(HttpError(HttpErrorKind::InvalidEscape, "la query contiene espacio, control o un escape inválido", consulta))
+  if not valid_component(fragmento)
+    return err_url(HttpError(HttpErrorKind::InvalidEscape, "el fragmento contiene espacio, control o un escape inválido", fragmento))
+  mut camino = base.path()
+  mut consulta_final = consulta
+  if resto.is_empty()
+    if not tiene_consulta
+      consulta_final = base.query()
+  else
+    camino = join_path(base.path(), resto)
+  ok_url(Url(base.scheme(), base.host_name(), base.port(), base.explicit_port().is_some(), camino, consulta_final, fragmento))
+
+url_encode = (texto: string) -> string
+  percent_encode(texto)
+
+url_decode = (texto: string) -> string?
+  percent_decode(texto)

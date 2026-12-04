@@ -1,0 +1,35 @@
+invoke "std/int"
+invoke "std/io"
+invoke "std/string"
+invoke "std/vector"
+invoke "../src/tinta"
+
+main = ->
+  url = tinta::url_parse("HTTPS://Example.COM:8443/api/items?page=2#top").value()
+  io::println("url=#{url.to_string()}")
+  io::println("host=#{url.host_name()} puerto=#{url.port()} ruta=#{url.path()} query=#{url.query()}")
+
+  siguiente = tinta::url_join(url, "../salud?full=1").value()
+  io::println("join=#{siguiente.to_string()}")
+  io::println("encode=#{tinta::url_encode("hola mundo/ñ")}")
+  io::println("decode=#{tinta::url_decode("hola%20mundo%2F%C3%B1").value()}")
+
+  mut cabeceras = tinta::headers_new()
+  ok_uno = cabeceras.set("Content-Type", "application/json")
+  ok_dos = cabeceras.add("X-Trace", "abc")
+  ok_tres = cabeceras.add("X-Trace", "def")
+  malo = cabeceras.set("Nombre invalido", "x")
+  io::println("headers=#{ok_uno.is_ok()} #{ok_dos.is_ok()} #{ok_tres.is_ok()} #{cabeceras.get_all("x-trace").join(",")}")
+  io::println("header-error=#{malo.error().kind().name()}")
+
+  pedido = tinta::request_new(tinta::Method::Post, url)
+  con_cabecera = tinta::request_with_header(pedido, "Accept", "application/json").value()
+  cuerpo = tinta::json_body("{\"ok\":true}")
+  con_cuerpo = con_cabecera.with_body(cuerpo)
+  io::println("request=#{con_cuerpo.method().name()} #{tinta::body_type_name(con_cuerpo.body())} #{tinta::body_content_type(con_cuerpo.body())}")
+
+  mut respuesta = tinta::response_new(201).value()
+  respuesta = tinta::response_with_header(respuesta, "Content-Type", "application/json").value()
+  respuesta = respuesta.with_body(cuerpo)
+  io::println("response=#{respuesta.status()} #{respuesta.reason()} #{tinta::body_len(respuesta.body())}")
+  io::println("checksum=#{url.host_name()}:#{url.port()}:#{cabeceras.len()}")

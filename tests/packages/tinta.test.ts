@@ -1,0 +1,83 @@
+// F11.A.1: `tinta` compila, ejecuta su suite en C++ y JavaScript, mantiene la
+// paridad del ejemplo y pasa la auditoría sin código nativo ni red.
+
+import { describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const package_root = join(root, "packages", "tinta");
+const cli = join(root, "src", "main.ts");
+
+function run(args: readonly string[], cwd: string): { status: number | null; stdout: string; stderr: string } {
+  const result = spawnSync(process.execPath, [cli, ...args], {
+    cwd,
+    encoding: "utf8",
+    env: { ...process.env, PENGU_CACHE_DIR: join(package_root, ".pengu-cache") },
+    timeout: 180000,
+  });
+  return { status: result.status, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
+}
+
+describe("tinta (F11.A.1)", () => {
+  test("ejecuta la suite PenguScript del paquete en C++ y JavaScript", () => {
+    const cpp = run(["test", "."], package_root);
+    expect(cpp.stderr).toBe("");
+    expect(cpp.stdout).toContain("1 pass / 0 fail");
+    expect(cpp.status).toBe(0);
+
+    const js = run(["run", "--target", "js", "tests/tinta.test.pengu"], package_root);
+    expect(js.stderr).toBe("");
+    expect(js.status).toBe(0);
+  }, 300000);
+
+  test("ejemplo con paridad C++ y JavaScript", () => {
+    const cpp = run(["run", "examples/demo.pengu"], package_root);
+    expect(cpp.stderr).toBe("");
+    expect(cpp.status).toBe(0);
+    expect(cpp.stdout).toContain("url=https://example.com:8443/api/items?page=2#top");
+    expect(cpp.stdout).toContain("join=https://example.com:8443/salud?full=1");
+    expect(cpp.stdout).toContain("headers=true true true abc,def");
+    expect(cpp.stdout).toContain("response=201 Created 11");
+
+    const js = run(["run", "--target", "js", "examples/demo.pengu"], package_root);
+    expect(js.stderr).toBe("");
+    expect(js.status).toBe(0);
+    expect(js.stdout).toBe(cpp.stdout);
+  }, 240000);
+
+  test("es un paquete puro, sin red ni código nativo, y la auditoría está limpia", () => {
+    const manifest = readFileSync(join(package_root, "pengu.toml"), "utf8");
+    expect(manifest).toContain('kind = "pengu"');
+    for (const forbidden of ["[native]", "[binding]", "c_sources", "static_libs", "shared_libs", "[dependencies"]) {
+      expect(manifest).not.toContain(forbidden);
+    }
+
+    const sources = ["base", "types", "headers", "url_support", "url", "body", "message", "tinta"];
+    for (const name of sources) {
+      const source = readFileSync(join(package_root, "src", `${name}.pengu`), "utf8");
+      for (const line of source.split("\n")) {
+        if (line.trimStart().startsWith("--")) continue;
+        expect(line).not.toContain("raw<");
+        expect(line).not.toContain("extern ");
+        expect(line).not.toContain("unsafe");
+        for (const forbidden of ["socket", "connect(", "listen(", "accept(", "Tls", "tls_"]) {
+          expect(line).not.toContain(forbidden);
+        }
+      }
+    }
+
+    for (const artifact of ["LICENSE", "README.md", "pengu.lock", "docs/api.md", "benchmarks/bench.pengu"]) {
+      expect(existsSync(join(package_root, artifact))).toBe(true);
+    }
+    expect(existsSync(join(package_root, "examples", "demo.pengu"))).toBe(true);
+    expect(readFileSync(join(package_root, "docs", "api.md"), "utf8")).toContain("Generado por pengu doc");
+
+    const audit = run(["audit"], package_root);
+    expect(audit.stderr).toBe("");
+    expect(audit.status).toBe(0);
+    expect(audit.stdout).toContain("lock íntegro");
+  }, 120000);
+});

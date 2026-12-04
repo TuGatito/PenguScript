@@ -4,7 +4,35 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 11.A.1: núcleo puro de tinta
+
+- **F11.A.1 — `tinta` núcleo puro**: añadido `packages/tinta`, un paquete
+  `kind = "pengu"` con `Method`, `Url`, `Headers`, `Body`, `Request`,
+  `Response`, `HttpErrorKind`/`HttpError` y resultados concretos. No declara
+  `[native]`, no expone `unsafe`, `raw<T>` ni `extern` y no contiene sockets,
+  TLS, DNS, wire HTTP, servidor ni E/S; el transporte queda para F11.B.
+  - `Url` parsea solo `http://` y `https://`, normaliza esquema/host, calcula
+    el puerto efectivo, resuelve referencias RFC 3986, codifica/decodifica
+    porcentaje sobre bytes UTF-8 y serializa de forma canónica.
+  - `Headers` es case-insensitive, conserva valores múltiples y rechaza
+    nombres fuera del token HTTP y valores con CR/LF/NUL sin mutar la
+    colección. `Body` distingue `Empty`, `Text`, `Bytes` y `Json`; `Request` y
+    `Response` son inmutables y devuelven errores explícitos en español.
+  - El codegen actual obliga a exponer constructores y operaciones con
+    resultado como funciones libres (`url_parse`, `url_join`, `headers_new`,
+    `request_new`, `request_with_header`, `response_new`,
+    `response_with_header`), a usar `host_name()` porque `host` es palabra
+    reservada y a exponer los accesos de `Body` como funciones libres. La
+    semántica es la del contrato y está documentada.
+- Añadidos README, LICENSE MIT, `pengu.lock`, API generada con `pengu doc`,
+  ejemplo C++/JS determinista, benchmark reproducible y
+  `tests/packages/tinta.test.ts`, que ejecuta la suite en ambos backends, el
+  ejemplo con paridad, la auditoría y las comprobaciones de paquete puro.
+- Actualizado `docs/libraries.md` con el estado F11.A.1, la implementación y
+  las diferencias de forma.
+
 ## Fase 11.A.0: contrato
+
 
 - **F11.A.0 — contrato de red y observabilidad**: `docs/libraries.md` fija la
   división entre F11.A (núcleo puro sin red) y F11.B (transporte y bindings).

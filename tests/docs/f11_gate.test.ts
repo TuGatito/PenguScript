@@ -57,7 +57,7 @@ describe("docs/libraries.md — contrato F11.A", () => {
     for (const symbol of ["Attributes", "Counter", "Gauge", "Histogram", "Meter", "Span", "Tracer", "Exporter", "MetricKind", "Unit", "FaroErrorKind"]) {
       expect(f11).toContain(`\`${symbol}\``);
     }
-    for (const method of ["parse", "join", "encode", "decode", "get_all", "with_header", "with_body"]) {
+    for (const method of ["url_parse", "url_join", "url_encode", "url_decode", "get_all", "with_header", "with_body"]) {
       expect(f11).toContain(`\`${method}`);
     }
     for (const method of ["group", "use", "mount", "not_found", "method_not_allowed", "error_handler", "match"]) {

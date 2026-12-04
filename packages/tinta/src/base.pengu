@@ -1,0 +1,174 @@
+realm tinta
+
+-- Base de `tinta`: métodos, errores y el tipo `Header` con la validación de
+-- nombres y valores. Vive en un módulo anterior a `headers.pengu` porque el
+-- codegen de C++ emite los métodos dentro del struct y necesitan las funciones
+-- de validación ya declaradas.
+
+invoke "std/char"
+invoke "std/string"
+invoke "std/vector"
+
+omen Method
+  Get
+  Post
+  Put
+  Patch
+  Delete
+  Head
+  Options
+
+enchanting Method
+  name = -> string
+    match @
+      when Get then "GET"
+      when Post then "POST"
+      when Put then "PUT"
+      when Patch then "PATCH"
+      when Delete then "DELETE"
+      when Head then "HEAD"
+      when Options then "OPTIONS"
+
+  is_safe = -> bool
+    match @
+      when Get then true
+      when Head then true
+      when Options then true
+      else
+        false
+
+  is_idempotent = -> bool
+    match @
+      when Get then true
+      when Head then true
+      when Options then true
+      when Put then true
+      when Delete then true
+      else
+        false
+
+method_from_text = (texto: string) -> Method?
+  normal = texto.trim().to_upper()
+  if normal == "GET"
+    return Method::Get
+  if normal == "POST"
+    return Method::Post
+  if normal == "PUT"
+    return Method::Put
+  if normal == "PATCH"
+    return Method::Patch
+  if normal == "DELETE"
+    return Method::Delete
+  if normal == "HEAD"
+    return Method::Head
+  if normal == "OPTIONS"
+    return Method::Options
+  none
+
+omen HttpErrorKind
+  InvalidUrl
+  UnsupportedScheme
+  RelativeUrl
+  InvalidHost
+  InvalidPort
+  InvalidPath
+  InvalidEscape
+  InvalidHeaderName
+  InvalidHeaderValue
+  InvalidStatus
+  InvalidRequest
+
+enchanting HttpErrorKind
+  name = -> string
+    match @
+      when InvalidUrl then "invalid_url"
+      when UnsupportedScheme then "unsupported_scheme"
+      when RelativeUrl then "relative_url"
+      when InvalidHost then "invalid_host"
+      when InvalidPort then "invalid_port"
+      when InvalidPath then "invalid_path"
+      when InvalidEscape then "invalid_escape"
+      when InvalidHeaderName then "invalid_header_name"
+      when InvalidHeaderValue then "invalid_header_value"
+      when InvalidStatus then "invalid_status"
+      when InvalidRequest then "invalid_request"
+
+rune HttpError
+  _kind: HttpErrorKind
+  _message: string
+  _detail: string
+
+  constructor(kind: HttpErrorKind, message: string, detail: string)
+    @_kind = kind
+    @_message = message
+    @_detail = detail
+
+enchanting HttpError
+  kind = -> HttpErrorKind
+    @_kind
+
+  message = -> string
+    @_message
+
+  detail = -> string
+    @_detail
+
+  to_string = -> string
+    if @_detail.is_empty()
+      "#{@_kind.name()}: #{@_message}"
+    else
+      "#{@_kind.name()} en «#{@_detail}»: #{@_message}"
+
+rune Header
+  _name: string
+  _value: string
+
+  constructor(name: string, value: string)
+    @_name = name
+    @_value = value
+
+enchanting Header
+  name = -> string
+    @_name
+
+  value = -> string
+    @_value
+
+is_token_char = (caracter: char) -> bool
+  if caracter.is_alphanumeric()
+    return true
+  if caracter == '!' or caracter == '#' or caracter == '$' or caracter == '%'
+    return true
+  if caracter == '&' or caracter == '\'' or caracter == '*' or caracter == '+'
+    return true
+  if caracter == '-' or caracter == '.' or caracter == '^' or caracter == '_'
+    return true
+  if caracter == '`' or caracter == '|' or caracter == '~'
+    return true
+  false
+
+valid_header_name = (nombre: string) -> bool
+  if nombre.is_empty()
+    return false
+  for caracter in nombre.chars()
+    if not is_token_char(caracter)
+      return false
+  true
+
+valid_header_value = (valor: string) -> bool
+  for caracter in valor.chars()
+    codigo = caracter.code()
+    if codigo == 0 or codigo == 10 or codigo == 13
+      return false
+    if codigo < 32 and caracter != '\t'
+      return false
+    if codigo == 127
+      return false
+  true
+
+validate_header = (nombre: string, valor: string) -> HttpError?
+  if not valid_header_name(nombre)
+    return HttpError(HttpErrorKind::InvalidHeaderName, "el nombre de cabecera no es un token HTTP válido", nombre)
+  if not valid_header_value(valor)
+    return HttpError(HttpErrorKind::InvalidHeaderValue, "el valor de cabecera contiene CR, LF, NUL o un control no permitido", nombre)
+  none

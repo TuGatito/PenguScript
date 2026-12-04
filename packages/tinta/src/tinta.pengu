@@ -1,0 +1,12 @@
+realm tinta
+
+-- API pública de `tinta`: núcleo HTTP puro de F11.A.
+--
+-- El paquete no declara `[native]`, no expone `unsafe`, `raw<T>` ni `extern`
+-- y no contiene sockets, TLS, DNS, wire HTTP, servidor ni E/S. Solo construye
+-- y valida mensajes HTTP en memoria; el transporte pertenece a F11.B.
+
+invoke "./types"
+invoke "./url"
+invoke "./body"
+invoke "./message"

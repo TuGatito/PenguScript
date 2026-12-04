@@ -1,0 +1,49 @@
+invoke "std/int"
+invoke "std/io"
+invoke "std/time"
+invoke "std/vector"
+invoke "../src/tinta"
+
+iteraciones = 5000
+
+main = ->
+  mut total = 0
+  mut inicio = time::monotonic_millis()
+  mut i = 0
+  while i < iteraciones
+    url = tinta::url_parse("https://example.com:8443/api/items?page=2#top").value()
+    total += url.port()
+    i += 1
+  mut fin = time::monotonic_millis()
+  io::println("url-parse: #{iteraciones} vueltas en #{fin - inicio} ms")
+
+  base = tinta::url_parse("https://example.com/a/b/c").value()
+  inicio = time::monotonic_millis()
+  i = 0
+  while i < iteraciones
+    total += #tinta::url_join(base, "../d?q=1").value().path()
+    i += 1
+  fin = time::monotonic_millis()
+  io::println("url-join: #{iteraciones} vueltas en #{fin - inicio} ms")
+
+  inicio = time::monotonic_millis()
+  i = 0
+  while i < 2000
+    mut cabeceras = tinta::headers_new()
+    mut ok = cabeceras.set("Content-Type", "application/json")
+    ok = cabeceras.add("X-Trace", "abc")
+    total += int::try_from(cabeceras.len()).value_or(0)
+    i += 1
+  fin = time::monotonic_millis()
+  io::println("headers: 2000 vueltas en #{fin - inicio} ms")
+
+  texto = "hola mundo/ñ"
+  inicio = time::monotonic_millis()
+  i = 0
+  while i < iteraciones
+    codificado = tinta::url_encode(texto)
+    total += #codificado
+    i += 1
+  fin = time::monotonic_millis()
+  io::println("url-encode: #{iteraciones} vueltas en #{fin - inicio} ms")
+  io::println("checksum=#{total}")

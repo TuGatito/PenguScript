@@ -1,0 +1,8 @@
+[package]
+name = "tinta"
+version = "0.1.0"
+type = "lib"
+kind = "pengu"
+entry = "src/tinta.pengu"
+description = "Núcleo HTTP puro: métodos, URLs, cabeceras, cuerpos y mensajes en PenguScript"
+license = "MIT"

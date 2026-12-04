@@ -849,7 +849,7 @@ Límites transversales de la puerta:
 
 ## 10. Fase 11 — red y observabilidad
 
-Estado de F11.A.0: **contrato**. Este corte fija el alcance, la API, las
+Estado de F11.A.1: **`tinta` entregado; `umbral` y `faro` pendientes**. F11.A.0 fijó el alcance, la API, las
 dependencias, los límites y los criterios de aceptación de `tinta`, `umbral` y
 `faro`. No implementa paquetes, no añade código nativo, no crea diagnósticos
 nuevos y no anuncia una API como disponible antes de su corte y sus tests.
@@ -910,18 +910,26 @@ wire HTTP, hilos ni E/S. Solo construye y valida mensajes HTTP en memoria.
 | Tipo | Forma | Métodos y constructores |
 | --- | --- | --- |
 | `Method` | `omen` con `Get`, `Post`, `Put`, `Patch`, `Delete`, `Head`, `Options` | `name()`, `is_safe()`, `is_idempotent()`; `method_from_text(string) -> Method?` |
-| `Url` | `rune { scheme, host, port, path, query, fragment }` | `parse(string) -> UrlResult`, `join(string) -> UrlResult`, `encode(string) -> string`, `decode(string) -> string?`, `scheme()`, `host()`, `port()`, `path()`, `query()`, `fragment()`, `to_string()` |
-| `Headers` | `rune { entries }` | `new()`, `get(string) -> string?`, `get_all(string) -> vector<string>`, `set(string, string) -> HeaderResult`, `add(string, string) -> HeaderResult`, `remove(string) -> bool`, `has(string) -> bool`, `keys() -> vector<string>`, `len() -> size_t` |
-| `Body` | `omen` con `Empty`, `Text(string)`, `Bytes(vector<uint8_t>)`, `Json(string)` | `type_name()`, `is_empty()`, `len()`, `as_text() -> string?`, `as_bytes() -> vector<uint8_t>?`, `content_type()` |
-| `Request` | `rune { method, url, headers, body }` | `new(Method, Url)`, `with_header(string, string) -> RequestResult`, `with_headers(Headers)`, `with_body(Body)`, `method()`, `url()`, `headers()`, `body()` |
-| `Response` | `rune { status, headers, body }` | `new(int) -> ResponseResult`, `with_header(string, string) -> ResponseResult`, `with_body(Body)`, `status()`, `headers()`, `body()` |
+| `Url` | `rune { scheme, host, port, path, query, fragment }` | `url_parse(string) -> UrlResult`, `url_join(Url, string) -> UrlResult`, `url_encode(string) -> string`, `url_decode(string) -> string?`; instancia `scheme()`, `host_name()`, `port()`, `explicit_port()`, `path()`, `query()`, `fragment()`, `to_string()` |
+| `Headers` | `rune { entries }` | `headers_new()`, `get(string) -> string?`, `get_all(string) -> vector<string>`, `set(string, string) -> HeaderResult`, `add(string, string) -> HeaderResult`, `remove(string) -> bool`, `has(string) -> bool`, `keys() -> vector<string>`, `len() -> size_t`, `entries()` |
+| `Body` | `omen` con `Empty`, `Text(string)`, `Bytes(vector<uint8_t>)`, `Json(string)` | `body_type_name`, `body_is_blank`/`body_is_empty`, `body_len`, `body_as_text() -> string?`, `body_as_bytes() -> vector<uint8_t>?`, `body_content_type()` |
+| `Request` | `rune { method, url, headers, body }` | `request_new(Method, Url)`, `request_with_header(Request, string, string) -> RequestResult`, `with_headers(Headers)`, `with_body(Body)`, `method()`, `url()`, `headers()`, `body()` |
+| `Response` | `rune { status, headers, body }` | `response_new(int) -> ResponseResult`, `response_with_header(Response, string, string) -> ResponseResult`, `with_headers(Headers)`, `with_body(Body)`, `status()`, `headers()`, `body()`, `reason()` |
 | `HttpErrorKind` | `omen` con `InvalidUrl`, `UnsupportedScheme`, `RelativeUrl`, `InvalidHost`, `InvalidPort`, `InvalidPath`, `InvalidEscape`, `InvalidHeaderName`, `InvalidHeaderValue`, `InvalidStatus`, `InvalidRequest` | `name()` |
 | `HttpError` | `rune { kind, message, detail }` | `kind()`, `message()`, `detail()`, `to_string()` |
 
 Resultados concretos: `UrlResult`, `RequestResult`, `ResponseResult` y
-`HeaderResult` con `is_ok()`, `is_err()`, `value()` y `error()`; un resultado
-correcto devuelve el valor y uno fallido devuelve `HttpError`. No hay
-excepciones del lenguaje ni códigos de diagnóstico nuevos.
+`HeaderResult` con `is_ok()`, `is_err()` y `error()`; los tres primeros
+también ofrecen `value()`. `HeaderResult` solo transporta el error porque las
+operaciones mutan la colección. No hay excepciones del lenguaje ni códigos de
+diagnóstico nuevos.
+
+El codegen actual obliga a exponer constructores y operaciones que devuelven
+un resultado como funciones libres (`url_parse`, `url_join`, `headers_new`,
+`request_new`, `request_with_header`, `response_new`,
+`response_with_header`) y a llamar `host_name()` porque `host` es palabra
+reservada. Los accesos de `Body` son funciones libres por la emisión de
+alias de métodos de omen en JavaScript. La semántica es la del contrato.
 
 Contrato de `Url`:
 
@@ -966,6 +974,18 @@ Contrato de `Body` y mensajes:
   (no muta el original) y propaga el error de cabecera.
 - `to_string` de un error es estable y está en español; nunca incluye
   secretos de cabeceras ni cuerpos.
+
+Implementación F11.A.1: `packages/tinta` es `kind = "pengu"` y no declara
+`[native]`, no expone `unsafe`, `raw<T>` ni `extern` y no contiene sockets,
+TLS ni E/S. La suite cubre URLs absolutas y relativas, puertos, IPv6, join y
+normalización, porcentaje UTF-8, cabeceras case-insensitive y múltiples,
+validación de CR/LF, cuerpos, mensajes, errores y paridad C++/JavaScript. El
+ejemplo es determinista en ambos backends. `tests/packages/tinta.test.ts`
+ejecuta la suite, el ejemplo, la auditoría y las comprobaciones de paquete
+puro. Las diferencias de forma (`url_parse`, `url_join`, `headers_new`,
+`request_new`, `request_with_header`, `response_new`, `response_with_header`,
+`host_name` y los accesos libres de `Body`) están documentadas en el README y
+no cambian la semántica del contrato.
 
 ### 10.4 `umbral` — routing y middleware puros
 
@@ -1116,7 +1136,7 @@ Criterios transversales de F11.A:
 | Corte | Entrega | Puerta de salida |
 | --- | --- | --- |
 | F11.A.0 | Este contrato y el test de documentación | Sin implementación, sin nativos, sin diagnósticos nuevos |
-| F11.A.1 | `tinta` núcleo puro | **Pendiente**: URL, headers, bodies, mensajes, errores, tests, docs, ejemplo y benchmark |
+| F11.A.1 | `tinta` núcleo puro | **Completado**: URL, headers, bodies, mensajes, errores, tests C++/JS, docs, ejemplo y benchmark |
 | F11.A.2 | `umbral` puro | **Pendiente**: router, matching, middleware, 404/405, HEAD/OPTIONS, docs, ejemplo y benchmark |
 | F11.A.3 | `faro` puro | **Pendiente**: métricas, spans, exporters, límites, docs, ejemplo y benchmark |
 | F11.A.4 | Integración y puerta F11.A | **Pendiente**: ejemplo conjunto sin red, runner de benchmarks, tests de integración y gate documental |

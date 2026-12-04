@@ -1,0 +1,84 @@
+realm tinta
+
+-- Cuerpos HTTP en memoria. `Json` guarda texto ya serializado: `tinta` no
+-- depende de `bruma` ni parsea documentos.
+--
+-- Los accesos se exponen como funciones libres porque `Body` es un omen
+-- algebraico y el codegen actual de JavaScript emite alias sin retorno para
+-- métodos de omen que devuelven opcionales. La semántica es la misma y evita
+-- una divergencia silenciosa entre backends.
+
+invoke "std/encoding"
+invoke "std/int"
+
+omen Body
+  Empty
+  Text(string)
+  Bytes(vector<uint8_t>)
+  Json(string)
+
+body_type_name = (cuerpo: Body) -> string
+  match cuerpo
+    when Empty then "empty"
+    when Text(_) then "text"
+    when Bytes(_) then "bytes"
+    when Json(_) then "json"
+
+body_is_blank = (cuerpo: Body) -> bool
+  match cuerpo
+    when Empty then true
+    when Text(dato) then #dato == 0
+    when Bytes(datos) then #datos == 0
+    when Json(dato) then #dato == 0
+
+body_len = (cuerpo: Body) -> size_t
+  match cuerpo
+    when Empty then size_t::from(0)
+    when Text(dato) then #encoding::bytes(dato)
+    when Bytes(datos) then #datos
+    when Json(dato) then #encoding::bytes(dato)
+
+body_as_text = (cuerpo: Body) -> string?
+  match cuerpo
+    when Text(dato) then dato
+    when Json(dato) then dato
+    else
+      none
+
+body_as_bytes = (cuerpo: Body) -> vector<uint8_t>?
+  match cuerpo
+    when Bytes(datos) then datos
+    when Text(dato) then
+      mut salida = vector<uint8_t>[]
+      for valor in encoding::bytes(dato)
+        salida.push(uint8_t::try_from(int::try_from(valor).value_or(0)).value())
+      salida
+    when Json(dato) then
+      mut salida = vector<uint8_t>[]
+      for valor in encoding::bytes(dato)
+        salida.push(uint8_t::try_from(int::try_from(valor).value_or(0)).value())
+      salida
+    else
+      none
+
+body_content_type = (cuerpo: Body) -> string
+  match cuerpo
+    when Empty then ""
+    when Text(_) then "text/plain; charset=utf-8"
+    when Bytes(_) then "application/octet-stream"
+    when Json(_) then "application/json"
+
+body_is_empty = (cuerpo: Body) -> bool
+  body_is_blank(cuerpo)
+
+empty_body = -> Body
+  Body::Empty
+
+text_body = (texto: string) -> Body
+  Body::Text(texto)
+
+bytes_body = (datos: vector<uint8_t>) -> Body
+  Body::Bytes(datos)
+
+json_body = (texto: string) -> Body
+  Body::Json(texto)

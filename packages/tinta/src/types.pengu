@@ -1,0 +1,8 @@
+realm tinta
+
+-- Fachada de los tipos básicos de `tinta`: métodos, errores, `Header` y
+-- `Headers`. La implementación se reparte en módulos anteriores para respetar
+-- el orden que exige el codegen de C++.
+
+invoke "./base"
+invoke "./headers"
