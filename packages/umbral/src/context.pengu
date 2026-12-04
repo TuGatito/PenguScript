@@ -1,0 +1,167 @@
+realm umbral
+
+-- Parámetros, contexto de petición y constructores de respuesta.
+--
+-- `Context` es de solo lectura: el handler recibe una referencia y devuelve
+-- un `tinta::Response`. El middleware puede cortar la cadena devolviendo
+-- `Respond(respuesta)`; no se muta estado compartido.
+
+invoke "std/string"
+invoke "std/vector"
+invoke "../../tinta/src/tinta"
+
+rune Param
+  _name: string
+  _value: string
+
+  constructor(name: string, value: string)
+    @_name = name
+    @_value = value
+
+enchanting Param
+  name = -> string
+    @_name
+
+  value = -> string
+    @_value
+
+rune Params
+  _items: vector<Param>
+
+  constructor(items: vector<Param> = vector<Param>[])
+    @_items = items
+
+enchanting Params
+  get = (nombre: string) -> string?
+    for item in @_items
+      if item.name() == nombre
+        return item.value()
+    none
+
+  get_all = (nombre: string) -> vector<string>
+    mut salida = vector<string>[]
+    for item in @_items
+      if item.name() == nombre
+        salida.push(item.value())
+    salida
+
+  has = (nombre: string) -> bool
+    @.get(nombre).is_some()
+
+  keys = -> vector<string>
+    mut salida = vector<string>[]
+    for item in @_items
+      if not salida.contains(item.name())
+        salida.push(item.name())
+    salida
+
+  len = -> size_t
+    size_t::from(#@_items)
+
+  items = -> vector<Param>
+    @_items
+
+params_new = -> Params
+  Params(vector<Param>[])
+
+param = (nombre: string, valor: string) -> Param
+  Param(nombre, valor)
+
+rune Context
+  _request: tinta::Request?
+  _params: Params
+  _query: Params
+  _allowed: vector<tinta::Method>
+
+  constructor(request: tinta::Request, params: Params, query: Params, allowed: vector<tinta::Method>)
+    @_request = request
+    @_params = params
+    @_query = query
+    @_allowed = allowed
+
+enchanting Context
+  request = -> tinta::Request
+    @_request.value()
+
+  method = -> tinta::Method
+    @_request.value().method()
+
+  path = -> string
+    @_request.value().url().path()
+
+  param = (nombre: string) -> string?
+    @_params.get(nombre)
+
+  query = (nombre: string) -> string?
+    @_query.get(nombre)
+
+  params = -> Params
+    @_params
+
+  query_params = -> Params
+    @_query
+
+  allowed = -> vector<tinta::Method>
+    @_allowed
+
+  json = (texto: string) -> tinta::Response
+    base = tinta::response_new(200).value()
+    con_tipo = tinta::response_with_header(base, "Content-Type", "application/json").value()
+    con_tipo.with_body(tinta::json_body(texto))
+
+  text = (texto: string) -> tinta::Response
+    base = tinta::response_new(200).value()
+    con_tipo = tinta::response_with_header(base, "Content-Type", "text/plain; charset=utf-8").value()
+    con_tipo.with_body(tinta::text_body(texto))
+
+  html = (texto: string) -> tinta::Response
+    base = tinta::response_new(200).value()
+    con_tipo = tinta::response_with_header(base, "Content-Type", "text/html; charset=utf-8").value()
+    con_tipo.with_body(tinta::text_body(texto))
+
+  redirect = (destino: string, status: int = 302) -> tinta::Response
+    base = tinta::response_new(status).value()
+    tinta::response_with_header(base, "Location", destino).value()
+
+  status = (codigo: int) -> tinta::ResponseResult
+    tinta::response_new(codigo)
+
+  with_header = (nombre: string, valor: string) -> tinta::ResponseResult
+    base = tinta::response_new(200).value()
+    tinta::response_with_header(base, nombre, valor)
+
+omen Handler
+  Final(function<(ref<Context>) -> tinta::Response>)
+
+handler = (accion: function<(ref<Context>) -> tinta::Response>) -> Handler
+  Handler::Final(accion)
+
+handler_call = (accion: Handler, contexto: ref<Context>) -> tinta::Response
+  match accion
+    when Final(f) then f(contexto)
+
+omen MiddlewareDecision
+  Continue
+  Respond(tinta::Response)
+
+enchanting MiddlewareDecision
+  name = -> string
+    match @
+      when Continue then "continue"
+      when Respond(_) then "respond"
+
+omen Middleware
+  Callback(function<(ref<Context>) -> MiddlewareDecision>)
+
+middleware = (accion: function<(ref<Context>) -> MiddlewareDecision>) -> Middleware
+  Middleware::Callback(accion)
+
+middleware_call = (accion: Middleware, contexto: ref<Context>) -> MiddlewareDecision
+  match accion
+    when Callback(f) then f(contexto)
+
+continue_decision = -> MiddlewareDecision
+  MiddlewareDecision::Continue
+
+respond_decision = (respuesta: tinta::Response) -> MiddlewareDecision
+  MiddlewareDecision::Respond(respuesta)

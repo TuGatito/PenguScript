@@ -1,0 +1,81 @@
+invoke "std/io"
+invoke "std/string"
+invoke "std/vector"
+invoke "../../tinta/src/tinta"
+invoke "../src/umbral"
+
+inicio = (c: ref<umbral::Context>) -> tinta::Response
+  c.text("inicio")
+
+salud = (c: ref<umbral::Context>) -> tinta::Response
+  c.json("{\"estado\":\"ok\"}")
+
+usuario = (c: ref<umbral::Context>) -> tinta::Response
+  c.text("usuario:#{c.param("id").value_or("")}")
+
+buscar = (c: ref<umbral::Context>) -> tinta::Response
+  c.text("q:#{c.query("q").value_or("")}")
+
+archivos = (c: ref<umbral::Context>) -> tinta::Response
+  c.text("archivo:#{c.param("ruta").value_or("")}")
+
+vigia = (c: ref<umbral::Context>) -> umbral::MiddlewareDecision
+  if c.query("bloqueado").is_some()
+    return umbral::respond_decision(c.text("bloqueado"))
+  umbral::continue_decision()
+
+no_encontrado = (c: ref<umbral::Context>) -> tinta::Response
+  c.status(404).value().with_body(tinta::text_body("ruta desconocida"))
+
+no_permitido = (c: ref<umbral::Context>) -> tinta::Response
+  base = c.status(405).value()
+  con_allow = tinta::response_with_header(base, "Allow", umbral::allow_value(c.allowed())).value()
+  con_allow.with_body(tinta::text_body("método no permitido"))
+
+peticion = (metodo: tinta::Method, ruta: string) -> tinta::Request
+  tinta::request_new(metodo, tinta::url_parse("http://local#{ruta}").value())
+
+main = ->
+  mut enrutador = umbral::router()
+  enrutador.use(vigia)
+  enrutador.get("/", inicio)
+  enrutador.get("/salud", salud)
+  enrutador.get("/users/:id", usuario)
+  enrutador.get("/buscar", buscar)
+  enrutador.get("/files/*ruta", archivos)
+  enrutador.post("/users/:id", usuario)
+  enrutador.not_found(no_encontrado)
+  enrutador.method_not_allowed(no_permitido)
+
+  pedido = peticion(tinta::Method::Get, "/users/42")
+  coincidencia = enrutador.match_request(pedido)
+  io::println("match=#{coincidencia.kind().name()} id=#{coincidencia.params().get("id").value_or("")}")
+
+  respuesta = enrutador.dispatch(pedido)
+  io::println("usuario=#{respuesta.status()} #{tinta::body_as_text(respuesta.body()).value_or("")}")
+
+  busqueda = enrutador.dispatch(peticion(tinta::Method::Get, "/buscar?q=hola+mundo"))
+  io::println("buscar=#{tinta::body_as_text(busqueda.body()).value_or("")}")
+
+  saludable = enrutador.dispatch(peticion(tinta::Method::Get, "/salud"))
+  io::println("salud=#{saludable.headers().get("content-type").value_or("")} #{tinta::body_as_text(saludable.body()).value_or("")}")
+
+  archivo = enrutador.dispatch(peticion(tinta::Method::Get, "/files/a/b/c"))
+  io::println("archivo=#{tinta::body_as_text(archivo.body()).value_or("")}")
+
+  falta = enrutador.dispatch(peticion(tinta::Method::Get, "/nada"))
+  io::println("404=#{falta.status()} #{tinta::body_as_text(falta.body()).value_or("")}")
+
+  metodo = enrutador.dispatch(peticion(tinta::Method::Delete, "/users/7"))
+  io::println("405=#{metodo.status()} allow=#{metodo.headers().get("allow").value_or("")}")
+
+  bloqueado = enrutador.dispatch(peticion(tinta::Method::Get, "/salud?bloqueado=1"))
+  io::println("middleware=#{tinta::body_as_text(bloqueado.body()).value_or("")}")
+
+  opciones = enrutador.dispatch(peticion(tinta::Method::Options, "/users/7"))
+  io::println("options=#{opciones.status()} allow=#{opciones.headers().get("allow").value_or("")}")
+
+  cabeza = enrutador.dispatch(peticion(tinta::Method::Head, "/salud"))
+  io::println("head=#{cabeza.status()} vacio=#{tinta::body_is_blank(cabeza.body())}")
+
+  io::println("rutas=#{#enrutador.routes()}")

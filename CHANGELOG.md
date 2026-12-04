@@ -4,7 +4,40 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 11.A.2: umbral puro
+
+- **F11.A.2 — `umbral` puro**: añadido `packages/umbral`, un paquete
+  `kind = "pengu"` que depende del núcleo puro de `tinta` y ofrece router,
+  matching, params, contexto, middleware y dispatch sin red ni hilos.
+  - Prioridad **estático > param > wildcard** con comparación segmento a
+    segmento y orden de registro como desempate. `:id` captura un segmento y
+    `*ruta` el resto; los valores se decodifican con `tinta::url_decode`.
+  - 404 y 405 son estados distintos; el 405 incluye `Allow` del patrón más
+    específico y no cae a una ruta menos específica. HEAD cae sobre GET y
+    vacía el cuerpo; OPTIONS automático devuelve 204 con `Allow`, salvo que
+    exista una ruta OPTIONS explícita.
+  - Middleware en orden de registro como guardián previo: `Continue` sigue y
+    `Respond` corta la cadena. No hay middlewares “onion” ni captura de estado
+    mutable por referencia en F11.A.
+  - `group` compone prefijos y `mount` incorpora rutas y detecta duplicados.
+    La API incluye `Router`, `Route`, `Params`, `Context`, `Handler`,
+    `Middleware`, `MiddlewareDecision`, `ErrorHandler`, `RouteErrorKind`/
+    `RouteError`, `RouteResult`, `MatchKind`/`MatchResult`, `router`, `param`,
+    `params_new`, `middleware`, `handler`, `handle_error`,
+    `continue_decision`, `respond_decision` y `allow_value`.
+  - `match_request` sustituye a `match` porque `match` es palabra clave; los
+    registros aceptan funciones y las envuelven en `Handler`; `router()` es el
+    constructor estable porque los constructores con argumentos por defecto no
+    se resuelven en C++. Las diferencias están documentadas.
+- Añadidos README, LICENSE MIT, `pengu.lock`, API generada, ejemplo C++/JS
+  determinista, benchmark reproducible y `tests/packages/umbral.test.ts`, que
+  ejecuta la suite en ambos backends, el ejemplo con paridad, la auditoría y
+  las comprobaciones de paquete puro y dependencia de `tinta`.
+- Actualizado `docs/libraries.md` con el estado F11.A.2, la implementación y
+  los nombres reales de la API.
+
 ## Fase 11.A.1: núcleo puro de tinta
+
 
 - **F11.A.1 — `tinta` núcleo puro**: añadido `packages/tinta`, un paquete
   `kind = "pengu"` con `Method`, `Url`, `Headers`, `Body`, `Request`,

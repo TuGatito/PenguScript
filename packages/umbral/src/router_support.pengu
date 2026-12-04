@@ -1,0 +1,304 @@
+realm umbral
+
+-- Matching, prioridad, query, respuestas por defecto y utilidades de
+-- registro. Vive antes de `router.pengu` porque los métodos del router se
+-- emiten dentro del struct en C++.
+
+invoke "std/assert"
+invoke "std/char"
+invoke "std/encoding"
+invoke "std/int"
+invoke "std/string"
+invoke "std/vector"
+invoke "../../tinta/src/tinta"
+invoke "./context"
+invoke "./route"
+
+normalize_route_path = (camino: string) -> string
+  if camino.is_empty()
+    return "/"
+  mut salida = camino
+  if not salida.starts_with("/")
+    salida = "/" + salida
+  while #salida > 1 and salida.ends_with("/")
+    salida = salida.substr(0, #salida - 1)
+  salida
+
+join_prefix = (prefijo: string, camino: string) -> string
+  izquierda = normalize_route_path(prefijo)
+  derecha = normalize_route_path(camino)
+  if izquierda == "/"
+    return derecha
+  if derecha == "/"
+    return izquierda
+  izquierda + derecha
+
+pattern_segments = (camino: string) -> vector<string>
+  normal = normalize_route_path(camino)
+  if normal == "/"
+    return vector<string>[]
+  normal.substr(1, #normal - 1).split("/")
+
+path_segments = (camino: string) -> vector<string>
+  pattern_segments(camino)
+
+decode_segment = (segmento: string) -> string
+  tinta::url_decode(segmento).value_or(segmento)
+
+valid_param_name = (nombre: string) -> bool
+  if nombre.is_empty()
+    return false
+  for caracter in nombre.chars()
+    if caracter.is_alphanumeric() or caracter == '_' or caracter == '-'
+      continue
+    return false
+  true
+
+validate_pattern = (camino: string) -> RouteError?
+  if camino.is_empty() or not camino.starts_with("/")
+    return RouteError(RouteErrorKind::InvalidPath, camino, "", "la ruta debe empezar por «/»")
+  if camino.contains("?") or camino.contains("#")
+    return RouteError(RouteErrorKind::InvalidPath, camino, "", "el patrón no puede contener query ni fragmento")
+  segmentos = pattern_segments(camino)
+  mut posicion: size_t = 0
+  for segmento in segmentos
+    if segmento.is_empty()
+      return RouteError(RouteErrorKind::InvalidPath, camino, "", "la ruta contiene un segmento vacío")
+    if segmento.starts_with(":")
+      nombre = segmento.substr(1, #segmento - 1)
+      if not valid_param_name(nombre)
+        return RouteError(RouteErrorKind::InvalidParam, camino, "", "el nombre del parámetro no es válido")
+    else if segmento.starts_with("*")
+      nombre = segmento.substr(1, #segmento - 1)
+      if not valid_param_name(nombre)
+        return RouteError(RouteErrorKind::InvalidWildcard, camino, "", "el nombre del wildcard no es válido")
+      if posicion != #segmentos - 1
+        return RouteError(RouteErrorKind::InvalidWildcard, camino, "", "el wildcard debe ser el último segmento")
+    else
+      if segmento.contains("*")
+        return RouteError(RouteErrorKind::InvalidPath, camino, "", "«*» solo puede iniciar un wildcard")
+    posicion += 1
+  none
+
+match_segments = (patron: vector<string>, camino: vector<string>) -> Params?
+  mut lista = vector<Param>[]
+  mut i: size_t = 0
+  mut j: size_t = 0
+  while i < #patron
+    segmento = patron[i]
+    if segmento.starts_with("*")
+      nombre = segmento.substr(1, #segmento - 1)
+      mut resto = vector<string>[]
+      while j < #camino
+        resto.push(decode_segment(camino[j]))
+        j += 1
+      lista.push(Param(nombre, resto.join("/")))
+      return Params(lista)
+    if j >= #camino
+      return none
+    if segmento.starts_with(":")
+      nombre = segmento.substr(1, #segmento - 1)
+      lista.push(Param(nombre, decode_segment(camino[j])))
+      i += 1
+      j += 1
+    else
+      if decode_segment(camino[j]) != segmento
+        return none
+      i += 1
+      j += 1
+  if j == #camino
+    return Params(lista)
+  none
+
+matches_pattern = (patron: string, camino: string) -> Params?
+  match_segments(pattern_segments(patron), path_segments(camino))
+
+pattern_score = (patron: string) -> vector<int>
+  mut salida = vector<int>[]
+  for segmento in pattern_segments(patron)
+    if segmento.starts_with("*")
+      salida.push(0)
+    else if segmento.starts_with(":")
+      salida.push(1)
+    else
+      salida.push(2)
+  salida
+
+compare_score = (izquierda: vector<int>, derecha: vector<int>) -> int
+  mut largo = #izquierda
+  if #derecha > largo
+    largo = #derecha
+  mut i: size_t = 0
+  while i < largo
+    mut a = 3
+    mut b = 3
+    if i < #izquierda
+      a = izquierda[i]
+    if i < #derecha
+      b = derecha[i]
+    if a > b
+      return 1
+    if a < b
+      return 0 - 1
+    i += 1
+  0
+
+best_routes = (rutas: vector<Route>, camino: string) -> vector<Route>
+  mut mejores = vector<Route>[]
+  mut mejor_puntaje = vector<int>[]
+  for ruta in rutas
+    coincidencia = matches_pattern(ruta.path(), camino)
+    if coincidencia.is_none()
+      continue
+    puntaje = pattern_score(ruta.path())
+    if #mejores == 0
+      mejores.push(ruta)
+      mejor_puntaje = puntaje
+    else
+      comparacion = compare_score(puntaje, mejor_puntaje)
+      if comparacion > 0
+        mut reinicio = vector<Route>[]
+        reinicio.push(ruta)
+        mejores = reinicio
+        mejor_puntaje = puntaje
+      else if comparacion == 0
+        mejores.push(ruta)
+  mejores
+
+route_has_method = (rutas: vector<Route>, metodo: tinta::Method) -> bool
+  for ruta in rutas
+    if ruta.method() == metodo
+      return true
+  false
+
+find_exact = (rutas: vector<Route>, metodo: tinta::Method) -> Route?
+  for ruta in rutas
+    if ruta.method() == metodo
+      return ruta
+  none
+
+allowed_methods = (rutas: vector<Route>) -> vector<tinta::Method>
+  mut salida = vector<tinta::Method>[]
+  if route_has_method(rutas, tinta::Method::Get)
+    salida.push(tinta::Method::Get)
+  if route_has_method(rutas, tinta::Method::Head) or route_has_method(rutas, tinta::Method::Get)
+    salida.push(tinta::Method::Head)
+  if route_has_method(rutas, tinta::Method::Post)
+    salida.push(tinta::Method::Post)
+  if route_has_method(rutas, tinta::Method::Put)
+    salida.push(tinta::Method::Put)
+  if route_has_method(rutas, tinta::Method::Patch)
+    salida.push(tinta::Method::Patch)
+  if route_has_method(rutas, tinta::Method::Delete)
+    salida.push(tinta::Method::Delete)
+  if route_has_method(rutas, tinta::Method::Options)
+    salida.push(tinta::Method::Options)
+  if not salida.contains(tinta::Method::Options)
+    salida.push(tinta::Method::Options)
+  salida
+
+allow_value = (metodos: vector<tinta::Method>) -> string
+  mut nombres = vector<string>[]
+  for metodo in metodos
+    nombres.push(metodo.name())
+  nombres.join(", ")
+
+match_routes = (rutas: vector<Route>, request: tinta::Request) -> MatchResult
+  camino = request.url().path()
+  candidatas = best_routes(rutas, camino)
+  if #candidatas == 0
+    return MatchResult(MatchKind::NotFound, none, params_new(), vector<tinta::Method>[])
+  permitidos = allowed_methods(candidatas)
+  if request.method() == tinta::Method::Options
+    explicita = find_exact(candidatas, tinta::Method::Options)
+    if explicita.is_some()
+      ruta = explicita.value()
+      parametros = matches_pattern(ruta.path(), camino).value_or(params_new())
+      return MatchResult(MatchKind::Found, ruta, parametros, permitidos)
+    return MatchResult(MatchKind::Found, none, params_new(), permitidos)
+  mut elegida = find_exact(candidatas, request.method())
+  if elegida.is_none() and request.method() == tinta::Method::Head
+    elegida = find_exact(candidatas, tinta::Method::Get)
+  if elegida.is_none()
+    return MatchResult(MatchKind::MethodNotAllowed, none, params_new(), permitidos)
+  ruta = elegida.value()
+  parametros = matches_pattern(ruta.path(), camino).value_or(params_new())
+  MatchResult(MatchKind::Found, ruta, parametros, permitidos)
+
+plus_to_space = (texto: string) -> string
+  mut datos = vector<byte>[]
+  for valor in encoding::bytes(texto)
+    codigo = int::try_from(valor).value_or(0)
+    if codigo == 43
+      datos.push(byte::try_from(32).value())
+    else
+      datos.push(valor)
+  encoding::from_bytes(datos).value_or(texto)
+
+decode_query_component = (texto: string) -> string
+  con_espacios = plus_to_space(texto)
+  tinta::url_decode(con_espacios).value_or(con_espacios)
+
+query_params = (consulta: string) -> Params
+  mut lista = vector<Param>[]
+  if consulta.is_empty()
+    return Params(lista)
+  for parte in consulta.split("&")
+    if parte.is_empty()
+      continue
+    posicion = parte.find("=")
+    if posicion.is_some()
+      clave = parte.substr(0, posicion.value())
+      valor = parte.substr(posicion.value() + 1, #parte - posicion.value() - 1)
+      if not clave.is_empty()
+        lista.push(Param(decode_query_component(clave), decode_query_component(valor)))
+    else
+      if not parte.is_empty()
+        lista.push(Param(decode_query_component(parte), ""))
+  Params(lista)
+
+make_route = (metodo: tinta::Method, camino: string, accion: function<(ref<Context>) -> tinta::Response>, prefijo: string, orden: size_t, middlewares: vector<Middleware>) -> RouteResult
+  fallo_camino = validate_pattern(camino)
+  if fallo_camino.is_some()
+    return RouteResult( none, fallo_camino)
+  completo = join_prefix(prefijo, camino)
+  fallo = validate_pattern(completo)
+  if fallo.is_some()
+    return RouteResult( none, fallo)
+  RouteResult(Route(metodo, completo, handler(accion), middlewares, orden), none)
+
+same_route = (izquierda: Route, derecha: Route) -> bool
+  izquierda.method() == derecha.method() and izquierda.path() == derecha.path()
+
+duplicate_route = (rutas: vector<Route>, ruta: Route) -> bool
+  for actual in rutas
+    if same_route(actual, ruta)
+      return true
+  false
+
+duplicate_route_in = (rutas: vector<Route>, ruta: Route) -> bool
+  duplicate_route(rutas, ruta)
+
+text_response = (status: int, texto: string) -> tinta::Response
+  base = tinta::response_new(status).value()
+  con_tipo = tinta::response_with_header(base, "Content-Type", "text/plain; charset=utf-8").value()
+  con_tipo.with_body(tinta::text_body(texto))
+
+not_found_response = -> tinta::Response
+  text_response(404, "no encontrado")
+
+method_not_allowed_response = (permitidos: vector<tinta::Method>) -> tinta::Response
+  base = tinta::response_new(405).value()
+  con_allow = tinta::response_with_header(base, "Allow", allow_value(permitidos)).value()
+  con_tipo = tinta::response_with_header(con_allow, "Content-Type", "text/plain; charset=utf-8").value()
+  con_tipo.with_body(tinta::text_body("método no permitido"))
+
+options_response = (permitidos: vector<tinta::Method>) -> tinta::Response
+  base = tinta::response_new(204).value()
+  tinta::response_with_header(base, "Allow", allow_value(permitidos)).value()
+
+internal_error_response = (fallo: RouteError) -> tinta::Response
+  text_response(500, "error interno: #{fallo.message()}")
+
+route_params = (ruta: Route, camino: string) -> Params
+  matches_pattern(ruta.path(), camino).value_or(params_new())

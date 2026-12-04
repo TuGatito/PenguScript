@@ -1,0 +1,8 @@
+[package]
+name = "umbral"
+version = "0.1.0"
+type = "lib"
+kind = "pengu"
+entry = "src/umbral.pengu"
+description = "Routing y middleware puros sobre tinta, sin red ni hilos"
+license = "MIT"

@@ -1,0 +1,171 @@
+realm umbral
+
+-- Router síncrono, sin red y sin hilos. Las rutas se registran con
+-- `get/post/put/patch/delete/head/options`; `dispatch` resuelve 404, 405,
+-- HEAD sobre GET y OPTIONS automático.
+
+invoke "std/string"
+invoke "std/vector"
+invoke "../../tinta/src/tinta"
+invoke "./context"
+invoke "./route"
+invoke "./router_support"
+
+rune Router
+  _routes: vector<Route>
+  _middlewares: vector<Middleware>
+  _prefix: string
+  _not_found: Handler?
+  _method_not_allowed: Handler?
+  _error_handler: ErrorHandler?
+  _next_order: size_t
+
+  constructor(routes: vector<Route> = vector<Route>[], middlewares: vector<Middleware> = vector<Middleware>[], prefix: string = "", not_found: Handler? = none, method_not_allowed: Handler? = none, error_handler: ErrorHandler? = none, next_order: size_t = 0)
+    @_routes = routes
+    @_middlewares = middlewares
+    @_prefix = prefix
+    @_not_found = not_found
+    @_method_not_allowed = method_not_allowed
+    @_error_handler = error_handler
+    @_next_order = next_order
+
+enchanting Router
+  mut add_route = (metodo: tinta::Method, camino: string, accion: function<(ref<Context>) -> tinta::Response>) -> RouteResult
+    resultado = make_route(metodo, camino, accion, @_prefix, @_next_order, @_middlewares)
+    if resultado.is_err()
+      return resultado
+    ruta = resultado.route()
+    if duplicate_route(@_routes, ruta)
+      return RouteResult( none, RouteError(RouteErrorKind::DuplicateRoute, ruta.path(), metodo.name(), "ya existe una ruta con ese método y patrón"))
+    @_routes.push(ruta)
+    @_next_order += size_t::from(1)
+    RouteResult(ruta, none)
+
+  mut get = (camino: string, accion: function<(ref<Context>) -> tinta::Response>) -> RouteResult
+    @.add_route(tinta::Method::Get, camino, accion)
+
+  mut post = (camino: string, accion: function<(ref<Context>) -> tinta::Response>) -> RouteResult
+    @.add_route(tinta::Method::Post, camino, accion)
+
+  mut put = (camino: string, accion: function<(ref<Context>) -> tinta::Response>) -> RouteResult
+    @.add_route(tinta::Method::Put, camino, accion)
+
+  mut patch = (camino: string, accion: function<(ref<Context>) -> tinta::Response>) -> RouteResult
+    @.add_route(tinta::Method::Patch, camino, accion)
+
+  mut delete = (camino: string, accion: function<(ref<Context>) -> tinta::Response>) -> RouteResult
+    @.add_route(tinta::Method::Delete, camino, accion)
+
+  mut head = (camino: string, accion: function<(ref<Context>) -> tinta::Response>) -> RouteResult
+    @.add_route(tinta::Method::Head, camino, accion)
+
+  mut options = (camino: string, accion: function<(ref<Context>) -> tinta::Response>) -> RouteResult
+    @.add_route(tinta::Method::Options, camino, accion)
+
+  group = (prefijo: string) -> Router
+    Router(vector<Route>[], @_middlewares, join_prefix(@_prefix, prefijo), @_not_found, @_method_not_allowed, @_error_handler, @_next_order)
+
+  mut use = (accion: function<(ref<Context>) -> MiddlewareDecision>) -> void
+    @_middlewares.push(middleware(accion))
+
+  mut use_middleware = (accion: Middleware) -> void
+    @_middlewares.push(accion)
+
+  mut mount = (hijo: Router) -> RouteResult
+    mut nuevas = vector<Route>[]
+    for ruta in hijo.routes()
+      candidata = Route(ruta.method(), join_prefix(@_prefix, ruta.path()), ruta.handler(), ruta.middlewares(), @_next_order + size_t::from(#nuevas))
+      fallo = validate_pattern(candidata.path())
+      if fallo.is_some()
+        return RouteResult( none, fallo)
+      if duplicate_route(@_routes, candidata) or duplicate_route(nuevas, candidata)
+        return RouteResult( none, RouteError(RouteErrorKind::DuplicateRoute, candidata.path(), candidata.method().name(), "el montaje duplica una ruta existente"))
+      nuevas.push(candidata)
+    for ruta in nuevas
+      @_routes.push(ruta)
+    @_next_order += size_t::from(#nuevas)
+    RouteResult( none, none)
+
+  mut not_found = (accion: function<(ref<Context>) -> tinta::Response>) -> void
+    @_not_found = handler(accion)
+
+  mut method_not_allowed = (accion: function<(ref<Context>) -> tinta::Response>) -> void
+    @_method_not_allowed = handler(accion)
+
+  mut error_handler = (accion: function<(ref<Context>, RouteError) -> tinta::Response>) -> void
+    @_error_handler = make_error_handler(accion)
+
+  prefix = -> string
+    @_prefix
+
+  routes = -> vector<Route>
+    @_routes
+
+  middlewares = -> vector<Middleware>
+    @_middlewares
+
+  not_found_handler = -> Handler?
+    @_not_found
+
+  method_not_allowed_handler = -> Handler?
+    @_method_not_allowed
+
+  error_handler_value = -> ErrorHandler?
+    @_error_handler
+
+  match_request = (request: tinta::Request) -> MatchResult
+    match_routes(@_routes, request)
+
+  dispatch = (request: tinta::Request) -> tinta::Response
+    resultado = match_routes(@_routes, request)
+    contexto = Context(request, resultado.params(), query_params(request.url().query()), resultado.allowed())
+    if resultado.is_not_found()
+      if @_not_found.is_some()
+        return handler_call(@_not_found.value(), ref(contexto))
+      return not_found_response()
+    if resultado.is_method_not_allowed()
+      if @_method_not_allowed.is_some()
+        return handler_call(@_method_not_allowed.value(), ref(contexto))
+      return method_not_allowed_response(resultado.allowed())
+    ruta = resultado.route()
+    if ruta.is_none()
+      return options_response(resultado.allowed())
+    elegida = ruta.value()
+    mut cortada: tinta::Response? = none
+    for capa in @_middlewares
+      decision = middleware_call(capa, ref(contexto))
+      match decision
+        when Respond(respuesta) then
+          cortada = respuesta
+        when Continue then
+          pass
+      if cortada.is_some()
+        break
+    if cortada.is_none()
+      for capa in elegida.middlewares()
+        decision = middleware_call(capa, ref(contexto))
+        match decision
+          when Respond(respuesta) then
+            cortada = respuesta
+          when Continue then
+            pass
+        if cortada.is_some()
+          break
+    if cortada.is_some()
+      return cortada.value()
+    mut respuesta = handler_call(elegida.handler(), ref(contexto))
+    if request.method() == tinta::Method::Head
+      respuesta = respuesta.with_body(tinta::empty_body())
+    respuesta
+
+router = -> Router
+  Router(vector<Route>[], vector<Middleware>[], "", none, none, none, size_t::from(0))
+
+handle_error = (router: Router, contexto: ref<Context>, fallo: RouteError) -> tinta::Response
+  mut salida = internal_error_response(fallo)
+  configurado = router.error_handler_value()
+  if configurado.is_some()
+    match configurado.value()
+      when Callback(accion) then
+        salida = accion(contexto, fallo)
+  salida

@@ -1,0 +1,56 @@
+invoke "std/int"
+invoke "std/io"
+invoke "std/time"
+invoke "std/vector"
+invoke "../../tinta/src/tinta"
+invoke "../src/umbral"
+
+estatico = (c: ref<umbral::Context>) -> tinta::Response
+  c.text("estatico")
+
+parametro = (c: ref<umbral::Context>) -> tinta::Response
+  c.text("param")
+
+comodin = (c: ref<umbral::Context>) -> tinta::Response
+  c.text("wild")
+
+peticion = (metodo: tinta::Method, ruta: string) -> tinta::Request
+  tinta::request_new(metodo, tinta::url_parse("http://local#{ruta}").value())
+
+main = ->
+  mut enrutador = umbral::router()
+  enrutador.get("/", estatico)
+  enrutador.get("/users/me", estatico)
+  enrutador.get("/users/:id", parametro)
+  enrutador.get("/files/*ruta", comodin)
+
+  pedido = peticion(tinta::Method::Get, "/users/42?x=1")
+  mut total = 0
+  mut inicio = time::monotonic_millis()
+  mut i = 0
+  while i < 2000
+    resultado = enrutador.match_request(pedido)
+    if resultado.is_found()
+      total += int::try_from(resultado.params().len()).value_or(0)
+    i += 1
+  mut fin = time::monotonic_millis()
+  io::println("match: 2000 vueltas en #{fin - inicio} ms")
+
+  inicio = time::monotonic_millis()
+  i = 0
+  while i < 2000
+    respuesta = enrutador.dispatch(pedido)
+    total += respuesta.status()
+    i += 1
+  fin = time::monotonic_millis()
+  io::println("dispatch: 2000 vueltas en #{fin - inicio} ms")
+
+  inicio = time::monotonic_millis()
+  i = 0
+  while i < 2000
+    consulta = umbral::query_params("a=1&b=2&c=hola+mundo")
+    total += int::try_from(consulta.len()).value_or(0)
+    i += 1
+  fin = time::monotonic_millis()
+  io::println("query: 2000 vueltas en #{fin - inicio} ms")
+  io::println("checksum=#{total}")

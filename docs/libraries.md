@@ -849,7 +849,7 @@ Límites transversales de la puerta:
 
 ## 10. Fase 11 — red y observabilidad
 
-Estado de F11.A.1: **`tinta` entregado; `umbral` y `faro` pendientes**. F11.A.0 fijó el alcance, la API, las
+Estado de F11.A.2: **`tinta` y `umbral` entregados; `faro` pendiente**. F11.A.0 fijó el alcance, la API, las
 dependencias, los límites y los criterios de aceptación de `tinta`, `umbral` y
 `faro`. No implementa paquetes, no añade código nativo, no crea diagnósticos
 nuevos y no anuncia una API como disponible antes de su corte y sus tests.
@@ -996,7 +996,7 @@ binding y no hay red.
 
 | Tipo | Forma | Métodos y constructores |
 | --- | --- | --- |
-| `Router` | `rune` con rutas, middleware, prefijo y handlers especiales | `router()`, `group(string)`, `use(Middleware)`, `mount(Router) -> RouteResult`, `get/post/put/patch/delete/head/options(string, Handler) -> RouteResult`, `not_found(Handler)`, `method_not_allowed(Handler)`, `error_handler(ErrorHandler)`, `routes() -> vector<Route>`, `match(tinta::Request) -> MatchResult`, `dispatch(tinta::Request) -> tinta::Response` |
+| `Router` | `rune` con rutas, middleware, prefijo y handlers especiales | `router()`, `group(string)`, `use(funcion)`, `use_middleware(Middleware)`, `mount(Router) -> RouteResult`, `get/post/put/patch/delete/head/options(string, funcion) -> RouteResult`, `not_found(funcion)`, `method_not_allowed(funcion)`, `error_handler(funcion)`, `routes() -> vector<Route>`, `match_request(tinta::Request) -> MatchResult`, `dispatch(tinta::Request) -> tinta::Response` |
 | `Route` | `rune` con método, patrón, handler y orden | `method()`, `path()`, `handler()`, `middlewares()`, `order()` |
 | `Params` | `rune` con pares nombre/valor ordenados | `get(string) -> string?`, `get_all(string) -> vector<string>`, `has(string)`, `keys()`, `len()` |
 | `Context` | `rune { request, params, query, allowed }` | `request()`, `method()`, `path()`, `param(string) -> string?`, `query(string) -> string?`, `params()`, `query_params()`, `allowed()`, `json(string) -> tinta::Response`, `text(string)`, `html(string)`, `redirect(string, int = 302)`, `status(int)`, `with_header(string, string) -> tinta::ResponseResult` |
@@ -1005,7 +1005,7 @@ binding y no hay red.
 | `MiddlewareDecision` | `omen` con `Continue`, `Respond(tinta::Response)` | `name()` |
 | `RouteErrorKind` | `omen` con `InvalidPath`, `InvalidParam`, `InvalidWildcard`, `DuplicateRoute`, `InvalidMiddleware`, `NotFound`, `MethodNotAllowed`, `Internal` | `name()` |
 | `RouteError` | `rune { kind, path, method, message }` | `kind()`, `path()`, `method()`, `message()`, `to_string()` |
-| `RouteResult` | `rune { error }` | `is_ok()`, `is_err()`, `error()` |
+| `RouteResult` | `rune { route, error }` | `is_ok()`, `is_err()`, `route()`, `error()` |
 | `MatchResult` | `rune { kind, route, params, allowed }` | `is_found()`, `is_not_found()`, `is_method_not_allowed()`, `route() -> Route?`, `params()`, `allowed()`, `kind()` |
 | `MatchKind` | `omen` con `Found`, `NotFound`, `MethodNotAllowed` | `name()` |
 
@@ -1038,13 +1038,27 @@ Contrato de matching:
   revisará en F11.B si el transporte lo necesita.
 - `group(prefijo)` devuelve un router hijo con el prefijo compuesto y copia
   del middleware actual. Sus rutas se incorporan al padre con `mount`, que
-  compone prefijos y conserva el orden de registro. `mount` detecta ciclos de
-  prefijo y rutas duplicadas con `RouteError`.
+  compone prefijos y conserva el orden de registro. `mount` detecta rutas
+  duplicadas con `RouteError`; el valor copiado evita ciclos de identidad.
 - `error_handler` configura el handler de errores internos; `handle_error`
   (función libre) lo invoca con un `RouteError` y, si no hay uno propio,
   devuelve un 500 de texto. No hay excepciones del lenguaje que capturar.
 - `dispatch` es síncrono, no abre hilos, no hace E/S y no consulta el reloj.
   No hay servidor, sockets, TLS, parseo de wire ni cliente HTTP en F11.A.
+
+Implementación F11.A.2: `packages/umbral` es `kind = "pengu"` y depende de
+`tinta` mediante la importación relativa del monorepo; no declara `[native]`,
+no expone `unsafe`, `raw<T>` ni `extern` y no contiene red, hilos ni servidor.
+La API entrega `Router`, `Route`, `Params`, `Context`, `Handler`, `Middleware`,
+`MiddlewareDecision`, `ErrorHandler`, `RouteErrorKind`/`RouteError`,
+`RouteResult`, `MatchKind`/`MatchResult`, `router`, `param`, `params_new`,
+`middleware`, `handler`, `handle_error`, `continue_decision`,
+`respond_decision` y `allow_value`. `match_request` sustituye a `match`
+porque `match` es palabra clave; los registros aceptan funciones y las envuelven
+en `Handler`. La suite cubre prioridad, params y query, middleware en orden y
+cortocircuito, 404/405, HEAD/OPTIONS, grupos, mount, errores de registro y
+paridad C++/JavaScript. `tests/packages/umbral.test.ts` ejecuta la suite, el
+ejemplo, la auditoría y las comprobaciones de paquete puro y dependencia.
 
 ### 10.5 `faro` — observabilidad pura
 
@@ -1137,7 +1151,7 @@ Criterios transversales de F11.A:
 | --- | --- | --- |
 | F11.A.0 | Este contrato y el test de documentación | Sin implementación, sin nativos, sin diagnósticos nuevos |
 | F11.A.1 | `tinta` núcleo puro | **Completado**: URL, headers, bodies, mensajes, errores, tests C++/JS, docs, ejemplo y benchmark |
-| F11.A.2 | `umbral` puro | **Pendiente**: router, matching, middleware, 404/405, HEAD/OPTIONS, docs, ejemplo y benchmark |
+| F11.A.2 | `umbral` puro | **Completado**: router, matching, middleware, 404/405, HEAD/OPTIONS, docs, ejemplo y benchmark |
 | F11.A.3 | `faro` puro | **Pendiente**: métricas, spans, exporters, límites, docs, ejemplo y benchmark |
 | F11.A.4 | Integración y puerta F11.A | **Pendiente**: ejemplo conjunto sin red, runner de benchmarks, tests de integración y gate documental |
 

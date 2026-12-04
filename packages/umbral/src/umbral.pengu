@@ -1,0 +1,11 @@
+realm umbral
+
+-- API pública de `umbral`: routing y middleware puros de F11.A.
+--
+-- El paquete no declara `[native]`, no expone `unsafe`, `raw<T>` ni `extern`
+-- y no contiene red, hilos ni servidor. Depende del núcleo puro de `tinta`.
+
+invoke "./context"
+invoke "./route"
+invoke "./router_support"
+invoke "./router"

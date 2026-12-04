@@ -1,0 +1,169 @@
+realm umbral
+
+-- Rutas, errores de registro y resultado de matching.
+
+invoke "std/assert"
+invoke "std/string"
+invoke "std/vector"
+invoke "../../tinta/src/tinta"
+invoke "./context"
+
+omen RouteErrorKind
+  InvalidPath
+  InvalidParam
+  InvalidWildcard
+  DuplicateRoute
+  InvalidMiddleware
+  NotFound
+  MethodNotAllowed
+  Internal
+
+enchanting RouteErrorKind
+  name = -> string
+    match @
+      when InvalidPath then "invalid_path"
+      when InvalidParam then "invalid_param"
+      when InvalidWildcard then "invalid_wildcard"
+      when DuplicateRoute then "duplicate_route"
+      when InvalidMiddleware then "invalid_middleware"
+      when NotFound then "not_found"
+      when MethodNotAllowed then "method_not_allowed"
+      when Internal then "internal"
+
+rune RouteError
+  _kind: RouteErrorKind
+  _path: string
+  _method: string
+  _message: string
+
+  constructor(kind: RouteErrorKind, path: string, method: string, message: string)
+    @_kind = kind
+    @_path = path
+    @_method = method
+    @_message = message
+
+enchanting RouteError
+  kind = -> RouteErrorKind
+    @_kind
+
+  path = -> string
+    @_path
+
+  method = -> string
+    @_method
+
+  message = -> string
+    @_message
+
+  to_string = -> string
+    if @_path.is_empty()
+      "#{@_kind.name()}: #{@_message}"
+    else
+      "#{@_kind.name()} en «#{@_path}»: #{@_message}"
+
+rune Route
+  _method: tinta::Method
+  _path: string
+  _handler: Handler
+  _middlewares: vector<Middleware>
+  _order: size_t
+
+  constructor(method: tinta::Method, path: string, handler: Handler, middlewares: vector<Middleware>, order: size_t)
+    @_method = method
+    @_path = path
+    @_handler = handler
+    @_middlewares = middlewares
+    @_order = order
+
+enchanting Route
+  method = -> tinta::Method
+    @_method
+
+  path = -> string
+    @_path
+
+  handler = -> Handler
+    @_handler
+
+  middlewares = -> vector<Middleware>
+    @_middlewares
+
+  order = -> size_t
+    @_order
+
+rune RouteResult
+  _route: Route?
+  _error: RouteError?
+
+  constructor(route: Route?, error: RouteError?)
+    @_route = route
+    @_error = error
+
+enchanting RouteResult
+  is_ok = -> bool
+    @_error.is_none()
+
+  is_err = -> bool
+    @_error.is_some()
+
+  route = -> Route
+    if @_error.is_some()
+      assert::fail("RouteResult::route sobre un error")
+    @_route.value()
+
+  error = -> RouteError
+    if @_route.is_some()
+      assert::fail("RouteResult::error sobre un valor")
+    @_error.value()
+
+omen MatchKind
+  Found
+  NotFound
+  MethodNotAllowed
+
+enchanting MatchKind
+  name = -> string
+    match @
+      when Found then "found"
+      when NotFound then "not_found"
+      when MethodNotAllowed then "method_not_allowed"
+
+rune MatchResult
+  _kind: MatchKind
+  _route: Route?
+  _params: Params
+  _allowed: vector<tinta::Method>
+
+  constructor(kind: MatchKind, route: Route?, params: Params, allowed: vector<tinta::Method>)
+    @_kind = kind
+    @_route = route
+    @_params = params
+    @_allowed = allowed
+
+enchanting MatchResult
+  kind = -> MatchKind
+    @_kind
+
+  is_found = -> bool
+    @_kind == MatchKind::Found
+
+  is_not_found = -> bool
+    @_kind == MatchKind::NotFound
+
+  is_method_not_allowed = -> bool
+    @_kind == MatchKind::MethodNotAllowed
+
+  route = -> Route?
+    @_route
+
+  params = -> Params
+    @_params
+
+  allowed = -> vector<tinta::Method>
+    @_allowed
+
+omen ErrorHandler
+  Callback(function<(ref<Context>, RouteError) -> tinta::Response>)
+
+make_error_handler = (accion: function<(ref<Context>, RouteError) -> tinta::Response>) -> ErrorHandler
+  ErrorHandler::Callback(accion)

@@ -1,0 +1,209 @@
+invoke "std/io"
+invoke "std/string"
+invoke "std/test"
+invoke "std/vector"
+invoke "../../tinta/src/tinta"
+invoke "../src/umbral"
+
+raiz = (c: ref<umbral::Context>) -> tinta::Response
+  c.text("raiz")
+
+salud = (c: ref<umbral::Context>) -> tinta::Response
+  c.text("ok")
+
+estatico = (c: ref<umbral::Context>) -> tinta::Response
+  c.text("estatico")
+
+parametro = (c: ref<umbral::Context>) -> tinta::Response
+  c.text("param:#{c.param("id").value_or("")}")
+
+comodin = (c: ref<umbral::Context>) -> tinta::Response
+  c.text("wild:#{c.param("ruta").value_or("")}")
+
+consulta = (c: ref<umbral::Context>) -> tinta::Response
+  c.text("q:#{c.query("q").value_or("")}:#{c.query("doble").value_or("")}")
+
+cuerpo = (c: ref<umbral::Context>) -> tinta::Response
+  c.json("{\"ok\":true}")
+
+rojo = (c: ref<umbral::Context>) -> tinta::Response
+  c.html("<b>rojo</b>")
+
+desvio = (c: ref<umbral::Context>) -> tinta::Response
+  c.redirect("/destino", 307)
+
+recurso = (c: ref<umbral::Context>) -> tinta::Response
+  c.text("cuerpo")
+
+cabeza = (c: ref<umbral::Context>) -> tinta::Response
+  c.text("explicito")
+
+opciones = (c: ref<umbral::Context>) -> tinta::Response
+  c.text("opciones")
+
+nuevo_404 = (c: ref<umbral::Context>) -> tinta::Response
+  c.status(404).value().with_body(tinta::text_body("no-custom"))
+
+nuevo_405 = (c: ref<umbral::Context>) -> tinta::Response
+  c.status(405).value().with_body(tinta::text_body("metodo-custom"))
+
+error_500 = (c: ref<umbral::Context>, fallo: umbral::RouteError) -> tinta::Response
+  c.status(500).value().with_body(tinta::text_body("error:#{fallo.kind().name()}"))
+
+mw_primero = (c: ref<umbral::Context>) -> umbral::MiddlewareDecision
+  if c.path() == "/orden"
+    return umbral::respond_decision(c.text("primero"))
+  umbral::continue_decision()
+
+mw_segundo = (c: ref<umbral::Context>) -> umbral::MiddlewareDecision
+  umbral::respond_decision(c.text("segundo"))
+
+mw_continuar = (c: ref<umbral::Context>) -> umbral::MiddlewareDecision
+  umbral::continue_decision()
+
+peticion = (metodo: tinta::Method, ruta: string) -> tinta::Request
+  tinta::request_new(metodo, tinta::url_parse("http://local#{ruta}").value())
+
+texto_de = (respuesta: tinta::Response) -> string
+  tinta::body_as_text(respuesta.body()).value_or("")
+
+main = ->
+  -- 404 y 405 por defecto.
+  mut r = umbral::router()
+  test::is_true(r.get("/", raiz).is_ok())
+  test::is_true(r.get("/salud", salud).is_ok())
+  test::is_true(r.get("/users/:id", parametro).is_ok())
+  test::is_true(r.post("/users/:id", parametro).is_ok())
+  test::is_true(r.get("/users/me", estatico).is_ok())
+  test::is_true(r.get("/files/*ruta", comodin).is_ok())
+  test::is_true(r.get("/buscar", consulta).is_ok())
+  test::is_true(r.get("/json", cuerpo).is_ok())
+  test::is_true(r.get("/html", rojo).is_ok())
+  test::is_true(r.get("/desvio", desvio).is_ok())
+  test::is_true(r.get("/recurso", recurso).is_ok())
+  test::is_true(r.head("/explicito", cabeza).is_ok())
+  test::is_true(r.options("/opciones", opciones).is_ok())
+  test::equal<size_t>(#r.routes(), size_t::from(13))
+
+  raiz_resp = r.dispatch(peticion(tinta::Method::Get, "/"))
+  test::equal<int>(raiz_resp.status(), 200)
+  test::equal<string>(texto_de(raiz_resp), "raiz")
+  test::equal<string>(raiz_resp.headers().get("content-type").value(), "text/plain; charset=utf-8")
+
+  -- 404 separado de 405.
+  falta = r.dispatch(peticion(tinta::Method::Get, "/no-existe"))
+  test::equal<int>(falta.status(), 404)
+  no_metodo = r.dispatch(peticion(tinta::Method::Delete, "/users/42"))
+  test::equal<int>(no_metodo.status(), 405)
+  test::equal<string>(no_metodo.headers().get("allow").value(), "GET, HEAD, POST, OPTIONS")
+
+  -- Prioridad estático > param > wildcard.
+  test::equal<string>(texto_de(r.dispatch(peticion(tinta::Method::Get, "/users/me"))), "estatico")
+  test::equal<string>(texto_de(r.dispatch(peticion(tinta::Method::Get, "/users/42"))), "param:42")
+  test::equal<string>(texto_de(r.dispatch(peticion(tinta::Method::Get, "/users/42/"))), "param:42")
+  test::equal<string>(texto_de(r.dispatch(peticion(tinta::Method::Get, "/files/a/b/c"))), "wild:a/b/c")
+  test::equal<string>(texto_de(r.dispatch(peticion(tinta::Method::Get, "/files"))), "wild:")
+  test::equal<int>(r.dispatch(peticion(tinta::Method::Get, "/Users/42")).status(), 404)
+
+  -- Parámetros decodificados y query con múltiples valores.
+  test::equal<string>(texto_de(r.dispatch(peticion(tinta::Method::Get, "/users/a%20b"))), "param:a b")
+  consulta_resp = r.dispatch(peticion(tinta::Method::Get, "/buscar?q=hola+mundo&doble=1&doble=2"))
+  test::equal<string>(texto_de(consulta_resp), "q:hola mundo:1")
+  match_buscar = r.match_request(peticion(tinta::Method::Get, "/buscar?q=x"))
+  test::equal<string>(match_buscar.kind().name(), "found")
+  test::is_none(match_buscar.params().get("q"))
+  test::equal<string>(match_buscar.route().value().path(), "/buscar")
+
+  -- 405 no cae a una ruta menos específica.
+  borrar_estatico = r.match_request(peticion(tinta::Method::Delete, "/users/me"))
+  test::equal<string>(borrar_estatico.kind().name(), "method_not_allowed")
+  test::equal<string>(umbral::allow_value(borrar_estatico.allowed()), "GET, HEAD, OPTIONS")
+
+  -- Cuerpo, HTML y redirección.
+  json_resp = r.dispatch(peticion(tinta::Method::Get, "/json"))
+  test::equal<string>(json_resp.headers().get("content-type").value(), "application/json")
+  test::equal<string>(texto_de(json_resp), "{\"ok\":true}")
+  html_resp = r.dispatch(peticion(tinta::Method::Get, "/html"))
+  test::equal<string>(html_resp.headers().get("content-type").value(), "text/html; charset=utf-8")
+  desvio_resp = r.dispatch(peticion(tinta::Method::Get, "/desvio"))
+  test::equal<int>(desvio_resp.status(), 307)
+  test::equal<string>(desvio_resp.headers().get("location").value(), "/destino")
+  test::is_true(tinta::body_is_blank(desvio_resp.body()))
+
+  -- HEAD cae sobre GET y vacía el cuerpo; HEAD explícito gana.
+  head_resp = r.dispatch(peticion(tinta::Method::Head, "/recurso"))
+  test::equal<int>(head_resp.status(), 200)
+  test::is_true(tinta::body_is_blank(head_resp.body()))
+  head_explicito = r.dispatch(peticion(tinta::Method::Head, "/explicito"))
+  test::is_true(tinta::body_is_blank(head_explicito.body()))
+
+  -- OPTIONS automático y OPTIONS explícito.
+  opciones_auto = r.dispatch(peticion(tinta::Method::Options, "/users/42"))
+  test::equal<int>(opciones_auto.status(), 204)
+  test::equal<string>(opciones_auto.headers().get("allow").value(), "GET, HEAD, POST, OPTIONS")
+  test::is_true(tinta::body_is_blank(opciones_auto.body()))
+  opciones_explicitas = r.dispatch(peticion(tinta::Method::Options, "/opciones"))
+  test::equal<int>(opciones_explicitas.status(), 200)
+  test::equal<string>(texto_de(opciones_explicitas), "opciones")
+
+  -- Middleware en orden y cortocircuito.
+  mut orden = umbral::router()
+  orden.get("/orden", raiz)
+  orden.use(mw_primero)
+  orden.use(mw_segundo)
+  test::equal<string>(texto_de(orden.dispatch(peticion(tinta::Method::Get, "/orden"))), "primero")
+  mut continuo = umbral::router()
+  continuo.get("/orden", raiz)
+  continuo.use(mw_continuar)
+  test::equal<string>(texto_de(continuo.dispatch(peticion(tinta::Method::Get, "/orden"))), "raiz")
+
+  -- Group y mount.
+  mut padre = umbral::router()
+  mut hijo = padre.group("/api")
+  test::is_true(hijo.get("/estado", salud).is_ok())
+  test::equal<string>(hijo.prefix(), "/api")
+  test::is_true(padre.mount(hijo).is_ok())
+  test::equal<string>(texto_de(padre.dispatch(peticion(tinta::Method::Get, "/api/estado"))), "ok")
+  test::equal<int>(padre.dispatch(peticion(tinta::Method::Get, "/estado")).status(), 404)
+  test::equal<string>(padre.mount(hijo).error().kind().name(), "duplicate_route")
+
+  -- 404 y 405 personalizados.
+  mut costumbres = umbral::router()
+  costumbres.get("/solo-get", raiz)
+  costumbres.not_found(nuevo_404)
+  costumbres.method_not_allowed(nuevo_405)
+  test::equal<string>(texto_de(costumbres.dispatch(peticion(tinta::Method::Get, "/nada"))), "no-custom")
+  test::equal<string>(texto_de(costumbres.dispatch(peticion(tinta::Method::Post, "/solo-get"))), "metodo-custom")
+
+  -- Error handler explícito.
+  mut errores = umbral::router()
+  errores.error_handler(error_500)
+  contexto_error = umbral::Context(peticion(tinta::Method::Get, "/"), umbral::params_new(), umbral::params_new(), vector<tinta::Method>[])
+  fallo = umbral::RouteError(umbral::RouteErrorKind::Internal, "/", "GET", "prueba")
+  respuesta_error = umbral::handle_error(errores, ref(contexto_error), fallo)
+  test::equal<int>(respuesta_error.status(), 500)
+  test::equal<string>(texto_de(respuesta_error), "error:internal")
+
+  -- Errores de registro.
+  mut invalido = umbral::router()
+  test::equal<string>(invalido.get("sin-barra", raiz).error().kind().name(), "invalid_path")
+  test::equal<string>(invalido.get("/a//b", raiz).error().kind().name(), "invalid_path")
+  test::equal<string>(invalido.get("/a/:id.x", raiz).error().kind().name(), "invalid_param")
+  test::equal<string>(invalido.get("/a/:", raiz).error().kind().name(), "invalid_param")
+  test::equal<string>(invalido.get("/a/*resto/b", raiz).error().kind().name(), "invalid_wildcard")
+  test::equal<string>(invalido.get("/a/*", raiz).error().kind().name(), "invalid_wildcard")
+  test::equal<string>(invalido.get("/a?x=1", raiz).error().kind().name(), "invalid_path")
+  test::is_true(invalido.get("/ok", raiz).is_ok())
+  test::equal<string>(invalido.get("/ok", raiz).error().kind().name(), "duplicate_route")
+
+  -- Contexto expone método, ruta y allowed.
+  pedido = peticion(tinta::Method::Get, "/users/7")
+  coincidencia = r.match_request(pedido)
+  contexto = umbral::Context(pedido, coincidencia.params(), umbral::query_params("x=1&x=2"), coincidencia.allowed())
+  test::equal<string>(contexto.method().name(), "GET")
+  test::equal<string>(contexto.path(), "/users/7")
+  test::equal<string>(contexto.param("id").value(), "7")
+  test::equal<string>(contexto.query("x").value(), "1")
+  test::equal<size_t>(contexto.query_params().get_all("x").size(), size_t::from(2))
+  test::equal<string>(contexto.request().url().path(), "/users/7")
+  test::equal<string>(coincidencia.kind().name(), "found")
