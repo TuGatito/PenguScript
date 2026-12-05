@@ -1,0 +1,105 @@
+invoke "std/int"
+invoke "std/os"
+invoke "std/string"
+invoke "std/test"
+invoke "std/vector"
+invoke "../src/cpp"
+
+-- Integración del proxy HTTP de F11.B.2f contra un proxy local real.
+--
+-- Argumentos después de `--`:
+--   <puerto_destino> <puerto_proxy> <puerto_proxy_caido>
+--
+-- `tests/packages/tinta_client.test.ts` levanta un proxy que reenvía `/get`,
+-- `/echo` y `/request-headers` al destino y responde directamente a las rutas
+-- `/proxy/*` y `/pool/*`. El proxy registra el request-target absoluto, las
+-- cabeceras y las conexiones aceptadas.
+
+texto_stream = ( mut stream: tinta::ResponseStream, maximo: int) -> string
+  mut acumulado = vector<uint8_t>[]
+  mut fin = false
+  while not fin
+    trozo = stream.read(maximo)
+    if trozo.is_err()
+      return "error:#{trozo.error().kind().name()}"
+    for valor in trozo.value()
+      acumulado.push(valor)
+    fin = trozo.eof()
+  tinta::body_bytes_text(acumulado).value_or("")
+
+main = ->
+  argumentos = os::args()
+  if argumentos.size() < size_t::from(4)
+    test::is_true( false, "faltan argumentos: <puerto_destino> <puerto_proxy> <puerto_proxy_caido>")
+  puerto_destino = argumentos[1].to_int().value_or(0)
+  puerto_proxy = argumentos[2].to_int().value_or(0)
+  puerto_caido = argumentos[3].to_int().value_or(0)
+  test::is_true(puerto_destino > 0, "el puerto destino debe ser válido")
+  test::is_true(puerto_proxy > 0, "el puerto del proxy debe ser válido")
+  test::is_true(puerto_caido > 0, "el puerto caído debe ser válido")
+  base = "http://127.0.0.1:#{puerto_destino}"
+  proxy_url = tinta::url_parse("http://127.0.0.1:#{puerto_proxy}").value()
+  proxy = tinta::proxy_http(proxy_url)
+  cliente = tinta::client().with_base_url(base).with_proxy(proxy)
+  -- GET y POST atraviesan el proxy; el destino ve el `Host` del destino y las
+  -- cabeceras del usuario, no las del proxy.
+  respuesta = cliente.get("/get").value()
+  test::equal<int>(respuesta.status(), 200, "proxy: estado del GET")
+  test::equal<string>(respuesta.text().value_or(""), "hola", "proxy: cuerpo del GET")
+  eco = cliente.post("/echo", tinta::text_body("hola proxy")).value()
+  test::equal<string>(eco.text().value_or(""), "hola proxy", "proxy: POST reenviado")
+  personalizado = cliente.with_header("X-Usuario", "tinta").get("/request-headers").value()
+  vistas = personalizado.text().value_or("")
+  test::is_true(vistas.contains("x-usuario: tinta"), vistas)
+  test::is_true(vistas.contains("host: 127.0.0.1:#{puerto_destino}"), vistas)
+
+  -- `NoProxy` es modo directo: no toca el proxy.
+  sin_proxy = tinta::client().with_base_url(base).with_proxy(tinta::proxy_no_proxy(vector<string>["127.0.0.1"]))
+  test::equal<string>(sin_proxy.get("/get").value().text().value_or(""), "hola", "proxy: NoProxy va directo")
+
+  -- HTTPS con proxy y proxy HTTPS quedan fuera de este corte.
+  test::equal<string>(cliente.get("https://example.com/").error().kind().name(), "proxy_connect_unsupported", "proxy: https no soportado")
+  test::equal<string>(tinta::client().with_proxy(tinta::proxy_https(tinta::url_parse("https://127.0.0.1:#{puerto_proxy}").value())).get("http://127.0.0.1:#{puerto_destino}/get").error().kind().name(), "proxy_connect_unsupported", "proxy: Https no soportado")
+
+  -- Proxy caído y autenticación de proxy no soportada.
+  caido = tinta::client().with_base_url(base).with_proxy(tinta::proxy_http(tinta::url_parse("http://127.0.0.1:#{puerto_caido}").value()))
+  test::equal<string>(caido.get("/get").error().kind().name(), "connection_refused", "proxy: conexión rechazada")
+  auth = cliente.with_header("Proxy-Authorization", "Basic c2VjcmV0").get("/get")
+  test::is_true(auth.is_err(), "proxy: Proxy-Authorization se rechaza")
+  test::equal<string>(auth.error().kind().name(), "invalid_request", "proxy: error de autenticación")
+  test::is_true(auth.error().message().contains("Proxy-Authorization"), auth.error().to_string())
+
+  -- Redirects a través del proxy: el Location relativo se resuelve contra el
+  -- destino y el segundo salto también usa el proxy.
+  redirigido = cliente.get("/proxy/redirect").value()
+  test::equal<int>(redirigido.status(), 200, "proxy: estado del redirect")
+  test::equal<string>(redirigido.text().value_or(""), "redirected", "proxy: redirect seguido")
+
+  -- Cookies a través del proxy: el jar guarda la Set-Cookie y la envía al
+  -- mismo origen en la siguiente petición.
+  mut sesion = tinta::client_session(tinta::client().with_base_url(base).with_proxy(proxy).with_header("X-Proxy-Tag", "proxy-cookie"))
+  test::equal<int>(sesion.get("/proxy/cookie/set").value().status(), 200, "proxy: Set-Cookie")
+  test::equal<string>(sesion.get("/proxy/cookie/echo").value().text().value_or(""), "proxied=1", "proxy: cookie enviada")
+
+  -- Pool a través del proxy: dos GET reutilizan una conexión al proxy.
+  mut pool = tinta::client_session(tinta::client().with_base_url(base).with_proxy(proxy).with_header("X-Proxy-Tag", "proxy-pool"))
+  test::equal<string>(pool.get("/pool/get").value().text().value_or(""), "pool", "proxy pool: primer GET")
+  test::equal<string>(pool.get("/pool/get").value().text().value_or(""), "pool", "proxy pool: segundo GET")
+  test::equal<int>(int::try_from(pool.idle_connections()).value_or(-1), 1, "proxy pool: una conexión ociosa")
+  pool.close()
+  test::equal<int>(int::try_from(pool.idle_connections()).value_or(-1), 0, "proxy pool: close vacía el pool")
+
+  -- Streaming a través del proxy, con y sin pool.
+  abierto = cliente.open_stream(tinta::Method::Get, "/get", tinta::empty_body())
+  test::is_true(abierto.is_ok(), "proxy stream: abrir")
+  mut stream = abierto.value()
+  test::equal<string>(texto_stream( mut stream, 2), "hola", "proxy stream: cuerpo")
+  stream.close()
+  mut pool_stream = tinta::client_session(tinta::client().with_base_url(base).with_proxy(proxy).with_header("X-Proxy-Tag", "proxy-pool-stream"))
+  abierto_pool = pool_stream.open_stream(tinta::Method::Get, "/pool/get", tinta::empty_body())
+  test::is_true(abierto_pool.is_ok(), "proxy pool stream: abrir")
+  mut stream_pool = abierto_pool.value()
+  test::equal<string>(texto_stream( mut stream_pool, 2), "pool", "proxy pool stream: cuerpo")
+  test::equal<int>(int::try_from(pool_stream.idle_connections()).value_or(-1), 1, "proxy pool stream: conexión devuelta")
+  test::equal<string>(pool_stream.get("/pool/get").value().text().value_or(""), "pool", "proxy pool stream: reutiliza")
+  pool_stream.close()

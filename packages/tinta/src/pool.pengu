@@ -107,6 +107,14 @@ pool_key = (url: Url, tls: TlsOptions) -> string
   else
     "http|#{url.host_name()}|#{url.port()}"
 
+-- Clave de una conexión abierta a un proxy HTTP para un destino concreto. Se
+-- separa del origen directo y del proxy TLS para que una sesión nunca mezcle
+-- un socket que habla con el proxy con otro que habla con el servidor.
+-- Incluye el destino porque el pool conserva la semántica por origen; un
+-- cambio de host, puerto o esquema impide reutilizar.
+proxy_pool_key = (proxy_url: Url, url: Url) -> string
+  "proxy-http|#{proxy_url.host_name()}|#{proxy_url.port()}|#{url.scheme()}|#{url.host_name()}|#{url.port()}"
+
 rune ClientPool
   _options: PoolOptions
   _entries: vector<PoolEntry>

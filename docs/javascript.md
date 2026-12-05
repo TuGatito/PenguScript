@@ -270,7 +270,14 @@ Esta API no existe en JavaScript: `Client.open_stream`, `ClientSession`,
 es `fetch`/`Promise` y los streams del host (Node, Bun o navegador), sin
 `ResponseStream` de `tinta` ni pool controlable. La capa JS conserva el error
 `tls_unsupported` del núcleo y el cliente JavaScript con `fetch`/`Promise`
-llegará en un corte posterior.
+llegará en un corte posterior. **F11.B.2f** añade `Proxy` al núcleo portable
+(`None`, `Http(Url)`, `Https(Url)` y `NoProxy(vector<string>)`) con
+`proxy_name`, `proxy_url`, `proxy_mode`, `proxy_bypasses` y `validate_proxy`;
+el tipo y el matching compilan en JavaScript, pero el transporte que aplica el
+proxy sigue siendo exclusivo de C++. No se leen variables de entorno: la
+configuración es explícita con `Client.with_proxy`. `NoProxy` usa matching
+exacto o por sufijo con punto y no interpreta comodines ni puertos. Un programa
+que use `Client`/`ClientSession` con proxy y `--target js` responde `E0812`.
 
 El servidor HTTP no existe en JavaScript. Las APIs de servidor (`server`,
 `ServerConfig`, `Server` y `accept_request`) responderán `E0812` con una nota

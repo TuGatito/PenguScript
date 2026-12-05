@@ -6,7 +6,9 @@ realm tinta
 -- gzip y deflate y, con `ClientSession`, mantiene una cookie jar explícita y un
 -- pool de conexiones keep-alive de la propia sesión. F11.B.2e añade
 -- `open_stream`, que devuelve `ResponseStream` tras las cabeceras y entrega el
--- cuerpo por bloques. No hay proxy, streaming de petición, servidor TLS,
+-- cuerpo por bloques. F11.B.2f añade `Proxy`: un proxy HTTP para destinos
+-- `http://` con request-target absoluto y sin leer variables de entorno; no hay
+-- `CONNECT` ni proxy HTTPS/TLS. No hay streaming de petición, servidor TLS,
 -- cookies globales ni pool global. `Client` sigue siendo el cliente sin
 -- estado: cada petición abre una conexión y envía `Connection: close`. Una
 -- `ClientSession` reutiliza conexiones HTTP/1.1 si el servidor no pide
@@ -24,6 +26,7 @@ invoke "./client_stream"
 invoke "./tls_types"
 invoke "./pool_types"
 invoke "./pool"
+invoke "./proxy"
 
 const DEFAULT_TIMEOUT_MS = 30000
 const DEFAULT_MAX_BODY = 16777216
@@ -40,8 +43,9 @@ rune Client
   _closed: bool
   _redirects: RedirectPolicy
   _compression: bool
+  _proxy: Proxy
 
-  constructor(base: Url?, headers: Headers, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, error: HttpError?, closed: bool, redirects: RedirectPolicy = RedirectPolicy::Follow(DEFAULT_REDIRECT_LIMIT), compression: bool = true)
+  constructor(base: Url?, headers: Headers, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, error: HttpError?, closed: bool, redirects: RedirectPolicy = RedirectPolicy::Follow(DEFAULT_REDIRECT_LIMIT), compression: bool = true, proxy: Proxy = Proxy::None)
     @_base = base
     @_headers = headers
     @_timeout_ms = timeout_ms
@@ -52,6 +56,7 @@ rune Client
     @_closed = closed
     @_redirects = redirects
     @_compression = compression
+    @_proxy = proxy
 
 enchanting Client
   base_url = -> string
@@ -88,6 +93,11 @@ enchanting Client
   compression = -> bool
     @_compression
 
+  -- Configuración de proxy activa. Por defecto `None`; no se leen variables
+  -- de entorno.
+  proxy = -> Proxy
+    @_proxy
+
   is_closed = -> bool
     @_closed
 
@@ -96,23 +106,23 @@ enchanting Client
   with_base_url = (texto: string) -> Client
     resultado = url_parse(texto)
     if resultado.is_err()
-      return Client( none, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, resultado.error(), @_closed, @_redirects, @_compression)
-    Client(resultado.value(), @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, @_error, @_closed, @_redirects, @_compression)
+      return Client( none, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, resultado.error(), @_closed, @_redirects, @_compression, @_proxy)
+    Client(resultado.value(), @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, @_error, @_closed, @_redirects, @_compression, @_proxy)
 
   with_header = (nombre: string, valor: string) -> Client
     mut cabeceras = @_headers
     resultado = cabeceras.add(nombre, valor)
     if resultado.is_err()
-      return Client(@_base, cabeceras, @_timeout_ms, @_max_body, @_max_header, @_tls, resultado.error(), @_closed, @_redirects, @_compression)
-    Client(@_base, cabeceras, @_timeout_ms, @_max_body, @_max_header, @_tls, @_error, @_closed, @_redirects, @_compression)
+      return Client(@_base, cabeceras, @_timeout_ms, @_max_body, @_max_header, @_tls, resultado.error(), @_closed, @_redirects, @_compression, @_proxy)
+    Client(@_base, cabeceras, @_timeout_ms, @_max_body, @_max_header, @_tls, @_error, @_closed, @_redirects, @_compression, @_proxy)
 
   with_headers = (cabeceras: Headers) -> Client
-    Client(@_base, cabeceras, @_timeout_ms, @_max_body, @_max_header, @_tls, @_error, @_closed, @_redirects, @_compression)
+    Client(@_base, cabeceras, @_timeout_ms, @_max_body, @_max_header, @_tls, @_error, @_closed, @_redirects, @_compression, @_proxy)
 
   -- Sustituye la configuración TLS. El valor por defecto usa las CAs del
   -- sistema y anuncia `http/1.1`; la verificación no se puede desactivar.
   with_tls = (opciones: TlsOptions) -> Client
-    Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, opciones, @_error, @_closed, @_redirects, @_compression)
+    Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, opciones, @_error, @_closed, @_redirects, @_compression, @_proxy)
 
   -- Sustituye la política de redirects. Un `Follow(n)` fuera de 1..20 no
   -- lanza: la primera petición devuelve `invalid_limit`. `None` y `Manual`
@@ -120,35 +130,46 @@ enchanting Client
   with_redirects = (politica: RedirectPolicy) -> Client
     fallo = validate_redirect_policy(politica)
     if fallo.is_some()
-      return Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, fallo, @_closed, @_redirects, @_compression)
-    Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, @_error, @_closed, politica, @_compression)
+      return Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, fallo, @_closed, @_redirects, @_compression, @_proxy)
+    Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, @_error, @_closed, politica, @_compression, @_proxy)
+
+  -- Sustituye la configuración de proxy. No lee variables de entorno. Un
+  -- proxy `Http` malformado no lanza: la primera petición devuelve el error de
+  -- configuración. Un destino `https://` con proxy y un proxy `Https` quedan
+  -- fuera de este corte y devuelven `proxy_connect_unsupported`; `CONNECT`
+  -- llegará en un corte posterior.
+  with_proxy = (configuracion: Proxy) -> Client
+    fallo = validate_proxy(configuracion)
+    if fallo.is_some()
+      return Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, fallo, @_closed, @_redirects, @_compression, @_proxy)
+    Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, @_error, @_closed, @_redirects, @_compression, configuracion)
 
   -- Activa o desactiva la negociación y decodificación gzip/deflate. Con
   -- `false` se envía `Accept-Encoding: identity` si el usuario no fijó otra
   -- cabecera y una respuesta comprimida devuelve `unsupported_encoding` en
   -- lugar de descomprimirse en silencio.
   with_compression = (activa: bool) -> Client
-    Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, @_error, @_closed, @_redirects, activa)
+    Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, @_error, @_closed, @_redirects, activa, @_proxy)
 
   -- Aplica el mismo plazo a conexión, handshake TLS, lectura y escritura. El
   -- máximo es 10 minutos para que un error de configuración no quede oculto.
   with_timeout = (milisegundos: int) -> Client
     if milisegundos <= 0 or milisegundos > 600000
       error = HttpError(HttpErrorKind::InvalidTimeout, "el timeout debe estar entre 1 y 600000 ms", "#{milisegundos}")
-      return Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, error, @_closed, @_redirects, @_compression)
-    Client(@_base, @_headers, milisegundos, @_max_body, @_max_header, @_tls, @_error, @_closed, @_redirects, @_compression)
+      return Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, error, @_closed, @_redirects, @_compression, @_proxy)
+    Client(@_base, @_headers, milisegundos, @_max_body, @_max_header, @_tls, @_error, @_closed, @_redirects, @_compression, @_proxy)
 
   with_max_body = (bytes: size_t) -> Client
     if bytes == 0
       error = HttpError(HttpErrorKind::InvalidLimit, "el límite de cuerpo debe ser mayor que cero", "0")
-      return Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, error, @_closed, @_redirects, @_compression)
-    Client(@_base, @_headers, @_timeout_ms, bytes, @_max_header, @_tls, @_error, @_closed, @_redirects, @_compression)
+      return Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, error, @_closed, @_redirects, @_compression, @_proxy)
+    Client(@_base, @_headers, @_timeout_ms, bytes, @_max_header, @_tls, @_error, @_closed, @_redirects, @_compression, @_proxy)
 
   with_max_header = (bytes: size_t) -> Client
     if bytes == 0
       error = HttpError(HttpErrorKind::InvalidLimit, "el límite de cabeceras debe ser mayor que cero", "0")
-      return Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, error, @_closed, @_redirects, @_compression)
-    Client(@_base, @_headers, @_timeout_ms, @_max_body, bytes, @_tls, @_error, @_closed, @_redirects, @_compression)
+      return Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, error, @_closed, @_redirects, @_compression, @_proxy)
+    Client(@_base, @_headers, @_timeout_ms, @_max_body, bytes, @_tls, @_error, @_closed, @_redirects, @_compression, @_proxy)
 
   mut close = -> void
     @_closed = true
@@ -170,7 +191,7 @@ enchanting Client
     resuelta = @.resolve_target(target)
     if resuelta.is_err()
       return ClientResult( none, resuelta.error())
-    http_follow(metodo, resuelta.value(), @_headers, headers_new(), cuerpo, @_redirects, @_timeout_ms, @_max_body, @_max_header, @_tls, @_compression)
+    http_follow(metodo, resuelta.value(), @_headers, headers_new(), cuerpo, @_redirects, @_timeout_ms, @_max_body, @_max_header, @_tls, @_compression, @_proxy)
 
   -- Envía una `Request` ya construida. Sus cabeceras se suman a las del
   -- cliente; las de la petición van después. Los redirects se aplican con la
@@ -180,7 +201,7 @@ enchanting Client
       return client_error(HttpErrorKind::Closed, "el cliente ya está cerrado", "")
     if @_error.is_some()
       return ClientResult( none, @_error.value())
-    http_follow(pedido.method(), pedido.url(), @_headers, pedido.headers(), pedido.body(), @_redirects, @_timeout_ms, @_max_body, @_max_header, @_tls, @_compression)
+    http_follow(pedido.method(), pedido.url(), @_headers, pedido.headers(), pedido.body(), @_redirects, @_timeout_ms, @_max_body, @_max_header, @_tls, @_compression, @_proxy)
 
   -- Abre una respuesta en streaming y devuelve tras las cabeceras. `Client`
   -- no tiene pool: la conexión se cierra al llegar al EOF o al llamar a
@@ -194,7 +215,7 @@ enchanting Client
     if resuelta.is_err()
       return StreamOpenResult( none, resuelta.error())
     pool = shared_pool_new(default_pool_options().with_enabled( false))
-    client_open_stream_pooled(metodo, resuelta.value(), @_headers, headers_new(), cuerpo, @_timeout_ms, @_max_body, @_max_header, @_tls, pool, false)
+    client_open_stream_pooled(metodo, resuelta.value(), @_headers, headers_new(), cuerpo, @_timeout_ms, @_max_body, @_max_header, @_tls, pool, false, @_proxy)
 
   get = (target: string) -> ClientResult
     @.request(Method::Get, target, empty_body())
@@ -318,7 +339,7 @@ enchanting ClientSession
       return ClientResult( none, resuelta.error())
     mut jar = @_jar
     mut pool = shared_pool_clone(@_pool)
-    resultado = http_follow_with_jar_pooled(metodo, resuelta.value(), @_client.value().headers(), headers_new(), cuerpo, @_client.value().redirects(), @_client.value().timeout_ms(), @_client.value().max_body(), @_client.value().max_header(), @_client.value().tls(), @_client.value().compression(), mut jar, true, mut pool, opciones.enabled())
+    resultado = http_follow_with_jar_pooled(metodo, resuelta.value(), @_client.value().headers(), headers_new(), cuerpo, @_client.value().redirects(), @_client.value().timeout_ms(), @_client.value().max_body(), @_client.value().max_header(), @_client.value().tls(), @_client.value().compression(), mut jar, true, mut pool, opciones.enabled(), @_client.value().proxy())
     @_jar = jar
     shared_pool_store(@_pool, pool)
     resultado
@@ -335,7 +356,7 @@ enchanting ClientSession
         return ClientResult( none, fallo_pool.value())
     mut jar = @_jar
     mut pool = shared_pool_clone(@_pool)
-    resultado = http_follow_with_jar_pooled(pedido.method(), pedido.url(), @_client.value().headers(), pedido.headers(), pedido.body(), @_client.value().redirects(), @_client.value().timeout_ms(), @_client.value().max_body(), @_client.value().max_header(), @_client.value().tls(), @_client.value().compression(), mut jar, true, mut pool, opciones.enabled())
+    resultado = http_follow_with_jar_pooled(pedido.method(), pedido.url(), @_client.value().headers(), pedido.headers(), pedido.body(), @_client.value().redirects(), @_client.value().timeout_ms(), @_client.value().max_body(), @_client.value().max_header(), @_client.value().tls(), @_client.value().compression(), mut jar, true, mut pool, opciones.enabled(), @_client.value().proxy())
     @_jar = jar
     shared_pool_store(@_pool, pool)
     resultado
@@ -365,7 +386,7 @@ enchanting ClientSession
       agregada = extra.set("cookie", combinada)
       if agregada.is_err()
         return StreamOpenResult( none, agregada.error())
-    resultado = client_open_stream_pooled(metodo, resuelta.value(), base, extra, cuerpo, @_client.value().timeout_ms(), @_client.value().max_body(), @_client.value().max_header(), @_client.value().tls(), @_pool, opciones.enabled())
+    resultado = client_open_stream_pooled(metodo, resuelta.value(), base, extra, cuerpo, @_client.value().timeout_ms(), @_client.value().max_body(), @_client.value().max_header(), @_client.value().tls(), @_pool, opciones.enabled(), @_client.value().proxy())
     if resultado.is_ok()
       jar.store_from_response(resuelta.value(), resultado.value().headers())
     @_jar = jar
@@ -403,4 +424,4 @@ client_session_with = (cliente: Client, jar: CookieJar) -> ClientSession
   ClientSession(cliente, jar, pool_new(pool_options()))
 
 client = -> Client
-  Client( none, headers_new(), DEFAULT_TIMEOUT_MS, size_t::from(DEFAULT_MAX_BODY), size_t::from(DEFAULT_MAX_HEADER), tls_system_roots(), none, false, RedirectPolicy::Follow(DEFAULT_REDIRECT_LIMIT), true)
+  Client( none, headers_new(), DEFAULT_TIMEOUT_MS, size_t::from(DEFAULT_MAX_BODY), size_t::from(DEFAULT_MAX_HEADER), tls_system_roots(), none, false, RedirectPolicy::Follow(DEFAULT_REDIRECT_LIMIT), true, Proxy::None)

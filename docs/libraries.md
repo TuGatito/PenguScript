@@ -9,7 +9,8 @@ completado: redirects del cliente; F11.B.2b completado: gzip y deflate en el
 cliente; F11.B.2c completado: cookies de cliente con `CookieJar` portable y
 `ClientSession`; F11.B.2d completado: pool de conexiones keep-alive de
 `ClientSession`; F11.B.2e completado: streaming de respuesta en el cliente
-nativo; HTTP/2 y HTTP/3 quedan para
+nativo; F11.B.2f completado: proxy HTTP para peticiones `http://`; HTTP/2 y
+HTTP/3 quedan para
 F11.B.4–F11.B.6**.
 F8 fijó la constitución
 del ecosistema: qué es una librería pura, un binding y una capa híbrida. F10.0
@@ -1263,7 +1264,8 @@ F11.B deberá fijar versión/checksum si introduce un binding.
 ### 10.11 Fase 11.B — contrato de `tinta` completa
 
 Estado: **F11.B.0 completado; F11.B.1.2a, F11.B.1.2b, F11.B.1.2c,
-F11.B.1.2d, F11.B.2a, F11.B.2b, F11.B.2c, F11.B.2d y F11.B.2e implementados**. B.0 fija el
+F11.B.1.2d, F11.B.2a, F11.B.2b, F11.B.2c, F11.B.2d, F11.B.2e y F11.B.2f
+implementados**. B.0 fija el
 contrato, la
 arquitectura,
 la paridad funcional, las licencias y la metadata de `tinta` completa. B.1.2a
@@ -1337,7 +1339,7 @@ ecosistema habitual (stdlib más la librería madura de facto), no una única AP
 | Backpressure | Streams con `highWaterMark` | `asyncio` y `io` | `io.Reader`/`Writer`; el bloqueo es explícito | Agua alta/baja, `WouldBlock`, sin colas ilimitadas | B.2–B.5 |
 | Cookies | `undici`/`tough-cookie` | `http.cookiejar`, `httpx` | `net/http/cookiejar` | `Cookie`, `CookieJar` y política explícita | B.2c |
 | Redirects | `undici`/`fetch` con `redirect` | `urllib` y `httpx` | `Client.CheckRedirect` | Política configurable, límite y método preservado según 301/302/303/307/308 | B.2a |
-| Proxy | `ProxyAgent` de undici | `httpx`/`urllib` | `http.Transport.Proxy` | Proxy HTTP y túnel `CONNECT`; `NO_PROXY` explícito, sin magia | B.2 |
+| Proxy | `ProxyAgent` de undici | `httpx`/`urllib` | `http.Transport.Proxy` | Proxy HTTP para `http://` y túnel `CONNECT`; `NoProxy` explícito, sin variables de entorno | B.2f/B.2g |
 | Compresión | gzip/deflate; Brotli y Zstd por ecosistema | gzip/deflate; Brotli y Zstd por ecosistema | gzip; Brotli/Zstd por ecosistema | gzip y deflate obligatorios; Brotli y Zstd opcionales | B.2b/B.6 |
 | Multipart | `FormData`/`undici` | `email`/`requests`/`httpx` | `mime/multipart` | Parser y constructor `multipart/form-data` con límites | B.5 |
 | Pooling | `undici` | `httpx` | `http.Transport` | Keep-alive por origen, límite de idle y cierre ordenado | B.2 |
@@ -2057,6 +2059,68 @@ espera al socket hasta el timeout, no devuelve `WouldBlock`.
   close`, redirect no seguido, cookies al abrir y reutilización/no
   reutilización del pool contando conexiones aceptadas. El test de TypeScript
   comprueba que no quedan sockets abiertos al terminar.
+
+#### 10.11.20 F11.B.2f — proxy HTTP
+
+B.2f añade proxy HTTP para peticiones `http://`. No implementa `CONNECT`, proxy
+HTTPS/TLS, llhttp, HTTP/2, HTTP/3 ni B.3. El proxy es una configuración
+explícita del cliente: no se leen `http_proxy`, `https_proxy` ni `no_proxy` del
+entorno.
+
+- **API portable:** `Proxy` es un `omen` del núcleo que compila en C++ y
+  JavaScript: `None`, `Http(Url)`, `Https(Url)` y `NoProxy(vector<string>)`.
+  `proxy_http(url)`, `proxy_https(url)`, `proxy_no_proxy(hosts)`, `proxy_name`,
+  `proxy_url`, `proxy_mode`, `proxy_bypasses` y `validate_proxy` no dependen de
+  sockets. `Client.with_proxy(proxy)` sustituye la configuración; `proxy()` la
+  consulta y el valor por defecto es `None`. `ClientSession` usa siempre la
+  configuración del `Client` que posee. Una `Url` de proxy inválida no lanza:
+  se guarda como error de configuración y la primera petición lo devuelve.
+- **Transporte:** con `Http(proxy)` y un destino `http://`, el cliente conecta
+  al host/puerto del proxy y envía el request-target en forma absoluta
+  `http://host[:puerto]/ruta?query`. El `Host` sigue siendo el del destino y
+  las cabeceras del usuario se conservan. El fragmento nunca viaja. No se
+  aplica proxy a `https://`: esa combinación devuelve
+  `proxy_connect_unsupported`, igual que una configuración `Https(proxy)`,
+  porque exigiría `CONNECT` o TLS contra el proxy. `CONNECT` queda para B.2g.
+- **`NoProxy`:** es el modo directo con una lista de hosts exentos. El matching
+  es exacto o por sufijo de subdominio con punto (`example.com` coincide con
+  `example.com` y `api.example.com`, no con `notexample.com`); ignora
+  mayúsculas y un punto inicial. No interpreta puertos, CIDR, comodines ni
+  variables de entorno. En este corte no hay una variante que combine proxy y
+  lista de exclusión: `NoProxy` siempre conecta directo.
+- **Sin autenticación de proxy:** una cabecera `Proxy-Authorization` con un
+  proxy HTTP activo devuelve `invalid_request` antes de conectar, con un
+  mensaje que la nombra. No hay credenciales implícitas, ficheros de
+  credenciales ni desafío 407.
+- **Pool, redirects, cookies y streaming:** la clave del pool incluye el proxy
+  y el destino, así que una conexión al proxy nunca se mezcla con una conexión
+  directa ni con otro origen. `ClientSession` reutiliza conexiones al proxy con
+  el mismo `Connection: keep-alive` y los mismos límites. Los redirects usan el
+  proxy en cada salto `http://`; un salto a `https://` devuelve
+  `proxy_connect_unsupported`. El jar envía y guarda cookies con el origen del
+  destino, no con el proxy. `open_stream` también usa el request-target
+  absoluto y el pool de la sesión. gzip/deflate, chunked, timeouts, `max_body`
+  y `max_header` conservan su semántica.
+- **Errores:** `proxy_connect_unsupported` es estable y se usa para `https://`
+  con proxy y para `Https(proxy)`. Un proxy caído conserva el error de
+  transporte normal (`connection_refused`, `dns_failure`, `timeout`). Un proxy
+  `Http` con una URL que no sea `http://` se rechaza con `unsupported_scheme`.
+- **Nativo:** no se añade upstream, shim ni `.d.pengu`. Se reutilizan los
+  handles de `tinta_tcp.c`; `pengu audit` y `pengu bindgen --check` siguen
+  igual. La API pública no expone `unsafe`, `raw<T>` ni `extern`.
+- **JavaScript:** `Proxy` y sus helpers son portables, pero el transporte sigue
+  siendo exclusivo de C++; `Client`/`ClientSession` con proxy responden `E0812`
+  con `--target js`. La alternativa es `fetch`/`Promise` y el proxy del host.
+- **Fuera de B.2f:** `CONNECT`, proxy HTTPS/TLS, autenticación de proxy,
+  variables de entorno, llhttp, HTTP/2, HTTP/3, B.2g, B.3 y B.4–B.6.
+- **Cierre:** `tests/client_offline.test.pengu` cubre la configuración, el
+  matching, los errores sin red y la cabecera de autenticación;
+  `tests/proxy_integration.pengu` y `tests/packages/tinta_client.test.ts`
+  levantan un proxy real que reenvía `GET`/`POST` y responde directamente a
+  rutas controladas, y comprueban request-target absoluto, `Host`, cabeceras,
+  `NoProxy`, proxy caído, `https://` con proxy, `Proxy-Authorization`,
+  redirects, cookies, pool y streaming. El test de TypeScript verifica que no
+  quedan sockets abiertos.
 
 ## 11. Roadmap
 

@@ -4,6 +4,42 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 11.B.2f: proxy HTTP
+
+- **API portable:** `packages/tinta` añade `Proxy` con `None`, `Http(Url)`,
+  `Https(Url)` y `NoProxy(vector<string>)`, más `proxy_http`, `proxy_https`,
+  `proxy_no_proxy`, `proxy_name`, `proxy_url`, `proxy_mode`, `proxy_bypasses`
+  y `validate_proxy`. `Client.with_proxy(proxy)` sustituye la configuración y
+  `proxy()` la consulta; `ClientSession` usa siempre la del `Client`. No se leen
+  `http_proxy`, `https_proxy` ni `no_proxy` del entorno.
+- **Transporte:** para `http://`, el cliente conecta al proxy y envía el
+  request-target absoluto `http://host[:puerto]/ruta?query`. El `Host` y las
+  cabeceras del usuario siguen siendo los del destino. `NoProxy` es modo directo
+  con matching exacto o por sufijo con punto. `https://` con proxy y
+  `Https(proxy)` devuelven `proxy_connect_unsupported`; `CONNECT` queda para
+  B.2g. Un proxy caído conserva `connection_refused`, `dns_failure` o `timeout`.
+- **Autenticación:** no hay credenciales de proxy; `Proxy-Authorization`
+  devuelve `invalid_request` antes de conectar, con un mensaje claro.
+- **Pool, redirects, cookies y streaming:** la clave del pool incluye proxy y
+  destino, así que una conexión al proxy no se mezcla con una directa. Los
+  redirects usan el proxy en cada salto `http://`; las cookies se guardan para
+  el origen del destino; `open_stream` usa el mismo request-target y pool.
+  gzip/deflate, chunked, timeouts y límites conservan su semántica.
+- **Nativo:** no se añade upstream, shim ni `.d.pengu`; se reutiliza
+  `tinta_tcp.c`. `pengu audit` y `pengu bindgen --check` siguen igual.
+- **JavaScript:** `Proxy` y sus helpers compilan en JS, pero el transporte con
+  proxy es exclusivo de C++ y responde `E0812` con `--target js`.
+- **Tests:** `tests/client_offline.test.pengu` cubre configuración, matching y
+  errores sin red; `tests/proxy_integration.pengu` y
+  `tests/packages/tinta_client.test.ts` levantan un proxy real que reenvía
+  `GET`/`POST` y responde a rutas controladas, y verifican request-target
+  absoluto, `Host`, cabeceras, `NoProxy`, proxy caído, `Proxy-Authorization`,
+  redirects, cookies, pool y streaming. Se añade `examples/client_proxy.pengu`.
+- **Documentación:** se actualizan `docs/libraries.md`, `docs/javascript.md`,
+  `docs/bindings.md`, `README.md`, el README y la API de `tinta`. No se
+  implementan `CONNECT`, proxy HTTPS/TLS, autenticación de proxy, llhttp,
+  HTTP/2, HTTP/3 ni B.3.
+
 ## Fase 11.B.2e: streaming de respuesta
 
 - **API nativa:** `Client.open_stream(metodo, target, cuerpo)` y

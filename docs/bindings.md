@@ -8,6 +8,7 @@ añade el shim POSIX `tinta_server.c`, F11.B.1.2d completa el parser HTTP/1.1
 gzip/deflate y F11.B.2c añade cookies portables con sesión nativa; F11.B.2d
 añade el pool de conexiones de `ClientSession` reutilizando los handles TCP/TLS
 existentes y F11.B.2e añade streaming de respuesta con esos mismos handles.
+F11.B.2f añade proxy HTTP con la misma capa TCP, sin upstream ni shim nuevos.
 Ninguno introduce un upstream nuevo.**
 Este documento define qué debe demostrar un binding de PenguScript antes de
 considerarse confiable. No sustituye a `docs/ffi.md`, que explica la mecánica
@@ -277,7 +278,11 @@ respuesta: `ResponseStream` conserva el token opaco del handle y `HttpStream`
 expone `detach()` para transferir la conexión al pool sin cerrarla; el parser
 incremental (`client_stream.pengu`) sigue en PenguScript y no añade shims,
 upstreams ni `.d.pengu`. El pool usa el mismo contrato de handles y no comparte
-el socket con otra sesión. El servidor no añade
+el socket con otra sesión. F11.B.2f añade el proxy HTTP para `http://`: conecta
+con `tinta_tcp.c`, envía el request-target absoluto y conserva el `Host` del
+destino; no añade `CONNECT`, TLS contra el proxy, autenticación de proxy ni
+variables de entorno. `Https(proxy)` y `https://` con proxy devuelven
+`proxy_connect_unsupported`. El servidor no añade
 ningún upstream externo: no hay TLS servidor, event loop ni pool. No se publica
 un checksum agregado ni se presenta la capa nativa como código puro. `NOTICE`,
 `licenses/openssl.txt` y `licenses/zlib.txt` conservan la atribución de cada

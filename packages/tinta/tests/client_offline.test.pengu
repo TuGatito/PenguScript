@@ -115,3 +115,42 @@ main = ->
   sesion.close()
   test::is_true(sesion.is_closed())
   test::equal<string>(sesion.get("http://127.0.0.1/").error().kind().name(), "closed")
+
+  -- Proxy (F11.B.2f): configuración portable, matching y errores que no abren
+  -- red. No se leen variables de entorno; `with_proxy` es explícito.
+  test::equal<string>(tinta::proxy_name(base.proxy()), "none")
+  proxy_http_url = tinta::url_parse("http://proxy.local:3128").value()
+  con_proxy = base.with_proxy(tinta::proxy_http(proxy_http_url))
+  test::equal<string>(tinta::proxy_name(con_proxy.proxy()), "http")
+  test::equal<string>(tinta::proxy_url(con_proxy.proxy()).value().to_string(), "http://proxy.local:3128/")
+  test::equal<string>(tinta::proxy_mode(con_proxy.proxy(), tinta::url_parse("http://example.com/x").value()), "http")
+  test::equal<string>(tinta::proxy_mode(con_proxy.proxy(), tinta::url_parse("https://example.com/x").value()), "unsupported")
+
+  proxy_https_url = tinta::url_parse("https://proxy.local:8443").value()
+  con_proxy_https = base.with_proxy(tinta::proxy_https(proxy_https_url))
+  test::equal<string>(tinta::proxy_name(con_proxy_https.proxy()), "https")
+  test::equal<string>(tinta::proxy_mode(con_proxy_https.proxy(), tinta::url_parse("http://example.com/").value()), "unsupported")
+
+  sin_proxy = base.with_proxy(tinta::proxy_no_proxy(vector<string>["example.com", ".internal.test"]))
+  test::equal<string>(tinta::proxy_name(sin_proxy.proxy()), "no_proxy")
+  test::equal<string>(tinta::proxy_mode(sin_proxy.proxy(), tinta::url_parse("http://example.com/").value()), "direct")
+  test::is_true(tinta::proxy_bypasses(sin_proxy.proxy(), "example.com"), "NoProxy: host exacto")
+  test::is_true(tinta::proxy_bypasses(sin_proxy.proxy(), "api.example.com"), "NoProxy: sufijo con punto")
+  test::is_true(tinta::proxy_bypasses(sin_proxy.proxy(), "node.internal.test"), "NoProxy: punto inicial")
+  test::is_false(tinta::proxy_bypasses(sin_proxy.proxy(), "notexample.com"), "NoProxy: no coincide por sufijo parcial")
+  test::is_false(tinta::proxy_bypasses(base.proxy(), "example.com"), "None no tiene lista")
+
+  -- Un proxy Https y un destino https:// no se usan en este corte.
+  test::equal<string>(base.with_proxy(tinta::proxy_https(proxy_https_url)).get("http://127.0.0.1/").error().kind().name(), "proxy_connect_unsupported")
+  test::equal<string>(con_proxy.get("https://example.com/").error().kind().name(), "proxy_connect_unsupported")
+
+  -- Un proxy Http debe usar http://; el error se devuelve en la primera
+  -- petición como configuración pendiente.
+  test::equal<string>(base.with_proxy(tinta::Proxy::Http(proxy_https_url)).get("http://127.0.0.1/").error().kind().name(), "unsupported_scheme")
+
+  -- Sin autenticación de proxy: la cabecera se rechaza antes de conectar.
+  con_auth = con_proxy.with_header("Proxy-Authorization", "Basic c2VjcmV0")
+  auth_error = con_auth.get("http://127.0.0.1/")
+  test::is_true(auth_error.is_err())
+  test::equal<string>(auth_error.error().kind().name(), "invalid_request")
+  test::is_true(auth_error.error().message().contains("Proxy-Authorization"), auth_error.error().to_string())

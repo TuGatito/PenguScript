@@ -165,9 +165,12 @@ dominio/path/secure, expiración y `ClientSession` nativa con un jar explícito;
 no hay jar global. F11.B.2d añade un pool de conexiones keep-alive propio de
 cada `ClientSession`: reutiliza conexiones por origen solo si la respuesta no
 pide `Connection: close`, con límites por origen y total, timeout idle y cierre
-ordenado; `Client` sigue sin pool y no hay pool global. No hay servidor TLS,
-event loop, pool de workers, streaming incremental, HTTP/2, HTTP/3 ni proxy.
-`tinta` declara
+ordenado; `Client` sigue sin pool y no hay pool global. F11.B.2f añade proxy
+HTTP para peticiones `http://`: `Proxy` portable (`None`, `Http`, `Https`,
+`NoProxy`), `Client.with_proxy`, request-target absoluto y `Host` del destino;
+`NoProxy` no lee variables de entorno. No hay `CONNECT`, proxy HTTPS/TLS,
+autenticación de proxy, servidor TLS, event loop, pool de workers, HTTP/2 ni
+HTTP/3. `tinta` declara
 `[binding.upstreams.openssl]` para el TLS nativo y
 `[binding.upstreams.zlib]` para la compresión. `umbral` queda
 reclasificado como híbrido y conserva su router portable. El detalle está en
@@ -176,7 +179,9 @@ reclasificado como híbrido y conserva su router portable. El detalle está en
 [docs/libraries.md](docs/libraries.md#101114-f11b12d--keep-alive-y-chunked),
 [docs/libraries.md](docs/libraries.md#101115-f11b2a--redirects-del-cliente),
 [docs/libraries.md](docs/libraries.md#101116-f11b2b--gzip-y-deflate-en-el-cliente) y
-[docs/libraries.md](docs/libraries.md#101118-f11b2d--pool-de-conexiones-del-cliente).
+[docs/libraries.md](docs/libraries.md#101118-f11b2d--pool-de-conexiones-del-cliente),
+[docs/libraries.md](docs/libraries.md#101119-f11b2e--streaming-de-respuesta) y
+[docs/libraries.md](docs/libraries.md#101120-f11b2f--proxy-http).
 
 ```sh
 scripts/bench_f10.sh              # los ocho paquetes

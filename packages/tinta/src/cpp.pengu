@@ -8,8 +8,9 @@ realm tinta
 -- parser de `client_support.pengu`; el pool de `pool.pengu` reutiliza esos
 -- handles dentro de una `ClientSession` y `client_stream.pengu` entrega el
 -- cuerpo por bloques con `ResponseStream`. El servidor usa el shim POSIX de
--- `native/src/tinta_server.c` y el parser de `server_support.pengu`. No hay
--- servidor TLS, HTTP/2, HTTP/3, proxy ni cookie jar o pool globales.
+-- `native/src/tinta_server.c` y el parser de `server_support.pengu`. Hay proxy
+-- HTTP para `http://`, pero no `CONNECT`, proxy HTTPS/TLS, servidor TLS,
+-- HTTP/2, HTTP/3, ni cookie jar o pool globales.
 
 invoke "./tinta"
 invoke "./client_types"

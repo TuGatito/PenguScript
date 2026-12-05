@@ -1,0 +1,106 @@
+realm tinta
+
+-- Configuración de proxy del cliente HTTP de `tinta` (F11.B.2f).
+--
+-- `Proxy` es portable: describe la configuración y el matching de `NoProxy`,
+-- pero solo el cliente C++ aplica el transporte. No se leen variables de
+-- entorno (`http_proxy`, `https_proxy`, `no_proxy`): la configuración es
+-- siempre explícita con `Client.with_proxy`.
+--
+-- - `None`: sin proxy; cada petición conecta al destino.
+-- - `Http(Url)`: proxy HTTP para destinos `http://`. La petición usa un
+--   request-target absoluto y conserva el `Host` del destino.
+-- - `Https(Url)`: proxy TLS/CONNECT. Este corte no lo implementa y una
+--   petición que lo use devuelve `proxy_connect_unsupported`.
+-- - `NoProxy(hosts)`: modo directo con una lista de hosts exentos. El
+--   transporte no aplica proxy a ningún host en este corte; la lista queda
+--   disponible para `proxy_bypasses` y para una composición futura.
+--
+-- El matching de `NoProxy` es exacto o por sufijo de subdominio con punto:
+-- `example.com` coincide con `example.com` y `api.example.com`, pero no con
+-- `notexample.com`. Se ignoran mayúsculas y un punto inicial opcional. No se
+-- interpretan puertos, CIDR, comodines ni variables de entorno.
+
+invoke "std/string"
+invoke "std/vector"
+invoke "./base"
+invoke "./url"
+
+omen Proxy
+  None
+  Http(Url)
+  Https(Url)
+  NoProxy(vector<string>)
+
+proxy_name = (proxy: Proxy) -> string
+  match proxy
+    when None then "none"
+    when Http(_) then "http"
+    when Https(_) then "https"
+    when NoProxy(_) then "no_proxy"
+
+proxy_http = (url: Url) -> Proxy
+  Proxy::Http(url)
+
+proxy_https = (url: Url) -> Proxy
+  Proxy::Https(url)
+
+proxy_no_proxy = (hosts: vector<string>) -> Proxy
+  Proxy::NoProxy(hosts)
+
+-- URL del proxy, si la variante tiene una. `Https` también la conserva para
+-- que el diagnóstico pueda citar el proxy que se intentó usar.
+proxy_url = (proxy: Proxy) -> Url?
+  match proxy
+    when Http(url) then url
+    when Https(url) then url
+    else
+      none
+
+-- Un proxy `Http` solo puede apuntar a `http://`; un `Https` se acepta como
+-- configuración pero el corte lo rechaza al usarlo.
+validate_proxy = (proxy: Proxy) -> HttpError?
+  url = proxy_url(proxy)
+  if proxy_name(proxy) == "http" and url.is_some()
+    if url.value().scheme() != "http"
+      return HttpError(HttpErrorKind::UnsupportedScheme, "un proxy Http debe usar el esquema http", url.value().scheme())
+  none
+
+-- Modo de transporte para una URL: `direct`, `http` o `unsupported`. Un
+-- destino `https://` con cualquier proxy queda fuera de este corte porque
+-- exigiría `CONNECT` o un proxy TLS.
+proxy_mode = (proxy: Proxy, url: Url) -> string
+  match proxy
+    when None then "direct"
+    when NoProxy(_) then "direct"
+    when Http(_) then
+      if url.scheme() == "http" then "http" else "unsupported"
+    when Https(_) then "unsupported"
+
+-- Verdadero si `host` está en la lista de exclusión de `NoProxy`. No se usa
+-- para decidir el proxy de los demás hosts: `NoProxy` es el modo directo.
+proxy_bypasses = (proxy: Proxy, servidor: string) -> bool
+  match proxy
+    when NoProxy(hosts) then host_in_proxy_list(hosts, servidor)
+    else
+      false
+
+host_in_proxy_list = (hosts: vector<string>, servidor: string) -> bool
+  objetivo = normalize_proxy_host(servidor)
+  if objetivo.is_empty()
+    return false
+  for entrada in hosts
+    patron = normalize_proxy_host(entrada)
+    if patron.is_empty()
+      continue
+    if objetivo == patron
+      return true
+    if objetivo.ends_with("." + patron)
+      return true
+  false
+
+normalize_proxy_host = (texto: string) -> string
+  mut valor = texto.trim().to_lower()
+  while valor.starts_with(".")
+    valor = valor.substr(1, #valor - 1)
+  valor

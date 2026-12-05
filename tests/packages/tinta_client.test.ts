@@ -1,13 +1,15 @@
-// F11.B.1.2a / F11.B.1.2b / F11.B.2a / F11.B.2b / F11.B.2c / F11.B.2d / F11.B.2e:
-// `tinta` es híbrida y su capa C++ ofrece un cliente HTTP/1.1 nativo con TLS,
-// redirects, compresión, sesiones con cookie jar, pool de conexiones y
-// streaming de respuesta. La prueba ejecuta las suites sin red, la integración
-// contra servidores HTTP y HTTPS locales, la auditoría, el bindgen y la
-// compilación de los shims.
+// F11.B.1.2a / F11.B.1.2b / F11.B.2a / F11.B.2b / F11.B.2c / F11.B.2d /
+// F11.B.2e / F11.B.2f: `tinta` es híbrida y su capa C++ ofrece un cliente
+// HTTP/1.1 nativo con TLS, redirects, compresión, sesiones con cookie jar,
+// pool de conexiones, streaming de respuesta y proxy HTTP para `http://`. La
+// prueba ejecuta las suites sin red, la integración contra servidores HTTP y
+// HTTPS locales y un proxy local, la auditoría, el bindgen y la compilación de
+// los shims.
 
 import { describe, expect, test } from "bun:test";
 import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer as create_http_server, request as http_request, type Server as HttpServer } from "node:http";
 import { createServer, type Server, type Socket } from "node:net";
 import { createServer as create_tls_server, type Server as TlsServer, type TLSSocket } from "node:tls";
 import { deflateRawSync, deflateSync, gzipSync } from "node:zlib";
@@ -93,6 +95,15 @@ interface PoolFixture {
 interface PoolFixtureState {
   readonly seen: SeenRequest[];
   readonly connections: Map<string, number>;
+  readonly active: Set<Socket>;
+}
+
+interface ProxyFixture {
+  readonly server: HttpServer;
+  readonly port: number;
+  readonly seen: SeenRequest[];
+  readonly connections: () => number;
+  readonly connection_tags: Map<string, number>;
   readonly active: Set<Socket>;
 }
 
@@ -785,6 +796,118 @@ function start_pool_fixture(): Promise<PoolFixture> {
   });
 }
 
+function start_proxy_fixture(target_port: number): Promise<ProxyFixture> {
+  const seen: SeenRequest[] = [];
+  const active = new Set<Socket>();
+  const connection_tags = new Map<string, number>();
+  const socket_tags = new WeakMap<Socket, string>();
+  let accepted = 0;
+  const server = create_http_server((request, response) => {
+    const chunks: Buffer[] = [];
+    request.on("data", (chunk: Buffer) => chunks.push(chunk));
+    request.on("end", () => {
+      const body = Buffer.concat(chunks);
+      const target = request.url ?? "";
+      const tag = request.headers["x-proxy-tag"];
+      if (typeof tag === "string" && tag.length > 0 && socket_tags.get(request.socket) !== tag) {
+        socket_tags.set(request.socket, tag);
+        connection_tags.set(tag, (connection_tags.get(tag) ?? 0) + 1);
+      }
+      const headers: string[] = [];
+      for (let index = 0; index < request.rawHeaders.length; index += 2) {
+        headers.push(`${request.rawHeaders[index]}: ${request.rawHeaders[index + 1]}`);
+      }
+      seen.push({
+        method: request.method ?? "GET",
+        target,
+        headers,
+        body: body.toString("latin1"),
+      });
+      const direct = (status: number, extra: readonly string[], payload: string | Buffer): void => {
+        const headers_block: Record<string, string> = { "content-type": "text/plain" };
+        for (const line of extra) {
+          const separator = line.indexOf(":");
+          if (separator > 0) headers_block[line.slice(0, separator).trim()] = line.slice(separator + 1).trim();
+        }
+        const buffer = typeof payload === "string" ? Buffer.from(payload, "utf8") : payload;
+        headers_block["content-length"] = String(buffer.length);
+        response.writeHead(status, headers_block);
+        response.end(buffer);
+      };
+      if (target.endsWith("/proxy/get")) {
+        direct(200, [], "hola");
+        return;
+      }
+      if (target.endsWith("/proxy/echo")) {
+        direct(200, [], body);
+        return;
+      }
+      if (target.endsWith("/proxy/redirect")) {
+        direct(302, ["Location: /proxy/final"], "");
+        return;
+      }
+      if (target.endsWith("/proxy/final")) {
+        direct(200, [], "redirected");
+        return;
+      }
+      if (target.endsWith("/proxy/cookie/set")) {
+        direct(200, ["Set-Cookie: proxied=1; Path=/"], "");
+        return;
+      }
+      if (target.endsWith("/proxy/cookie/echo")) {
+        direct(200, [], request.headers.cookie ?? "");
+        return;
+      }
+      if (target.endsWith("/pool/get")) {
+        direct(200, [], "pool");
+        return;
+      }
+      const parsed = new URL(target);
+      const upstream = http_request(
+        {
+          hostname: parsed.hostname,
+          port: parsed.port,
+          path: `${parsed.pathname}${parsed.search}`,
+          method: request.method,
+          headers: request.headers,
+        },
+        (reply) => {
+          const reply_headers: Record<string, string | string[]> = {};
+          for (const [name, value] of Object.entries(reply.headers)) {
+            if (value === undefined) continue;
+            const lower = name.toLowerCase();
+            if (lower === "connection" || lower === "transfer-encoding") continue;
+            reply_headers[name] = value;
+          }
+          response.writeHead(reply.statusCode ?? 502, reply_headers);
+          reply.pipe(response);
+        },
+      );
+      upstream.on("error", (error: Error) => {
+        if (!response.headersSent) response.writeHead(502, { "content-type": "text/plain" });
+        response.end(`proxy: ${error.message}`);
+      });
+      upstream.end(body);
+    });
+  });
+  server.on("connection", (socket: Socket) => {
+    accepted += 1;
+    active.add(socket);
+    socket.on("close", () => active.delete(socket));
+  });
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      if (address === null || typeof address === "string") {
+        reject(new Error("el proxy de fixture no tiene puerto"));
+        return;
+      }
+      resolve({ server, port: address.port, seen, connections: () => accepted, connection_tags, active });
+    });
+  });
+}
+
 function start_tls_fixture(cert_file: string, key_file: string): Promise<TlsFixture> {
   const server = create_tls_server(
     {
@@ -823,7 +946,7 @@ async function closed_port(): Promise<number> {
   return port;
 }
 
-async function stop(server: Server | TlsServer): Promise<void> {
+async function stop(server: Server | TlsServer | HttpServer): Promise<void> {
   await new Promise<void>((resolve) => {
     server.close(() => resolve());
   });
@@ -855,7 +978,7 @@ function header_value(entry: SeenRequest, name: string): string | undefined {
   return line?.slice(prefix.length).trim();
 }
 
-describe("tinta cliente HTTP/1.1 (F11.B.1.2a/B.1.2b/B.2a/B.2b/B.2c/B.2d/B.2e)", () => {
+describe("tinta cliente HTTP/1.1 (F11.B.1.2a/B.1.2b/B.2a/B.2b/B.2c/B.2d/B.2e/B.2f)", () => {
   test("la suite PenguScript sin red pasa con el cliente nativo y TLS", () => {
     const result = run(["test", "."], package_root);
     expect(result.stderr).toBe("");
@@ -1002,6 +1125,92 @@ describe("tinta cliente HTTP/1.1 (F11.B.1.2a/B.1.2b/B.2a/B.2b/B.2c/B.2d/B.2e)", 
       await stop(expired.server);
       await stop(pool.server);
       await stop(pool_b.server);
+    }
+  }, 300000);
+
+  test("proxy HTTP: request-target absoluto, NoProxy, redirects, cookies, pool y streaming", async () => {
+    const target = await start_fixture();
+    const proxy = await start_proxy_fixture(target.port);
+    const down = await closed_port();
+    try {
+      const result = await run_async(
+        [
+          "run",
+          "tests/proxy_integration.pengu",
+          "--",
+          String(target.port),
+          String(proxy.port),
+          String(down),
+        ],
+        package_root,
+      );
+      expect(result.stderr).toBe("");
+      expect(result.status).toBe(0);
+
+      // El proxy recibe la forma absoluta y conserva el Host y las cabeceras
+      // del usuario; el destino reenviado ve el mismo Host. Hay dos GET a
+      // `/get`: la petición bufferizada y el stream.
+      const get_target = `http://127.0.0.1:${target.port}/get`;
+      const get_requests = requests_to(proxy.seen, get_target);
+      expect(get_requests.length).toBe(2);
+      const get = get_requests[0]!;
+      expect(get.method).toBe("GET");
+      expect(header_value(get, "host")).toBe(`127.0.0.1:${target.port}`);
+      const eco = request_to(proxy.seen, `http://127.0.0.1:${target.port}/echo`);
+      expect(eco.method).toBe("POST");
+      expect(eco.body).toBe("hola proxy");
+      const custom = request_to(proxy.seen, `http://127.0.0.1:${target.port}/request-headers`);
+      expect(header_value(custom, "host")).toBe(`127.0.0.1:${target.port}`);
+      expect(header_value(custom, "x-usuario")).toBe("tinta");
+      expect(requests_to(target.seen, "/get")[0]!.method).toBe("GET");
+
+      // NoProxy no pasa por el proxy: solo hay dos GET absolutos (bufferizado
+      // y stream), pero el destino directo también recibió `/get` y el stream
+      // reenviado suma un tercero.
+      expect(get_requests.length).toBe(2);
+      expect(requests_to(target.seen, "/get").length).toBe(3);
+
+      // Redirect a través del proxy: dos saltos absolutos y ninguna fuga al
+      // servidor de destino (el proxy responde directamente a `/proxy/*`).
+      expect(request_to(proxy.seen, `http://127.0.0.1:${target.port}/proxy/redirect`).method).toBe("GET");
+      expect(request_to(proxy.seen, `http://127.0.0.1:${target.port}/proxy/final`).method).toBe("GET");
+      expect(requests_to(target.seen, "/proxy/final").length).toBe(0);
+
+      // Cookies: la primera petición no lleva Cookie y la segunda envía la
+      // cookie guardada por el jar.
+      expect(header_value(request_to(proxy.seen, `http://127.0.0.1:${target.port}/proxy/cookie/set`), "cookie")).toBeUndefined();
+      expect(header_value(request_to(proxy.seen, `http://127.0.0.1:${target.port}/proxy/cookie/echo`), "cookie")).toBe("proxied=1");
+
+      // Pool: las dos peticiones y el stream comparten una conexión al proxy.
+      expect(proxy.connection_tags.get("proxy-pool")).toBe(1);
+      expect(proxy.connection_tags.get("proxy-pool-stream")).toBe(1);
+      expect(proxy.connection_tags.get("proxy-cookie")).toBe(1);
+
+      // Las rutas directas del proxy no llegan al servidor de destino.
+      expect(requests_to(target.seen, "/pool/get").length).toBe(0);
+
+      // El ejemplo público también compila y usa el proxy.
+      const example = await run_async(
+        [
+          "run",
+          "examples/client_proxy.pengu",
+          "--",
+          `http://127.0.0.1:${target.port}`,
+          `http://127.0.0.1:${proxy.port}`,
+        ],
+        package_root,
+      );
+      expect(example.stderr).toBe("");
+      expect(example.status).toBe(0);
+      expect(example.stdout).toContain("status=200");
+      expect(example.stdout).toContain("body=hola");
+
+      // Todas las sesiones cerraron su pool: no quedan sockets abiertos.
+      await wait_for(() => proxy.active.size === 0);
+    } finally {
+      for (const socket of proxy.active) socket.destroy();
+      await stop(proxy.server);
+      await stop(target.server);
     }
   }, 300000);
 
