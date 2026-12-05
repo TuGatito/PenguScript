@@ -1,0 +1,54 @@
+invoke "std/int"
+invoke "std/io"
+invoke "std/string"
+invoke "std/vector"
+invoke "../../packages/tinta/src/tinta"
+invoke "../../packages/umbral/src/umbral"
+invoke "../../packages/faro/src/faro"
+
+item = (c: ref<umbral::Context>) -> tinta::Response
+  identificador = c.param("id").value_or("")
+  pagina = c.query("pagina").value_or("1")
+  c.json("{\"id\":\"#{identificador}\",\"pagina\":#{pagina}}")
+
+salud = (c: ref<umbral::Context>) -> tinta::Response
+  c.text("ok")
+
+main = ->
+  url = tinta::url_parse("https://api.example.com/items/42?pagina=2#detalle").value()
+  ruta = tinta::url_join(url, "../salud").value()
+  mut cabeceras = tinta::headers_new()
+  cabeceras.set("Accept", "application/json")
+
+  mut pedido = tinta::request_new(tinta::Method::Get, url)
+  pedido = tinta::request_with_header(pedido, "Accept", "application/json").value()
+  pedido = pedido.with_body(tinta::json_body("{}"))
+
+  mut enrutador = umbral::router()
+  enrutador.get("/items/:id", item)
+  enrutador.get("/salud", salud)
+  coincidencia = enrutador.match_request(pedido)
+  respuesta = enrutador.dispatch(pedido)
+
+  mut medidor = faro::meter("f11")
+  mut peticiones = medidor.counter("requests", faro::Unit::Count, faro::attributes_new())
+  peticiones.inc()
+
+  mut trazador = faro::tracer("f11")
+  mut span = trazador.start_span_at("GET /items/:id", int64_t::from(100))
+  span = span.attribute("http.method", "GET")
+  span = span.attribute("http.route", coincidencia.route().value().path())
+  span = trazador.end_span_at(span, int64_t::from(112))
+  medidor.record_counter(peticiones)
+  medidor.record_span(span)
+  exportado = medidor.export(faro::json_exporter()).value()
+
+  io::println("url=#{url.to_string()}")
+  io::println("join=#{ruta.to_string()}")
+  io::println("request=#{pedido.method().name()} #{pedido.headers().get("accept").value_or("")} #{tinta::body_type_name(pedido.body())}")
+  io::println("match=#{coincidencia.kind().name()} id=#{coincidencia.params().get("id").value_or("")}")
+  io::println("response=#{respuesta.status()} #{respuesta.headers().get("content-type").value_or("")}")
+  io::println("body=#{tinta::body_as_text(respuesta.body()).value_or("")}")
+  io::println("span=#{span.trace_id()}:#{span.span_id()} #{span.duration_millis().value_or(int64_t::from(0))}ms")
+  io::println("counter=#{peticiones.value()}")
+  io::println(exportado)

@@ -4,7 +4,35 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 11.A.4: integración y puerta F11.A
+
+- **F11.A.4 — integración pura**: añadido `examples/f11_integration/main.pengu`,
+  que compone `tinta` (URL, request, headers y response), `umbral` (router,
+  matching y dispatch) y `faro` (contador, span y export JSON) en un flujo
+  determinista sin red, con paridad exacta C++/JavaScript.
+- Añadido `scripts/bench_f11.sh`, que ejecuta los benchmarks reales de
+  `tinta`, `umbral` y `faro` en orden. No guarda ni promete cifras
+  universales; imprime la medición de cada máquina y falla si falta un
+  benchmark.
+- Añadidos `tests/packages/f11_integration.test.ts` (flujo conjunto y
+  paridad) y la ampliación de `tests/docs/f11_gate.test.ts`, que verifica que
+  los tres paquetes son `kind = "pengu"`, no declaran `[native]`/`[binding]`/
+  `c_sources`, no exponen `unsafe`/`raw<T>`/`extern`, que `tinta` no contiene
+  red, que `umbral` importa `tinta` y no al revés, y que `faro` no depende de
+  `tinta` ni de `umbral`. La puerta exige README, LICENSE, lock, API docs,
+  ejemplo y benchmark en cada paquete.
+- La integración destapó un defecto real de codegen JavaScript: un local
+  homónimo (`ruta: Url`) del programa que provocaba una emisión perezosa podía
+  contaminar el tipo de la variable de un `for ruta in vector<Route>` en otro
+  módulo. `src/codegen/js_expr.ts` declara ahora el tipo de las variables de
+  `for` a partir del iterable, y `tests/regression/f11_codegen.test.ts` fija la
+  regresión. No cambia la sintaxis ni el contrato de las librerías.
+- Actualizados `docs/libraries.md` con el estado F11.A.4, la matriz de la
+  puerta F11.A (`### 10.10`), los comandos reproducibles y los límites que
+  quedan para F11.B. `README.md` resume el estado de F11.A.
+
 ## Fase 11.A.3: faro puro
+
 
 - **F11.A.3 — `faro` puro**: añadido `packages/faro`, un paquete
   `kind = "pengu"` de métricas y trazas sin código nativo, sin `[native]`, sin

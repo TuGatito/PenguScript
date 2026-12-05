@@ -10,6 +10,8 @@ import type { ExprNode, StringPartNode } from "../frontend/ast_expr.ts";
 import type { Block } from "../frontend/ast_stmt.ts";
 import type { PenguType } from "../semantic/types.ts";
 import { INT, is_char, is_float, is_integer, is_string, is_void, type_equals } from "../semantic/types.ts";
+import { is_map_type, map_key_value } from "../semantic/builtin_members.ts";
+import { element_of_iterable } from "../semantic/checker_control.ts";
 import {
   is_64_bit_integer,
   js_default_value,
@@ -738,6 +740,23 @@ function emit_for_iter(g: JsContext, node: Extract<ExprNode, { kind: "for_iter" 
   push_scope(g);
   const variables = node.variables.map((name) => js_identifier(name));
   for (const name of node.variables) declare_local_name(g, name);
+  // El bucle fija el tipo de sus variables. Sin esto, un local homónimo del
+  // cuerpo que provocó una emisión perezosa podía contaminar el tipo (por
+  // ejemplo, `ruta: Url` hacía que `for ruta in vector<Route>` se tratara
+  // como Url y la llamada `ruta.method()` se rechazara en JS).
+  const iterable_type = expression_type(g, node.iterable);
+  const iterable_inner = iterable_type.kind === "ref" ? iterable_type.inner : iterable_type;
+  if (node.variables.length === 1) {
+    const first = node.variables[0];
+    if (first !== undefined) declare_local_type(g, first, element_of_iterable(iterable_inner));
+  } else if (node.variables.length === 2) {
+    const [first, second] = node.variables;
+    const pair = is_map_type(iterable_inner) ? map_key_value(iterable_inner) : undefined;
+    if (first !== undefined && second !== undefined) {
+      declare_local_type(g, first, pair?.key ?? INT);
+      declare_local_type(g, second, pair?.value ?? element_of_iterable(iterable_inner));
+    }
+  }
 
   if (node.iterable.kind === "range") {
     runtime_name(g);

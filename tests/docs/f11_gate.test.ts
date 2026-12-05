@@ -4,9 +4,24 @@
 // comprueban en `tests/packages/f11_integration.test.ts` cuando existan.
 
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const read = (path: string): string => readFileSync(new URL(path, import.meta.url), "utf8");
+const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const packages = join(root, "packages");
+const PURE = ["tinta", "umbral", "faro"] as const;
+
+function sources(directory: string): string[] {
+  const found: string[] = [];
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const path = join(directory, entry.name);
+    if (entry.isDirectory()) found.push(...sources(path));
+    else if (entry.name.endsWith(".pengu")) found.push(path);
+  }
+  return found;
+}
 
 function between(text: string, start: string, end: string): string {
   const from = text.indexOf(start);
@@ -87,17 +102,72 @@ describe("docs/libraries.md — contrato F11.A", () => {
     expect(flat).toContain("No hay Prometheus, OTLP, StatsD");
   });
 
-  test("no anuncia paquetes ni APIs como implementados en el contrato", () => {
+  test("el contrato conserva su alcance histórico y la fase queda completada", () => {
     expect(f11).toContain("No implementa paquetes");
     expect(f11).toContain("No se empieza un corte si el anterior no ha cerrado su puerta");
-    expect(f11).toContain("**Pendiente**");
+    expect(f11).toContain("**Completado**");
+    expect(f11).toContain("F11.A.4");
+  });
+});
+
+describe("puerta F11.A — paquetes puros y dependencias", () => {
+  for (const name of PURE) {
+    test(`${name} es puro y tiene los artefactos mínimos`, () => {
+      const directory = join(packages, name);
+      const manifest = readFileSync(join(directory, "pengu.toml"), "utf8");
+      expect(manifest).toContain('kind = "pengu"');
+      for (const forbidden of ["[native]", "[binding]", "c_sources", "static_libs", "shared_libs", "[dependencies"]) {
+        expect(manifest).not.toContain(forbidden);
+      }
+      for (const file of sources(join(directory, "src"))) {
+        for (const line of readFileSync(file, "utf8").split("\n")) {
+          if (line.trimStart().startsWith("--")) continue;
+          expect(line).not.toContain("raw<");
+          expect(line).not.toContain("extern ");
+          expect(line).not.toContain("unsafe");
+        }
+      }
+      for (const artifact of ["LICENSE", "README.md", "pengu.lock", "docs/api.md", "benchmarks/bench.pengu"]) {
+        expect(existsSync(join(directory, artifact))).toBe(true);
+      }
+      expect(readdirSync(join(directory, "examples")).some((entry) => entry.endsWith(".pengu"))).toBe(true);
+    });
+  }
+
+  test("tinta no contiene red y umbral/faro respetan la dirección de dependencia", () => {
+    for (const file of sources(join(packages, "tinta", "src"))) {
+      const text = readFileSync(file, "utf8");
+      for (const line of text.split("\n")) {
+        if (line.trimStart().startsWith("--")) continue;
+        for (const forbidden of ["socket", "connect(", "listen(", "accept(", "Tls", "tls_", "../../umbral", "../../faro"]) {
+          expect(line).not.toContain(forbidden);
+        }
+      }
+    }
+    const umbral_sources = sources(join(packages, "umbral", "src")).map((file) => readFileSync(file, "utf8"));
+    expect(umbral_sources.some((text) => text.includes("../../tinta/src/tinta"))).toBe(true);
+    expect(umbral_sources.some((text) => text.includes("../../faro"))).toBe(false);
+    const faro_sources = sources(join(packages, "faro", "src")).map((file) => readFileSync(file, "utf8"));
+    expect(faro_sources.some((text) => text.includes("../../tinta"))).toBe(false);
+    expect(faro_sources.some((text) => text.includes("../../umbral"))).toBe(false);
+  });
+
+  test("la puerta y el runner agregado existen y son reproducibles", () => {
+    expect(f11).toContain("### 10.10 Puerta de librerías F11.A");
+    expect(f11).toContain("| Paquete | Tipo | Dependencia | C++ / JS | Auditoría | Benchmark y pruebas | Límite conocido |");
+    const script = join(root, "scripts", "bench_f11.sh");
+    expect(existsSync(script)).toBe(true);
+    expect((statSync(script).mode & 0o111) !== 0).toBe(true);
+    const text = readFileSync(script, "utf8");
+    for (const name of PURE) expect(text).toContain(`  ${name}`);
+    expect(text).toContain("benchmarks/bench.pengu");
   });
 });
 
 describe("README y CHANGELOG — contrato F11.A.0", () => {
   test("README enlaza el contrato y no promete transporte", () => {
     const readme = read("../../README.md");
-    expect(readme).toContain("F11.A.0");
+    expect(readme).toContain("F11.A está completada");
     expect(readme).toContain("docs/libraries.md#10-fase-11--red-y-observabilidad");
     expect(readme).toContain("sin sockets ni TLS");
   });

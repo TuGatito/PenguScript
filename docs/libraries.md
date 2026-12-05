@@ -849,7 +849,7 @@ Límites transversales de la puerta:
 
 ## 10. Fase 11 — red y observabilidad
 
-Estado de F11.A.3: **`tinta`, `umbral` y `faro` entregados; falta la integración F11.A.4**. F11.A.0 fijó el alcance, la API, las
+Estado de F11.A.4: **F11.A completada**. `tinta`, `umbral` y `faro` están entregados y probados; F11.B queda pendiente para el transporte real. F11.A.0 fijó el alcance, la API, las
 dependencias, los límites y los criterios de aceptación de `tinta`, `umbral` y
 `faro`. No implementa paquetes, no añade código nativo, no crea diagnósticos
 nuevos y no anuncia una API como disponible antes de su corte y sus tests.
@@ -1169,7 +1169,7 @@ Criterios transversales de F11.A:
 | F11.A.1 | `tinta` núcleo puro | **Completado**: URL, headers, bodies, mensajes, errores, tests C++/JS, docs, ejemplo y benchmark |
 | F11.A.2 | `umbral` puro | **Completado**: router, matching, middleware, 404/405, HEAD/OPTIONS, docs, ejemplo y benchmark |
 | F11.A.3 | `faro` puro | **Completado**: métricas, spans, exporters, límites, docs, ejemplo y benchmark |
-| F11.A.4 | Integración y puerta F11.A | **Pendiente**: ejemplo conjunto sin red, runner de benchmarks, tests de integración y gate documental |
+| F11.A.4 | Integración y puerta F11.A | **Completado**: ejemplo conjunto sin red, runner de benchmarks, tests de integración, gate documental y regresión de codegen |
 
 No se empieza un corte si el anterior no ha cerrado su puerta. F11.A.0 no crea
 paquetes vacíos ni anuncia APIs implementadas.
@@ -1197,6 +1197,49 @@ módulo puro separado con límites propios; nunca se presentará como parte del
 núcleo puro de F11.A. `umbral` y `faro` conservarán su API pura y podrán
 integrarse con el transporte cuando exista. La decisión sobre Prometheus/OTLP
 y sobre un servidor TLS también pertenece a F11.B o posterior.
+
+### 10.10 Puerta de librerías F11.A
+
+F11.A se cierra con tres paquetes puros, sin red y sin bindings:
+
+| Paquete | Tipo | Dependencia | C++ / JS | Auditoría | Benchmark y pruebas | Límite conocido |
+| --- | --- | --- | --- | --- | --- | --- |
+| `tinta` | puro | ninguna | ambos | lock íntegro | `benchmarks/bench.pengu`; URL, headers, bodies y errores | sin sockets, TLS, wire ni servidor |
+| `umbral` | puro | `tinta` | ambos | lock íntegro | `benchmarks/bench.pengu`; matching, dispatch y query | sin red, hilos ni middleware `onion` |
+| `faro` | puro | ninguna | ambos | lock íntegro | `benchmarks/bench.pengu`; métricas, spans y JSON | sin Prometheus/OTLP, agentes ni exportación remota |
+
+La integración F11.A.4 añade `examples/f11_integration/main.pengu`, que compone
+`tinta` (URL, request y response), `umbral` (router, matching y dispatch) y
+`faro` (contador, span y export JSON) en un flujo determinista sin red, con
+paridad C++/JavaScript. `scripts/bench_f11.sh` ejecuta los tres benchmarks en
+orden y no publica cifras universales. `tests/packages/f11_integration.test.ts`
+ejecuta el flujo y comprueba la paridad; `tests/docs/f11_gate.test.ts`
+verifica que los tres paquetes son puros, que no exponen `unsafe`/`raw<T>`/
+`extern`, que `tinta` no contiene red, que `umbral` depende de `tinta` y que
+`faro` no depende de ninguno de los dos.
+
+Verificación reproducible de la puerta:
+
+```sh
+bun run typecheck
+bun run test:docs
+bun test tests/packages/f11_integration.test.ts tests/docs/f11_gate.test.ts
+(cd packages/tinta && pengu test . && pengu audit)
+(cd packages/umbral && pengu test . && pengu audit)
+(cd packages/faro && pengu test . && pengu audit)
+scripts/bench_f11.sh
+```
+
+La integración destapó un defecto real de codegen JavaScript: un local
+homónimo (`ruta: Url`) en el programa que provocaba una emisión perezosa podía
+contaminar el tipo de la variable de un `for ruta in vector<Route>` en otro
+módulo. `src/codegen/js_expr.ts` ahora declara el tipo de las variables de
+`for` a partir del iterable, y `tests/regression/f11_codegen.test.ts` conserva
+la regresión. No cambia la sintaxis ni el contrato de las librerías.
+
+Límites de la puerta F11.A: los benchmarks no publican cifras universales; la
+paridad es funcional, no de rendimiento; no se prueba red porque no existe; y
+F11.B deberá fijar versión/checksum si introduce un binding.
 
 ## 11. Roadmap
 

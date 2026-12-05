@@ -124,10 +124,11 @@ puro/binding y los límites conocidos están en
 El servidor TLS sigue pendiente de F11.B; `tinta`, `umbral` y `faro` no
 forman parte de F10.
 
-F11.A.0 fija el contrato de red y observabilidad sin implementar todavía sus
-paquetes: `tinta` será un núcleo HTTP puro sin sockets ni TLS, `umbral` un
-router puro que depende de `tinta`, y `faro` observabilidad pura sin depender
-de `tinta`. La división con F11.B (transporte, bindings y servidores), las
+F11.A está completada: `tinta` es el núcleo HTTP puro sin sockets ni TLS,
+`umbral` el router puro que depende de `tinta`, y `faro` la observabilidad
+pura sin depender de `tinta`. `examples/f11_integration` compone los tres sin
+red con paridad C++/JavaScript, y `scripts/bench_f11.sh` ejecuta sus
+benchmarks. La división con F11.B (transporte, bindings y servidores), las
 firmas, los errores, los límites y los criterios de aceptación están en
 [docs/libraries.md](docs/libraries.md#10-fase-11--red-y-observabilidad).
 
