@@ -1,24 +1,29 @@
 realm tinta
 
--- Servidor HTTP/1.1 de `tinta` (F11.B.1.2c/B.1.2d).
+-- Servidor HTTP/1.1 de `tinta` (F11.B.1.2c/B.1.2d/B.3a).
 --
--- Modelo explícito `accept_request` / `send_response`: el handler vive en
--- PenguScript, no hay callback C. Una conexión por vez, sin hilos, event loop
--- ni pool. `accept_request` reutiliza una conexión keep-alive para la
--- siguiente petición secuencial, sin pipelining paralelo, y respeta un timeout
--- idle y un máximo de peticiones por conexión. `send_response` decide
--- `Connection`, `Content-Length` o `Transfer-Encoding: chunked`. No hay TLS
--- servidor, HTTP/2, HTTP/3, proxy, cookies, redirects, compresión ni streaming
--- incremental.
+-- Dos modelos explícitos, ambos sin callback C hacia closures:
+--   * `accept_request` / `send_response`: una conexión secuencial, útil para
+--     probar framing y para servidores de un solo cliente.
+--   * `serve_until`: acceptor `poll` nativo, colas acotadas y pool acotado de
+--     workers de transporte. El handler se ejecuta serializado en el hilo que
+--     llama a `serve`; los workers solo leen y parsean. No se promete un pool
+--     de handlers.
+-- `send_response` decide `Connection`, `Content-Length` o
+-- `Transfer-Encoding: chunked`. No hay TLS servidor, HTTP/2, HTTP/3, proxy,
+-- cookies de servidor, redirects de servidor, compresión, streaming de
+-- petición ni reactor libuv completo.
 
 invoke "std/assert"
 invoke "std/int"
 invoke "std/string"
+invoke "std/time"
 invoke "std/vector"
 invoke "./tinta"
 invoke "./server_types"
 invoke "./server_native"
 invoke "./server_support"
+invoke "./server_loop"
 
 rune Server
   _config: ServerConfig
@@ -32,8 +37,12 @@ rune Server
   _request_count: int
   _error: HttpError?
   _closed: bool
+  _serving: bool
+  _served: int
+  _forced: int
+  _last_shutdown: ServerShutdownResult?
 
-  constructor(config: ServerConfig, handle: int64_t, local_port: int, connection: int64_t, pending_head: bool, buffered: vector<uint8_t>, request_version: string, request_keep_alive: bool, request_count: int, error: HttpError?, closed: bool)
+  constructor(config: ServerConfig, handle: int64_t, local_port: int, connection: int64_t, pending_head: bool, buffered: vector<uint8_t>, request_version: string, request_keep_alive: bool, request_count: int, error: HttpError?, closed: bool, serving: bool = false, served: int = 0, forced: int = 0, last_shutdown: ServerShutdownResult? = none)
     @_config = config
     @_handle = handle
     @_local_port = local_port
@@ -45,6 +54,10 @@ rune Server
     @_request_count = request_count
     @_error = error
     @_closed = closed
+    @_serving = serving
+    @_served = served
+    @_forced = forced
+    @_last_shutdown = last_shutdown
 
 enchanting Server
   config = -> ServerConfig
@@ -67,6 +80,30 @@ enchanting Server
 
   requests_on_connection = -> int
     @_request_count
+
+  is_running = -> bool
+    @_serving
+
+  served_requests = -> int
+    @_served
+
+  forced_connections = -> int
+    @_forced
+
+  last_shutdown = -> ServerShutdownResult?
+    @_last_shutdown
+
+  -- Dirección local ligada, útil cuando `port == 0`.
+  local_addr = -> string
+    "#{@_config.host_name()}:#{@_local_port}"
+
+  -- Conexiones aceptadas que siguen abiertas. Es una lectura del registro
+  -- nativo; no bloquea.
+  active_connections = -> size_t
+    if @_handle == 0
+      return size_t::from(0)
+    estado = server_loop_state(@_handle)
+    estado.active_connections()
 
   -- Liga el listener. `port == 0` elige un puerto efímero que se consulta con
   -- `local_port()`. Devuelve el error sin lanzar; es idempotente si ya está
@@ -183,39 +220,12 @@ enchanting Server
   mut send_response = (respuesta: Response) -> HttpError?
     if @_connection == 0
       return HttpError(HttpErrorKind::Closed, "no hay una conexión aceptada pendiente", "")
-    modo = server_transfer_mode(respuesta.headers())
-    if modo == "invalid"
+    fallo = server_write_response(@_connection, @_config, @_request_version, @_pending_head, @_request_keep_alive, respuesta)
+    if fallo.is_some()
       @.close_connection()
-      return HttpError(HttpErrorKind::InvalidResponse, "Transfer-Encoding no soportado en una respuesta", "solo se admite chunked o identity")
-    mut chunked = modo == "chunked" and server_response_has_body(respuesta.status())
-    if chunked and @_request_version == "HTTP/1.0"
-      -- HTTP/1.0 no delimita cuerpos con chunked. El cuerpo ya está completo
-      -- en memoria, así que se degrada a `Content-Length` en vez de dejar al
-      -- handler sin respuesta.
-      chunked = false
-    keep_alive = @_request_keep_alive
-    timeout = @_config.timeout_ms()
-    cabeza = server_response_head(respuesta, @_request_version, keep_alive, chunked)
-    escrito = write_server_text(@_connection, cabeza, timeout)
-    if escrito.is_err()
-      @.close_connection()
-      return escrito.error()
-    if server_response_has_body(respuesta.status()) and not @_pending_head
-      if chunked
-        datos = server_chunked_body(respuesta.body())
-        cuerpo = write_server_all(@_connection, datos, timeout)
-        if cuerpo.is_err()
-          @.close_connection()
-          return cuerpo.error()
-      else
-        datos = body_as_bytes(respuesta.body()).value_or(vector<uint8_t>[])
-        if #datos > 0
-          cuerpo = write_server_all(@_connection, datos, timeout)
-          if cuerpo.is_err()
-            @.close_connection()
-            return cuerpo.error()
+      return fallo
     @_pending_head = false
-    if keep_alive
+    if @_request_keep_alive
       return none
     @.close_connection()
     none
@@ -235,6 +245,164 @@ enchanting Server
       return cerrado.error()
     none
 
+  -- Sirve hasta `max_requests` peticiones (0 = sin límite) o hasta SIGTERM/
+  -- SIGINT. El acceptor nativo y un pool acotado de workers leen y parsean;
+  -- este hilo ejecuta el handler serializado y escribe cada respuesta. No hay
+  -- callback C hacia el handler. Al parar, deja de aceptar, drena la cola de
+  -- peticiones hasta `drain_timeout_ms` y cierra lo que siga abierto.
+  mut serve_until = (accion: function<(Request) -> Response>, max_requests: int) -> HttpError?
+    if @_closed
+      return HttpError(HttpErrorKind::Closed, "el servidor ya está cerrado", "")
+    if @_serving
+      return HttpError(HttpErrorKind::Closed, "el servidor ya está sirviendo", "")
+    if @_handle == 0
+      fallo_bind = @.bind()
+      if fallo_bind.is_some()
+        return fallo_bind
+    @_serving = true
+    @_served = 0
+    @_forced = 0
+    senales = server_install_stop_signals()
+    if senales.is_some()
+      @_serving = false
+      return senales
+    cola_conexiones = server_queue_new(1024)
+    cola_peticiones = server_queue_new(1024)
+    if cola_conexiones == 0 or cola_peticiones == 0
+      if cola_conexiones != 0
+        server_queue_close(cola_conexiones)
+      if cola_peticiones != 0
+        server_queue_close(cola_peticiones)
+      @_serving = false
+      return HttpError(HttpErrorKind::IoFailure, "no se pudo crear la cola acotada del servidor", "")
+    arranque = server_accept_loop_start(@_handle, cola_conexiones, @_config.max_connections())
+    if arranque.is_some()
+      server_queue_close(cola_peticiones)
+      server_queue_close(cola_conexiones)
+      @_serving = false
+      return arranque
+    escucha = @_handle
+    config = @_config
+    mut creados = 0
+    while creados < config.workers()
+      mut hilo = thread(() -> void server_worker_loop(config, escucha, cola_conexiones, cola_peticiones))
+      hilo.detach()
+      creados += 1
+    mut contadores = vector<ServerConnectionCount>[]
+    mut atendidas = 0
+    mut drenando = false
+    mut inicio_drenaje: int64_t = 0
+    mut forzadas = 0
+    mut ultimo_error: HttpError? = none
+    while true
+      estado = server_loop_state(escucha)
+      if estado.is_err()
+        ultimo_error = estado.error()
+        break
+      parada = estado.is_stopped() or(max_requests > 0 and atendidas >= max_requests)
+      if parada and not drenando
+        drenando = true
+        server_loop_stop(escucha)
+        inicio_drenaje = time::monotonic_millis()
+      if drenando
+        if time::monotonic_millis() - inicio_drenaje > int64_t::try_from(config.drain_timeout_ms()).value_or(10000)
+          cerradas = server_close_connections(escucha)
+          forzadas = int::try_from(cerradas.active_connections()).value_or(0)
+          break
+      mensaje = server_queue_pop(cola_peticiones, 50)
+      if mensaje.is_err()
+        ultimo_error = mensaje.error()
+        break
+      if mensaje.is_closed()
+        break
+      if mensaje.is_timed_out()
+        if drenando and server_queue_state(cola_conexiones).active_workers() == size_t::from(0)
+          break
+        continue
+      conexion = mensaje.handle()
+      if mensaje.kind() == SERVER_MESSAGE_REQUEST
+        contenido = server_decode_envelope(server_bytes_text(mensaje.payload()))
+        if contenido.is_none()
+          fallo_escritura = server_write_response(conexion, config, "HTTP/1.1", false, false, server_error_response(HttpError(HttpErrorKind::InvalidRequest, "el worker entregó una petición ilegible", "")))
+          close_server_stream(conexion)
+          continue
+        sobre = contenido.value()
+        pedido = server_request_from_parts(sobre.head(), sobre.body(), config.max_header_bytes())
+        if pedido.is_none()
+          fallo_escritura = server_write_response(conexion, config, "HTTP/1.1", false, false, server_error_response(HttpError(HttpErrorKind::InvalidRequest, "la petición no se pudo reconstruir", "")))
+          close_server_stream(conexion)
+          continue
+        peticiones = server_counter_bump( mut contadores, conexion)
+        mut sigue = server_request_keep_alive(config, pedido.value(), peticiones)
+        if parada
+          sigue = false
+        if max_requests > 0 and atendidas + 1 >= max_requests
+          sigue = false
+        respuesta = accion(pedido.value())
+        fallo_escritura = server_write_response(conexion, config, pedido.value().version(), pedido.value().method() == Method::Head, sigue, respuesta)
+        if fallo_escritura.is_some()
+          close_server_stream(conexion)
+          continue
+        atendidas += 1
+        if sigue
+          fallo_cola = server_queue_push(cola_conexiones, SERVER_MESSAGE_CONNECTION, conexion, 0, 1, sobre.leftover(), 1000)
+          if fallo_cola.is_some()
+            close_server_stream(conexion)
+        else
+          close_server_stream(conexion)
+      else if mensaje.kind() == SERVER_MESSAGE_ERROR
+        fallo = server_error_from_code(mensaje.code())
+        fallo_escritura = server_write_response(conexion, config, "HTTP/1.1", false, false, server_error_response(fallo))
+        close_server_stream(conexion)
+      else
+        close_server_stream(conexion)
+    server_accept_loop_stop(escucha)
+    cerradas = server_close_connections(escucha)
+    if forzadas == 0
+      forzadas = int::try_from(cerradas.active_connections()).value_or(0)
+    mut espera = 0
+    while server_queue_state(cola_conexiones).active_workers() > size_t::from(0) and espera < 1000
+      time::sleep_millis(10)
+      espera += 10
+    server_queue_close(cola_peticiones)
+    server_queue_close(cola_conexiones)
+    @_serving = false
+    @_served = atendidas
+    @_forced = forzadas
+    ultimo_error
+
+  -- Sirve indefinidamente salvo señal de parada o `shutdown`.
+  mut serve = (accion: function<(Request) -> Response>) -> HttpError?
+    @.serve_until(accion, 0)
+
+  -- Parada idempotente fuera del bucle: deja de aceptar, cierra las
+  -- conexiones que sigan abiertas y reporta cuántas se forzaron. Para una
+  -- parada ordenada mientras `serve` corre, usa SIGTERM/SIGINT; el bucle
+  -- drena antes de vencer `drain_timeout_ms`.
+  mut shutdown = (drain_timeout_ms: int) -> ServerShutdownResult
+    if @_closed
+      resultado = ServerShutdownResult(@_served, @_forced, true, none)
+      @_last_shutdown = resultado
+      return resultado
+    if @_serving
+      resultado = ServerShutdownResult(@_served, @_forced, false, HttpError(HttpErrorKind::Closed, "no se puede llamar a shutdown desde el hilo que sirve", ""))
+      @_last_shutdown = resultado
+      return resultado
+    mut forzadas = @_forced
+    if @_handle != 0
+      cerradas = server_close_connections(@_handle)
+      cerradas_ahora = int::try_from(cerradas.active_connections()).value_or(0)
+      if cerradas_ahora > forzadas
+        forzadas = cerradas_ahora
+      server_accept_loop_stop(@_handle)
+      close_server_stream(@_handle)
+      @_handle = 0
+    @_closed = true
+    @_forced = forzadas
+    resultado = ServerShutdownResult(@_served, forzadas, true, none)
+    @_last_shutdown = resultado
+    resultado
+
   -- Cierra la conexión pendiente y el listener. Es idempotente.
   mut close = -> void
     @.close_connection()
@@ -244,7 +412,7 @@ enchanting Server
     @_closed = true
 
 server = (config: ServerConfig) -> Server
-  Server(config, 0, 0, 0, false, vector<uint8_t>[], "HTTP/1.1", false, 0, none, false)
+  Server(config, 0, 0, 0, false, vector<uint8_t>[], "HTTP/1.1", false, 0, none, false, false, 0, 0, none)
 
 server_default = -> Server
   server(server_config())

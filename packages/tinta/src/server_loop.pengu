@@ -1,0 +1,208 @@
+realm tinta
+
+-- Bucle de transporte del servidor de `tinta` (F11.B.3a).
+--
+-- El acceptor nativo (`poll`) alimenta una cola acotada de conexiones. Varios
+-- workers de PenguScript toman una conexión, leen y parsean una petición y la
+-- entregan a otra cola acotada. El despachador —el hilo que llama a
+-- `serve`— ejecuta el handler de forma serializada y escribe la respuesta.
+-- Cada worker procesa una conexión cada vez; no hay hilos por conexión. El
+-- handler no cruza a un worker: las reglas de `ThreadSafe` de PenguScript no
+-- permiten capturar `function<...>` en un `thread`, así que el paralelismo es
+-- de transporte, no de handler. Esta limitación está documentada.
+
+invoke "std/encoding"
+invoke "std/int"
+invoke "std/string"
+invoke "std/vector"
+invoke "./tinta"
+invoke "./server_types"
+invoke "./server_native"
+invoke "./server_support"
+
+-- Códigos estables para transportar un `HttpErrorKind` por la cola nativa.
+const SERVER_CODE_INVALID_REQUEST = 100
+const SERVER_CODE_UNSUPPORTED_METHOD = 101
+const SERVER_CODE_TIMEOUT = 102
+const SERVER_CODE_CLOSED = 103
+const SERVER_CODE_IO_FAILURE = 104
+const SERVER_CODE_BODY_TOO_LARGE = 105
+const SERVER_CODE_HEADER_TOO_LARGE = 106
+const SERVER_CODE_CHUNKED_UNSUPPORTED = 107
+const SERVER_CODE_TLS_UNSUPPORTED = 108
+const SERVER_CODE_INVALID_RESPONSE = 109
+
+server_kind_code = (kind: HttpErrorKind) -> int
+  if kind == HttpErrorKind::UnsupportedMethod
+    return SERVER_CODE_UNSUPPORTED_METHOD
+  if kind == HttpErrorKind::Timeout
+    return SERVER_CODE_TIMEOUT
+  if kind == HttpErrorKind::Closed
+    return SERVER_CODE_CLOSED
+  if kind == HttpErrorKind::IoFailure
+    return SERVER_CODE_IO_FAILURE
+  if kind == HttpErrorKind::BodyTooLarge
+    return SERVER_CODE_BODY_TOO_LARGE
+  if kind == HttpErrorKind::HeaderTooLarge
+    return SERVER_CODE_HEADER_TOO_LARGE
+  if kind == HttpErrorKind::ChunkedUnsupported
+    return SERVER_CODE_CHUNKED_UNSUPPORTED
+  if kind == HttpErrorKind::TlsUnsupported
+    return SERVER_CODE_TLS_UNSUPPORTED
+  if kind == HttpErrorKind::InvalidResponse
+    return SERVER_CODE_INVALID_RESPONSE
+  SERVER_CODE_INVALID_REQUEST
+
+server_kind_from_code = (code: int) -> HttpErrorKind
+  if code == SERVER_CODE_UNSUPPORTED_METHOD
+    return HttpErrorKind::UnsupportedMethod
+  if code == SERVER_CODE_TIMEOUT
+    return HttpErrorKind::Timeout
+  if code == SERVER_CODE_CLOSED
+    return HttpErrorKind::Closed
+  if code == SERVER_CODE_IO_FAILURE
+    return HttpErrorKind::IoFailure
+  if code == SERVER_CODE_BODY_TOO_LARGE
+    return HttpErrorKind::BodyTooLarge
+  if code == SERVER_CODE_HEADER_TOO_LARGE
+    return HttpErrorKind::HeaderTooLarge
+  if code == SERVER_CODE_CHUNKED_UNSUPPORTED
+    return HttpErrorKind::ChunkedUnsupported
+  if code == SERVER_CODE_TLS_UNSUPPORTED
+    return HttpErrorKind::TlsUnsupported
+  if code == SERVER_CODE_INVALID_RESPONSE
+    return HttpErrorKind::InvalidResponse
+  HttpErrorKind::InvalidRequest
+
+server_error_from_code = (code: int) -> HttpError
+  kind = server_kind_from_code(code)
+  HttpError(kind, "la petición del servidor falló en el transporte", kind.name())
+
+-- Envoltura `cabeza|hex(cuerpo)|hex(sobrante)`. La cabeza se codifica en
+-- hexadecimal para no confundir el separador con CRLF ni con bytes binarios.
+server_request_envelope = (head: string, cuerpo: vector<uint8_t>, sobrante: vector<uint8_t>) -> string
+  cuerpo_hex = encoding::hex_bytes(server_uint8_to_byte_vector(cuerpo))
+  sobrante_hex = encoding::hex_bytes(server_uint8_to_byte_vector(sobrante))
+  "#{encoding::hex(head)}|#{cuerpo_hex}|#{sobrante_hex}"
+
+rune ServerEnvelope
+  _head: string
+  _body: vector<uint8_t>
+  _leftover: vector<uint8_t>
+
+  constructor(head: string, body: vector<uint8_t>, leftover: vector<uint8_t>)
+    @_head = head
+    @_body = body
+    @_leftover = leftover
+
+enchanting ServerEnvelope
+  head = -> string
+    @_head
+
+  body = -> vector<uint8_t>
+    @_body
+
+  leftover = -> vector<uint8_t>
+    @_leftover
+
+server_decode_envelope = (texto: string) -> ServerEnvelope?
+  partes = texto.split("|")
+  if #partes != 3
+    return none
+  cabeza = encoding::hex_decode(partes[0])
+  if cabeza.is_none()
+    return none
+  cuerpo = encoding::hex_to_bytes(partes[1])
+  if cuerpo.is_none()
+    return none
+  sobrante = encoding::hex_to_bytes(partes[2])
+  if sobrante.is_none()
+    return none
+  ServerEnvelope(cabeza.value(), server_byte_vector_to_uint8(cuerpo.value()), server_byte_vector_to_uint8(sobrante.value()))
+
+-- Un worker de transporte. Toma conexiones de la cola, lee exactamente una
+-- petición y entrega el resultado al despachador. No ejecuta el handler.
+server_worker_loop = (config: ServerConfig, listener: int64_t, connection_queue: int64_t, request_queue: int64_t) -> void
+  entrada = server_queue_worker_enter(connection_queue)
+  if entrada.is_some()
+    return
+  while not server_stop_requested(listener)
+    mensaje = server_queue_pop(connection_queue, 100)
+    if mensaje.is_err()
+      break
+    if mensaje.is_closed()
+      break
+    if mensaje.is_timed_out()
+      continue
+    conexion = mensaje.handle()
+    sobrante = mensaje.payload()
+    mut plazo = config.timeout_ms()
+    if mensaje.flags_bits() == 1
+      plazo = config.idle_timeout_ms()
+    parseado = read_server_request(conexion, config, sobrante, plazo)
+    if parseado.is_err()
+      fallo = parseado.error()
+      if fallo.kind() == HttpErrorKind::Timeout
+        sin_uso = server_queue_push_text(request_queue, SERVER_MESSAGE_TIMEOUT, conexion, 0, 0, "", 1000)
+      else if fallo.kind() == HttpErrorKind::Closed
+        sin_uso = server_queue_push_text(request_queue, SERVER_MESSAGE_DISCONNECTED, conexion, 0, 0, "", 1000)
+      else
+        sin_uso = server_queue_push_text(request_queue, SERVER_MESSAGE_ERROR, conexion, server_kind_code(fallo.kind()), 0, "", 1000)
+      continue
+    pedido = parseado.value()
+    envoltura = server_request_envelope(parseado.head(), parseado.body_bytes(), parseado.leftover())
+    fallo_cola = server_queue_push_text(request_queue, SERVER_MESSAGE_REQUEST, conexion, 0, 0, envoltura, 1000)
+    if fallo_cola.is_some()
+      sin_uso = close_server_stream(conexion)
+  sin_uso = server_queue_worker_exit(connection_queue)
+
+-- Keep-alive por petición, con el contador de la conexión ya incrementado.
+server_request_keep_alive = (config: ServerConfig, pedido: Request, peticiones: int) -> bool
+  mut sigue = config.keep_alive()
+  if sigue
+    if server_header_has_token(pedido.headers(), "connection", "close")
+      sigue = false
+    else if pedido.version() == "HTTP/1.0"
+      sigue = server_header_has_token(pedido.headers(), "connection", "keep-alive")
+  if peticiones >= config.max_requests()
+    sigue = false
+  sigue
+
+-- Serializa y escribe una respuesta en un handle concreto. Es la misma
+-- semántica que `Server::send_response`, extraída para el despachador.
+server_write_response = (handle: int64_t, config: ServerConfig, version: string, pending_head: bool, keep_alive: bool, respuesta: Response) -> HttpError?
+  modo = server_transfer_mode(respuesta.headers())
+  if modo == "invalid"
+    return HttpError(HttpErrorKind::InvalidResponse, "Transfer-Encoding no soportado en una respuesta", "solo se admite chunked o identity")
+  mut chunked = modo == "chunked" and server_response_has_body(respuesta.status())
+  if chunked and version == "HTTP/1.0"
+    chunked = false
+  timeout = config.timeout_ms()
+  cabeza = server_response_head(respuesta, version, keep_alive, chunked)
+  escrito = write_server_text(handle, cabeza, timeout)
+  if escrito.is_err()
+    return escrito.error()
+  if server_response_has_body(respuesta.status()) and not pending_head
+    if chunked
+      datos = server_chunked_body(respuesta.body())
+      cuerpo = write_server_all(handle, datos, timeout)
+      if cuerpo.is_err()
+        return cuerpo.error()
+    else
+      datos = body_as_bytes(respuesta.body()).value_or(vector<uint8_t>[])
+      if #datos > 0
+        cuerpo = write_server_all(handle, datos, timeout)
+        if cuerpo.is_err()
+          return cuerpo.error()
+  none
+
+server_counter_bump = ( mut contadores: vector<ServerConnectionCount>, handle: int64_t) -> int
+  mut i = 0
+  while i < #contadores
+    if contadores[i].handle() == handle
+      siguiente = contadores[i].count() + 1
+      contadores[i] = contadores[i].with_count(siguiente)
+      return siguiente
+    i += 1
+  contadores.push(ServerConnectionCount(handle, 1))
+  1

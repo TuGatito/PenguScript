@@ -132,7 +132,7 @@ Realm: `umbral`.
 
 ### Métodos (enchantings)
 
-- `enchanting Router` — `mut add_route(metodo: tinta::Method, camino: string, accion: function<(ref<Context>) -> tinta::Response>) -> RouteResult`, `mut get(camino: string, accion: function<(ref<Context>) -> tinta::Response>) -> RouteResult`, `mut post(camino: string, accion: function<(ref<Context>) -> tinta::Response>) -> RouteResult`, `mut put(camino: string, accion: function<(ref<Context>) -> tinta::Response>) -> RouteResult`, `mut patch(camino: string, accion: function<(ref<Context>) -> tinta::Response>) -> RouteResult`, `mut delete(camino: string, accion: function<(ref<Context>) -> tinta::Response>) -> RouteResult`, `mut head(camino: string, accion: function<(ref<Context>) -> tinta::Response>) -> RouteResult`, `mut options(camino: string, accion: function<(ref<Context>) -> tinta::Response>) -> RouteResult`, `group(prefijo: string) -> Router`, `mut use(accion: function<(ref<Context>) -> MiddlewareDecision>) -> void`, `mut use_middleware(accion: Middleware) -> void`, `mut mount(hijo: Router) -> RouteResult`, `mut not_found(accion: function<(ref<Context>) -> tinta::Response>) -> void`, `mut method_not_allowed(accion: function<(ref<Context>) -> tinta::Response>) -> void`, `mut error_handler(accion: function<(ref<Context>, RouteError) -> tinta::Response>) -> void`, `prefix() -> string`, `routes() -> vector<Route>`, `middlewares() -> vector<Middleware>`, `not_found_handler() -> Handler?`, `method_not_allowed_handler() -> Handler?`, `error_handler_value() -> ErrorHandler?`, `match_request(request: tinta::Request) -> MatchResult`, `dispatch(request: tinta::Request) -> tinta::Response`
+- `enchanting Router` — `mut add_route(metodo: tinta::Method, camino: string, accion: function<(ref<Context>) -> tinta::Response>) -> RouteResult`, `mut get(camino: string, accion: function<(ref<Context>) -> tinta::Response>) -> RouteResult`, `mut post(camino: string, accion: function<(ref<Context>) -> tinta::Response>) -> RouteResult`, `mut put(camino: string, accion: function<(ref<Context>) -> tinta::Response>) -> RouteResult`, `mut patch(camino: string, accion: function<(ref<Context>) -> tinta::Response>) -> RouteResult`, `mut delete(camino: string, accion: function<(ref<Context>) -> tinta::Response>) -> RouteResult`, `mut head(camino: string, accion: function<(ref<Context>) -> tinta::Response>) -> RouteResult`, `mut options(camino: string, accion: function<(ref<Context>) -> tinta::Response>) -> RouteResult`, `group(prefijo: string) -> Router`, `mut use(accion: function<(ref<Context>) -> MiddlewareDecision>) -> void`, `mut use_middleware(accion: Middleware) -> void`, `mut mount(hijo: Router) -> RouteResult`, `mut not_found(accion: function<(ref<Context>) -> tinta::Response>) -> void`, `mut method_not_allowed(accion: function<(ref<Context>) -> tinta::Response>) -> void`, `mut error_handler(accion: function<(ref<Context>, RouteError) -> tinta::Response>) -> void`, `prefix() -> string`, `routes() -> vector<Route>`, `middlewares() -> vector<Middleware>`, `not_found_handler() -> Handler?`, `method_not_allowed_handler() -> Handler?`, `error_handler_value() -> ErrorHandler?`, `match_request(request: tinta::Request) -> MatchResult`, `dispatch(request: tinta::Request) -> tinta::Response`, `dispatch_wire(request: tinta::Request) -> tinta::Response`, `dispatch_internal(request: tinta::Request, vaciar_head: bool) -> tinta::Response`
 
 ## `src/router_support.pengu`
 
@@ -169,8 +169,25 @@ Realm: `umbral`.
 - options_response(permitidos: vector<tinta::Method>) -> tinta::Response
 - internal_error_response(fallo: RouteError) -> tinta::Response
 
+## `src/server.pengu`
+
+Realm: `umbral`.
+
+### Funciones
+
+- serve_router(mut servidor: tinta::Server, router: Router, max_requests: int = 0) -> tinta::HttpError?
+
 ## `src/umbral.pengu`
 
 Realm: `umbral`.
 
 Sin símbolos públicos.
+
+## `tests/fixtures/serve_router.pengu`
+
+### Funciones
+
+- raiz(c: ref<umbral::Context>) -> tinta::Response
+- salud(c: ref<umbral::Context>) -> tinta::Response
+- eco(c: ref<umbral::Context>) -> tinta::Response
+- main() -> void

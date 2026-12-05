@@ -28,7 +28,7 @@ server_invalid = (kind: HttpErrorKind, message: string, detail: string) -> HttpE
   HttpError(kind, message, detail)
 
 server_parse_error = (fallo: HttpError) -> ServerParseResult
-  ServerParseResult( none, fallo, vector<uint8_t>[])
+  ServerParseResult( none, fallo, vector<uint8_t>[], "", vector<uint8_t>[])
 
 server_bytes_at = (datos: vector<uint8_t>, indice: int) -> int
   if indice < 0 or indice >= int::try_from(#datos).value_or(0)
@@ -444,7 +444,36 @@ read_server_request = (handle: int64_t, config: ServerConfig, inicial: vector<ui
     cuerpo = vector<uint8_t>[]
     sobrante = resto
 
-  ServerParseResult(Request(linea.method(), url.value(), cabeceras_validas, Body::Bytes(cuerpo), linea.version()), none, sobrante)
+  ServerParseResult(Request(linea.method(), url.value(), cabeceras_validas, Body::Bytes(cuerpo), linea.version()), none, sobrante, head, cuerpo)
+
+-- Reconstruye un `Request` a partir del bloque de cabeza y del cuerpo ya
+-- decodificado que un worker entrega al despachador. No vuelve a leer del
+-- socket; la validación principal ya ocurrió en `read_server_request`. Se
+-- repiten las comprobaciones de Host y URL para no confiar en datos de cola.
+server_request_from_parts = (head: string, cuerpo: vector<uint8_t>, max_header: size_t) -> Request?
+  cabecera = parse_server_head(head, max_header)
+  linea = cabecera.line()
+  if linea.is_err()
+    return none
+  cabeceras = cabecera.headers()
+  hosts = cabeceras.get_all("host")
+  mut servidor = ""
+  if linea.version() == "HTTP/1.1"
+    if #hosts != 1
+      return none
+    servidor = server_header_host(cabeceras)
+    if servidor.is_empty()
+      return none
+  else
+    if #hosts > 1
+      return none
+    servidor = server_header_host(cabeceras)
+    if servidor.is_empty()
+      servidor = "localhost"
+  url = parse_url("http://#{servidor}#{linea.target()}")
+  if url.is_err()
+    return none
+  Request(linea.method(), url.value(), cabeceras, Body::Bytes(cuerpo), linea.version())
 
 write_server_all = (handle: int64_t, datos: vector<uint8_t>, timeout_ms: int) -> TcpWriteResult
   mut offset = 0

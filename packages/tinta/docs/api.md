@@ -50,6 +50,13 @@ convención.
 
 - main() -> void
 
+## `benchmarks/server_loop_bench.pengu`
+
+### Funciones
+
+- atender(pedido: tinta::Request) -> tinta::Response
+- main() -> void
+
 ## `benchmarks/stream_bench.pengu`
 
 ### Funciones
@@ -86,6 +93,8 @@ Realm: `tinta_native`.
 - `rune tinta_server_accept_result` — campos: `ok: int`, `kind: int`, `handle: int64_t`, `timed_out: int`
 - `rune tinta_server_read_result` — campos: `ok: int`, `kind: int`, `needed: size_t`, `eof: int`
 - `rune tinta_server_write_result` — campos: `ok: int`, `kind: int`, `written: size_t`
+- `rune tinta_server_loop_status` — campos: `ok: int`, `kind: int`, `stopped: int`, `active_connections: size_t`, `active_workers: size_t`
+- `rune tinta_server_queue_result` — campos: `ok: int`, `kind: int`, `timed_out: int`, `closed: int`, `handle: int64_t`, `code: int`, `flags_: int`, `needed: size_t`
 
 ## `bindings/tinta/tinta_tcp.d.pengu`
 
@@ -180,6 +189,13 @@ Realm: `tinta_native`.
 - cabeceras_repetidas() -> tinta::Response
 - eco(pedido: tinta::Request) -> tinta::Response
 - detalle_peticion(pedido: tinta::Request) -> string
+- atender(pedido: tinta::Request) -> tinta::Response
+- main() -> void
+
+## `examples/server_serve.pengu`
+
+### Funciones
+
 - atender(pedido: tinta::Request) -> tinta::Response
 - main() -> void
 
@@ -682,11 +698,48 @@ Realm: `tinta`.
 
 ### Runes
 
-- `rune Server` — campos: `_config: ServerConfig`, `_handle: int64_t`, `_local_port: int`, `_connection: int64_t`, `_pending_head: bool`, `_buffered: vector<uint8_t>`, `_request_version: string`, `_request_keep_alive: bool`, `_request_count: int`, `_error: HttpError?`, `_closed: bool`; constructor `Server(config: ServerConfig, handle: int64_t, local_port: int, connection: int64_t, pending_head: bool, buffered: vector<uint8_t>, request_version: string, request_keep_alive: bool, request_count: int, error: HttpError?, closed: bool)`
+- `rune Server` — campos: `_config: ServerConfig`, `_handle: int64_t`, `_local_port: int`, `_connection: int64_t`, `_pending_head: bool`, `_buffered: vector<uint8_t>`, `_request_version: string`, `_request_keep_alive: bool`, `_request_count: int`, `_error: HttpError?`, `_closed: bool`, `_serving: bool`, `_served: int`, `_forced: int`, `_last_shutdown: ServerShutdownResult?`; constructor `Server(config: ServerConfig, handle: int64_t, local_port: int, connection: int64_t, pending_head: bool, buffered: vector<uint8_t>, request_version: string, request_keep_alive: bool, request_count: int, error: HttpError?, closed: bool, serving: bool = false, served: int = 0, forced: int = 0, last_shutdown: ServerShutdownResult? = …)`
 
 ### Métodos (enchantings)
 
-- `enchanting Server` — `config() -> ServerConfig`, `is_bound() -> bool`, `is_closed() -> bool`, `local_port() -> int`, `last_error() -> HttpError?`, `has_connection() -> bool`, `requests_on_connection() -> int`, `mut bind() -> HttpError?`, `mut record_request(pedido: Request, sobrante: vector<uint8_t>) -> ServerAcceptResult`, `mut accept_request(timeout_ms: int) -> ServerAcceptResult`, `mut accept_existing(timeout_ms: int) -> ServerAcceptResult`, `mut accept_new(timeout_ms: int) -> ServerAcceptResult`, `mut send_response(respuesta: Response) -> HttpError?`, `mut close_connection() -> HttpError?`, `mut close() -> void`
+- `enchanting Server` — `config() -> ServerConfig`, `is_bound() -> bool`, `is_closed() -> bool`, `local_port() -> int`, `last_error() -> HttpError?`, `has_connection() -> bool`, `requests_on_connection() -> int`, `is_running() -> bool`, `served_requests() -> int`, `forced_connections() -> int`, `last_shutdown() -> ServerShutdownResult?`, `local_addr() -> string`, `active_connections() -> size_t`, `mut bind() -> HttpError?`, `mut record_request(pedido: Request, sobrante: vector<uint8_t>) -> ServerAcceptResult`, `mut accept_request(timeout_ms: int) -> ServerAcceptResult`, `mut accept_existing(timeout_ms: int) -> ServerAcceptResult`, `mut accept_new(timeout_ms: int) -> ServerAcceptResult`, `mut send_response(respuesta: Response) -> HttpError?`, `mut close_connection() -> HttpError?`, `mut serve_until(accion: function<(Request) -> Response>, max_requests: int) -> HttpError?`, `mut serve(accion: function<(Request) -> Response>) -> HttpError?`, `mut shutdown(drain_timeout_ms: int) -> ServerShutdownResult`, `mut close() -> void`
+
+## `src/server_loop.pengu`
+
+Realm: `tinta`.
+
+### Constantes y estado
+
+- const SERVER_CODE_INVALID_REQUEST
+- const SERVER_CODE_UNSUPPORTED_METHOD
+- const SERVER_CODE_TIMEOUT
+- const SERVER_CODE_CLOSED
+- const SERVER_CODE_IO_FAILURE
+- const SERVER_CODE_BODY_TOO_LARGE
+- const SERVER_CODE_HEADER_TOO_LARGE
+- const SERVER_CODE_CHUNKED_UNSUPPORTED
+- const SERVER_CODE_TLS_UNSUPPORTED
+- const SERVER_CODE_INVALID_RESPONSE
+
+### Funciones
+
+- server_kind_code(kind: HttpErrorKind) -> int
+- server_kind_from_code(code: int) -> HttpErrorKind
+- server_error_from_code(code: int) -> HttpError
+- server_request_envelope(head: string, cuerpo: vector<uint8_t>, sobrante: vector<uint8_t>) -> string
+- server_decode_envelope(texto: string) -> ServerEnvelope?
+- server_worker_loop(config: ServerConfig, listener: int64_t, connection_queue: int64_t, request_queue: int64_t) -> void
+- server_request_keep_alive(config: ServerConfig, pedido: Request, peticiones: int) -> bool
+- server_write_response(handle: int64_t, config: ServerConfig, version: string, pending_head: bool, keep_alive: bool, respuesta: Response) -> HttpError?
+- server_counter_bump(mut contadores: vector<ServerConnectionCount>, handle: int64_t) -> int
+
+### Runes
+
+- `rune ServerEnvelope` — campos: `_head: string`, `_body: vector<uint8_t>`, `_leftover: vector<uint8_t>`; constructor `ServerEnvelope(head: string, body: vector<uint8_t>, leftover: vector<uint8_t>)`
+
+### Métodos (enchantings)
+
+- `enchanting ServerEnvelope` — `head() -> string`, `body() -> vector<uint8_t>`, `leftover() -> vector<uint8_t>`
 
 ## `src/server_native.pengu`
 
@@ -708,6 +761,15 @@ Realm: `tinta`.
 - const SERVER_IO_FAILURE
 - const SERVER_INPUT_TOO_LARGE
 - const SERVER_BACKEND_FAILURE
+- const SERVER_QUEUE_FULL
+- const SERVER_QUEUE_CLOSED
+- const SERVER_LIMIT
+- const SERVER_STOPPED
+- const SERVER_MESSAGE_CONNECTION
+- const SERVER_MESSAGE_REQUEST
+- const SERVER_MESSAGE_ERROR
+- const SERVER_MESSAGE_TIMEOUT
+- const SERVER_MESSAGE_DISCONNECTED
 
 ### Funciones
 
@@ -723,6 +785,25 @@ Realm: `tinta`.
 - write_server_stream(handle: int64_t, data: vector<uint8_t>, timeout_ms: int) -> TcpWriteResult
 - write_server_text_stream(handle: int64_t, text: string, timeout_ms: int) -> TcpWriteResult
 - close_server_stream(handle: int64_t) -> TcpCloseResult
+- server_queue_new(capacity: int) -> int64_t
+- server_queue_close(queue: int64_t) -> HttpError?
+- server_queue_push(queue: int64_t, kind: int, handle: int64_t, code: int, banderas: int, data: vector<uint8_t>, timeout_ms: int) -> HttpError?
+- server_queue_push_text(queue: int64_t, kind: int, handle: int64_t, code: int, banderas: int, texto: string, timeout_ms: int) -> HttpError?
+- server_queue_payload(texto: string) -> vector<uint8_t>
+- server_queue_message_ok(kind: int, handle: int64_t, code: int, banderas: int, texto: string) -> ServerQueueMessage
+- server_queue_message_error(kind: int) -> ServerQueueMessage
+- server_queue_pop(queue: int64_t, timeout_ms: int) -> ServerQueueMessage
+- server_queue_worker_enter(queue: int64_t) -> HttpError?
+- server_queue_worker_exit(queue: int64_t) -> HttpError?
+- server_loop_state_of(resultado: tinta_native::tinta_server_loop_status) -> ServerLoopState
+- server_queue_state(queue: int64_t) -> ServerLoopState
+- server_accept_loop_start(listener: int64_t, queue: int64_t, max_connections: int) -> HttpError?
+- server_accept_loop_stop(listener: int64_t) -> HttpError?
+- server_loop_stop(listener: int64_t) -> HttpError?
+- server_stop_requested(listener: int64_t) -> bool
+- server_loop_state(listener: int64_t) -> ServerLoopState
+- server_close_connections(listener: int64_t) -> ServerLoopState
+- server_install_stop_signals() -> HttpError?
 
 ## `src/server_support.pengu`
 
@@ -759,6 +840,7 @@ Realm: `tinta`.
 - server_chunk_error(fallo: HttpError) -> ServerChunkResult
 - read_server_chunked_body(handle: int64_t, config: ServerConfig, inicial: vector<uint8_t>, timeout_ms: int) -> ServerChunkResult
 - read_server_request(handle: int64_t, config: ServerConfig, inicial: vector<uint8_t>, timeout_ms: int) -> ServerParseResult
+- server_request_from_parts(head: string, cuerpo: vector<uint8_t>, max_header: size_t) -> Request?
 - write_server_all(handle: int64_t, datos: vector<uint8_t>, timeout_ms: int) -> TcpWriteResult
 - write_server_text(handle: int64_t, texto: string, timeout_ms: int) -> TcpWriteResult
 - server_response_has_body(status: int) -> bool
@@ -787,6 +869,9 @@ Realm: `tinta`.
 - const SERVER_DEFAULT_MAX_BODY
 - const SERVER_DEFAULT_IDLE_TIMEOUT_MS
 - const SERVER_DEFAULT_MAX_REQUESTS
+- const SERVER_DEFAULT_WORKERS
+- const SERVER_DEFAULT_MAX_CONNECTIONS
+- const SERVER_DEFAULT_DRAIN_TIMEOUT_MS
 
 ### Funciones
 
@@ -797,23 +882,31 @@ Realm: `tinta`.
 
 ### Runes
 
-- `rune ServerConfig` — campos: `_host: string`, `_port: int`, `_backlog: int`, `_timeout_ms: int`, `_max_header: size_t`, `_max_body: size_t`, `_keep_alive: bool`, `_idle_timeout_ms: int`, `_max_requests: int`; constructor `ServerConfig(servidor: string = "127.0.0.1", port: int = 8080, backlog: int = 128, timeout_ms: int = 30000, max_header: size_t = …, max_body: size_t = …, keep_alive: bool = true, idle_timeout_ms: int = 60000, max_requests: int = 100)`
+- `rune ServerConfig` — campos: `_host: string`, `_port: int`, `_backlog: int`, `_timeout_ms: int`, `_max_header: size_t`, `_max_body: size_t`, `_keep_alive: bool`, `_idle_timeout_ms: int`, `_max_requests: int`, `_workers: int`, `_max_connections: int`, `_drain_timeout_ms: int`; constructor `ServerConfig(servidor: string = "127.0.0.1", port: int = 8080, backlog: int = 128, timeout_ms: int = 30000, max_header: size_t = …, max_body: size_t = …, keep_alive: bool = true, idle_timeout_ms: int = 60000, max_requests: int = 100, workers: int = 4, max_connections: int = 1024, drain_timeout_ms: int = 10000)`
 - `rune ServerBindResult` — campos: `_handle: int64_t`, `_port: int`, `_error: HttpError?`, `_ok: bool`; constructor `ServerBindResult(handle: int64_t, port: int, error: HttpError?, ok: bool)`
 - `rune ServerConnectionResult` — campos: `_handle: int64_t`, `_error: HttpError?`, `_timed_out: bool`, `_ok: bool`; constructor `ServerConnectionResult(handle: int64_t, error: HttpError?, timed_out: bool, ok: bool)`
 - `rune ServerAcceptResult` — campos: `_request: Request?`, `_error: HttpError?`, `_timed_out: bool`, `_disconnected: bool`; constructor `ServerAcceptResult(request: Request?, error: HttpError?, timed_out: bool, disconnected: bool = false)`
 - `rune ServerRequestLine` — campos: `_method: Method?`, `_target: string`, `_version: string`, `_error: HttpError?`; constructor `ServerRequestLine(method: Method?, target: string, version: string, error: HttpError?)`
-- `rune ServerParseResult` — campos: `_request: Request?`, `_error: HttpError?`, `_leftover: vector<uint8_t>`; constructor `ServerParseResult(request: Request?, error: HttpError?, leftover: vector<uint8_t> = …)`
+- `rune ServerParseResult` — campos: `_request: Request?`, `_error: HttpError?`, `_leftover: vector<uint8_t>`, `_head: string`, `_body_bytes: vector<uint8_t>`; constructor `ServerParseResult(request: Request?, error: HttpError?, leftover: vector<uint8_t> = …, head: string = "", body_bytes: vector<uint8_t> = …)`
 - `rune ServerChunkResult` — campos: `_body: vector<uint8_t>`, `_leftover: vector<uint8_t>`, `_error: HttpError?`, `_ok: bool`; constructor `ServerChunkResult(body: vector<uint8_t>, leftover: vector<uint8_t>, error: HttpError?, ok: bool)`
+- `rune ServerQueueMessage` — campos: `_kind: int`, `_handle: int64_t`, `_code: int`, `_flags: int`, `_payload: vector<uint8_t>`, `_timed_out: bool`, `_closed: bool`, `_error: HttpError?`; constructor `ServerQueueMessage(kind: int, handle: int64_t, code: int, banderas: int, payload: vector<uint8_t>, timed_out: bool, closed: bool, error: HttpError?)`
+- `rune ServerLoopState` — campos: `_stopped: bool`, `_active_connections: size_t`, `_active_workers: size_t`, `_error: HttpError?`; constructor `ServerLoopState(stopped: bool, active_connections: size_t, active_workers: size_t, error: HttpError?)`
+- `rune ServerConnectionCount` — campos: `_handle: int64_t`, `_count: int`; constructor `ServerConnectionCount(handle: int64_t, count: int)`
+- `rune ServerShutdownResult` — campos: `_served: int`, `_forced: int`, `_ok: bool`, `_error: HttpError?`; constructor `ServerShutdownResult(served: int, forced: int, ok: bool, error: HttpError?)`
 
 ### Métodos (enchantings)
 
-- `enchanting ServerConfig` — `host_name() -> string`, `port() -> int`, `backlog() -> int`, `timeout_ms() -> int`, `max_header_bytes() -> size_t`, `max_body_bytes() -> size_t`, `keep_alive() -> bool`, `idle_timeout_ms() -> int`, `max_requests() -> int`, `with_host(servidor: string) -> ServerConfig`, `with_port(port: int) -> ServerConfig`, `with_backlog(backlog: int) -> ServerConfig`, `with_timeout(timeout_ms: int) -> ServerConfig`, `with_max_header(bytes: size_t) -> ServerConfig`, `with_max_body(bytes: size_t) -> ServerConfig`, `with_keep_alive(activo: bool) -> ServerConfig`, `with_idle_timeout(timeout_ms: int) -> ServerConfig`, `with_max_requests(peticiones: int) -> ServerConfig`
+- `enchanting ServerConfig` — `host_name() -> string`, `port() -> int`, `backlog() -> int`, `timeout_ms() -> int`, `max_header_bytes() -> size_t`, `max_body_bytes() -> size_t`, `keep_alive() -> bool`, `idle_timeout_ms() -> int`, `max_requests() -> int`, `workers() -> int`, `max_connections() -> int`, `drain_timeout_ms() -> int`, `with_host(servidor: string) -> ServerConfig`, `with_port(port: int) -> ServerConfig`, `with_backlog(backlog: int) -> ServerConfig`, `with_timeout(timeout_ms: int) -> ServerConfig`, `with_max_header(bytes: size_t) -> ServerConfig`, `with_max_body(bytes: size_t) -> ServerConfig`, `with_keep_alive(activo: bool) -> ServerConfig`, `with_idle_timeout(timeout_ms: int) -> ServerConfig`, `with_max_requests(peticiones: int) -> ServerConfig`, `with_workers(workers: int) -> ServerConfig`, `with_max_connections(max_connections: int) -> ServerConfig`, `with_drain_timeout(timeout_ms: int) -> ServerConfig`
 - `enchanting ServerBindResult` — `is_ok() -> bool`, `is_err() -> bool`, `handle() -> int64_t`, `local_port() -> int`, `error() -> HttpError`
 - `enchanting ServerConnectionResult` — `is_ok() -> bool`, `is_err() -> bool`, `is_timed_out() -> bool`, `handle() -> int64_t`, `error() -> HttpError`
 - `enchanting ServerAcceptResult` — `is_ok() -> bool`, `is_err() -> bool`, `is_timed_out() -> bool`, `is_disconnected() -> bool`, `value() -> Request`, `request() -> Request?`, `error() -> HttpError`
 - `enchanting ServerRequestLine` — `is_ok() -> bool`, `is_err() -> bool`, `method() -> Method`, `target() -> string`, `version() -> string`, `error() -> HttpError`
-- `enchanting ServerParseResult` — `is_ok() -> bool`, `is_err() -> bool`, `value() -> Request`, `request() -> Request?`, `leftover() -> vector<uint8_t>`, `error() -> HttpError`
+- `enchanting ServerParseResult` — `is_ok() -> bool`, `is_err() -> bool`, `value() -> Request`, `request() -> Request?`, `leftover() -> vector<uint8_t>`, `head() -> string`, `body_bytes() -> vector<uint8_t>`, `error() -> HttpError`
 - `enchanting ServerChunkResult` — `is_ok() -> bool`, `is_err() -> bool`, `value() -> vector<uint8_t>`, `leftover() -> vector<uint8_t>`, `error() -> HttpError`
+- `enchanting ServerQueueMessage` — `kind() -> int`, `handle() -> int64_t`, `code() -> int`, `flags_bits() -> int`, `payload() -> vector<uint8_t>`, `is_timed_out() -> bool`, `is_closed() -> bool`, `is_err() -> bool`, `error() -> HttpError`
+- `enchanting ServerLoopState` — `is_stopped() -> bool`, `active_connections() -> size_t`, `active_workers() -> size_t`, `is_err() -> bool`, `error() -> HttpError`
+- `enchanting ServerConnectionCount` — `handle() -> int64_t`, `count() -> int`, `with_count(peticiones: int) -> ServerConnectionCount`
+- `enchanting ServerShutdownResult` — `served() -> int`, `forced() -> int`, `is_ok() -> bool`, `is_err() -> bool`, `error() -> HttpError`
 
 ## `src/stream.pengu`
 
@@ -986,6 +1079,22 @@ Realm: `tinta`.
 ### Métodos (enchantings)
 
 - `enchanting DecompressedResult` — `is_ok() -> bool`, `is_err() -> bool`, `value() -> vector<uint8_t>`, `error() -> HttpError`
+
+## `tests/fixtures/serve_router.pengu`
+
+### Funciones
+
+- raiz(c: ref<umbral::Context>) -> tinta::Response
+- salud(c: ref<umbral::Context>) -> tinta::Response
+- eco(c: ref<umbral::Context>) -> tinta::Response
+- main() -> void
+
+## `tests/fixtures/serve_smoke.pengu`
+
+### Funciones
+
+- responder(pedido: tinta::Request) -> tinta::Response
+- main() -> void
 
 ## `tests/fixtures/server_client.pengu`
 

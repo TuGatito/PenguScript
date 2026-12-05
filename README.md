@@ -176,8 +176,13 @@ cadena y nombre, el pool reutiliza el túnel y `open_stream` lo comparte.
 vendoriza llhttp 9.5.0 (MIT) y lo usa para parsear la línea inicial y las
 cabeceras de cliente y servidor; el parser histórico queda solo como
 compatibilidad para formas que llhttp rechaza y `tinta` aceptaba, y el cuerpo,
-chunked y framing conservan sus decodificadores probados. No hay autenticación
-de proxy, servidor TLS, event loop, pool de workers, HTTP/2 ni HTTP/3. `tinta`
+chunked y framing conservan sus decodificadores probados. F11.B.3a añade un
+acceptor `poll`, colas acotadas, pool acotado de workers de transporte y parada
+ordenada; el handler se ejecuta serializado en el hilo de `serve`, sin prometer
+un pool de handlers. F11.B.3b conecta `umbral::serve_router` con ese servidor
+para 404/405, HEAD sobre GET, OPTIONS, middleware y error handler. No hay
+autenticación de proxy, servidor TLS, reactor libuv completo, streaming de
+petición, HTTP/2 ni HTTP/3. `tinta`
 declara `[binding.upstreams.openssl]` para el TLS nativo,
 `[binding.upstreams.zlib]` para la compresión y `[binding.upstreams.llhttp]`
 para el parser HTTP/1.1 vendorizado. `umbral` queda
@@ -190,7 +195,8 @@ reclasificado como híbrido y conserva su router portable. El detalle está en
 [docs/libraries.md](docs/libraries.md#101118-f11b2d--pool-de-conexiones-del-cliente),
 [docs/libraries.md](docs/libraries.md#101119-f11b2e--streaming-de-respuesta) y
 [docs/libraries.md](docs/libraries.md#101120-f11b2f--proxy-http),
-[docs/libraries.md](docs/libraries.md#101121-f11b2g--connect-y-tls-sobre-proxy).
+[docs/libraries.md](docs/libraries.md#101121-f11b2g--connect-y-tls-sobre-proxy) y
+[docs/libraries.md](docs/libraries.md#101123-f11b3ab3b--servidor-con-acceptor-pool-y-routing).
 
 ```sh
 scripts/bench_f10.sh              # los ocho paquetes

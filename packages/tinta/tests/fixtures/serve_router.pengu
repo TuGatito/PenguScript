@@ -1,0 +1,42 @@
+invoke "std/io"
+invoke "std/os"
+invoke "std/string"
+invoke "../../src/cpp"
+invoke "../../../umbral/src/umbral"
+invoke "../../../umbral/src/server"
+
+raiz = (c: ref<umbral::Context>) -> tinta::Response
+  c.text("raiz")
+
+salud = (c: ref<umbral::Context>) -> tinta::Response
+  c.text("ok")
+
+eco = (c: ref<umbral::Context>) -> tinta::Response
+  datos = tinta::body_as_bytes(c.request().body()).value_or(vector<uint8_t>[])
+  c.text("eco:#{tinta::body_bytes_text(datos).value_or("")}")
+
+main = -> void
+  argumentos = os::args()
+  mut limite = 4
+  if argumentos.size() >= 2
+    limite = argumentos[1].to_int().value_or(4)
+  config = tinta::server_config().with_port(0).with_workers(4).with_drain_timeout(300).with_max_connections(128)
+  mut servidor = tinta::server(config)
+  fallo = servidor.bind()
+  if fallo.is_some()
+    io::println("bind_error=#{fallo.value().kind().name()}")
+    io::flush()
+    return
+  mut router = umbral::router()
+  router.get("/", raiz)
+  router.get("/salud", salud)
+  router.post("/eco", eco)
+  io::println("puerto=#{servidor.local_port()}")
+  io::flush()
+  error = umbral::serve_router( mut servidor, router, limite)
+  if error.is_some()
+    io::println("serve_error=#{error.value().kind().name()}")
+  io::println("activas=#{servidor.active_connections()}")
+  cierre = servidor.shutdown(1000)
+  io::println("atendidas=#{servidor.served_requests()} forzadas=#{cierre.forced()}")
+  io::flush()

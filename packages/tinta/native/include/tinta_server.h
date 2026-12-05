@@ -66,6 +66,34 @@ typedef struct tinta_server_write_result {
   size_t written;
 } tinta_server_write_result;
 
+typedef struct tinta_server_loop_status {
+  int ok;
+  int kind;
+  /* 1 si el acceptor recibió una orden de parada o una señal. */
+  int stopped;
+  /* Conexiones aceptadas y todavía abiertas para este listener. */
+  size_t active_connections;
+  /* Workers que entraron en la cola y aún no salieron. */
+  size_t active_workers;
+} tinta_server_loop_status;
+
+typedef struct tinta_server_queue_result {
+  int ok;
+  int kind;
+  /* 1 si venció el plazo sin mensaje. */
+  int timed_out;
+  /* 1 si la cola está cerrada. */
+  int closed;
+  /* Conexión o listener asociado al mensaje. */
+  int64_t handle;
+  /* Código estable de error cuando `kind` es un error. */
+  int code;
+  /* Flags del mensaje (por ejemplo, conexión keep-alive). */
+  int flags;
+  /* Bytes necesarios para el payload en hexadecimal, incluido el NUL. */
+  size_t needed;
+} tinta_server_queue_result;
+
 enum {
   TINTA_SERVER_OK = 0,
   TINTA_SERVER_INVALID_HOST = 1,
@@ -80,8 +108,65 @@ enum {
   TINTA_SERVER_CLOSED = 10,
   TINTA_SERVER_IO_FAILURE = 11,
   TINTA_SERVER_INPUT_TOO_LARGE = 12,
-  TINTA_SERVER_BACKEND_FAILURE = 13
+  TINTA_SERVER_BACKEND_FAILURE = 13,
+  TINTA_SERVER_QUEUE_FULL = 14,
+  TINTA_SERVER_QUEUE_CLOSED = 15,
+  TINTA_SERVER_LIMIT = 16,
+  TINTA_SERVER_STOPPED = 17
 };
+
+/* Tipos de mensaje de la cola del servidor. */
+enum {
+  TINTA_SERVER_MESSAGE_CONNECTION = 0,
+  TINTA_SERVER_MESSAGE_REQUEST = 1,
+  TINTA_SERVER_MESSAGE_ERROR = 2,
+  TINTA_SERVER_MESSAGE_TIMEOUT = 3,
+  TINTA_SERVER_MESSAGE_DISCONNECTED = 4
+};
+
+/*
+ * Cola acotada y thread-safe entre el acceptor/workers y el despachador
+ * PenguScript. Cada mensaje lleva un payload binario; `queue_pop` lo entrega
+ * en hexadecimal para no exponer punteros. Nunca crece sin límite: un empuje
+ * con la cola llena espera hasta su plazo y devuelve `queue_full`.
+ */
+int64_t tinta_server_queue_new(int capacity);
+tinta_server_status tinta_server_queue_close(int64_t queue);
+tinta_server_status tinta_server_queue_push(int64_t queue, int kind,
+                                            int64_t handle, int code, int flags,
+                                            const char *data, size_t data_len,
+                                            int timeout_ms);
+/*
+ * Saca un mensaje. Si `out` es NULL o `cap` es menor que `needed`, no consume
+ * el mensaje y devuelve `needed` para que el llamador dimensione el buffer.
+ */
+tinta_server_queue_result tinta_server_queue_pop(int64_t queue, int timeout_ms,
+                                                 char *out, size_t cap);
+tinta_server_status tinta_server_queue_worker_enter(int64_t queue);
+tinta_server_status tinta_server_queue_worker_exit(int64_t queue);
+tinta_server_loop_status tinta_server_queue_state(int64_t queue);
+
+/*
+ * Arranca un acceptor basado en `poll` que alimenta `queue` con conexiones
+ * aceptadas. Respeta `max_connections` (0 usa el límite interno). Es un
+ * acceptor de un solo hilo; los workers que consumen la cola son explícitos.
+ */
+tinta_server_status tinta_server_accept_loop_start(int64_t listener,
+                                                   int64_t queue,
+                                                   size_t max_connections);
+/* Detiene y une el acceptor. Idempotente. */
+tinta_server_status tinta_server_accept_loop_stop(int64_t listener);
+/* Pide la parada ordenada sin bloquear; el acceptor se une con `_stop`. */
+tinta_server_status tinta_server_loop_stop(int64_t listener);
+/* 1 si hay parada pedida o una señal capturada. */
+int tinta_server_stop_requested(int64_t listener);
+tinta_server_loop_status tinta_server_loop_state(int64_t listener);
+/* Cierra todas las conexiones vivas de este listener; devuelve cuántas. */
+tinta_server_loop_status tinta_server_close_connections(int64_t listener);
+/* 1 si una señal de parada (SIGTERM/SIGINT) fue capturada. */
+int tinta_server_stop_signal(void);
+/* Instala SIGTERM/SIGINT para parada ordenada (solo el servidor la llama). */
+tinta_server_status tinta_server_install_stop_signals(void);
 
 /*
  * Liga un listener TCP a `host:port` y lo pone en `listen`.

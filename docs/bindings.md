@@ -13,7 +13,9 @@ F11.B.2g añade `CONNECT` y TLS sobre el descriptor ya conectado: amplía el
 shim TLS con `tinta_tls_connect_adopted` y una transferencia interna de
 propiedad desde `tinta_tcp.c`, sin upstream nuevo. F11.B.2h añade llhttp 9.5.0
 vendorizado y el shim `tinta_http.c` para la línea inicial y las cabeceras de
-cliente y servidor.**
+cliente y servidor. F11.B.3a añade colas acotadas, acceptor `poll` y cierre
+forzado al shim `tinta_server.c`, sin upstream nuevo; F11.B.3b conecta `umbral`
+sin shims. El reactor libuv completo sigue pendiente.**
 Este documento define qué debe demostrar un binding de PenguScript antes de
 considerarse confiable. No sustituye a `docs/ffi.md`, que explica la mecánica
 de `.d.pengu`, `pengu bindgen` y el codegen; aquí se fija qué se puede
@@ -121,9 +123,10 @@ el valor `actual:` que debe fijarse en `checksum`.
 
 ### 2.1 Bindings agregados: varios upstreams
 
-`tinta` no envuelve una sola biblioteca: su capa nativa usa OpenSSL, libuv,
-llhttp, nghttp2, nghttp3, ngtcp2, zlib y, opcionalmente, Brotli, Zstandard y
-c-ares. Un único `[binding].checksum` no puede representar ese árbol: ocultaría
+`tinta` no envuelve una sola biblioteca: su capa nativa usa hoy OpenSSL,
+llhttp y zlib, y el contrato reserva libuv, nghttp2, nghttp3, ngtcp2 y,
+opcionalmente, Brotli, Zstandard y c-ares. Un único `[binding].checksum` no
+puede representar ese árbol: ocultaría
 qué versión de qué upstream se compila. F11.B.1.1 implementa la forma agregada,
 compatible con el parser TOML actual y con `pengu audit`.
 
@@ -303,7 +306,13 @@ shim `native/src/tinta_http.c` parsea la línea inicial y las cabeceras de
 cliente y servidor con llhttp y se fija en
 `bindings/tinta/tinta_http.d.pengu`; el cuerpo y el chunked siguen en
 PenguScript en este corte. `licenses/llhttp.txt` y `NOTICE` conservan la
-atribución.
+atribución. F11.B.3a añade al shim `tinta_server.c` colas acotadas con
+`pthread_mutex`/`cond`, un acceptor `poll` y cierre forzado que despierta
+lecturas con `shutdown`; F11.B.3b no añade shims. No se incorpora libuv ni un
+upstream nuevo: el reactor no bloqueante completo sigue pendiente y se
+documenta como límite. `bindings/tinta/tinta_server.d.pengu` se regenera con
+`pengu bindgen` y su SHA-256 se actualiza en `[binding.generated]`; la API
+pública no expone `raw<T>`, `unsafe` ni `extern`.
 
 ## 3. `.d.pengu` reproducible y `bindgen --check`
 

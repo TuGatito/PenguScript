@@ -4,6 +4,47 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 11.B.3: servidor con acceptor, pool y routing
+
+- **B.3a — acceptor y workers:** `native/src/tinta_server.c` añade un acceptor
+  basado en `poll` que alimenta una cola acotada y thread-safe de conexiones.
+  `Server::serve_until(handler, max_requests)` arranca un pool acotado de
+  workers de transporte (`with_workers`, 1..64), cada uno lee y parsea una
+  petición y la entrega al despachador. El handler se ejecuta serializado en el
+  hilo que llama a `serve`; no hay callback C hacia una closure ni promesa de
+  handler concurrente. Las colas tienen capacidad fija y no crecen sin límite.
+- **Límites y parada:** `with_max_connections` (1..65536),
+  `with_drain_timeout` (1..300000 ms), `with_workers`, keep-alive, timeout idle,
+  límite de peticiones por conexión y `max_header`/`max_body` se conservan.
+  SIGTERM/SIGINT inician una parada ordenada: se deja de aceptar, se drena la
+  cola de peticiones, se cierran las conexiones ociosas y, al vencer el plazo,
+  se fuerza el cierre y se reporta `forced_connections()`. `shutdown` es
+  idempotente fuera del bucle.
+- **B.3b — routing real:** `umbral::serve_router(server, router, max_requests)`
+  conecta `Router::dispatch_wire` con el servidor nativo. Se cubren 404, 405 con
+  `Allow`, HEAD sobre GET (conserva `Content-Length` y omite el cuerpo),
+  OPTIONS, middleware y el handler de error puro. `Router::dispatch` conserva
+  su contrato F11.A de vaciar el cuerpo en HEAD.
+- **Cuerpos y respuestas:** el cuerpo de petición se sigue bufferizando hasta
+  `max_body`; B.3a no entrega un lector incremental de socket. Las respuestas
+  se escriben completas (bufferizadas o chunked en memoria), sin streaming
+  incremental. Esta limitación queda explícita y no se disfraza de soporte.
+- **Frontera nativa:** se añaden colas, acceptor `poll`, `shutdown` forzado y
+  captura de SIGTERM/SIGINT al shim existente. No se añade libuv ni un upstream
+  nuevo; el reactor completo no bloqueante y el handler concurrente quedan
+  bloqueados por las reglas actuales de `ThreadSafe` sobre `function<...>` y por
+  el coste de un reactor propio. La API pública sigue sin `raw<T>`, `unsafe` ni
+  `extern`; `E0812` sigue vigente en JavaScript.
+- **Tests:** nueva `tests/packages/tinta_server_loop.test.ts` con routing real,
+  64 conexiones concurrentes, cabecera lenta, cancelación, SIGTERM con drenaje,
+  SIGTERM con cierre forzado y puerto cerrado. `tests/server_offline.test.pengu`
+  cubre la configuración nueva. Se añaden `examples/server_serve.pengu` y
+  `benchmarks/server_loop_bench.pengu`; `pengu audit`, `pengu bindgen --check`,
+  `pengu test .`, `-Wall -Wextra -Werror` y `pengu fmt --check` cierran la
+  puerta.
+- **Fuera:** HTTP/2, HTTP/3, WebSocket, SSE, multipart, TLS servidor,
+  autenticación de proxy, streaming bidireccional y un reactor libuv completo.
+
 ## Fase 11.B.2h: llhttp 9.5.0 en el parser HTTP/1.1
 
 - **Parser nativo:** `native/src/tinta_http.c` y `native/include/tinta_http.h`

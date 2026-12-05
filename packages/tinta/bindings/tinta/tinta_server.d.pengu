@@ -34,7 +34,39 @@ rune tinta_server_write_result
   kind: int
   written: size_t
 
+rune tinta_server_loop_status
+  ok: int
+  kind: int
+  stopped: int
+  active_connections: size_t
+  active_workers: size_t
+
+rune tinta_server_queue_result
+  ok: int
+  kind: int
+  timed_out: int
+  closed: int
+  handle: int64_t
+  code: int
+  flags_: int
+  needed: size_t
+
 extern "C"
+  tinta_server_queue_new = (capacity: int) -> int64_t
+  tinta_server_queue_close = (queue: int64_t) -> tinta_server_status
+  tinta_server_queue_push = (queue: int64_t, kind: int, handle: int64_t, code: int, flags_: int, data: string, data_len: size_t, timeout_ms: int) -> tinta_server_status
+  tinta_server_queue_pop = (queue: int64_t, timeout_ms: int, mut out: ref<ffi::CString>, cap: size_t) -> tinta_server_queue_result
+  tinta_server_queue_worker_enter = (queue: int64_t) -> tinta_server_status
+  tinta_server_queue_worker_exit = (queue: int64_t) -> tinta_server_status
+  tinta_server_queue_state = (queue: int64_t) -> tinta_server_loop_status
+  tinta_server_accept_loop_start = (listener: int64_t, queue: int64_t, max_connections: size_t) -> tinta_server_status
+  tinta_server_accept_loop_stop = (listener: int64_t) -> tinta_server_status
+  tinta_server_loop_stop = (listener: int64_t) -> tinta_server_status
+  tinta_server_stop_requested = (listener: int64_t) -> int
+  tinta_server_loop_state = (listener: int64_t) -> tinta_server_loop_status
+  tinta_server_close_connections = (listener: int64_t) -> tinta_server_loop_status
+  tinta_server_stop_signal = () -> int
+  tinta_server_install_stop_signals = () -> tinta_server_status
   tinta_server_bind = (host_: string, host_len: size_t, port: int, backlog: int) -> tinta_server_bind_result
   tinta_server_accept = (handle: int64_t, timeout_ms: int) -> tinta_server_accept_result
   tinta_server_read_measure = (max_bytes: size_t) -> tinta_server_status

@@ -9,10 +9,11 @@ HTTP en **PenguScript**. `tinta` es una sola librería con dos capas explícitas
   TLS, zlib y llhttp POSIX, y servidor HTTP/1.1 básico sobre un shim POSIX
   propio. Solo C++.
 
-Este corte es **F11.B.2h**. Implementa HTTP/1.1 en claro, TLS cliente, un
-servidor HTTP/1.1 con una conexión por vez, keep-alive secuencial, HTTP/1.0
-mínimo, `Connection: close`, timeout idle, límite de peticiones por conexión,
-chunked de entrada/salida con extensiones y trailers, redirects configurables
+Este corte es **F11.B.3a/B.3b**. Implementa HTTP/1.1 en claro, TLS cliente, un
+servidor HTTP/1.1 con acceptor `poll`, pool acotado de workers de transporte,
+handler serializado, keep-alive, HTTP/1.0 mínimo, `Connection: close`, timeout
+idle, límite de peticiones por conexión, chunked de entrada/salida con
+extensiones y trailers, redirects configurables
 en el cliente (`RedirectPolicy`), compresión de respuesta gzip/deflate con
 zlib, cookies de cliente con `Cookie`, `CookieJar`, `SameSite` y
 `ClientSession`, un pool de conexiones keep-alive propio de cada sesión
@@ -294,9 +295,58 @@ conexión nueva o lee la siguiente petición de una conexión keep-alive;
 cierre ordenado del par y `is_timed_out()` como plazo vencido, sin fabricar una
 petición. Una petición malformada no lanza: el resultado trae un `HttpError` que
 el handler puede convertir con `server_error_response` (400, 413, 431, 501…) o
-ignorar con su propia respuesta. En este corte no hay TLS servidor ni pool: un
-ClientHello TLS devuelve `tls_unsupported` con 400 y el keep-alive se limita a
-peticiones secuenciales, sin pipelining paralelo.
+ignorar con su propia respuesta. Este modelo explícito sigue existiendo y es
+secuencial: una conexión por vez y sin TLS servidor; un ClientHello TLS
+devuelve `tls_unsupported` con 400.
+
+### Servidor con acceptor y workers (F11.B.3a)
+
+`serve_until(handler, max_requests)` usa un acceptor `poll` y un pool acotado de
+workers de transporte:
+
+```pengu
+invoke "std/io"
+invoke "tinta/cpp"
+
+atender = (pedido: tinta::Request) -> tinta::Response
+  base = tinta::response_new(200).value()
+  base.with_body(tinta::text_body("ruta=#{pedido.path()}"))
+
+main = -> void
+  config = tinta::server_config().with_port(8080).with_workers(4)
+  mut servidor = tinta::server(config)
+  fallo = servidor.bind()
+  if fallo.is_some()
+    io::println("bind_error=#{fallo.value().kind().name()}")
+    return
+  io::println("puerto=#{servidor.local_port()}")
+  io::flush()
+  error = servidor.serve_until(atender, 0)
+  if error.is_some()
+    io::println("serve_error=#{error.value().kind().name()}")
+  cierre = servidor.shutdown(1000)
+  io::println("atendidas=#{servidor.served_requests()} forzadas=#{cierre.forced()}")
+```
+
+El acceptor alimenta una cola acotada; cada worker lee y parsea una petición y
+la entrega al despachador. **El handler se ejecuta serializado en el hilo que
+llama a `serve`**, no dentro del worker: las reglas actuales de `ThreadSafe`
+rechazan capturar `function<...>` en un `thread`, así que el paralelismo es de
+transporte. Un cuerpo lento puede ocupar un worker hasta el timeout de
+petición; una conexión idle keep-alive puede ocuparlo hasta el timeout idle.
+Las colas no crecen sin límite y el cuerpo se bufferiza hasta `max_body`; B.3a
+no ofrece un lector incremental de socket.
+
+`with_workers` (1..64), `with_max_connections` (1..65536) y
+`with_drain_timeout` (1..300000 ms) acotan el pool, las conexiones y el drenaje.
+SIGTERM/SIGINT inician la parada ordenada: dejan de aceptar, drenan la cola,
+cierran conexiones ociosas y, al vencer el plazo, fuerzan el cierre y lo
+reportan. `shutdown` es idempotente fuera del bucle. Con `max_requests > 0`
+`serve_until` termina tras atender ese número.
+
+Para routing, `umbral` añade `umbral::serve_router(server, router, max_requests)`.
+Usa `Router::dispatch_wire`, que conserva el cuerpo de un HEAD sobre GET para
+calcular `Content-Length`; el servidor omite el cuerpo al serializar.
 
 En el monorepo, el ejemplo equivalente usa
 `invoke "../src/cpp"` desde `packages/tinta/examples/client.pengu` y
@@ -310,10 +360,12 @@ pengu run examples/client_stream.pengu -- http://127.0.0.1:8080
 pengu run examples/client_proxy.pengu -- http://127.0.0.1:8080 http://127.0.0.1:3128
 pengu run examples/server.pengu -- 8080 8
 pengu run examples/server.pengu -- 0 8          # puerto efímero impreso
+pengu run examples/server_serve.pengu -- 0 0 4 # acceptor + workers, SIGTERM
 pengu run benchmarks/client_bench.pengu -- http://127.0.0.1:8080 100
 pengu run benchmarks/pool_bench.pengu -- http://127.0.0.1:8080 100
 pengu run benchmarks/stream_bench.pengu -- http://127.0.0.1:8080 100
 pengu run benchmarks/server_bench.pengu -- 0 500
+pengu run benchmarks/server_loop_bench.pengu -- 0 500 4
 pengu run benchmarks/tls_bench.pengu -- https://localhost:8443 ruta/a/ca.pem 25
 ```
 
@@ -444,12 +496,15 @@ de F11.B en
 
 - `server_config()` devuelve `127.0.0.1:8080`, backlog 128, timeout de E/S de
   30 s, 64 KiB de cabeceras, 16 MiB de cuerpo, `keep_alive = true`, timeout idle
-  de 60 s y 100 peticiones por conexión. `host_name()`, `port()`, `backlog()`,
-  `timeout_ms()`, `max_header_bytes()`, `max_body_bytes()`, `keep_alive()`,
-  `idle_timeout_ms()` y `max_requests()` consultan la configuración;
-  `with_host`, `with_port`, `with_backlog`, `with_timeout`, `with_max_header`,
-  `with_max_body`, `with_keep_alive`, `with_idle_timeout` y `with_max_requests`
-  devuelven una copia. `port = 0` pide un puerto efímero.
+  de 60 s, 100 peticiones por conexión, 4 workers, 1024 conexiones y 10 s de
+  drenaje. `host_name()`, `port()`, `backlog()`, `timeout_ms()`,
+  `max_header_bytes()`, `max_body_bytes()`, `keep_alive()`,
+  `idle_timeout_ms()`, `max_requests()`, `workers()`, `max_connections()` y
+  `drain_timeout_ms()` consultan la configuración; `with_host`, `with_port`,
+  `with_backlog`, `with_timeout`, `with_max_header`, `with_max_body`,
+  `with_keep_alive`, `with_idle_timeout`, `with_max_requests`, `with_workers`,
+  `with_max_connections` y `with_drain_timeout` devuelven una copia.
+  `port = 0` pide un puerto efímero.
 - `server(config) -> Server`; `bind() -> HttpError?`, `local_port() -> int`,
   `is_bound()`, `is_closed()`, `last_error()` y `requests_on_connection()`. El
   bind valida host, puerto, backlog, timeout, timeout idle y límites antes de
@@ -473,6 +528,15 @@ de F11.B en
   chunked HTTP/1.0 o método desconocido y 408 para timeout.
 - `close_connection()` cierra solo la conexión pendiente; `close()` cierra
   también el listener y es idempotente.
+- `serve_until(handler, max_requests) -> HttpError?`, `serve(handler)` y
+  `shutdown(drain_timeout_ms) -> ServerShutdownResult` añaden el acceptor
+  `poll`, el pool de transporte y la parada ordenada. `is_running()`,
+  `served_requests()`, `forced_connections()`, `active_connections()`,
+  `local_addr()` y `last_shutdown()` exponen el estado. `shutdown` devuelve
+  `is_err()` si se llama desde el hilo que sirve; no finge drenaje.
+- El cuerpo de petición sigue siendo `Body` en memoria hasta `max_body`; no hay
+  lector incremental de socket en B.3a. Las respuestas se escriben completas o
+  chunked en memoria, sin streaming incremental.
 
 ## Semántica HTTP/1.1
 
@@ -569,10 +633,13 @@ opacos y se validan en una tabla con generación; un handle inventado devuelve
   así que el parser es reproducible y `pengu audit` verifica cada archivo.
 - `NOTICE`, `licenses/openssl.txt`, `licenses/zlib.txt` y
   `licenses/llhttp.txt` conservan la atribución de cada upstream.
-- El servidor usa llhttp para la línea de petición y las cabeceras, pero no
-  añade TLS servidor, hilos, event loop ni pool; una instancia atiende una
-  conexión por vez y reutiliza esa conexión para peticiones secuenciales
-  mientras el keep-alive siga vigente.
+- El servidor usa llhttp para la línea de petición y las cabeceras. El shim
+  añade un acceptor `poll`, colas acotadas con `pthread_mutex`/`cond`, un pool
+  acotado de workers de transporte y cierre forzado que despierta lecturas con
+  `shutdown`. No añade TLS servidor, libuv ni un reactor no bloqueante
+  completo. El handler se ejecuta serializado en el hilo de `serve`. Una
+  instancia puede aceptar varias conexiones, pero un cuerpo lento o una
+  conexión idle puede ocupar un worker hasta su timeout.
 - `ResponseStream` reutiliza `tinta_tcp.c` y `tinta_tls.c`; no añade shims,
   upstreams ni `.d.pengu` nuevos. La lectura incremental y el framing viven en
   `client_stream.pengu`; el shim solo transporta bytes.

@@ -1,0 +1,53 @@
+invoke "std/int"
+invoke "std/io"
+invoke "std/os"
+invoke "std/string"
+invoke "std/time"
+invoke "../src/cpp"
+
+-- Benchmark reproducible del servidor F11.B.3a. Mide el ciclo completo
+-- acceptor poll -> worker -> parseo -> handler serializado -> respuesta para
+-- un número fijo de peticiones y lo imprime. No publica cifras universales.
+--
+-- Uso:
+--   pengu run benchmarks/server_loop_bench.pengu -- [puerto] [peticiones] [workers]
+--   pengu run benchmarks/client_bench.pengu -- http://127.0.0.1:<puerto> <peticiones>
+--
+-- El handler es deliberadamente trivial; el resultado incluye el coste del
+-- transporte y del routing de colas, no el de una aplicación concreta.
+
+atender = (pedido: tinta::Request) -> tinta::Response
+  base = tinta::response_new(200).value()
+  con_tipo = tinta::response_with_header(base, "Content-Type", "text/plain; charset=utf-8").value()
+  con_tipo.with_body(tinta::text_body("ok"))
+
+main = -> void
+  argumentos = os::args()
+  mut puerto = 0
+  mut peticiones = 100
+  mut workers = 4
+  if argumentos.size() >= 2
+    puerto = argumentos[1].to_int().value_or(0)
+  if argumentos.size() >= 3
+    peticiones = argumentos[2].to_int().value_or(100)
+  if argumentos.size() >= 4
+    workers = argumentos[3].to_int().value_or(4)
+  if peticiones <= 0
+    peticiones = 1
+  config = tinta::server_config().with_port(puerto).with_workers(workers).with_timeout(30000)
+  mut servidor = tinta::server(config)
+  fallo = servidor.bind()
+  if fallo.is_some()
+    io::println("bind_error=#{fallo.value().kind().name()}")
+    io::flush()
+    return
+  io::println("puerto=#{servidor.local_port()}")
+  io::flush()
+  inicio = time::monotonic_millis()
+  error = servidor.serve_until(atender, peticiones)
+  fin = time::monotonic_millis()
+  if error.is_some()
+    io::println("serve_error=#{error.value().kind().name()}")
+  cierre = servidor.shutdown(1000)
+  io::println("server_loop: #{servidor.served_requests()} peticiones en #{fin - inicio} ms (forzadas=#{cierre.forced()})")
+  io::flush()

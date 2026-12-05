@@ -1,0 +1,21 @@
+realm umbral
+
+-- Integración del router con el servidor nativo de `tinta` (F11.B.3b).
+--
+-- `Router::dispatch` sigue siendo una función síncrona y pura: no se añaden
+-- hilos ni E/S al router. El servidor de `tinta` ejecuta este handler en su
+-- despachador serializado; el routing se aplica en una ruta real, no solo en
+-- documentación. El backend JavaScript no puede usar esta función porque el
+-- servidor de `tinta` responde `E0812`.
+
+invoke "../../tinta/src/cpp"
+invoke "./umbral"
+invoke "./router"
+
+-- Sirve `router` sobre un `Server` ya construido. `max_requests = 0` sirve
+-- hasta una señal de parada. Devuelve el error de transporte de `tinta`, si
+-- lo hubo.
+serve_router = ( mut servidor: tinta::Server, router: Router, max_requests: int = 0) -> tinta::HttpError?
+  despachador = (pedido: tinta::Request) -> tinta::Response
+    router.dispatch_wire(pedido)
+  servidor.serve_until(despachador, max_requests)

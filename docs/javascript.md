@@ -287,8 +287,9 @@ transporte C++; el núcleo portable y el backend JavaScript no cambian y siguen
 sin socket, TLS crudo, HTTP/2 ni HTTP/3.
 
 El servidor HTTP no existe en JavaScript. Las APIs de servidor (`server`,
-`ServerConfig`, `Server` y `accept_request`) responderán `E0812` con una nota
-que indica que el servidor es exclusivo de C++. Cualquier programa que pida
+`ServerConfig`, `Server`, `accept_request`, `serve`, `serve_until`, `shutdown`
+y `umbral::serve_router`) responderán `E0812` con una nota que indica que el
+servidor es exclusivo de C++. Cualquier programa que pida
 `invoke "tinta/cpp"` con `--target js` falla con `E0812` antes del codegen. No
 hay stubs que acepten peticiones falsas ni una emulación de sockets en el
 navegador.
@@ -296,9 +297,11 @@ navegador.
 El cliente C++ es bloqueante; `Client` abre una conexión por petición y
 `ClientSession` puede reutilizarla con un pool de sesión. `open_stream` entrega
 un `ResponseStream` bloqueante: `read(max_bytes)` espera al socket y no hay
-`WouldBlock` ni `async/await` en C++. El servidor atiende
-una conexión por vez, con keep-alive secuencial y cierre por `Connection:
-close`, timeout idle o límite de peticiones. No se añade `async/await` a C++. El cliente y el servidor C++
+`WouldBlock` ni `async/await` en C++. El servidor C++ tiene un acceptor `poll`
+y un pool acotado de workers de transporte, pero el handler se ejecuta
+serializado en el hilo de `serve`; no hay pool de handlers en JavaScript ni en
+C++. Mantiene keep-alive, cierre por `Connection: close`, timeout idle, límite
+de peticiones y parada ordenada. No se añade `async/await` a C++. El cliente y el servidor C++
 decodifican y emiten respuestas chunked con extensión y trailer; en JavaScript
 no existe servidor ni `ResponseStream` y el cliente `fetch`/`Promise` llegará en
 un corte posterior. Las capacidades del cliente JS dependerán del host (Node,

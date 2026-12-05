@@ -5,7 +5,9 @@ routing de F11: router síncrono, params, query, middleware y dispatch sin red,
 sin hilos y sin servidor en el núcleo. En F11.B el paquete es `kind = "hybrid"`
 porque depende de `tinta` híbrida; conserva la API portable de F11.A, no declara
 `[native]`, no expone `unsafe`, `raw<T>` ni `extern` y el código nativo vive en
-`tinta`. La conexión con el servidor de `tinta` llega en B.1.2c.
+`tinta`. Desde F11.B.3b, `umbral::serve_router(server, router, max_requests)`
+conecta el router con el servidor nativo de `tinta`; el núcleo de routing sigue
+siendo síncrono y sin red.
 
 ## Problema
 
@@ -35,6 +37,28 @@ main = ->
   pedido = tinta::request_new(tinta::Method::Get, tinta::url_parse("http://local/users/42").value())
   respuesta = router.dispatch(pedido)
 ```
+
+Para servirlo con `tinta`, el programa debe importar la capa C++ de ambos
+paquetes y pasar un `Server` ya ligado:
+
+```pengu
+invoke "tinta/cpp"
+invoke "umbral/cpp"
+
+main = -> void
+  mut servidor = tinta::server(tinta::server_config().with_port(8080))
+  fallo = servidor.bind()
+  if fallo.is_some()
+    return
+  mut router = umbral::router()
+  router.get("/", inicio)
+  error = umbral::serve_router(mut servidor, router, 0)
+  servidor.shutdown(1000)
+```
+
+`dispatch_wire` conserva el cuerpo de un HEAD sobre GET para que el servidor
+calcule `Content-Length`; `dispatch` sigue vaciándolo en la API pura.
+`serve_router` es solo C++ y responde `E0812` en JavaScript.
 
 El ejemplo completo está en [`examples/demo.pengu`](examples/demo.pengu). Se
 ejecuta con:
@@ -111,7 +135,9 @@ La referencia generada con `pengu doc` está en [`docs/api.md`](docs/api.md).
 
 ### Límites explícitos
 
-- No hay servidor, sockets, TLS, red, hilos ni asincronía. `dispatch` no hace
+- El núcleo no tiene servidor, sockets, TLS, red, hilos ni asincronía. La
+  integración `serve_router` delega el transporte y los hilos en `tinta`; el
+  handler se ejecuta serializado en el hilo de `serve` de `tinta`. `dispatch` no hace
   E/S ni consulta el reloj.
 - No hay regex en rutas, restricciones por tipo de segmento, rutas opcionales
   ni parámetros con nombre repetido en el mismo patrón.

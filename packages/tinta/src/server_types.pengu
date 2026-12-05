@@ -19,6 +19,9 @@ const SERVER_DEFAULT_MAX_HEADER = 65536
 const SERVER_DEFAULT_MAX_BODY = 16777216
 const SERVER_DEFAULT_IDLE_TIMEOUT_MS = 60000
 const SERVER_DEFAULT_MAX_REQUESTS = 100
+const SERVER_DEFAULT_WORKERS = 4
+const SERVER_DEFAULT_MAX_CONNECTIONS = 1024
+const SERVER_DEFAULT_DRAIN_TIMEOUT_MS = 10000
 
 rune ServerConfig
   _host: string
@@ -30,8 +33,11 @@ rune ServerConfig
   _keep_alive: bool
   _idle_timeout_ms: int
   _max_requests: int
+  _workers: int
+  _max_connections: int
+  _drain_timeout_ms: int
 
-  constructor(servidor: string = "127.0.0.1", port: int = 8080, backlog: int = 128, timeout_ms: int = 30000, max_header: size_t = size_t::from(65536), max_body: size_t = size_t::from(16777216), keep_alive: bool = true, idle_timeout_ms: int = 60000, max_requests: int = 100)
+  constructor(servidor: string = "127.0.0.1", port: int = 8080, backlog: int = 128, timeout_ms: int = 30000, max_header: size_t = size_t::from(65536), max_body: size_t = size_t::from(16777216), keep_alive: bool = true, idle_timeout_ms: int = 60000, max_requests: int = 100, workers: int = 4, max_connections: int = 1024, drain_timeout_ms: int = 10000)
     @_host = servidor
     @_port = port
     @_backlog = backlog
@@ -41,6 +47,9 @@ rune ServerConfig
     @_keep_alive = keep_alive
     @_idle_timeout_ms = idle_timeout_ms
     @_max_requests = max_requests
+    @_workers = workers
+    @_max_connections = max_connections
+    @_drain_timeout_ms = drain_timeout_ms
 
 enchanting ServerConfig
   host_name = -> string
@@ -72,38 +81,60 @@ enchanting ServerConfig
   max_requests = -> int
     @_max_requests
 
+  -- Workers del transporte. Cada worker acepta una conexión de la cola y
+  -- parsea una petición; el handler se ejecuta en el hilo que llama a
+  -- `serve`, serializado. Es un límite duro: no se crean hilos por conexión.
+  workers = -> int
+    @_workers
+
+  max_connections = -> int
+    @_max_connections
+
+  -- Plazo de drenaje de `serve` durante una parada ordenada.
+  drain_timeout_ms = -> int
+    @_drain_timeout_ms
+
   with_host = (servidor: string) -> ServerConfig
-    ServerConfig(servidor, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests)
+    ServerConfig(servidor, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests, @_workers, @_max_connections, @_drain_timeout_ms)
 
   with_port = (port: int) -> ServerConfig
-    ServerConfig(@_host, port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests)
+    ServerConfig(@_host, port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests, @_workers, @_max_connections, @_drain_timeout_ms)
 
   with_backlog = (backlog: int) -> ServerConfig
-    ServerConfig(@_host, @_port, backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests)
+    ServerConfig(@_host, @_port, backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests, @_workers, @_max_connections, @_drain_timeout_ms)
 
   with_timeout = (timeout_ms: int) -> ServerConfig
-    ServerConfig(@_host, @_port, @_backlog, timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests)
+    ServerConfig(@_host, @_port, @_backlog, timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests, @_workers, @_max_connections, @_drain_timeout_ms)
 
   with_max_header = (bytes: size_t) -> ServerConfig
-    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, bytes, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests)
+    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, bytes, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests, @_workers, @_max_connections, @_drain_timeout_ms)
 
   with_max_body = (bytes: size_t) -> ServerConfig
-    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, bytes, @_keep_alive, @_idle_timeout_ms, @_max_requests)
+    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, bytes, @_keep_alive, @_idle_timeout_ms, @_max_requests, @_workers, @_max_connections, @_drain_timeout_ms)
 
   with_keep_alive = (activo: bool) -> ServerConfig
-    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, activo, @_idle_timeout_ms, @_max_requests)
+    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, activo, @_idle_timeout_ms, @_max_requests, @_workers, @_max_connections, @_drain_timeout_ms)
 
   with_idle_timeout = (timeout_ms: int) -> ServerConfig
-    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, timeout_ms, @_max_requests)
+    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, timeout_ms, @_max_requests, @_workers, @_max_connections, @_drain_timeout_ms)
 
   with_max_requests = (peticiones: int) -> ServerConfig
-    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, peticiones)
+    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, peticiones, @_workers, @_max_connections, @_drain_timeout_ms)
+
+  with_workers = (workers: int) -> ServerConfig
+    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests, workers, @_max_connections, @_drain_timeout_ms)
+
+  with_max_connections = (max_connections: int) -> ServerConfig
+    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests, @_workers, max_connections, @_drain_timeout_ms)
+
+  with_drain_timeout = (timeout_ms: int) -> ServerConfig
+    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests, @_workers, @_max_connections, timeout_ms)
 
 -- Configuración por defecto: 127.0.0.1:8080, backlog 128, 30 s de E/S,
--- 64 KiB de cabeceras, 16 MiB de cuerpo, keep-alive HTTP/1.1, 60 s de idle y
--- 100 peticiones por conexión.
+-- 64 KiB de cabeceras, 16 MiB de cuerpo, keep-alive HTTP/1.1, 60 s de idle,
+-- 100 peticiones por conexión, 4 workers, 1024 conexiones y 10 s de drenaje.
 server_config = -> ServerConfig
-  ServerConfig(SERVER_DEFAULT_HOST, SERVER_DEFAULT_PORT, SERVER_DEFAULT_BACKLOG, SERVER_DEFAULT_TIMEOUT_MS, size_t::from(SERVER_DEFAULT_MAX_HEADER), size_t::from(SERVER_DEFAULT_MAX_BODY), true, SERVER_DEFAULT_IDLE_TIMEOUT_MS, SERVER_DEFAULT_MAX_REQUESTS)
+  ServerConfig(SERVER_DEFAULT_HOST, SERVER_DEFAULT_PORT, SERVER_DEFAULT_BACKLOG, SERVER_DEFAULT_TIMEOUT_MS, size_t::from(SERVER_DEFAULT_MAX_HEADER), size_t::from(SERVER_DEFAULT_MAX_BODY), true, SERVER_DEFAULT_IDLE_TIMEOUT_MS, SERVER_DEFAULT_MAX_REQUESTS, SERVER_DEFAULT_WORKERS, SERVER_DEFAULT_MAX_CONNECTIONS, SERVER_DEFAULT_DRAIN_TIMEOUT_MS)
 
 validate_server_config = (config: ServerConfig) -> HttpError?
   if config.host_name().is_empty()
@@ -122,6 +153,12 @@ validate_server_config = (config: ServerConfig) -> HttpError?
     return HttpError(HttpErrorKind::InvalidLimit, "el límite de cabeceras debe ser mayor que cero", "0")
   if config.max_body_bytes() == size_t::from(0)
     return HttpError(HttpErrorKind::InvalidLimit, "el límite de cuerpo debe ser mayor que cero", "0")
+  if config.workers() <= 0 or config.workers() > 64
+    return HttpError(HttpErrorKind::InvalidLimit, "el número de workers debe estar entre 1 y 64", "#{config.workers()}")
+  if config.max_connections() <= 0 or config.max_connections() > 65536
+    return HttpError(HttpErrorKind::InvalidLimit, "el límite de conexiones debe estar entre 1 y 65536", "#{config.max_connections()}")
+  if config.drain_timeout_ms() <= 0 or config.drain_timeout_ms() > 300000
+    return HttpError(HttpErrorKind::InvalidTimeout, "el plazo de drenaje debe estar entre 1 y 300000 ms", "#{config.drain_timeout_ms()}")
   none
 
 rune ServerBindResult
@@ -269,11 +306,15 @@ rune ServerParseResult
   _request: Request?
   _error: HttpError?
   _leftover: vector<uint8_t>
+  _head: string
+  _body_bytes: vector<uint8_t>
 
-  constructor(request: Request?, error: HttpError?, leftover: vector<uint8_t> = vector<uint8_t>[])
+  constructor(request: Request?, error: HttpError?, leftover: vector<uint8_t> = vector<uint8_t>[], head: string = "", body_bytes: vector<uint8_t> = vector<uint8_t>[])
     @_request = request
     @_error = error
     @_leftover = leftover
+    @_head = head
+    @_body_bytes = body_bytes
 
 enchanting ServerParseResult
   is_ok = -> bool
@@ -295,6 +336,15 @@ enchanting ServerParseResult
   -- datos; no se procesan en paralelo.
   leftover = -> vector<uint8_t>
     @_leftover
+
+  -- Bloque de cabeza ya validado (línea de petición + cabeceras, sin el
+  -- CRLFCRLF final) y cuerpo decodificado. El worker los entrega al
+  -- despachador para reconstruir el `Request` sin conservar punteros.
+  head = -> string
+    @_head
+
+  body_bytes = -> vector<uint8_t>
+    @_body_bytes
 
   error = -> HttpError
     if @_error.is_none()
@@ -358,3 +408,139 @@ server_error_response = (fallo: HttpError) -> Response
   base = response_new(server_status_for_error(fallo.kind())).value()
   con_tipo = response_with_header(base, "Content-Type", "text/plain; charset=utf-8").value()
   con_tipo.with_body(text_body("#{fallo.kind().name()}: #{fallo.message()}"))
+
+-- Mensaje de la cola nativa del servidor (F11.B.3a).
+--
+-- `kind` usa los códigos de `server_native`; `payload` es el cuerpo binario
+-- (no el texto hexadecimal del shim). Un mensaje puede ser una conexión, una
+-- petición, un error, un timeout o una desconexión.
+rune ServerQueueMessage
+  _kind: int
+  _handle: int64_t
+  _code: int
+  _flags: int
+  _payload: vector<uint8_t>
+  _timed_out: bool
+  _closed: bool
+  _error: HttpError?
+
+  constructor(kind: int, handle: int64_t, code: int, banderas: int, payload: vector<uint8_t>, timed_out: bool, closed: bool, error: HttpError?)
+    @_kind = kind
+    @_handle = handle
+    @_code = code
+    @_flags = banderas
+    @_payload = payload
+    @_timed_out = timed_out
+    @_closed = closed
+    @_error = error
+
+enchanting ServerQueueMessage
+  kind = -> int
+    @_kind
+
+  handle = -> int64_t
+    @_handle
+
+  code = -> int
+    @_code
+
+  flags_bits = -> int
+    @_flags
+
+  payload = -> vector<uint8_t>
+    @_payload
+
+  is_timed_out = -> bool
+    @_timed_out
+
+  is_closed = -> bool
+    @_closed
+
+  is_err = -> bool
+    @_error.is_some()
+
+  error = -> HttpError
+    if @_error.is_none()
+      assert::fail("ServerQueueMessage::error sin error")
+    @_error.value()
+
+-- Estado del acceptor y de los workers de transporte.
+rune ServerLoopState
+  _stopped: bool
+  _active_connections: size_t
+  _active_workers: size_t
+  _error: HttpError?
+
+  constructor(stopped: bool, active_connections: size_t, active_workers: size_t, error: HttpError?)
+    @_stopped = stopped
+    @_active_connections = active_connections
+    @_active_workers = active_workers
+    @_error = error
+
+enchanting ServerLoopState
+  is_stopped = -> bool
+    @_stopped
+
+  active_connections = -> size_t
+    @_active_connections
+
+  active_workers = -> size_t
+    @_active_workers
+
+  is_err = -> bool
+    @_error.is_some()
+
+  error = -> HttpError
+    if @_error.is_none()
+      assert::fail("ServerLoopState::error sin error")
+    @_error.value()
+
+-- Contador de peticiones por conexión para el despachador.
+rune ServerConnectionCount
+  _handle: int64_t
+  _count: int
+
+  constructor(handle: int64_t, count: int)
+    @_handle = handle
+    @_count = count
+
+enchanting ServerConnectionCount
+  handle = -> int64_t
+    @_handle
+
+  count = -> int
+    @_count
+
+  with_count = (peticiones: int) -> ServerConnectionCount
+    ServerConnectionCount(@_handle, peticiones)
+
+-- Resultado de `shutdown`: peticiones despachadas y conexiones forzadas.
+rune ServerShutdownResult
+  _served: int
+  _forced: int
+  _ok: bool
+  _error: HttpError?
+
+  constructor(served: int, forced: int, ok: bool, error: HttpError?)
+    @_served = served
+    @_forced = forced
+    @_ok = ok
+    @_error = error
+
+enchanting ServerShutdownResult
+  served = -> int
+    @_served
+
+  forced = -> int
+    @_forced
+
+  is_ok = -> bool
+    @_ok
+
+  is_err = -> bool
+    not @_ok
+
+  error = -> HttpError
+    if @_ok
+      assert::fail("ServerShutdownResult::error sobre un valor")
+    @_error.value()

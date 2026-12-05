@@ -117,6 +117,15 @@ enchanting Router
     match_routes(@_routes, request)
 
   dispatch = (request: tinta::Request) -> tinta::Response
+    @.dispatch_internal(request, true)
+
+  -- Variante para el servidor de wire: conserva el cuerpo de un HEAD sobre
+  -- GET para calcular `Content-Length`; el servidor omite el cuerpo al
+  -- serializar. La API pura `dispatch` sigue vaciando el cuerpo.
+  dispatch_wire = (request: tinta::Request) -> tinta::Response
+    @.dispatch_internal(request, false)
+
+  dispatch_internal = (request: tinta::Request, vaciar_head: bool) -> tinta::Response
     resultado = match_routes(@_routes, request)
     contexto = Context(request, resultado.params(), query_params(request.url().query()), resultado.allowed())
     if resultado.is_not_found()
@@ -154,7 +163,7 @@ enchanting Router
     if cortada.is_some()
       return cortada.value()
     mut respuesta = handler_call(elegida.handler(), ref(contexto))
-    if request.method() == tinta::Method::Head
+    if vaciar_head and request.method() == tinta::Method::Head
       respuesta = respuesta.with_body(tinta::empty_body())
     respuesta
 

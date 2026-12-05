@@ -8,3 +8,4 @@ realm umbral_cpp
 -- `tinta`, no aquí.
 
 invoke "./umbral"
+invoke "./server"

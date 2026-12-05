@@ -12,8 +12,11 @@ cliente; F11.B.2c completado: cookies de cliente con `CookieJar` portable y
 nativo; F11.B.2f completado: proxy HTTP para peticiones `http://`; F11.B.2g
 completado: túnel `CONNECT` y TLS de extremo a extremo para `https://` sobre
 un proxy HTTP; F11.B.2h completado: llhttp 9.5.0 vendorizado como parser de
-línea inicial y cabeceras en cliente y servidor; HTTP/2 y HTTP/3 quedan para
-F11.B.4–F11.B.6**.
+línea inicial y cabeceras en cliente y servidor; F11.B.3a completado: acceptor
+`poll`, pool acotado de workers de transporte, límites y parada ordenada;
+F11.B.3b completado: routing real con `umbral`; HTTP/2 y HTTP/3 quedan para
+F11.B.4–F11.B.6. El reactor no bloqueante completo, el handler concurrente y
+el streaming de petición quedan explícitamente pendientes**.
 F8 fijó la constitución
 del ecosistema: qué es una librería pura, un binding y una capa híbrida. F10.0
 clasifica las familias oficiales de la fase 10, su inclusión condicional y el
@@ -1267,7 +1270,7 @@ F11.B deberá fijar versión/checksum si introduce un binding.
 
 Estado: **F11.B.0 completado; F11.B.1.2a, F11.B.1.2b, F11.B.1.2c,
 F11.B.1.2d, F11.B.2a, F11.B.2b, F11.B.2c, F11.B.2d, F11.B.2e, F11.B.2f,
-F11.B.2g y F11.B.2h implementados**. B.0 fija el
+F11.B.2g, F11.B.2h, F11.B.3a y F11.B.3b implementados**. B.0 fija el
 contrato, la
 arquitectura,
 la paridad funcional, las licencias y la metadata de `tinta` completa. B.1.2a
@@ -1300,6 +1303,13 @@ parsear la línea inicial y las cabeceras de cliente y servidor; conserva el
 parser histórico solo como compatibilidad para formas que llhttp rechaza y
 `tinta` aceptaba. El núcleo portable de F11.A sigue
 compilando en C++ y JavaScript; cliente y servidor nativos son solo C++.
+B.3a añade un acceptor `poll` con cola acotada, un pool acotado de workers de
+transporte, límites de conexión y una parada ordenada con SIGTERM/SIGINT; el
+handler se ejecuta serializado en el hilo de `serve`, no dentro de un worker.
+B.3b conecta `umbral::Router::dispatch_wire` con ese servidor para 404, 405,
+HEAD sobre GET, OPTIONS, middleware y error handler. No se añade un reactor
+libuv completo ni streaming de petición: el cuerpo se bufferiza hasta
+`max_body` y el worker queda ocupado mientras lee un cuerpo lento.
 
 #### 10.11.1 Una sola `tinta`, ahora híbrida
 
@@ -1388,7 +1398,7 @@ el cliente JS en un navegador—, `tinta` documenta la divergencia en
 | B.0 | Este contrato, la matriz, la política de licencias, el diseño multi-upstream y los tests documentales | Sin transporte, sin código nativo, sin cambio de manifiesto y sin diagnósticos nuevos |
 | B.1 | Esqueleto híbrido de `tinta` y primer cliente HTTP/1.1: `kind = "hybrid"`, `[targets.cpp]`/`[targets.js]`, shim TCP POSIX, metadata multi-upstream cuando haya upstream | B.1.1 cierra la metadata; B.1.2a entrega cliente HTTP/1.1 en claro con tests locales; B.1.2b añade TLS cliente con OpenSSL 3, timeouts, SNI y verificación obligatoria; B.1.2c entrega un servidor HTTP/1.1 básico, una conexión por vez, sin TLS servidor ni pool; B.1.2d añade keep-alive secuencial, HTTP/1.0, timeout idle, límite de peticiones y chunked con extensiones y trailers. El núcleo F11.A sigue pasando en C++ y JS |
 | B.2 | Cliente HTTP/1.1 real: DNS, TCP, TLS, llhttp, redirects, cookies, proxy, pool, gzip/deflate y streaming de respuesta. B.2a entrega redirects; B.2b entrega gzip/deflate; B.2c entrega cookies; B.2d entrega el pool keep-alive de `ClientSession`; B.2e entrega streaming de respuesta; B.2f entrega proxy HTTP para `http://`; B.2g entrega `CONNECT` y TLS sobre el túnel para `https://`; B.2h adopta llhttp 9.5.0 para la línea inicial y las cabeceras de cliente y servidor; streaming de petición queda fuera de este corte | Pruebas locales de cliente, timeouts, certificados, proxy y límites; streaming de respuesta bloqueante; paridad JS documentada |
-| B.3 | Servidor HTTP/1.1: event loop, pool de workers, routing con `umbral`, cuerpo por bloques, límites y graceful shutdown | Servidor local bajo carga, 404/405, drenaje, cancelación y ausencia de fugas; el keep-alive secuencial ya está en B.1.2d; E0812 en JS |
+| B.3 | Servidor HTTP/1.1: acceptor `poll`, pool acotado de workers de transporte, routing con `umbral`, límites y graceful shutdown. B.3a entrega acceptor/workers/límites/parada; B.3b entrega routing. El reactor libuv completo, el handler concurrente y el cuerpo por bloques quedan pendientes y documentados | Servidor local bajo carga, 404/405, drenaje, cancelación y ausencia de fugas; el keep-alive secuencial ya está en B.1.2d; E0812 en JS |
 | B.4 | HTTP/2 cliente y servidor con nghttp2: ALPN, multiplexación, flow control, trailers y h2c explícito | Interoperabilidad con un servidor/cliente de referencia, límites de streams y pruebas de flujo |
 | B.5 | WebSocket, SSE, multipart y streaming bidireccional con backpressure | Handshake, frames, fragmentación, cierre, reconexión SSE, multipart adversarial y límites |
 | B.6 | HTTP/3 con ngtcp2 + nghttp3, Brotli/Zstd opcionales, c-ares opcional, hooks de observabilidad y puerta final | Interoperabilidad QUIC, compresión opcional, auditoría multi-upstream, benchmarks, docs y CI |
@@ -1442,15 +1452,31 @@ Reglas de forma:
 #### 10.11.6 Concurrencia, backpressure y límites
 
 La concurrencia no se resuelve con `async/await` en C++ ni con hilos por
-conexión. Se usa un event loop basado en libuv:
+conexión. B.0 describía un event loop basado en libuv; B.3a implementa por ahora
+un acceptor `poll` con pool acotado de workers de transporte y deja el reactor
+libuv completo pendiente. El estado real de B.3 es:
 
-- **Cliente C++**: una llamada bloqueante ejecuta el event loop hasta completar
-  la petición o agotar el plazo. El usuario puede usar un `Client` desde varios
+- **Cliente C++**: una llamada bloqueante ejecuta su E/S hasta completar la
+  petición o agotar el plazo. El usuario puede usar un `Client` desde varios
   hilos solo si cada hilo tiene su propio cliente o si serializa el acceso; no
   hay estado compartido implícito.
-- **Servidor C++**: un acceptor alimenta un pool de workers. Cada conexión se
-  fija a un worker; el handler se ejecuta en ese worker. No se comparte estado
-  mutable entre workers sin sincronización explícita del usuario.
+- **Servidor C++ (B.3a)**: un acceptor basado en `poll` acepta conexiones y las
+  encola en una cola acotada. Un pool acotado de workers de **transporte** toma
+  una conexión, lee y parsea una petición y la entrega a una segunda cola. El
+  handler se ejecuta en el hilo que llama a `serve`, de forma serializada, y
+  escribe la respuesta. No hay callback C hacia closures ni handler concurrente.
+  Las colas nunca crecen sin límite. Un worker puede quedar ocupado por un
+  cuerpo lento; el timeout de petición acota ese tiempo. Las conexiones idle
+  keep-alive también pueden ocupar un worker hasta el timeout idle.
+- **Limitación arquitectónica**: un pool de handlers real exige que la closure
+  del handler cruce a `thread`, pero `ThreadSafe` rechaza capturar
+  `function<...>` (`E0609`) y no existe `Send`/`Sync` ni un contenedor
+  compartido de handlers. Las opciones son (a) cambiar el lenguaje para
+  permitir un handler `ThreadSafe` explícito, (b) exigir un handler de nivel
+  superior y un registro global con sincronización probada, o (c) mantener el
+  despachador serializado y añadir un reactor no bloqueante para que los
+  workers solo toquen peticiones completas. B.3a elige (c) en su parte de
+  acceptor y documenta el límite; no promete paralelismo de handler.
 - **JS**: `fetch`/`Promise`; no hay servidor ni pool controlable. Las
   capacidades que el host no ofrece se documentan como divergencia.
 
@@ -2250,6 +2276,54 @@ streaming de petición ni un event loop de servidor.
   peticiones byte a byte, cabeceras divididas y `Content-Length` duplicado.
   `pengu audit`, `pengu bindgen --check`, `pengu test .`, `-Wall -Wextra
   -Werror` y la suite completa cierran la puerta.
+
+#### 10.11.23 F11.B.3a/B.3b — servidor con acceptor, pool y routing
+
+B.3a entrega el servidor que acepta varias conexiones a la vez y B.3b lo
+conecta con `umbral`. No se entrega un reactor libuv completo ni un pool de
+handlers; la limitación es explícita.
+
+- **Acceptor y colas:** `native/src/tinta_server.c` añade
+  `tinta_server_queue_*`, `tinta_server_accept_loop_*`,
+  `tinta_server_loop_stop` y `tinta_server_close_connections`. El acceptor usa
+  `poll` con un plazo corto y alimenta una cola acotada (1024 mensajes) con
+  handles opacos. Las colas son thread-safe, con `pthread_mutex`/`cond`, y
+  nunca crecen sin límite: un empuje lleno devuelve `queue_full`.
+- **Workers:** `Server::serve_until(handler, max_requests)` arranca
+  `config.workers()` hilos de PenguScript (`with_workers`, 1..64). Cada worker
+  toma una conexión, llama al parser HTTP/1.1 existente y entrega cabeza,
+  cuerpo y sobrante al despachador por la cola de peticiones. No ejecuta el
+  handler. El handler corre serializado en el hilo de `serve`; no hay callback
+  C hacia closures. Un cuerpo lento puede retener un worker hasta el timeout de
+  petición; una conexión idle keep-alive puede retenerlo hasta el timeout idle.
+- **Límites:** `with_max_connections` (1..65536) limita las conexiones vivas
+  por listener. Se conservan `max_header`, `max_body`, timeout de petición,
+  idle, `max_requests` por conexión y keep-alive HTTP/1.1/1.0. El cuerpo se
+  bufferiza hasta `max_body`; B.3a no expone un lector incremental de socket.
+  Las respuestas se escriben completas o chunked en memoria, sin streaming
+  incremental.
+- **Parada ordenada:** SIGTERM/SIGINT marcan la parada. `serve` deja de
+  aceptar, drena la cola de peticiones hasta `drain_timeout_ms`, cierra las
+  conexiones ociosas y, al vencer el plazo, fuerza el cierre con `shutdown` y
+  reporta `forced_connections()`. `shutdown` es idempotente fuera del bucle;
+  llamarlo desde el hilo que sirve devuelve un error, no finge drenaje.
+- **Routing:** `umbral::serve_router(server, router, max_requests)` usa
+  `Router::dispatch_wire`. Se cubren 404, 405 con `Allow`, HEAD sobre GET
+  (conserva `Content-Length`, omite cuerpo), OPTIONS automático y explícito,
+  middleware y error handler. `Router::dispatch` mantiene el contrato F11.A de
+  vaciar el cuerpo en HEAD; la variante de wire solo la usa el servidor.
+- **JS:** las APIs de servidor siguen respondiendo `E0812`. No hay stub que
+  simule aceptar peticiones.
+- **Fuera de B.3:** reactor libuv completo, handler concurrente, streaming
+  bidireccional de petición/respuesta, HTTP/2, HTTP/3, WebSocket, SSE,
+  multipart, TLS servidor y autenticación de proxy.
+- **Cierre:** `tests/packages/tinta_server_loop.test.ts` cubre routing, 64
+  conexiones concurrentes, cabecera lenta, cancelación, SIGTERM con drenaje,
+  SIGTERM forzado y puerto cerrado; `tests/packages/tinta_server.test.ts`
+  conserva el servidor explícito B.1.2c/d. `tests/server_offline.test.pengu`
+  prueba la configuración nueva. `pengu audit`, `pengu bindgen --check`,
+  `pengu test .`, `pengu fmt --check`, `-Wall -Wextra -Werror` y la suite
+  completa cierran la puerta.
 
 ## 11. Roadmap
 
