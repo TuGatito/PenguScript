@@ -4,7 +4,7 @@ invoke "../src/cpp"
 
 -- Pruebas sin red del cliente: configuración, validación y handles opacos.
 -- La integración real vive en `tests/integration.pengu` y se ejecuta con un
--- servidor local desde `tests/packages/tinta_client.test.ts`.
+-- servidor HTTP y otro HTTPS locales desde `tests/packages/tinta_client.test.ts`.
 
 main = ->
   base = tinta::client()
@@ -22,8 +22,22 @@ main = ->
   -- La resolución relativa sin base es un error de URL, no de red.
   test::equal<string>(base.get("/relativo").error().kind().name(), "relative_url")
 
-  -- TLS queda fuera de este corte y se rechaza antes de abrir el socket.
-  test::equal<string>(base.get("https://example.com/").error().kind().name(), "tls_unsupported")
+  -- TLS: CAs del sistema y ALPN http/1.1 por defecto; sin opción insegura.
+  opciones = base.tls()
+  test::equal<string>(opciones.ca_file(), "")
+  test::equal<string>(opciones.alpn(), "http/1.1")
+  test::equal<string>(tinta::tls_options().alpn(), "http/1.1")
+  test::equal<string>(tinta::tls_system_roots().ca_file(), "")
+  personalizada = tinta::tls_options("/ruta/ca.pem", "http/1.1")
+  test::equal<string>(personalizada.ca_file(), "/ruta/ca.pem")
+  test::equal<string>(personalizada.with_alpn("").alpn(), "")
+  test::equal<string>(base.with_tls(personalizada).tls().ca_file(), "/ruta/ca.pem")
+
+  -- Un archivo de CAs inexistente falla antes de abrir el socket.
+  ca_mala = base.with_tls(tinta::tls_options("/ruta/que-no-existe/ca.pem", "http/1.1"))
+  test::equal<string>(ca_mala.get("https://127.0.0.1:1/").error().kind().name(), "invalid_ca_file")
+  alpn_malo = base.with_tls(tinta::tls_options("", "h2,,http/1.1"))
+  test::equal<string>(alpn_malo.get("https://127.0.0.1:1/").error().kind().name(), "invalid_alpn")
 
   -- Valores de configuración inválidos.
   test::equal<string>(base.with_timeout(0).get("http://127.0.0.1/").error().kind().name(), "invalid_timeout")
@@ -42,6 +56,14 @@ main = ->
   test::equal<string>(escritura.error().kind().name(), "closed")
   mut falso_cerrado = tinta::TcpStream(1, false)
   test::equal<string>(falso_cerrado.close().error().kind().name(), "closed")
+
+  falso_tls = tinta::HttpStream( true, 1, false)
+  test::is_true(falso_tls.is_tls())
+  test::equal<string>(falso_tls.read(16, 100).error().kind().name(), "closed")
+  test::equal<string>(falso_tls.write(vector<uint8_t>[uint8_t::try_from(1).value()], 100).error().kind().name(), "closed")
+  test::equal<string>(falso_tls.write_text("x", 100).error().kind().name(), "closed")
+  mut falso_tls_cerrado = tinta::HttpStream( true, 1, false)
+  test::equal<string>(falso_tls_cerrado.close().error().kind().name(), "closed")
 
   cerrado = tinta::TcpStream(0, true)
   test::is_false(cerrado.is_open())

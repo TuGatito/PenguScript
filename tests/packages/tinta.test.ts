@@ -49,14 +49,16 @@ describe("tinta (F11.A.1 / F11.B.1.2a)", () => {
     expect(js.stdout).toBe(cpp.stdout);
   }, 240000);
 
-  test("es un paquete híbrido con shim nativo, sin upstream inventado, y la auditoría está limpia", () => {
+  test("es un paquete híbrido con shims nativos, OpenSSL fijado y auditoría limpia", () => {
     const manifest = readFileSync(join(package_root, "pengu.toml"), "utf8");
     expect(manifest).toContain('kind = "hybrid"');
     expect(manifest).toContain("[targets.cpp]");
     expect(manifest).toContain("[targets.js]");
     expect(manifest).toContain("[native]");
     expect(manifest).toContain("native/src/tinta_tcp.c");
-    expect(manifest).not.toContain("[binding");
+    expect(manifest).toContain("native/src/tinta_tls.c");
+    expect(manifest).toContain("[binding.upstreams.openssl]");
+    expect(manifest).toContain('license = "Apache-2.0"');
 
     const sources = ["base", "types", "headers", "url_support", "url", "body", "message", "tinta"];
     for (const name of sources) {

@@ -5,19 +5,22 @@ HTTP en **PenguScript**. `tinta` es una sola librería con dos capas explícitas
 - **Núcleo portable** (`kind = "hybrid"`, entrada `src/tinta.pengu`): `Method`,
   `Url`, `Headers`, `Body`, `Request`, `Response` y errores. Compila en C++ y
   JavaScript, no importa `extern`, `link`, `meld` ni `std/js/*`.
-- **Cliente HTTP/1.1 nativo** (`src/cpp.pengu`): cliente bloqueante sobre un
-  shim TCP POSIX. Solo C++.
+- **Cliente HTTP/1.1 nativo** (`src/cpp.pengu`): cliente bloqueante sobre shims
+  TCP y TLS POSIX. Solo C++.
 
-Este corte es **F11.B.1.2a**. Implementa HTTP/1.1 en claro, sin TLS, servidor,
-HTTP/2, HTTP/3, redirects automáticos, cookies, proxy, pooling ni chunked. La
-API de servidor y el cliente JavaScript llegan en cortes posteriores.
+Este corte es **F11.B.1.2b**. Implementa HTTP/1.1 en claro y TLS cliente, sin
+servidor, HTTP/2, HTTP/3, redirects automáticos, cookies, proxy, pooling ni
+chunked. La API de servidor y el cliente JavaScript llegan en cortes
+posteriores.
 
 ## Problema
 
 Una aplicación necesita construir y validar URLs, cabeceras y mensajes HTTP y,
-cuando corre en C++, hacer peticiones reales con timeouts y límites explícitos.
-`tinta` mantiene el núcleo de F11.A y añade un cliente mínimo, verificable y sin
-magia: una conexión por petición, `Connection: close` y errores estables.
+cuando corre en C++, hacer peticiones reales con timeouts, límites explícitos y
+verificación TLS. `tinta` mantiene el núcleo de F11.A y añade un cliente mínimo,
+verificable y sin magia: una conexión por petición, `Connection: close` y
+errores estables. No hay ninguna opción para desactivar la verificación del
+certificado ni del nombre.
 
 ## Uso del núcleo
 
@@ -45,7 +48,7 @@ invoke "std/io"
 invoke "tinta/cpp"
 
 main = ->
-  cliente = tinta::client().with_base_url("http://127.0.0.1:8080").with_timeout(5000)
+  cliente = tinta::client().with_base_url("https://localhost:8443").with_timeout(5000).with_tls(tinta::tls_options("ruta/a/ca.pem", "http/1.1"))
 
   respuesta = cliente.get("/get")
   if respuesta.is_err()
@@ -60,12 +63,21 @@ main = ->
     io::println("echo=#{eco.value().text().value_or("")}")
 ```
 
+Sin `with_tls`, una URL `https://` usa el almacén de confianza del sistema y
+anuncia `http/1.1` por ALPN. `tls_options(ca_file, alpn)` permite una CA PEM y
+una lista ALPN explícita; `tls_system_roots()` devuelve la configuración por
+defecto. Una lista ALPN vacía desactiva ALPN. Si el servidor negocia algo
+distinto de `http/1.1`, la petición falla con `alpn_mismatch` en lugar de enviar
+HTTP/1.1 por un canal que no lo es.
+
 En el monorepo, el ejemplo equivalente usa
 `invoke "../src/cpp"` desde `packages/tinta/examples/client.pengu`:
 
 ```sh
 pengu run examples/client.pengu -- http://127.0.0.1:8080
+pengu run examples/client.pengu -- https://localhost:8443 ruta/a/ca.pem
 pengu run benchmarks/client_bench.pengu -- http://127.0.0.1:8080 100
+pengu run benchmarks/tls_bench.pengu -- https://localhost:8443 ruta/a/ca.pem 25
 ```
 
 El ejemplo completo sin red está en
@@ -106,17 +118,24 @@ de F11.B en
   `is_ok`, `error` y `reason`. `json` devuelve texto sin parsear; no hay
   dependencia de `bruma`.
 - `HttpErrorKind` / `HttpError`: además de los errores de F11.A, el cliente usa
-  `invalid_response`, `invalid_timeout`, `invalid_limit`, `tls_unsupported`,
+  `invalid_response`, `invalid_timeout`, `invalid_limit`,
+  `tls_handshake_failed`, `certificate_verification`, `hostname_mismatch`,
+  `invalid_ca_file`, `invalid_alpn`, `alpn_mismatch`, `tls_backend_failure`,
   `connection_refused`, `dns_failure`, `connect_failed`, `timeout`, `closed`,
   `io_failure`, `body_too_large`, `header_too_large` y `chunked_unsupported`.
+  `tls_unsupported` se conserva para la capa JavaScript, que no implementa TLS
+  en este corte.
 
 ### Cliente
 
 - `client() -> Client` crea un cliente sin base, timeout de 30 s, cuerpo máximo
-  de 16 MiB y cabeceras máximas de 64 KiB.
+  de 16 MiB, cabeceras máximas de 64 KiB y TLS con las CAs del sistema.
 - `with_base_url(texto)`, `with_header(nombre, valor)`, `with_headers(headers)`,
-  `with_timeout(ms)`, `with_max_body(bytes)` y `with_max_header(bytes)`
-  devuelven un cliente nuevo; no mutan el original.
+  `with_timeout(ms)`, `with_max_body(bytes)`, `with_max_header(bytes)` y
+  `with_tls(opciones)` devuelven un cliente nuevo; no mutan el original.
+- `TlsOptions`: `tls_system_roots()`, `tls_options(ca_file = "", alpn =
+  "http/1.1")`, `ca_file()`, `alpn()`, `with_ca_file(ruta)` y
+  `with_alpn(protocolos)`. No existe un flag inseguro.
 - `request(method, target, body)`, `send(request)`, `get(target)`,
   `post(target, body)`, `put(target, body)`, `patch(target, body)`,
   `delete(target)`, `head(target)` y `options(target)` devuelven `ClientResult`.
@@ -139,34 +158,49 @@ de F11.B en
   valor del núcleo.
 - No se siguen redirects: una `302` se devuelve tal cual. No hay cookies,
   proxy, compresión, autenticación ni reintentos.
+- TLS usa OpenSSL 3, exige TLS 1.2 o 1.3, envía SNI para nombres DNS y siempre
+  verifica la cadena y el nombre (IP contra los SAN de IP). No hay mTLS ni
+  revocación OCSP/CRL en este corte.
 
 ## Frontera nativa
 
 El shim `native/src/tinta_tcp.c` usa sockets POSIX (`getaddrinfo`, `connect`,
-`poll`, `recv`, `send`, `close`). Ofrece `connect`, `read`, `write` y `close`
-con timeouts de conexión/lectura/escritura y errores estables. Los sockets se
-identifican con handles opacos validados por una tabla con generación; un
-handle inventado devuelve `closed` y no se desreferencia.
+`poll`, `recv`, `send`, `close`). El shim `native/src/tinta_tls.c` usa la API
+libssl de OpenSSL 3 sobre un socket no bloqueante y aplica el mismo plazo con
+`poll` al connect TCP, al handshake, a cada lectura y a cada escritura. Los
+handles son opacos y se validan en una tabla con generación; un handle
+inventado devuelve `closed` y no se desreferencia.
 
-- No hay TLS en este corte; una URL `https://` devuelve `tls_unsupported`.
-- La capa nativa es POSIX (Linux y macOS). Windows queda fuera de B.1.2a.
-- El paquete no declara `[binding]` porque no enlaza un upstream externo:
-  usa la interfaz de sockets del sistema. Cuando lleguen OpenSSL, libuv o
-  llhttp se fijarán sus versiones, licencias y checksums reales.
+- La capa nativa es POSIX (Linux y macOS). Windows queda fuera de B.1.2b.
+- El paquete declara `[binding.upstreams.openssl]` con OpenSSL 3.0.0 como
+  referencia mínima, licencia Apache-2.0 y checksum declarativo; `pengu audit`
+  no descarga el upstream. La versión realmente enlazada es la del sistema.
+- `NOTICE` y `licenses/openssl.txt` conservan la atribución de OpenSSL.
 - La API pública no expone `raw<T>`, `unsafe` ni `extern`.
+
+### Decisión de implementación
+
+`sello-tls` ya ofrece un cliente TLS bloqueante con verificación siempre
+activa, pero su contrato no acepta timeouts: `connect` no tiene plazo de
+conexión y `read`/`write` pueden esperar indefinidamente. Un cliente HTTP que
+ignore los timeouts de `tinta` no cumple el contrato de límites. Además,
+`sello-tls` es un paquete independiente y el plan nativo de `tinta` solo compila
+las fuentes de su propio paquete. Por eso este corte usa un shim TLS mínimo
+propio sobre el mismo OpenSSL 3 ya fijado y auditado, en lugar de duplicar la
+librería criptográfica o fingir que `sello-tls` aplica plazos que no tiene.
 
 ## Límites explícitos
 
 - Una conexión por petición, sin keep-alive ni pool.
 - Timeout por operación, configurable con `with_timeout`; máximo 600000 ms.
+  El mismo plazo se aplica a conexión TCP, handshake TLS, lectura y escritura.
 - Cuerpo de respuesta máximo de 16 MiB por defecto; límite configurable.
 - Cabeceras de respuesta máximas de 64 KiB por defecto; límite configurable.
 - No hay límite de cuerpo de petición más allá de la memoria del shim (16 MiB
   por escritura).
 - No hay streaming, backpressure, HTTP/2, HTTP/3, WebSocket, SSE, multipart,
-  compresión, cookies, redirects, proxy, TLS, mTLS ni servidor.
-- No se promete seguridad sobre el sistema operativo ni sobre futuros upstreams
-  nativos.
+  compresión, cookies, redirects, proxy, mTLS ni servidor.
+- No se promete seguridad sobre el sistema operativo ni sobre OpenSSL.
 
 ## Tests y benchmarks
 
@@ -174,21 +208,26 @@ handle inventado devuelve `closed` y no se desreferencia.
 cd packages/tinta
 pengu test .
 pengu run --target js tests/tinta.test.pengu
-pengu run tests/integration.pengu -- <puerto_http> <puerto_rechazado>
+pengu run tests/integration.pengu -- <puerto_http> <puerto_rechazado> <puerto_tls> <ca> <wrong_ca> <puerto_caducado> <ca_caducada>
 pengu run examples/demo.pengu
 pengu run --target js examples/demo.pengu
 pengu run examples/client.pengu -- http://127.0.0.1:8080
+pengu run examples/client.pengu -- https://localhost:8443 ruta/a/ca.pem
 pengu run benchmarks/bench.pengu
 pengu run benchmarks/client_bench.pengu -- http://127.0.0.1:8080 100
+pengu run benchmarks/tls_bench.pengu -- https://localhost:8443 ruta/a/ca.pem 25
 pengu audit
 ```
 
-`tests/packages/tinta_client.test.ts` levanta un servidor HTTP/1.1 local y
-cubre GET, POST con cuerpo, cabeceras repetidas, estados no 2xx, timeout,
-conexión rechazada, límites de cuerpo/cabeceras, respuesta malformada, chunked
-rechazado, `HEAD`, `OPTIONS`, cierre ordenado, redirect no seguido y la
-ausencia de `unsafe`/`raw` en la API pública.
+`tests/packages/tinta_client.test.ts` levanta un servidor HTTP/1.1 y dos
+servidores TLS locales (PKI vigente de `sello-tls` y fixture caducada) y cubre
+GET, POST con cuerpo, cabeceras repetidas, estados no 2xx, timeout, conexión
+rechazada, límites de cuerpo/cabeceras, respuesta malformada, chunked
+rechazado, `HEAD`, `OPTIONS`, cierre ordenado, redirect no seguido, SNI, ALPN,
+CA incorrecta, hostname incorrecto, certificado caducado, servidor en claro
+contra HTTPS, `http://` y la ausencia de `unsafe`/`raw` en la API pública.
 
 ## Licencia
 
-MIT.
+El núcleo y la API son MIT. La capa TLS enlaza OpenSSL 3 (Apache-2.0); consulta
+`NOTICE` y `licenses/openssl.txt`.

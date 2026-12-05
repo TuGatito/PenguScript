@@ -1,0 +1,24 @@
+tinta
+=====
+
+Este paquete es HTTP de PenguScript. El núcleo portable y la API son MIT
+(texto en LICENSE). La capa nativa de transporte TLS enlaza OpenSSL 3.
+
+Upstream: OpenSSL
+Versión de referencia: 3.0.0 (API libssl; se requiere OpenSSL >= 3.0)
+Licencia: Apache-2.0 (texto en licenses/openssl.txt)
+Fuente:   https://www.openssl.org/source/openssl-3.0.0.tar.gz
+Tarball:  sha256:59eedfcb46c25214c9bd37ed6078297b4df01d012267fe9e9eee31f61bc70536
+Autor:    The OpenSSL Project Authors
+
+El paquete no vendoriza el árbol de OpenSSL: enlaza la biblioteca del sistema
+con `links = ["ssl", "crypto"]`. La versión y el checksum de
+`[binding.upstreams.openssl]` fijan la referencia mínima de la API libssl;
+`pengu audit` los reporta como declarativos porque no hay árbol vendorizado.
+
+Los fixtures de `tests/fixtures/tls-expired/` y la PKI de
+`packages/sello-tls/tests/fixtures/tls/` son certificados de prueba, no
+material de producción.
+
+This product includes software developed by the OpenSSL Project for use in
+the OpenSSL Toolkit (https://www.openssl.org/).

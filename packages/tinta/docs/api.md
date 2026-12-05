@@ -2,13 +2,13 @@
 
 # API de `tinta`
 
-HTTP de PenguScript: núcleo portable y cliente HTTP/1.1 nativo sin TLS en B.1.2a
+HTTP de PenguScript: núcleo portable y cliente HTTP/1.1 nativo con TLS cliente en B.1.2b
 
 - **Versión:** `0.2.0`
 - **Tipo:** `lib`
 - **Kind:** `hybrid`
 - **Entrada:** `src/tinta.pengu`
-- **Licencia:** `MIT`
+- **Licencia:** `MIT AND Apache-2.0`
 
 Esta referencia se genera a partir del AST. El parser descarta los
 comentarios `--`, así que no hay descripciones por símbolo: el bloque de
@@ -32,6 +32,12 @@ convención.
 
 - main() -> void
 
+## `benchmarks/tls_bench.pengu`
+
+### Funciones
+
+- main() -> void
+
 ## `bindings/tinta/tinta_tcp.d.pengu`
 
 Enlaces generados por «pengu bindgen» desde tinta_tcp.h. Plataforma: linux x64 (LP64). No edites este archivo a mano: vuelve a ejecutar bindgen.
@@ -44,6 +50,19 @@ Realm: `tinta_native`.
 - `rune tinta_tcp_connect_result` — campos: `ok: int`, `kind: int`, `handle: int64_t`
 - `rune tinta_tcp_read_result` — campos: `ok: int`, `kind: int`, `needed: size_t`, `eof: int`
 - `rune tinta_tcp_write_result` — campos: `ok: int`, `kind: int`, `written: size_t`
+
+## `bindings/tinta/tinta_tls.d.pengu`
+
+Enlaces generados por «pengu bindgen» desde tinta_tls.h. Plataforma: linux x64 (LP64). No edites este archivo a mano: vuelve a ejecutar bindgen.
+
+Realm: `tinta_native`.
+
+### Runes
+
+- `rune tinta_tls_status` — campos: `ok: int`, `kind: int`, `needed: size_t`
+- `rune tinta_tls_connect_result` — campos: `ok: int`, `kind: int`, `handle: int64_t`
+- `rune tinta_tls_read_result` — campos: `ok: int`, `kind: int`, `needed: size_t`, `eof: int`
+- `rune tinta_tls_write_result` — campos: `ok: int`, `kind: int`, `written: size_t`
 
 ## `examples/client.pengu`
 
@@ -77,7 +96,7 @@ Realm: `tinta`.
 ### Omens
 
 - `omen Method` — Get; Post; Put; Patch; Delete; Head; Options
-- `omen HttpErrorKind` — InvalidUrl; UnsupportedScheme; RelativeUrl; InvalidHost; InvalidPort; InvalidPath; InvalidEscape; InvalidHeaderName; InvalidHeaderValue; InvalidStatus; InvalidRequest; InvalidResponse; InvalidTimeout; InvalidLimit; TlsUnsupported; ConnectionRefused; DnsFailure; ConnectFailed; Timeout; Closed; IoFailure; BodyTooLarge; HeaderTooLarge; ChunkedUnsupported
+- `omen HttpErrorKind` — InvalidUrl; UnsupportedScheme; RelativeUrl; InvalidHost; InvalidPort; InvalidPath; InvalidEscape; InvalidHeaderName; InvalidHeaderValue; InvalidStatus; InvalidRequest; InvalidResponse; InvalidTimeout; InvalidLimit; TlsUnsupported; TlsHandshakeFailed; CertificateVerification; HostnameMismatch; InvalidCaFile; InvalidAlpn; AlpnMismatch; TlsBackendFailure; ConnectionRefused; DnsFailure; ConnectFailed; Timeout; Closed; IoFailure; BodyTooLarge; HeaderTooLarge; ChunkedUnsupported
 
 ### Métodos (enchantings)
 
@@ -125,11 +144,11 @@ Realm: `tinta`.
 
 ### Runes
 
-- `rune Client` — campos: `_base: Url?`, `_headers: Headers`, `_timeout_ms: int`, `_max_body: size_t`, `_max_header: size_t`, `_error: HttpError?`, `_closed: bool`; constructor `Client(base: Url?, headers: Headers, timeout_ms: int, max_body: size_t, max_header: size_t, error: HttpError?, closed: bool)`
+- `rune Client` — campos: `_base: Url?`, `_headers: Headers`, `_timeout_ms: int`, `_max_body: size_t`, `_max_header: size_t`, `_tls: TlsOptions`, `_error: HttpError?`, `_closed: bool`; constructor `Client(base: Url?, headers: Headers, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, error: HttpError?, closed: bool)`
 
 ### Métodos (enchantings)
 
-- `enchanting Client` — `base_url() -> string`, `timeout_ms() -> int`, `max_body() -> size_t`, `max_header() -> size_t`, `is_closed() -> bool`, `with_base_url(texto: string) -> Client`, `with_header(nombre: string, valor: string) -> Client`, `with_headers(cabeceras: Headers) -> Client`, `with_timeout(milisegundos: int) -> Client`, `with_max_body(bytes: size_t) -> Client`, `with_max_header(bytes: size_t) -> Client`, `mut close() -> void`, `resolve_target(target: string) -> UrlResult`, `request(metodo: Method, target: string, cuerpo: Body) -> ClientResult`, `send(pedido: Request) -> ClientResult`, `get(target: string) -> ClientResult`, `post(target: string, cuerpo: Body) -> ClientResult`, `put(target: string, cuerpo: Body) -> ClientResult`, `patch(target: string, cuerpo: Body) -> ClientResult`, `delete(target: string) -> ClientResult`, `head(target: string) -> ClientResult`, `options(target: string) -> ClientResult`
+- `enchanting Client` — `base_url() -> string`, `timeout_ms() -> int`, `max_body() -> size_t`, `max_header() -> size_t`, `tls() -> TlsOptions`, `is_closed() -> bool`, `with_base_url(texto: string) -> Client`, `with_header(nombre: string, valor: string) -> Client`, `with_headers(cabeceras: Headers) -> Client`, `with_tls(opciones: TlsOptions) -> Client`, `with_timeout(milisegundos: int) -> Client`, `with_max_body(bytes: size_t) -> Client`, `with_max_header(bytes: size_t) -> Client`, `mut close() -> void`, `resolve_target(target: string) -> UrlResult`, `request(metodo: Method, target: string, cuerpo: Body) -> ClientResult`, `send(pedido: Request) -> ClientResult`, `get(target: string) -> ClientResult`, `post(target: string, cuerpo: Body) -> ClientResult`, `put(target: string, cuerpo: Body) -> ClientResult`, `patch(target: string, cuerpo: Body) -> ClientResult`, `delete(target: string) -> ClientResult`, `head(target: string) -> ClientResult`, `options(target: string) -> ClientResult`
 
 ## `src/client_support.pengu`
 
@@ -157,10 +176,10 @@ Realm: `tinta`.
 - prepare_headers(base: Headers, extra: Headers, url: Url, cuerpo: Body) -> Headers
 - request_target(url: Url) -> string
 - request_head(metodo: Method, url: Url, cabeceras: Headers) -> string
-- read_response(stream: TcpStream, metodo: Method, max_header: size_t, max_body: size_t, timeout_ms: int) -> ClientResult
-- exchange_connected(stream: TcpStream, metodo: Method, url: Url, cabeceras: Headers, cuerpo: Body, max_header: size_t, max_body: size_t, timeout_ms: int) -> ClientResult
+- read_response(stream: HttpStream, metodo: Method, max_header: size_t, max_body: size_t, timeout_ms: int) -> ClientResult
+- exchange_connected(stream: HttpStream, metodo: Method, url: Url, cabeceras: Headers, cuerpo: Body, max_header: size_t, max_body: size_t, timeout_ms: int) -> ClientResult
 - connect_host(url: Url) -> string
-- http_exchange(metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, timeout_ms: int, max_body: size_t, max_header: size_t) -> ClientResult
+- http_exchange(metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions) -> ClientResult
 
 ## `src/client_types.pengu`
 
@@ -274,11 +293,79 @@ Realm: `tinta`.
 - write_text_stream(handle: int64_t, text: string, timeout_ms: int) -> TcpWriteResult
 - close_stream(handle: int64_t) -> TcpCloseResult
 
+## `src/stream.pengu`
+
+Realm: `tinta`.
+
+### Runes
+
+- `rune HttpStream` — campos: `_tls: bool`, `_handle: int64_t`, `_closed: bool`; constructor `HttpStream(tls: bool, handle: int64_t, closed: bool)`
+
+### Métodos (enchantings)
+
+- `enchanting HttpStream` — `is_open() -> bool`, `is_tls() -> bool`, `read(max_bytes: int, timeout_ms: int) -> TcpReadResult`, `write(data: vector<uint8_t>, timeout_ms: int) -> TcpWriteResult`, `write_text(text: string, timeout_ms: int) -> TcpWriteResult`, `mut close() -> TcpCloseResult`
+
 ## `src/tinta.pengu`
 
 Realm: `tinta`.
 
 Sin símbolos públicos.
+
+## `src/tls_native.pengu`
+
+Realm: `tinta`.
+
+### Constantes y estado
+
+- const TLS_OK
+- const TLS_INVALID_HOST
+- const TLS_INVALID_PORT
+- const TLS_INVALID_TIMEOUT
+- const TLS_INVALID_ARGUMENT
+- const TLS_CONNECT_FAILED
+- const TLS_REFUSED
+- const TLS_DNS_FAILURE
+- const TLS_TIMEOUT
+- const TLS_CLOSED
+- const TLS_IO_FAILURE
+- const TLS_INPUT_TOO_LARGE
+- const TLS_BACKEND_FAILURE
+- const TLS_HANDSHAKE_FAILED
+- const TLS_CERTIFICATE_VERIFICATION
+- const TLS_HOSTNAME_MISMATCH
+- const TLS_INVALID_CA_FILE
+- const TLS_INVALID_ALPN
+- const TLS_ALPN_MISMATCH
+
+### Funciones
+
+- tls_error_kind(kind: int) -> HttpErrorKind
+- tls_error_message(kind: int) -> string
+- tls_error(kind: int) -> HttpError
+- tls_closed_error() -> HttpError
+- connect_tls_stream(servidor: string, port: int, ca_file: string, alpn: string, timeout_ms: int) -> TcpConnectResult
+- read_tls_stream(handle: int64_t, max_bytes: int, timeout_ms: int) -> TcpReadResult
+- write_tls_raw_stream(handle: int64_t, data: vector<byte>, timeout_ms: int) -> TcpWriteResult
+- write_tls_stream(handle: int64_t, data: vector<uint8_t>, timeout_ms: int) -> TcpWriteResult
+- write_tls_text_stream(handle: int64_t, text: string, timeout_ms: int) -> TcpWriteResult
+- close_tls_stream(handle: int64_t) -> TcpCloseResult
+
+## `src/tls_types.pengu`
+
+Realm: `tinta`.
+
+### Funciones
+
+- tls_system_roots() -> TlsOptions
+- tls_options(ca_file: string = "", alpn: string = "http/1.1") -> TlsOptions
+
+### Runes
+
+- `rune TlsOptions` — campos: `_ca_file: string`, `_alpn: string`; constructor `TlsOptions(ca_file: string = "", alpn: string = "http/1.1")`
+
+### Métodos (enchantings)
+
+- `enchanting TlsOptions` — `ca_file() -> string`, `alpn() -> string`, `with_ca_file(ruta: string) -> TlsOptions`, `with_alpn(protocolos: string) -> TlsOptions`
 
 ## `src/transport.pengu`
 
@@ -347,10 +434,5 @@ Realm: `tinta`.
 ### Funciones
 
 - base_de(puerto: int) -> string
-- main() -> void
-
-## `tests/smoke_tmp.pengu`
-
-### Funciones
-
+- https_de(puerto: int) -> string
 - main() -> void

@@ -81,6 +81,13 @@ omen HttpErrorKind
   InvalidTimeout
   InvalidLimit
   TlsUnsupported
+  TlsHandshakeFailed
+  CertificateVerification
+  HostnameMismatch
+  InvalidCaFile
+  InvalidAlpn
+  AlpnMismatch
+  TlsBackendFailure
   ConnectionRefused
   DnsFailure
   ConnectFailed
@@ -109,6 +116,13 @@ enchanting HttpErrorKind
       when InvalidTimeout then "invalid_timeout"
       when InvalidLimit then "invalid_limit"
       when TlsUnsupported then "tls_unsupported"
+      when TlsHandshakeFailed then "tls_handshake_failed"
+      when CertificateVerification then "certificate_verification"
+      when HostnameMismatch then "hostname_mismatch"
+      when InvalidCaFile then "invalid_ca_file"
+      when InvalidAlpn then "invalid_alpn"
+      when AlpnMismatch then "alpn_mismatch"
+      when TlsBackendFailure then "tls_backend_failure"
       when ConnectionRefused then "connection_refused"
       when DnsFailure then "dns_failure"
       when ConnectFailed then "connect_failed"

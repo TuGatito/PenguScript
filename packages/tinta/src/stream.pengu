@@ -1,0 +1,62 @@
+realm tinta
+
+-- Stream HTTP/1.1 sobre TCP o TLS.
+--
+-- El parser no sabe qué transporte hay debajo: recibe un `HttpStream` y
+-- llama a `read`/`write`/`close`. El identificador es opaco y lo valida el
+-- shim correspondiente; un valor inventado devuelve `closed` y no se
+-- desreferencia. No hay `raw<T>` ni `unsafe` en esta capa.
+
+invoke "./client_types"
+invoke "./native_ops"
+invoke "./tls_native"
+
+rune HttpStream
+  _tls: bool
+  _handle: int64_t
+  _closed: bool
+
+  constructor(tls: bool, handle: int64_t, closed: bool)
+    @_tls = tls
+    @_handle = handle
+    @_closed = closed
+
+enchanting HttpStream
+  is_open = -> bool
+    not @_closed
+
+  is_tls = -> bool
+    @_tls
+
+  read = (max_bytes: int, timeout_ms: int) -> TcpReadResult
+    if @_closed
+      return TcpReadResult(vector<uint8_t>[], false, closed_error(), false)
+    if @_tls
+      return read_tls_stream(@_handle, max_bytes, timeout_ms)
+    read_stream(@_handle, max_bytes, timeout_ms)
+
+  write = (data: vector<uint8_t>, timeout_ms: int) -> TcpWriteResult
+    if @_closed
+      return TcpWriteResult(0, closed_error(), false)
+    if @_tls
+      return write_tls_stream(@_handle, data, timeout_ms)
+    write_stream(@_handle, data, timeout_ms)
+
+  write_text = (text: string, timeout_ms: int) -> TcpWriteResult
+    if @_closed
+      return TcpWriteResult(0, closed_error(), false)
+    if @_tls
+      return write_tls_text_stream(@_handle, text, timeout_ms)
+    write_text_stream(@_handle, text, timeout_ms)
+
+  mut close = -> TcpCloseResult
+    if @_closed
+      return TcpCloseResult( none, true)
+    mut resultado = TcpCloseResult( none, true)
+    if @_tls
+      resultado = close_tls_stream(@_handle)
+    else
+      resultado = close_stream(@_handle)
+    if resultado.is_ok()
+      @_closed = true
+    resultado

@@ -146,10 +146,12 @@ la metadata multi-upstream y la auditoría propuesta, en
 
 F11.B.1.2a entrega el primer corte nativo de `tinta`: `kind = "hybrid"`, shim
 TCP POSIX y cliente HTTP/1.1 en claro con GET/POST, cabeceras, `Content-Length`,
-timeouts y límites de cabeceras/cuerpo. No hay TLS, servidor, HTTP/2, HTTP/3,
-redirects, cookies, proxy ni chunked; `tinta` no declara `[binding]` porque usa
-sockets del sistema y no inventa upstreams. `umbral` queda reclasificado como
-híbrido y conserva su router portable. El detalle está en
+timeouts y límites de cabeceras/cuerpo. F11.B.1.2b añade TLS cliente sobre
+OpenSSL 3 con verificación de certificado y nombre siempre activa, SNI, CA del
+sistema o PEM, ALPN y los mismos timeouts y límites. No hay servidor, HTTP/2,
+HTTP/3, redirects, cookies, proxy ni chunked; `tinta` declara
+`[binding.upstreams.openssl]` para el TLS nativo. `umbral` queda reclasificado
+como híbrido y conserva su router portable. El detalle está en
 [packages/tinta/README.md](packages/tinta/README.md) y
 [docs/libraries.md](docs/libraries.md#101111-f11b12a--cliente-http11-nativo).
 

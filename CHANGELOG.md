@@ -4,6 +4,42 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 11.B.1.2b: TLS cliente
+
+- **TLS cliente en `tinta`**: `packages/tinta` añade `TlsOptions` con
+  `tls_system_roots()`, `tls_options(ca_file = "", alpn = "http/1.1")`,
+  `with_ca_file`, `with_alpn` y `Client.with_tls`. Una URL `https://` usa las
+  CAs del sistema por defecto. La verificación de la cadena y del nombre está
+  siempre activa: no existe un flag inseguro. SNI se envía para nombres DNS y
+  una IP literal se verifica contra los SAN de IP. ALPN es opcional; si el
+  servidor negocia algo distinto de `http/1.1`, la petición falla con
+  `alpn_mismatch`.
+- **Shim OpenSSL 3**: `native/include/tinta_tls.h` y
+  `native/src/tinta_tls.c` usan un socket no bloqueante y `poll` para aplicar
+  el plazo de `with_timeout` al connect TCP, al handshake TLS, a cada lectura y
+  a cada escritura. Los handles son opacos y se validan por generación y
+  referencia. Los límites de 64 KiB de cabeceras, 16 MiB de cuerpo y 600000 ms
+  se conservan. No hay servidor TLS, mTLS, OCSP/CRL, HTTP/2 ni HTTP/3.
+- **Decisión sobre `sello-tls`**: se revisó su API, pero `connect`, `read` y
+  `write` no aceptan timeouts y el plan nativo de `tinta` solo compila fuentes
+  de su propio paquete. Para no ignorar los plazos ni duplicar la librería
+  criptográfica, `tinta` usa un shim mínimo sobre el mismo OpenSSL 3.
+- **Metadata y licencias**: `pengu.toml` declara
+  `[binding.upstreams.openssl]` (OpenSSL 3.0.0, Apache-2.0, checksum
+  declarativo) y `[binding.generated]` con `tinta_tcp.d.pengu` y
+  `tinta_tls.d.pengu`. Se añaden `NOTICE` y `licenses/openssl.txt`. El paquete
+  declara `license = "MIT AND Apache-2.0"`.
+- **Tests**: `tests/packages/tinta_client.test.ts` levanta servidores HTTP y
+  TLS locales con la PKI de `sello-tls` y una fixture caducada propia. Cubre
+  GET/POST HTTPS, SNI, ALPN, CA incorrecta, hostname incorrecto, certificado
+  caducado, servidor en claro contra HTTPS, timeout, límites, chunked y
+  `http://`, además de ABI de los structs TLS, compilación con `-Wall -Wextra
+  -Werror`, `pengu audit`, `pengu bindgen --check` y ausencia de API insegura.
+- **Documentación**: README de `tinta`, `docs/libraries.md`,
+  `docs/bindings.md`, `docs/packages.md`, `docs/javascript.md`, API generada,
+  ejemplo HTTPS y `benchmarks/tls_bench.pengu`. No se implementan B.1.2c
+  (servidor), B.2 ni B.3.
+
 ## Fase 11.B.1.2a: cliente HTTP/1.1 nativo
 
 - **`tinta` híbrida y cliente nativo**: `packages/tinta` pasa a

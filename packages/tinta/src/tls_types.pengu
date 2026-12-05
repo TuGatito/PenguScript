@@ -1,0 +1,38 @@
+realm tinta
+
+-- Configuración TLS del cliente nativo de `tinta` (F11.B.1.2b).
+--
+-- `ca_file` vacío usa el almacén de confianza del sistema; un valor no vacío es
+-- un archivo PEM de CAs. `alpn` es una lista separada por comas en orden de
+-- preferencia; por defecto se anuncia `http/1.1` porque el cliente solo habla
+-- HTTP/1.1. La verificación del certificado y del nombre está siempre activa:
+-- no existe ninguna opción para desactivarla.
+
+rune TlsOptions
+  _ca_file: string
+  _alpn: string
+
+  constructor(ca_file: string = "", alpn: string = "http/1.1")
+    @_ca_file = ca_file
+    @_alpn = alpn
+
+enchanting TlsOptions
+  ca_file = -> string
+    @_ca_file
+
+  alpn = -> string
+    @_alpn
+
+  with_ca_file = (ruta: string) -> TlsOptions
+    TlsOptions(ruta, @_alpn)
+
+  with_alpn = (protocolos: string) -> TlsOptions
+    TlsOptions(@_ca_file, protocolos)
+
+-- Configuración por defecto: CAs del sistema y ALPN `http/1.1`.
+tls_system_roots = -> TlsOptions
+  TlsOptions("", "http/1.1")
+
+-- Configuración explícita. Una ruta vacía conserva el almacén del sistema.
+tls_options = (ca_file: string = "", alpn: string = "http/1.1") -> TlsOptions
+  TlsOptions(ca_file, alpn)

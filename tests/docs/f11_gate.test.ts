@@ -124,7 +124,8 @@ describe("puerta F11.A — paquetes puros y dependencias", () => {
         expect(manifest).toContain('kind = "hybrid"');
         expect(manifest).toContain("[native]");
         expect(manifest).toContain("c_sources");
-        expect(manifest).not.toContain("[binding");
+        expect(manifest).toContain("[binding]");
+        expect(manifest).toContain("[binding.upstreams.openssl]");
       } else {
         expect(manifest).toContain('kind = "hybrid"');
         expect(manifest).toContain("[targets.cpp]");

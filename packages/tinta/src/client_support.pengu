@@ -14,6 +14,9 @@ invoke "./tinta"
 invoke "./client_types"
 invoke "./transport"
 invoke "./native_ops"
+invoke "./tls_types"
+invoke "./tls_native"
+invoke "./stream"
 
 const READ_CHUNK = 8192
 
@@ -182,7 +185,7 @@ request_head = (metodo: Method, url: Url, cabeceras: Headers) -> string
   texto += "\r\n"
   texto
 
-read_response = (stream: TcpStream, metodo: Method, max_header: size_t, max_body: size_t, timeout_ms: int) -> ClientResult
+read_response = (stream: HttpStream, metodo: Method, max_header: size_t, max_body: size_t, timeout_ms: int) -> ClientResult
   mut buffer: vector<uint8_t> = []
   mut header_end = -1
   while header_end < 0
@@ -248,7 +251,7 @@ read_response = (stream: TcpStream, metodo: Method, max_header: size_t, max_body
 
   ClientResult(Response(status.value(), cabeceras.value(), Body::Bytes(cuerpo), none), none)
 
-exchange_connected = (stream: TcpStream, metodo: Method, url: Url, cabeceras: Headers, cuerpo: Body, max_header: size_t, max_body: size_t, timeout_ms: int) -> ClientResult
+exchange_connected = (stream: HttpStream, metodo: Method, url: Url, cabeceras: Headers, cuerpo: Body, max_header: size_t, max_body: size_t, timeout_ms: int) -> ClientResult
   head = request_head(metodo, url, cabeceras)
   escrito = stream.write_text(head, timeout_ms)
   if escrito.is_err()
@@ -266,18 +269,26 @@ connect_host = (url: Url) -> string
     return servidor.substr(1, #servidor - 2)
   servidor
 
-http_exchange = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, timeout_ms: int, max_body: size_t, max_header: size_t) -> ClientResult
-  if url.scheme() != "http"
-    return client_error(HttpErrorKind::TlsUnsupported, "este corte solo implementa HTTP/1.1 en claro; TLS llega en B.1.2b", url.scheme())
+http_exchange = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions) -> ClientResult
+  if url.scheme() != "http" and url.scheme() != "https"
+    return client_error(HttpErrorKind::UnsupportedScheme, "el cliente solo habla HTTP/1.1 sobre http o https", url.scheme())
   preparadas = prepare_headers(base, extra, url, cuerpo)
   if preparadas.has("transfer-encoding")
     return client_error(HttpErrorKind::InvalidRequest, "el cliente no genera cuerpos chunked", "quita Transfer-Encoding")
   if preparadas.has("expect")
     return client_error(HttpErrorKind::InvalidRequest, "Expect: 100-continue no está implementado", "quita la cabecera Expect")
-  conectado = connect_stream(connect_host(url), url.port(), timeout_ms)
-  if conectado.is_err()
-    return ClientResult( none, conectado.error())
-  mut stream = TcpStream(conectado.handle(), false)
+  mut tls_activo = false
+  mut conectado: TcpConnectResult? = none
+  if url.scheme() == "https"
+    tls_activo = true
+    conectado = connect_tls_stream(connect_host(url), url.port(), tls.ca_file(), tls.alpn(), timeout_ms)
+  else
+    conectado = connect_stream(connect_host(url), url.port(), timeout_ms)
+  if conectado.is_none()
+    return client_error(HttpErrorKind::ConnectFailed, "no se intentó conectar", url.scheme())
+  if conectado.value().is_err()
+    return ClientResult( none, conectado.value().error())
+  mut stream = HttpStream(tls_activo, conectado.value().handle(), false)
   resultado = exchange_connected(stream, metodo, url, preparadas, cuerpo, max_header, max_body, timeout_ms)
   cierre = stream.close()
   if resultado.is_ok() and cierre.is_err()

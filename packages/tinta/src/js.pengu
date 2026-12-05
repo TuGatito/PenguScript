@@ -1,11 +1,11 @@
 realm tinta_js
 
--- Capa JavaScript de `tinta` en B.1.2a.
+-- Capa JavaScript de `tinta` en B.1.2b.
 --
--- Este corte no implementa el cliente `fetch`/`Promise` ni el servidor: la
--- capa JS expone el núcleo portable de F11.A para que URLs, cabeceras,
--- cuerpos y mensajes mantengan paridad. El cliente nativo se pide con
--- `invoke "tinta/cpp"`. El servidor y el cliente JS llegan en cortes
+-- Este corte no implementa el cliente `fetch`/`Promise`, TLS ni el servidor:
+-- la capa JS expone el núcleo portable de F11.A para que URLs, cabeceras,
+-- cuerpos y mensajes mantengan paridad. El cliente nativo (TCP y TLS) se pide
+-- con `invoke "tinta/cpp"`. El servidor y el cliente JS llegan en cortes
 -- posteriores; ninguna API de servidor existe todavía.
 
 invoke "./tinta"

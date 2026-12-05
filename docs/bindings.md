@@ -1,7 +1,8 @@
 # Bindings confiables
 
 Estado: **F11.B.1.1, metadata multi-upstream implementada en el manifiesto y
-en `pengu audit`; F11.B.1.2a usa sockets del sistema sin declarar `[binding]`.**
+en `pengu audit`; F11.B.1.2a usa sockets del sistema y F11.B.1.2b fija OpenSSL 3
+en `[binding.upstreams.openssl]` para el TLS cliente de `tinta`.**
 Este documento define qué debe demostrar un binding de PenguScript antes de
 considerarse confiable. No sustituye a `docs/ffi.md`, que explica la mecánica
 de `.d.pengu`, `pengu bindgen` y el codegen; aquí se fija qué se puede
@@ -242,12 +243,13 @@ F11.B.1.1 implementa el parseo, la validación y la auditoría por upstream de
 `[binding.upstreams.<id>]`; los tests cubren manifiesto válido, mezcla de
 formas, licencia, checksum, ids, árbol vendorizado, fuente ausente y checksum
 declarativo. F11.B.1.2a convierte `tinta` en un paquete híbrido con un shim TCP
-propio sobre sockets POSIX: **no declara `[binding]`** porque no enlaza un
-upstream externo y no hay versión/checksum que fijar. El `.d.pengu` del shim
-vive en `bindings/tinta/` y se verifica con `pengu bindgen --check`; cuando
-B.1.2b/B.2 introduzcan OpenSSL, libuv o llhttp se añadirán sus entradas
-`[binding.upstreams.<id>]` con tag, licencia y SHA-256 reales. No se publica un
-checksum agregado ni se presenta la capa nativa como código puro.
+propio sobre sockets POSIX. F11.B.1.2b añade el shim TLS cliente y declara
+`[binding.upstreams.openssl]` con OpenSSL 3.0.0, licencia Apache-2.0 y el mismo
+checksum declarativo que `sello-tls`; no hay árbol vendorizado. Los `.d.pengu`
+de ambos shims viven en `bindings/tinta/`, se verifican con `pengu bindgen
+--check` y se fijan en `[binding.generated]`. No se publica un checksum
+agregado ni se presenta la capa nativa como código puro. `NOTICE` y
+`licenses/openssl.txt` conservan la atribución de OpenSSL.
 
 ## 3. `.d.pengu` reproducible y `bindgen --check`
 
@@ -479,9 +481,9 @@ Además:
 - `pengu audit` verifica `[binding]` o cada `[binding.upstreams.<id>]`, los
   árboles `vendored` y los `.d.pengu` declarados; no inspecciona cabeceras
   nativas, ABI ni símbolos.
-- La metadata `[binding.upstreams.<id>]` está implementada en F11.B.1.1, pero
-  ningún paquete la usa todavía: `tinta` sigue siendo pura y su tabla real solo
-  entra cuando exista el código nativo de B.1.2.
+- La metadata `[binding.upstreams.<id>]` está implementada en F11.B.1.1 y
+  `tinta` la usa desde F11.B.1.2b para OpenSSL 3; el checksum es declarativo
+  porque no hay árbol vendorizado.
 - Sin `vendored`, el checksum del upstream es declarativo: no se descarga ni se
   verifica contra el artefacto remoto.
 - El checksum del árbol usa el mismo recorrido que `pengu.lock`: excluye

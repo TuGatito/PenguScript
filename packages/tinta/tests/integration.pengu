@@ -5,26 +5,37 @@ invoke "std/test"
 invoke "std/vector"
 invoke "../src/cpp"
 
--- Integración local del cliente HTTP/1.1 nativo.
+-- Integración local del cliente HTTP/1.1 nativo, en claro y con TLS.
 --
 -- Argumentos después de `--`:
---   <puerto_http> <puerto_rechazado>
+--   <puerto_http> <puerto_rechazado> <puerto_tls> <ca> <wrong_ca>
+--   <puerto_caducado> <ca_caducada>
 --
 -- El servidor de fixture es `tests/packages/tinta_client.test.ts`; habla
--- HTTP/1.1 en claro y devuelve respuestas controladas para cada ruta. No hay
--- TLS, redirects automáticos ni chunked.
+-- HTTP/1.1 en claro o TLS con la PKI de `sello-tls` y devuelve respuestas
+-- controladas para cada ruta. No hay redirects automáticos ni chunked.
 
 base_de = (puerto: int) -> string
   "http://127.0.0.1:#{puerto}"
 
+https_de = (puerto: int) -> string
+  "https://localhost:#{puerto}"
+
 main = ->
   argumentos = os::args()
-  if argumentos.size() < size_t::from(3)
-    test::is_true( false, "faltan argumentos: <puerto_http> <puerto_rechazado>")
+  if argumentos.size() < size_t::from(8)
+    test::is_true( false, "faltan argumentos: <puerto_http> <puerto_rechazado> <puerto_tls> <ca> <wrong_ca> <puerto_caducado> <ca_caducada>")
   puerto = argumentos[1].to_int().value_or(0)
   puerto_rechazado = argumentos[2].to_int().value_or(0)
+  puerto_tls = argumentos[3].to_int().value_or(0)
+  ca = argumentos[4]
+  ca_mala = argumentos[5]
+  puerto_caducado = argumentos[6].to_int().value_or(0)
+  ca_caducada = argumentos[7]
   test::is_true(puerto > 0, "el puerto HTTP debe ser válido")
   test::is_true(puerto_rechazado > 0, "el puerto rechazado debe ser válido")
+  test::is_true(puerto_tls > 0, "el puerto TLS debe ser válido")
+  test::is_true(puerto_caducado > 0, "el puerto TLS caducado debe ser válido")
   base = base_de(puerto)
   cliente = tinta::client().with_base_url(base)
 
@@ -127,11 +138,51 @@ main = ->
   test::is_true(chunked.is_err())
   test::equal<string>(chunked.error().kind().name(), "chunked_unsupported")
 
-  -- URL relativa sin base y TLS no soportado.
+  -- URL relativa sin base.
   relativa = tinta::client().get("/relativo")
   test::equal<string>(relativa.error().kind().name(), "relative_url")
-  tls = tinta::client().get("https://example.com/")
-  test::equal<string>(tls.error().kind().name(), "tls_unsupported")
+
+  -- HTTPS con CA propia: GET, POST, SNI, ALPN y cuerpo delimitado por cierre.
+  tls = tinta::client().with_base_url(https_de(puerto_tls)).with_tls(tinta::tls_options(ca, "http/1.1"))
+  seguro = tls.get("/get").value()
+  test::equal<int>(seguro.status(), 200)
+  test::equal<string>(seguro.text().value_or(""), "hola")
+  test::equal<string>(seguro.header("x-tinta").value_or(""), "uno")
+  eco_tls = tls.post("/echo", tinta::text_body("hola por TLS")).value()
+  test::equal<string>(eco_tls.text().value_or(""), "hola por TLS")
+  test::equal<string>(tls.get("/sni").value().text().value_or(""), "localhost")
+  test::equal<string>(tls.get("/alpn").value().text().value_or(""), "http/1.1")
+  test::equal<string>(tls.get("/no-length").value().text().value_or(""), "sin longitud")
+  test::equal<int>(tls.get("/status/404").value().status(), 404)
+  test::is_true(tls.get("/chunked").is_err())
+  test::equal<string>(tls.get("/chunked").error().kind().name(), "chunked_unsupported")
+
+  -- Sin `with_tls`, HTTPS usa el almacén del sistema y falla al verificar una
+  -- CA privada; no hay opción para desactivar la verificación.
+  sistema = tinta::client().with_base_url(https_de(puerto_tls)).get("/get")
+  test::is_true(sistema.is_err())
+  test::equal<string>(sistema.error().kind().name(), "certificate_verification")
+
+  -- CA incorrecta, nombre incorrecto y certificado caducado.
+  ca_incorrecta = tinta::client().with_base_url(https_de(puerto_tls)).with_tls(tinta::tls_options(ca_mala, "http/1.1")).get("/get")
+  test::equal<string>(ca_incorrecta.error().kind().name(), "certificate_verification")
+  nombre_incorrecto = tinta::client().with_base_url("https://127.0.0.1:#{puerto_tls}").with_tls(tinta::tls_options(ca, "http/1.1")).get("/get")
+  test::equal<string>(nombre_incorrecto.error().kind().name(), "hostname_mismatch")
+  caducado = tinta::client().with_base_url(https_de(puerto_caducado)).with_tls(tinta::tls_options(ca_caducada, "http/1.1")).get("/get")
+  test::equal<string>(caducado.error().kind().name(), "certificate_verification")
+
+  -- Servidor en claro contra HTTPS: el handshake falla, no se reinterpreta.
+  plano = tinta::client().with_base_url("https://127.0.0.1:#{puerto}").with_tls(tinta::tls_options(ca, "http/1.1")).get("/get")
+  test::equal<string>(plano.error().kind().name(), "tls_handshake_failed")
+
+  -- Timeout y límites sobre TLS.
+  tls_limitado = tinta::client().with_base_url(https_de(puerto_tls)).with_tls(tinta::tls_options(ca, "http/1.1")).with_timeout(100)
+  vencido_tls = tls_limitado.get("/slow")
+  test::equal<string>(vencido_tls.error().kind().name(), "timeout")
+  tls_cuerpo = tinta::client().with_base_url(https_de(puerto_tls)).with_tls(tinta::tls_options(ca, "http/1.1")).with_max_body(size_t::from(10))
+  test::equal<string>(tls_cuerpo.get("/large").error().kind().name(), "body_too_large")
+  tls_cabeceras = tinta::client().with_base_url(https_de(puerto_tls)).with_tls(tinta::tls_options(ca, "http/1.1")).with_max_header(size_t::from(128))
+  test::equal<string>(tls_cabeceras.get("/bigheader").error().kind().name(), "header_too_large")
 
   -- Configuración inválida.
   timeout_malo = tinta::client().with_base_url(base).with_timeout(0).get("/get")

@@ -1,0 +1,35 @@
+-- Enlaces generados por «pengu bindgen» desde tinta_tls.h.
+-- Plataforma: linux x64 (LP64).
+-- No edites este archivo a mano: vuelve a ejecutar bindgen.
+
+realm tinta_native
+
+invoke "std/ffi"
+
+rune tinta_tls_status
+  ok: int
+  kind: int
+  needed: size_t
+
+rune tinta_tls_connect_result
+  ok: int
+  kind: int
+  handle: int64_t
+
+rune tinta_tls_read_result
+  ok: int
+  kind: int
+  needed: size_t
+  eof: int
+
+rune tinta_tls_write_result
+  ok: int
+  kind: int
+  written: size_t
+
+extern "C"
+  tinta_tls_connect = (host_: string, host_len: size_t, port: int, ca_file: string, ca_len: size_t, alpn: string, alpn_len: size_t, timeout_ms: int) -> tinta_tls_connect_result
+  tinta_tls_read_measure = (max_bytes: size_t) -> tinta_tls_status
+  tinta_tls_read = (handle: int64_t, max_bytes: size_t, timeout_ms: int, mut out: ref<ffi::CString>, cap: size_t) -> tinta_tls_read_result
+  tinta_tls_write = (handle: int64_t, data: string, data_len: size_t, timeout_ms: int) -> tinta_tls_write_result
+  tinta_tls_close = (handle: int64_t) -> tinta_tls_status

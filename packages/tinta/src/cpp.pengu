@@ -2,13 +2,16 @@ realm tinta
 
 -- Capa C++ de `tinta`: núcleo portable + cliente HTTP/1.1 nativo.
 --
--- El cliente usa el shim TCP de `native/src/tinta_tcp.c` y el parser de
--- `client_support.pengu`. No hay TLS, servidor, HTTP/2, HTTP/3, redirects,
--- cookies, proxy ni chunked en B.1.2a.
+-- El cliente usa el shim TCP de `native/src/tinta_tcp.c`, el shim TLS de
+-- `native/src/tinta_tls.c` y el parser de `client_support.pengu`. No hay
+-- servidor, HTTP/2, HTTP/3, redirects, cookies, proxy ni chunked en B.1.2b.
 
 invoke "./tinta"
 invoke "./client_types"
 invoke "./native_ops"
 invoke "./transport"
+invoke "./tls_types"
+invoke "./tls_native"
+invoke "./stream"
 invoke "./client_support"
 invoke "./client"

@@ -290,8 +290,9 @@ Un paquete puede declarar `[native]` **sin** `[binding]` cuando solo usa
 interfaces del sistema operativo (por ejemplo, sockets POSIX) y no enlaza un
 upstream externo. Ese caso no es un binding auditado: no hay versión ni
 checksum de terceros que fijar. `packages/tinta` en F11.B.1.2a es el ejemplo;
-cuando enlace OpenSSL, libuv o llhttp deberá añadir
-`[binding.upstreams.<id>]` con tag, licencia y SHA-256 reales.
+desde F11.B.1.2b enlaza OpenSSL 3 para TLS cliente y por eso declara
+`[binding.upstreams.openssl]` con versión, licencia y checksum declarativo
+reales.
 
 ### Metadatos de binding
 

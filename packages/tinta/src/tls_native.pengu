@@ -1,0 +1,163 @@
+realm tinta
+
+-- Operaciones de bajo nivel sobre el shim TLS nativo.
+--
+-- El shim posee los SSL_CTX, SSL y sockets; aquí solo se traducen sus códigos
+-- estables a `HttpError` y se copian los buffers hexadecimales. No se expone
+-- ningún puntero, `raw<T>` ni `unsafe`. La verificación del certificado y del
+-- nombre es obligatoria: no hay un flag para desactivarla.
+
+invoke "std/encoding"
+invoke "std/ffi"
+invoke "std/int"
+invoke "std/vector"
+invoke "../bindings/tinta/tinta_tls"
+invoke "./client_types"
+invoke "./native_ops"
+
+const TLS_OK = 0
+const TLS_INVALID_HOST = 1
+const TLS_INVALID_PORT = 2
+const TLS_INVALID_TIMEOUT = 3
+const TLS_INVALID_ARGUMENT = 4
+const TLS_CONNECT_FAILED = 5
+const TLS_REFUSED = 6
+const TLS_DNS_FAILURE = 7
+const TLS_TIMEOUT = 8
+const TLS_CLOSED = 9
+const TLS_IO_FAILURE = 10
+const TLS_INPUT_TOO_LARGE = 11
+const TLS_BACKEND_FAILURE = 12
+const TLS_HANDSHAKE_FAILED = 13
+const TLS_CERTIFICATE_VERIFICATION = 14
+const TLS_HOSTNAME_MISMATCH = 15
+const TLS_INVALID_CA_FILE = 16
+const TLS_INVALID_ALPN = 17
+const TLS_ALPN_MISMATCH = 18
+
+tls_error_kind = (kind: int) -> HttpErrorKind
+  if kind == TLS_INVALID_HOST
+    HttpErrorKind::InvalidHost
+  else if kind == TLS_INVALID_PORT
+    HttpErrorKind::InvalidPort
+  else if kind == TLS_INVALID_TIMEOUT
+    HttpErrorKind::InvalidTimeout
+  else if kind == TLS_INVALID_ARGUMENT
+    HttpErrorKind::InvalidRequest
+  else if kind == TLS_CONNECT_FAILED
+    HttpErrorKind::ConnectFailed
+  else if kind == TLS_REFUSED
+    HttpErrorKind::ConnectionRefused
+  else if kind == TLS_DNS_FAILURE
+    HttpErrorKind::DnsFailure
+  else if kind == TLS_TIMEOUT
+    HttpErrorKind::Timeout
+  else if kind == TLS_CLOSED
+    HttpErrorKind::Closed
+  else if kind == TLS_IO_FAILURE
+    HttpErrorKind::IoFailure
+  else if kind == TLS_INPUT_TOO_LARGE
+    HttpErrorKind::BodyTooLarge
+  else if kind == TLS_HANDSHAKE_FAILED
+    HttpErrorKind::TlsHandshakeFailed
+  else if kind == TLS_CERTIFICATE_VERIFICATION
+    HttpErrorKind::CertificateVerification
+  else if kind == TLS_HOSTNAME_MISMATCH
+    HttpErrorKind::HostnameMismatch
+  else if kind == TLS_INVALID_CA_FILE
+    HttpErrorKind::InvalidCaFile
+  else if kind == TLS_INVALID_ALPN
+    HttpErrorKind::InvalidAlpn
+  else if kind == TLS_ALPN_MISMATCH
+    HttpErrorKind::AlpnMismatch
+  else
+    HttpErrorKind::TlsBackendFailure
+
+tls_error_message = (kind: int) -> string
+  if kind == TLS_INVALID_HOST
+    "el host TLS está vacío, contiene NUL o supera el máximo admitido"
+  else if kind == TLS_INVALID_PORT
+    "el puerto TLS debe estar entre 1 y 65535"
+  else if kind == TLS_INVALID_TIMEOUT
+    "el timeout TLS debe estar entre 1 y 600000 ms"
+  else if kind == TLS_INVALID_ARGUMENT
+    "la operación TLS recibió un argumento inválido"
+  else if kind == TLS_REFUSED
+    "el servidor rechazó la conexión TLS"
+  else if kind == TLS_DNS_FAILURE
+    "no se pudo resolver el nombre del servidor TLS"
+  else if kind == TLS_TIMEOUT
+    "la operación TLS agotó su plazo"
+  else if kind == TLS_CLOSED
+    "el stream TLS ya está cerrado o el identificador no es válido"
+  else if kind == TLS_IO_FAILURE
+    "la operación de E/S TLS falló"
+  else if kind == TLS_INPUT_TOO_LARGE
+    "la entrada supera el tamaño máximo del transporte TLS"
+  else if kind == TLS_HANDSHAKE_FAILED
+    "el handshake TLS falló o el servidor no habla TLS"
+  else if kind == TLS_CERTIFICATE_VERIFICATION
+    "la verificación del certificado del servidor falló"
+  else if kind == TLS_HOSTNAME_MISMATCH
+    "el certificado del servidor no coincide con el nombre esperado"
+  else if kind == TLS_INVALID_CA_FILE
+    "no se pudo cargar el archivo de CAs para verificar el servidor"
+  else if kind == TLS_INVALID_ALPN
+    "la lista ALPN está vacía, tiene un protocolo vacío o supera el límite"
+  else if kind == TLS_ALPN_MISMATCH
+    "el servidor negoció un protocolo ALPN distinto de http/1.1"
+  else if kind == TLS_CONNECT_FAILED
+    "no se pudo conectar al servidor TLS"
+  else
+    "OpenSSL rechazó la operación TLS"
+
+tls_error = (kind: int) -> HttpError
+  HttpError(tls_error_kind(kind), tls_error_message(kind), "")
+
+tls_closed_error = -> HttpError
+  tls_error(TLS_CLOSED)
+
+connect_tls_stream = (servidor: string, port: int, ca_file: string, alpn: string, timeout_ms: int) -> TcpConnectResult
+  resultado = tinta_native::tinta_tls_connect(servidor, #servidor, port, ca_file, #ca_file, alpn, #alpn, timeout_ms)
+  if resultado.ok == 0
+    return TcpConnectResult(0, tls_error(resultado.kind), false)
+  TcpConnectResult(resultado.handle, none, true)
+
+read_tls_stream = (handle: int64_t, max_bytes: int, timeout_ms: int) -> TcpReadResult
+  cantidad = size_t::try_from(max_bytes).value_or(0)
+  medido = tinta_native::tinta_tls_read_measure(cantidad)
+  if medido.ok == 0
+    return TcpReadResult(vector<uint8_t>[], false, tls_error(medido.kind), false)
+  mut buffer = ffi::cstring("", medido.needed)
+  leido = tinta_native::tinta_tls_read(handle, cantidad, timeout_ms, mut ref(buffer), medido.needed)
+  if leido.ok == 0
+    return TcpReadResult(vector<uint8_t>[], false, tls_error(leido.kind), false)
+  if leido.eof != 0
+    return TcpReadResult(vector<uint8_t>[], true, none, true)
+  decodificado = encoding::hex_to_bytes(buffer.text())
+  if decodificado.is_none()
+    return TcpReadResult(vector<uint8_t>[], false, tls_error(TLS_BACKEND_FAILURE), false)
+  TcpReadResult(byte_vector_to_uint8(decodificado.value()), false, none, true)
+
+write_tls_raw_stream = (handle: int64_t, data: vector<byte>, timeout_ms: int) -> TcpWriteResult
+  texto = encoding::bytes_text_raw(data)
+  escrito = tinta_native::tinta_tls_write(handle, texto, #texto, timeout_ms)
+  if escrito.ok == 0
+    total = int::try_from(escrito.written).value_or(0)
+    return TcpWriteResult(total, tls_error(escrito.kind), false)
+  total = int::try_from(escrito.written).value_or(-1)
+  if total < 0
+    return TcpWriteResult(0, tls_error(TLS_INPUT_TOO_LARGE), false)
+  TcpWriteResult(total, none, true)
+
+write_tls_stream = (handle: int64_t, data: vector<uint8_t>, timeout_ms: int) -> TcpWriteResult
+  write_tls_raw_stream(handle, uint8_to_byte_vector(data), timeout_ms)
+
+write_tls_text_stream = (handle: int64_t, text: string, timeout_ms: int) -> TcpWriteResult
+  write_tls_raw_stream(handle, encoding::bytes(text), timeout_ms)
+
+close_tls_stream = (handle: int64_t) -> TcpCloseResult
+  cerrado = tinta_native::tinta_tls_close(handle)
+  if cerrado.ok == 0
+    return TcpCloseResult(tls_error(cerrado.kind), false)
+  TcpCloseResult( none, true)

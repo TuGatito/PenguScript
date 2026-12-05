@@ -2,8 +2,9 @@
 
 Estado: **F10.7 completado; F11.A completada; F11.B.0 completado: contrato de
 `tinta` completa; F11.B.1.1 completado: metadata multi-upstream y auditoría por
-upstream; F11.B.1.2a completado: cliente HTTP/1.1 nativo sin TLS; TLS, servidor,
-HTTP/2 y HTTP/3 quedan para F11.B.1.2b–F11.B.6**.
+upstream; F11.B.1.2a completado: cliente HTTP/1.1 nativo sin TLS; F11.B.1.2b
+completado: TLS cliente con OpenSSL; servidor, HTTP/2 y HTTP/3 quedan para
+F11.B.1.2c–F11.B.6**.
 F8 fijó la constitución
 del ecosistema: qué es una librería pura, un binding y una capa híbrida. F10.0
 clasifica las familias oficiales de la fase 10, su inclusión condicional y el
@@ -1255,13 +1256,15 @@ F11.B deberá fijar versión/checksum si introduce un binding.
 
 ### 10.11 Fase 11.B — contrato de `tinta` completa
 
-Estado: **F11.B.0 completado; F11.B.1.2a implementado**. B.0 fija el contrato,
-la arquitectura, la paridad funcional, las licencias y la metadata de `tinta`
-completa. B.1.2a convierte `packages/tinta` en `kind = "hybrid"`, añade el shim
-TCP POSIX, el cliente HTTP/1.1 nativo y reclasifica `umbral` como híbrido.
-**No implementa TLS, servidor, HTTP/2, HTTP/3, WebSocket, SSE, redirects,
-cookies, proxy, pooling ni chunked.** El núcleo portable de F11.A sigue
-compilando en C++ y JavaScript; el cliente nativo es solo C++.
+Estado: **F11.B.0 completado; F11.B.1.2a y F11.B.1.2b implementados**. B.0 fija
+el contrato, la arquitectura, la paridad funcional, las licencias y la metadata
+de `tinta` completa. B.1.2a convierte `packages/tinta` en `kind = "hybrid"`,
+añade el shim TCP POSIX, el cliente HTTP/1.1 nativo y reclasifica `umbral` como
+híbrido. B.1.2b añade TLS cliente sobre OpenSSL 3 con verificación de cadena y
+nombre siempre activa, SNI, CA del sistema o archivo PEM, ALPN y los mismos
+timeouts y límites. **No implementa servidor, HTTP/2, HTTP/3, WebSocket, SSE,
+redirects, cookies, proxy, pooling ni chunked.** El núcleo portable de F11.A
+sigue compilando en C++ y JavaScript; el cliente nativo es solo C++.
 
 #### 10.11.1 Una sola `tinta`, ahora híbrida
 
@@ -1346,7 +1349,7 @@ el cliente JS en un navegador—, `tinta` documenta la divergencia en
 | Corte | Entrega | Puerta de salida |
 | --- | --- | --- |
 | B.0 | Este contrato, la matriz, la política de licencias, el diseño multi-upstream y los tests documentales | Sin transporte, sin código nativo, sin cambio de manifiesto y sin diagnósticos nuevos |
-| B.1 | Esqueleto híbrido de `tinta` y primer cliente HTTP/1.1: `kind = "hybrid"`, `[targets.cpp]`/`[targets.js]`, shim TCP POSIX, metadata multi-upstream cuando haya upstream | B.1.1 cierra la metadata; B.1.2a entrega cliente HTTP/1.1 en claro con tests locales. El núcleo F11.A sigue pasando en C++ y JS; TLS y servidor quedan en B.1.2b/B.1.2c |
+| B.1 | Esqueleto híbrido de `tinta` y primer cliente HTTP/1.1: `kind = "hybrid"`, `[targets.cpp]`/`[targets.js]`, shim TCP POSIX, metadata multi-upstream cuando haya upstream | B.1.1 cierra la metadata; B.1.2a entrega cliente HTTP/1.1 en claro con tests locales; B.1.2b añade TLS cliente con OpenSSL 3, timeouts, SNI y verificación obligatoria. El núcleo F11.A sigue pasando en C++ y JS; el servidor queda en B.1.2c |
 | B.2 | Cliente HTTP/1.1 real: DNS, TCP, TLS, llhttp, redirects, cookies, proxy, pool, gzip/deflate y streaming de respuesta | Pruebas locales de cliente, backpressure, timeouts, certificados, proxy y límites; paridad JS documentada |
 | B.3 | Servidor HTTP/1.1: event loop, pool de workers, routing con `umbral`, cuerpo por bloques, límites y graceful shutdown | Servidor local bajo carga, 404/405, keep-alive, drenaje, cancelación y ausencia de fugas; E0812 en JS |
 | B.4 | HTTP/2 cliente y servidor con nghttp2: ALPN, multiplexación, flow control, trailers y h2c explícito | Interoperabilidad con un servidor/cliente de referencia, límites de streams y pruebas de flujo |
@@ -1583,6 +1586,45 @@ corte vertical del transporte:
   timeout, conexión rechazada, límites, respuesta malformada y chunked
   rechazado. `pengu audit`, `pengu bindgen --check`, la compilación del shim
   con `-Wall -Wextra -Werror` y la suite completa forman parte de la puerta.
+
+#### 10.11.12 F11.B.1.2b — TLS cliente
+
+B.1.2b añade HTTPS al cliente nativo sin ampliar el alcance a servidor,
+HTTP/2, HTTP/3, redirects, cookies, proxy, pooling ni chunked:
+
+- **Decisión:** `sello-tls` se examinó primero. Su API permite leer y escribir
+  sobre un `TlsStream`, pero no acepta timeouts: `connect` no tiene plazo y
+  `read`/`write` pueden esperar indefinidamente. Un cliente HTTP que ignore los
+  plazos de `tinta` no cumple el contrato de límites, y el plan nativo de
+  `tinta` solo compila fuentes de su propio paquete. Por eso B.1.2b implementa
+  un shim TLS mínimo propio sobre el mismo OpenSSL 3 ya fijado y auditado, sin
+  duplicar la librería criptográfica.
+- **API:** `TlsOptions` con `tls_system_roots()`, `tls_options(ca_file = "",
+  alpn = "http/1.1")`, `ca_file()`, `alpn()`, `with_ca_file(ruta)` y
+  `with_alpn(protocolos)`. `Client.with_tls(opciones)` sustituye la
+  configuración; sin llamada explícita, `https://` usa las CAs del sistema y
+  anuncia `http/1.1`. No existe un flag para desactivar la verificación.
+- **TLS:** OpenSSL 3, TLS 1.2/1.3, SNI para nombres DNS, verificación de IP
+  contra los SAN de IP, CA del sistema o archivo PEM, ALPN opcional y error
+  `alpn_mismatch` si el servidor negocia algo distinto de `http/1.1`.
+- **Transporte:** el shim `native/src/tinta_tls.c` usa el mismo esquema de
+  socket no bloqueante y `poll` que el TCP. El plazo de `with_timeout` cubre
+  conexión TCP, handshake, lectura y escritura. Los handles son opacos,
+  validados por generación y referencia. Límites de 64 KiB de cabeceras, 16 MiB
+  de cuerpo y máximo de 600000 ms se conservan.
+- **Metadata:** `pengu.toml` declara `[binding.upstreams.openssl]` con OpenSSL
+  3.0.0, Apache-2.0 y el checksum declarativo ya usado por `sello-tls`;
+  `[binding.generated]` fija `tinta_tcp.d.pengu` y `tinta_tls.d.pengu`.
+  `NOTICE` y `licenses/openssl.txt` conservan la atribución.
+- **Fuera de este corte:** servidor TLS, mTLS, OCSP/CRL, cliente JS con
+  `fetch`/`Promise`, HTTP/2 y HTTP/3. `umbral` no cambia su API.
+- **Cierre:** `tests/packages/tinta_client.test.ts` levanta servidores HTTP y
+  TLS locales con la PKI de `sello-tls` y una fixture caducada propia. Cubre
+  GET/POST HTTPS, SNI, ALPN, CA incorrecta, hostname incorrecto, certificado
+  caducado, servidor en claro contra HTTPS, timeout, límites, chunked y
+  `http://`. Se añaden ABI de los structs TLS, compilación con
+  `-Wall -Wextra -Werror`, `pengu audit`, `pengu bindgen --check` y la
+  comprobación de que no hay API pública insegura.
 
 ## 11. Roadmap
 

@@ -243,15 +243,14 @@ describe("códigos, paquetes y documentos de cierre", () => {
     }
   });
 
-  test("B.1.2a cambia el manifiesto de packages/tinta a híbrido", () => {
+  test("B.1.2a/B.1.2b cambian el manifiesto de packages/tinta a híbrido con OpenSSL", () => {
     const manifest = readFileSync(join(root, "packages", "tinta", "pengu.toml"), "utf8");
     expect(manifest).toContain('kind = "hybrid"');
     expect(manifest).toContain("[targets.cpp]");
     expect(manifest).toContain("[targets.js]");
     expect(manifest).toContain("[native]");
     expect(manifest).toContain("c_sources");
-    // No hay upstream externo en este corte: sockets del sistema.
-    expect(manifest).not.toContain("[binding");
+    expect(manifest).toContain("[binding.upstreams.openssl]");
     expect(existsSync(join(root, "packages", "tinta", "src"))).toBe(true);
   });
 
