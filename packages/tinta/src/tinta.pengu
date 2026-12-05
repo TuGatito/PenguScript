@@ -14,9 +14,12 @@ realm tinta
 -- proxy HTTP en el transporte C++. Este núcleo no importa `extern`, `link`,
 -- `meld` ni `std/js/*`, así que sigue compilando con `--target js`.
 --
--- El cliente y el servidor nativos son solo C++ y no implementan HTTP/2 ni
--- HTTP/3. Los consumidores piden explícitamente `invoke "tinta/cpp"` para usar
--- `Client`, `ClientSession`, `TlsOptions` o `Server`.
+-- El cliente y el servidor nativos son solo C++. F11.B.4a añade HTTP/2 cliente
+-- sobre nghttp2 en la capa C++ (`Client.with_http2`); este núcleo portable no
+-- gana sockets ni TLS, solo los nombres de error y el campo de trailers de
+-- `Response`. HTTP/3 sigue fuera. Los consumidores piden explícitamente
+-- `invoke "tinta/cpp"` para usar `Client`, `ClientSession`, `TlsOptions`,
+-- `Http2Options` o `Server`.
 
 invoke "./types"
 invoke "./redirect"

@@ -28,6 +28,9 @@ invoke "./tls_types"
 invoke "./pool_types"
 invoke "./pool"
 invoke "./proxy"
+invoke "./http2_types"
+invoke "./http2"
+invoke "./h2_native"
 
 const DEFAULT_TIMEOUT_MS = 30000
 const DEFAULT_MAX_BODY = 16777216
@@ -45,8 +48,9 @@ rune Client
   _redirects: RedirectPolicy
   _compression: bool
   _proxy: Proxy
+  _http2: Http2Options
 
-  constructor(base: Url?, headers: Headers, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, error: HttpError?, closed: bool, redirects: RedirectPolicy = RedirectPolicy::Follow(DEFAULT_REDIRECT_LIMIT), compression: bool = true, proxy: Proxy = Proxy::None)
+  constructor(base: Url?, headers: Headers, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, error: HttpError?, closed: bool, redirects: RedirectPolicy = RedirectPolicy::Follow(DEFAULT_REDIRECT_LIMIT), compression: bool = true, proxy: Proxy = Proxy::None, http2: Http2Options = http2_disabled())
     @_base = base
     @_headers = headers
     @_timeout_ms = timeout_ms
@@ -58,6 +62,7 @@ rune Client
     @_redirects = redirects
     @_compression = compression
     @_proxy = proxy
+    @_http2 = http2
 
 enchanting Client
   base_url = -> string
@@ -99,6 +104,10 @@ enchanting Client
   proxy = -> Proxy
     @_proxy
 
+  -- Configuración HTTP/2 activa. Por defecto HTTP/1.1 (`Disabled`).
+  http2 = -> Http2Options
+    @_http2
+
   is_closed = -> bool
     @_closed
 
@@ -107,23 +116,23 @@ enchanting Client
   with_base_url = (texto: string) -> Client
     resultado = url_parse(texto)
     if resultado.is_err()
-      return Client( none, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, resultado.error(), @_closed, @_redirects, @_compression, @_proxy)
-    Client(resultado.value(), @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, @_error, @_closed, @_redirects, @_compression, @_proxy)
+      return Client( none, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, resultado.error(), @_closed, @_redirects, @_compression, @_proxy, @_http2)
+    Client(resultado.value(), @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, @_error, @_closed, @_redirects, @_compression, @_proxy, @_http2)
 
   with_header = (nombre: string, valor: string) -> Client
     mut cabeceras = @_headers
     resultado = cabeceras.add(nombre, valor)
     if resultado.is_err()
-      return Client(@_base, cabeceras, @_timeout_ms, @_max_body, @_max_header, @_tls, resultado.error(), @_closed, @_redirects, @_compression, @_proxy)
-    Client(@_base, cabeceras, @_timeout_ms, @_max_body, @_max_header, @_tls, @_error, @_closed, @_redirects, @_compression, @_proxy)
+      return Client(@_base, cabeceras, @_timeout_ms, @_max_body, @_max_header, @_tls, resultado.error(), @_closed, @_redirects, @_compression, @_proxy, @_http2)
+    Client(@_base, cabeceras, @_timeout_ms, @_max_body, @_max_header, @_tls, @_error, @_closed, @_redirects, @_compression, @_proxy, @_http2)
 
   with_headers = (cabeceras: Headers) -> Client
-    Client(@_base, cabeceras, @_timeout_ms, @_max_body, @_max_header, @_tls, @_error, @_closed, @_redirects, @_compression, @_proxy)
+    Client(@_base, cabeceras, @_timeout_ms, @_max_body, @_max_header, @_tls, @_error, @_closed, @_redirects, @_compression, @_proxy, @_http2)
 
   -- Sustituye la configuración TLS. El valor por defecto usa las CAs del
   -- sistema y anuncia `http/1.1`; la verificación no se puede desactivar.
   with_tls = (opciones: TlsOptions) -> Client
-    Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, opciones, @_error, @_closed, @_redirects, @_compression, @_proxy)
+    Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, opciones, @_error, @_closed, @_redirects, @_compression, @_proxy, @_http2)
 
   -- Sustituye la política de redirects. Un `Follow(n)` fuera de 1..20 no
   -- lanza: la primera petición devuelve `invalid_limit`. `None` y `Manual`
@@ -131,8 +140,8 @@ enchanting Client
   with_redirects = (politica: RedirectPolicy) -> Client
     fallo = validate_redirect_policy(politica)
     if fallo.is_some()
-      return Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, fallo, @_closed, @_redirects, @_compression, @_proxy)
-    Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, @_error, @_closed, politica, @_compression, @_proxy)
+      return Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, fallo, @_closed, @_redirects, @_compression, @_proxy, @_http2)
+    Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, @_error, @_closed, politica, @_compression, @_proxy, @_http2)
 
   -- Sustituye la configuración de proxy. No lee variables de entorno. Un
   -- proxy `Http` malformado no lanza: la primera petición devuelve el error de
@@ -142,35 +151,44 @@ enchanting Client
   with_proxy = (configuracion: Proxy) -> Client
     fallo = validate_proxy(configuracion)
     if fallo.is_some()
-      return Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, fallo, @_closed, @_redirects, @_compression, @_proxy)
-    Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, @_error, @_closed, @_redirects, @_compression, configuracion)
+      return Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, fallo, @_closed, @_redirects, @_compression, @_proxy, @_http2)
+    Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, @_error, @_closed, @_redirects, @_compression, configuracion, @_http2)
+
+  -- Activa HTTP/2 de forma explícita. `Disabled` conserva HTTP/1.1. Un
+  -- `Tls`/`TlsFallback` con destino `http://` y `PriorKnowledge` con `https://`
+  -- devuelven `http2_unsupported`; no se cambia el protocolo en silencio.
+  with_http2 = (opciones: Http2Options) -> Client
+    fallo = validate_http2_options(opciones)
+    if fallo.is_some()
+      return Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, fallo, @_closed, @_redirects, @_compression, @_proxy, @_http2)
+    Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, @_error, @_closed, @_redirects, @_compression, @_proxy, opciones)
 
   -- Activa o desactiva la negociación y decodificación gzip/deflate. Con
   -- `false` se envía `Accept-Encoding: identity` si el usuario no fijó otra
   -- cabecera y una respuesta comprimida devuelve `unsupported_encoding` en
   -- lugar de descomprimirse en silencio.
   with_compression = (activa: bool) -> Client
-    Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, @_error, @_closed, @_redirects, activa, @_proxy)
+    Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, @_error, @_closed, @_redirects, activa, @_proxy, @_http2)
 
   -- Aplica el mismo plazo a conexión, handshake TLS, lectura y escritura. El
   -- máximo es 10 minutos para que un error de configuración no quede oculto.
   with_timeout = (milisegundos: int) -> Client
     if milisegundos <= 0 or milisegundos > 600000
       error = HttpError(HttpErrorKind::InvalidTimeout, "el timeout debe estar entre 1 y 600000 ms", "#{milisegundos}")
-      return Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, error, @_closed, @_redirects, @_compression, @_proxy)
-    Client(@_base, @_headers, milisegundos, @_max_body, @_max_header, @_tls, @_error, @_closed, @_redirects, @_compression, @_proxy)
+      return Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, error, @_closed, @_redirects, @_compression, @_proxy, @_http2)
+    Client(@_base, @_headers, milisegundos, @_max_body, @_max_header, @_tls, @_error, @_closed, @_redirects, @_compression, @_proxy, @_http2)
 
   with_max_body = (bytes: size_t) -> Client
     if bytes == 0
       error = HttpError(HttpErrorKind::InvalidLimit, "el límite de cuerpo debe ser mayor que cero", "0")
-      return Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, error, @_closed, @_redirects, @_compression, @_proxy)
-    Client(@_base, @_headers, @_timeout_ms, bytes, @_max_header, @_tls, @_error, @_closed, @_redirects, @_compression, @_proxy)
+      return Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, error, @_closed, @_redirects, @_compression, @_proxy, @_http2)
+    Client(@_base, @_headers, @_timeout_ms, bytes, @_max_header, @_tls, @_error, @_closed, @_redirects, @_compression, @_proxy, @_http2)
 
   with_max_header = (bytes: size_t) -> Client
     if bytes == 0
       error = HttpError(HttpErrorKind::InvalidLimit, "el límite de cabeceras debe ser mayor que cero", "0")
-      return Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, error, @_closed, @_redirects, @_compression, @_proxy)
-    Client(@_base, @_headers, @_timeout_ms, @_max_body, bytes, @_tls, @_error, @_closed, @_redirects, @_compression, @_proxy)
+      return Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, error, @_closed, @_redirects, @_compression, @_proxy, @_http2)
+    Client(@_base, @_headers, @_timeout_ms, @_max_body, bytes, @_tls, @_error, @_closed, @_redirects, @_compression, @_proxy, @_http2)
 
   mut close = -> void
     @_closed = true
@@ -192,7 +210,7 @@ enchanting Client
     resuelta = @.resolve_target(target)
     if resuelta.is_err()
       return ClientResult( none, resuelta.error())
-    http_follow(metodo, resuelta.value(), @_headers, headers_new(), cuerpo, @_redirects, @_timeout_ms, @_max_body, @_max_header, @_tls, @_compression, @_proxy)
+    http_follow(metodo, resuelta.value(), @_headers, headers_new(), cuerpo, @_redirects, @_timeout_ms, @_max_body, @_max_header, @_tls, @_compression, @_proxy, @_http2)
 
   -- Envía una `Request` ya construida. Sus cabeceras se suman a las del
   -- cliente; las de la petición van después. Los redirects se aplican con la
@@ -202,7 +220,7 @@ enchanting Client
       return client_error(HttpErrorKind::Closed, "el cliente ya está cerrado", "")
     if @_error.is_some()
       return ClientResult( none, @_error.value())
-    http_follow(pedido.method(), pedido.url(), @_headers, pedido.headers(), pedido.body(), @_redirects, @_timeout_ms, @_max_body, @_max_header, @_tls, @_compression, @_proxy)
+    http_follow(pedido.method(), pedido.url(), @_headers, pedido.headers(), pedido.body(), @_redirects, @_timeout_ms, @_max_body, @_max_header, @_tls, @_compression, @_proxy, @_http2)
 
   -- Abre una respuesta en streaming y devuelve tras las cabeceras. `Client`
   -- no tiene pool: la conexión se cierra al llegar al EOF o al llamar a
@@ -210,6 +228,8 @@ enchanting Client
   open_stream = (metodo: Method, target: string, cuerpo: Body) -> StreamOpenResult
     if @_closed
       return stream_open_error(HttpErrorKind::Closed, "el cliente ya está cerrado", "")
+    if @_http2.is_enabled()
+      return stream_open_error(HttpErrorKind::Http2Unsupported, "el streaming HTTP/2 no está implementado en B.4a", "usa request() o HTTP/1.1 para open_stream")
     if @_error.is_some()
       return StreamOpenResult( none, @_error.value())
     resuelta = @.resolve_target(target)
@@ -340,7 +360,7 @@ enchanting ClientSession
       return ClientResult( none, resuelta.error())
     mut jar = @_jar
     mut pool = shared_pool_clone(@_pool)
-    resultado = http_follow_with_jar_pooled(metodo, resuelta.value(), @_client.value().headers(), headers_new(), cuerpo, @_client.value().redirects(), @_client.value().timeout_ms(), @_client.value().max_body(), @_client.value().max_header(), @_client.value().tls(), @_client.value().compression(), mut jar, true, mut pool, opciones.enabled(), @_client.value().proxy())
+    resultado = http_follow_with_jar_pooled(metodo, resuelta.value(), @_client.value().headers(), headers_new(), cuerpo, @_client.value().redirects(), @_client.value().timeout_ms(), @_client.value().max_body(), @_client.value().max_header(), @_client.value().tls(), @_client.value().compression(), mut jar, true, mut pool, opciones.enabled(), @_client.value().proxy(), @_client.value().http2())
     @_jar = jar
     shared_pool_store(@_pool, pool)
     resultado
@@ -357,7 +377,7 @@ enchanting ClientSession
         return ClientResult( none, fallo_pool.value())
     mut jar = @_jar
     mut pool = shared_pool_clone(@_pool)
-    resultado = http_follow_with_jar_pooled(pedido.method(), pedido.url(), @_client.value().headers(), pedido.headers(), pedido.body(), @_client.value().redirects(), @_client.value().timeout_ms(), @_client.value().max_body(), @_client.value().max_header(), @_client.value().tls(), @_client.value().compression(), mut jar, true, mut pool, opciones.enabled(), @_client.value().proxy())
+    resultado = http_follow_with_jar_pooled(pedido.method(), pedido.url(), @_client.value().headers(), pedido.headers(), pedido.body(), @_client.value().redirects(), @_client.value().timeout_ms(), @_client.value().max_body(), @_client.value().max_header(), @_client.value().tls(), @_client.value().compression(), mut jar, true, mut pool, opciones.enabled(), @_client.value().proxy(), @_client.value().http2())
     @_jar = jar
     shared_pool_store(@_pool, pool)
     resultado
@@ -368,6 +388,8 @@ enchanting ClientSession
   mut open_stream = (metodo: Method, target: string, cuerpo: Body) -> StreamOpenResult
     if @_client.value().is_closed()
       return stream_open_error(HttpErrorKind::Closed, "el cliente ya está cerrado", "")
+    if @_client.value().http2().is_enabled()
+      return stream_open_error(HttpErrorKind::Http2Unsupported, "el streaming HTTP/2 no está implementado en B.4a", "usa request() o HTTP/1.1 para open_stream")
     if @_client.value().last_error().is_some()
       return StreamOpenResult( none, @_client.value().last_error().value())
     opciones = @.pool_options()
@@ -425,4 +447,4 @@ client_session_with = (cliente: Client, jar: CookieJar) -> ClientSession
   ClientSession(cliente, jar, pool_new(pool_options()))
 
 client = -> Client
-  Client( none, headers_new(), DEFAULT_TIMEOUT_MS, size_t::from(DEFAULT_MAX_BODY), size_t::from(DEFAULT_MAX_HEADER), tls_system_roots(), none, false, RedirectPolicy::Follow(DEFAULT_REDIRECT_LIMIT), true, Proxy::None)
+  Client( none, headers_new(), DEFAULT_TIMEOUT_MS, size_t::from(DEFAULT_MAX_BODY), size_t::from(DEFAULT_MAX_HEADER), tls_system_roots(), none, false, RedirectPolicy::Follow(DEFAULT_REDIRECT_LIMIT), true, Proxy::None, http2_disabled())

@@ -1,0 +1,189 @@
+realm tinta
+
+-- Puente entre el cliente HTTP/2 nativo y PenguScript (F11.B.4a).
+--
+-- El shim `native/src/tinta_h2.c` usa nghttp2 1.71.0, ejecuta un solo stream
+-- por llamada y guarda la respuesta en un handle opaco. Aquí solo se traducen
+-- códigos estables, se copian buffers hexadecimales y se cierra el handle. La
+-- API pública no expone punteros, `raw<T>`, `unsafe` ni `extern`.
+
+invoke "std/assert"
+invoke "std/encoding"
+invoke "std/ffi"
+invoke "std/int"
+invoke "std/vector"
+invoke "../bindings/tinta/tinta_h2"
+invoke "./base"
+
+const H2_OK = 0
+const H2_INVALID_ARGUMENT = 1
+const H2_TIMEOUT = 2
+const H2_CLOSED = 3
+const H2_IO_FAILURE = 4
+const H2_PROTOCOL = 5
+const H2_GOAWAY = 6
+const H2_STREAM_RESET = 7
+const H2_REFUSED_STREAM = 8
+const H2_BODY_TOO_LARGE = 9
+const H2_HEADER_TOO_LARGE = 10
+const H2_INVALID_HEADER = 11
+const H2_BACKEND_FAILURE = 12
+const H2_UNSUPPORTED = 13
+
+h2_error_kind = (kind: int) -> HttpErrorKind
+  if kind == H2_INVALID_ARGUMENT
+    HttpErrorKind::InvalidRequest
+  else if kind == H2_TIMEOUT
+    HttpErrorKind::Timeout
+  else if kind == H2_CLOSED
+    HttpErrorKind::Closed
+  else if kind == H2_IO_FAILURE
+    HttpErrorKind::IoFailure
+  else if kind == H2_GOAWAY
+    HttpErrorKind::Http2Goaway
+  else if kind == H2_STREAM_RESET or kind == H2_REFUSED_STREAM
+    HttpErrorKind::Http2StreamReset
+  else if kind == H2_BODY_TOO_LARGE
+    HttpErrorKind::BodyTooLarge
+  else if kind == H2_HEADER_TOO_LARGE
+    HttpErrorKind::HeaderTooLarge
+  else if kind == H2_INVALID_HEADER
+    HttpErrorKind::InvalidResponse
+  else if kind == H2_UNSUPPORTED
+    HttpErrorKind::Http2Unsupported
+  else if kind == H2_PROTOCOL
+    HttpErrorKind::InvalidResponse
+  else
+    HttpErrorKind::IoFailure
+
+h2_error_message = (kind: int) -> string
+  if kind == H2_INVALID_ARGUMENT
+    "la petición HTTP/2 recibió un argumento inválido"
+  else if kind == H2_TIMEOUT
+    "la operación HTTP/2 agotó su plazo"
+  else if kind == H2_CLOSED
+    "la conexión HTTP/2 ya está cerrada"
+  else if kind == H2_GOAWAY
+    "el servidor envió GOAWAY antes de completar la respuesta"
+  else if kind == H2_STREAM_RESET
+    "el servidor reinició el stream HTTP/2"
+  else if kind == H2_REFUSED_STREAM
+    "el servidor rechazó el stream HTTP/2"
+  else if kind == H2_BODY_TOO_LARGE
+    "el cuerpo HTTP/2 supera el límite configurado"
+  else if kind == H2_HEADER_TOO_LARGE
+    "las cabeceras HTTP/2 superan el límite configurado"
+  else if kind == H2_INVALID_HEADER
+    "una cabecera HTTP/2 no es válida"
+  else if kind == H2_UNSUPPORTED
+    "la petición HTTP/2 usa una capacidad no soportada"
+  else if kind == H2_PROTOCOL
+    "la respuesta HTTP/2 no es válida"
+  else
+    "el transporte HTTP/2 falló"
+
+rune H2Response
+  _status: int
+  _headers: string
+  _trailers: string
+  _body: vector<uint8_t>
+  _error: HttpError?
+
+  constructor(status: int, headers: string, trailers: string, body: vector<uint8_t>, error: HttpError?)
+    @_status = status
+    @_headers = headers
+    @_trailers = trailers
+    @_body = body
+    @_error = error
+
+enchanting H2Response
+  is_ok = -> bool
+    @_error.is_none()
+
+  is_err = -> bool
+    @_error.is_some()
+
+  status = -> int
+    @_status
+
+  headers = -> string
+    @_headers
+
+  trailers = -> string
+    @_trailers
+
+  body = -> vector<uint8_t>
+    @_body
+
+  error = -> HttpError
+    if @_error.is_none()
+      assert::fail("H2Response::error sobre un valor")
+    @_error.value()
+
+h2_decode_hex = (texto: string) -> string
+  decodificado = encoding::hex_to_bytes(texto)
+  if decodificado.is_none()
+    return ""
+  encoding::bytes_text_raw(decodificado.value())
+
+h2_decode_bytes = (texto: string) -> vector<uint8_t>
+  decodificado = encoding::hex_to_bytes(texto)
+  if decodificado.is_none()
+    return vector<uint8_t>[]
+  h2_bytes_to_uint8(decodificado.value())
+
+h2_bytes_to_uint8 = (datos: vector<byte>) -> vector<uint8_t>
+  mut salida = vector<uint8_t>[]
+  for valor in datos
+    salida.push(uint8_t::try_from(int::try_from(valor).value_or(0)).value())
+  salida
+
+h2_uint8_to_bytes = (datos: vector<uint8_t>) -> vector<byte>
+  mut salida = vector<byte>[]
+  for valor in datos
+    salida.push(byte::try_from(int::try_from(valor).value_or(0)).value())
+  salida
+
+h2_read_headers = (handle: int64_t, needed: size_t) -> string
+  if int::try_from(needed).value_or(0) <= 1
+    return ""
+  mut buffer = ffi::cstring("", needed)
+  copiado = tinta_native::tinta_h2_headers(handle, mut ref(buffer), needed)
+  if copiado.ok == 0
+    return ""
+  h2_decode_hex(buffer.text())
+
+h2_read_trailers = (handle: int64_t, needed: size_t) -> string
+  if int::try_from(needed).value_or(0) <= 1
+    return ""
+  mut buffer = ffi::cstring("", needed)
+  copiado = tinta_native::tinta_h2_trailers(handle, mut ref(buffer), needed)
+  if copiado.ok == 0
+    return ""
+  h2_decode_hex(buffer.text())
+
+h2_read_body = (handle: int64_t, needed: size_t) -> vector<uint8_t>
+  if int::try_from(needed).value_or(0) <= 1
+    return vector<uint8_t>[]
+  mut buffer = ffi::cstring("", needed)
+  copiado = tinta_native::tinta_h2_body(handle, mut ref(buffer), needed)
+  if copiado.ok == 0
+    return vector<uint8_t>[]
+  h2_decode_bytes(buffer.text())
+
+-- `transport` es 0 para TCP en claro (h2c) y 1 para TLS con ALPN ya
+-- negociado. `header_block` contiene líneas `name: value\n`; los pseudo-campos
+-- se construyen en C. El llamador conserva el handle del transporte y debe
+-- cerrarlo incluso si esta función devuelve un error.
+h2_request = (transport: int, handle: int64_t, method: string, scheme: string, authority: string, path: string, header_block: string, body: vector<uint8_t>, max_header: size_t, max_body: size_t, timeout_ms: int, max_concurrent_streams: int, initial_window_bytes: int) -> H2Response
+  texto_cuerpo = encoding::bytes_text_raw(h2_uint8_to_bytes(body))
+  resultado = tinta_native::tinta_h2_request(transport, handle, method, #method, scheme, #scheme, authority, #authority, path, #path, header_block, #header_block, texto_cuerpo, #texto_cuerpo, max_header, max_body, timeout_ms, max_concurrent_streams, initial_window_bytes)
+  if resultado.ok == 0
+    return H2Response(0, "", "", vector<uint8_t>[], HttpError(h2_error_kind(resultado.kind), h2_error_message(resultado.kind), "#{resultado.stream_id}"))
+  cabeceras = h2_read_headers(resultado.handle, resultado.headers_needed)
+  trailers = h2_read_trailers(resultado.handle, resultado.trailers_needed)
+  cuerpo = h2_read_body(resultado.handle, resultado.body_needed)
+  cerrado = tinta_native::tinta_h2_close(resultado.handle)
+  if cerrado.ok == 0
+    return H2Response(0, "", "", vector<uint8_t>[], HttpError(HttpErrorKind::Closed, "la respuesta HTTP/2 ya estaba cerrada", ""))
+  H2Response(resultado.status, cabeceras, trailers, cuerpo, none)

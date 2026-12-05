@@ -1,0 +1,50 @@
+invoke "std/io"
+invoke "std/os"
+invoke "../src/cpp"
+
+-- Ejemplo del cliente HTTP/2 nativo (F11.B.4a).
+--
+-- HTTP/1.1 sigue siendo el valor por defecto; este ejemplo activa HTTP/2 de
+-- forma explícita. Sobre `https://` usa `http2_tls()` (ALPN `h2` obligatorio);
+-- sobre `http://` usa `http2_prior_knowledge()` (h2c sin upgrade). El segundo
+-- argumento después de la URL es la CA PEM para HTTPS.
+--
+-- Uso:
+--   pengu run examples/client_http2.pengu -- https://localhost:8443 ruta/a/ca.pem
+--   pengu run examples/client_http2.pengu -- http://127.0.0.1:8080
+
+main = -> void
+  argumentos = os::args()
+  mut base = "https://localhost:8443"
+  if argumentos.size() >= 2
+    base = argumentos[1]
+  mut tls = tinta::tls_system_roots()
+  if argumentos.size() >= 3
+    tls = tinta::tls_options(argumentos[2])
+
+  mut opciones = tinta::http2_tls()
+  if base.starts_with("http://")
+    opciones = tinta::http2_prior_knowledge()
+  else if base.starts_with("https://")
+    opciones = tinta::http2_tls()
+  else
+    io::println("error=unsupported_scheme")
+    return
+
+  cliente = tinta::client().with_base_url(base).with_tls(tls).with_http2(opciones)
+  respuesta = cliente.get("/get")
+  if respuesta.is_err()
+    io::println("error=#{respuesta.error().kind().name()} #{respuesta.error().to_string()}")
+    return
+
+  ok = respuesta.value()
+  io::println("status=#{ok.status()}")
+  io::println("body=#{ok.text().value_or("")}")
+  io::println("x-tinta=#{ok.header("x-tinta").value_or("")}")
+  io::println("trailer=#{ok.trailer("x-trailer").value_or("")}")
+
+  eco = cliente.post("/echo", tinta::text_body("hola desde HTTP/2"))
+  if eco.is_err()
+    io::println("error=#{eco.error().kind().name()}")
+  else
+    io::println("echo=#{eco.value().text().value_or("")}")

@@ -1,0 +1,130 @@
+invoke "std/int"
+invoke "std/os"
+invoke "std/string"
+invoke "std/test"
+invoke "../src/cpp"
+
+-- Integración local del cliente HTTP/2 nativo (F11.B.4a).
+--
+-- Argumentos después de `--`:
+--   <puerto_h2_tls> <puerto_h2c> <puerto_h1_tls> <ca> <wrong_ca>
+--
+-- El fixture de `tests/packages/tinta_http2.test.ts` levanta un servidor
+-- HTTP/2 sobre TLS con ALPN `h2`, un servidor h2c con conocimiento previo y un
+-- servidor TLS que solo habla HTTP/1.1. Cubre GET/POST, trailers, cuerpo
+-- grande, compresión, cookies, redirects, RST_STREAM, GOAWAY, timeout, h2c,
+-- fallback a HTTP/1.1, ALPN incorrecto, certificado/hostname y límites.
+
+base_tls = (puerto: int) -> string
+  "https://localhost:#{puerto}"
+
+main = ->
+  argumentos = os::args()
+  if argumentos.size() < size_t::from(6)
+    test::is_true( false, "faltan argumentos: <h2_tls> <h2c> <h1_tls> <ca> <wrong_ca>")
+  puerto_h2 = argumentos[1].to_int().value_or(0)
+  puerto_h2c = argumentos[2].to_int().value_or(0)
+  puerto_h1 = argumentos[3].to_int().value_or(0)
+  ca = argumentos[4]
+  ca_mala = argumentos[5]
+  test::is_true(puerto_h2 > 0, "el puerto HTTP/2 TLS debe ser válido")
+  test::is_true(puerto_h2c > 0, "el puerto h2c debe ser válido")
+  test::is_true(puerto_h1 > 0, "el puerto HTTP/1.1 TLS debe ser válido")
+
+  tls = tinta::tls_options(ca)
+  cliente = tinta::client().with_tls(tls).with_base_url(base_tls(puerto_h2)).with_http2(tinta::http2_tls())
+
+  -- GET, cabeceras y cuerpo.
+  respuesta = cliente.get("/get").value()
+  test::equal<int>(respuesta.status(), 200, "status GET")
+  test::equal<string>(respuesta.header("x-tinta").value_or(""), "h2", "cabecera GET")
+  test::equal<string>(respuesta.text().value_or(""), "hola h2 tls", "cuerpo GET")
+
+  -- POST con cuerpo grande: cubre flow control de petición.
+  eco = cliente.post("/echo", tinta::text_body("eco h2")).value()
+  test::equal<string>(eco.text().value_or(""), "eco h2", "eco POST")
+  grande_post = cliente.post("/echo", tinta::text_body("x".repeat(300000))).value()
+  test::equal<int>(int::try_from(#grande_post.bytes()).value_or(-1), 300000, "POST grande")
+
+  -- Trailers de respuesta.
+  con_trailers = cliente.get("/trailers").value()
+  test::equal<string>(con_trailers.text().value_or(""), "cuerpo con trailer", "cuerpo con trailers")
+  test::equal<string>(con_trailers.trailer("x-trailer").value_or(""), "si", "trailer x-trailer")
+
+  -- Cuerpo grande de respuesta: cubre flow control y ventana inicial.
+  grande = cliente.get("/large").value()
+  test::equal<int>(int::try_from(#grande.bytes()).value_or(-1), 300000, "GET grande")
+
+  -- Compresión gzip sobre HTTP/2.
+  comprimido = cliente.get("/gzip").value()
+  test::equal<string>(comprimido.text().value_or(""), "contenido comprimido h2", "gzip HTTP/2")
+  test::is_none(comprimido.header("content-encoding"), "gzip elimina content-encoding")
+
+  -- Redirect relativo: cada salto usa su propia conexión HTTP/2.
+  redirigido = cliente.with_redirects(tinta::follow(3)).get("/redirect").value()
+  test::equal<string>(redirigido.text().value_or(""), "hola h2 tls", "redirect HTTP/2")
+
+  -- Cookies con ClientSession: el jar funciona, pero no hay pool HTTP/2.
+  mut sesion = tinta::client_session(cliente)
+  sesion.get("/cookie/set")
+  cookie_echo = sesion.get("/cookie/echo").value()
+  test::is_true(cookie_echo.text().value_or("").contains("h2=1"), "cookie HTTP/2")
+  test::equal<int>(int::try_from(sesion.idle_connections()).value_or(-1), 0, "sin pool HTTP/2")
+
+  -- GOAWAY y timeout devuelven códigos estables. RST_STREAM tiene su propio
+  -- fixture para no depender de cómo Node cierra la sesión.
+  goaway = cliente.get("/goaway")
+  test::is_true(goaway.is_err(), "GOAWAY es error")
+  test::equal<string>(goaway.error().kind().name(), "http2_goaway", "GOAWAY kind")
+  lento = cliente.with_timeout(300).get("/slow")
+  test::is_true(lento.is_err(), "timeout es error")
+  test::equal<string>(lento.error().kind().name(), "timeout", "timeout kind")
+
+  -- Límites explícitos: cuerpo, cabeceras de respuesta y de petición.
+  cuerpo_pequeno = cliente.with_max_body(size_t::from(1024)).get("/large")
+  test::is_true(cuerpo_pequeno.is_err(), "límite de cuerpo es error")
+  test::equal<string>(cuerpo_pequeno.error().kind().name(), "body_too_large", "límite de cuerpo")
+  cabeceras_grandes = cliente.with_max_header(size_t::from(1024)).get("/headers")
+  test::is_true(cabeceras_grandes.is_err(), "límite de cabeceras es error")
+  test::equal<string>(cabeceras_grandes.error().kind().name(), "header_too_large", "límite de cabeceras")
+  peticion_grande = cliente.with_max_header(size_t::from(128)).with_header("x-grande", "v".repeat(200)).get("/get")
+  test::is_true(peticion_grande.is_err(), "límite de cabeceras de petición es error")
+  test::equal<string>(peticion_grande.error().kind().name(), "header_too_large", "límite de cabeceras de petición")
+
+  -- El streaming HTTP/2 no se finge en B.4a.
+  stream_h2 = cliente.open_stream(tinta::Method::Get, "/get", tinta::empty_body())
+  test::is_true(stream_h2.is_err(), "open_stream HTTP/2 es error")
+  test::equal<string>(stream_h2.error().kind().name(), "http2_unsupported", "open_stream HTTP/2 kind")
+
+  -- Fallback y HTTP/1.1 por defecto contra un servidor que solo habla h1.
+  h1 = tinta::client().with_tls(tls).with_base_url(base_tls(puerto_h1))
+  h1_defecto = h1.get("/get").value()
+  test::equal<string>(h1_defecto.text().value_or(""), "hola h1 tls", "HTTP/1.1 por defecto")
+  estricto = h1.with_http2(tinta::http2_tls()).get("/get")
+  test::is_true(estricto.is_err(), "ALPN estricto h1 es error")
+  test::equal<string>(estricto.error().kind().name(), "alpn_mismatch", "ALPN estricto h1")
+  fallback = h1.with_http2(tinta::http2_tls_fallback()).get("/get").value()
+  test::equal<string>(fallback.text().value_or(""), "hola h1 tls", "fallback a HTTP/1.1")
+
+  -- Certificado y hostname siguen verificándose en HTTP/2.
+  hostname = tinta::client().with_tls(tls).with_base_url("https://127.0.0.1:#{puerto_h2}").with_http2(tinta::http2_tls()).get("/get")
+  test::is_true(hostname.is_err(), "hostname HTTP/2 es error")
+  test::equal<string>(hostname.error().kind().name(), "hostname_mismatch", "hostname HTTP/2")
+  ca_incorrecta = tinta::client().with_tls(tinta::tls_options(ca_mala)).with_base_url(base_tls(puerto_h2)).with_http2(tinta::http2_tls()).get("/get")
+  test::is_true(ca_incorrecta.is_err(), "CA HTTP/2 es error")
+  test::equal<string>(ca_incorrecta.error().kind().name(), "certificate_verification", "CA HTTP/2")
+
+  -- h2c con conocimiento previo.
+  h2c = tinta::client().with_base_url("http://127.0.0.1:#{puerto_h2c}").with_http2(tinta::http2_prior_knowledge())
+  claro = h2c.get("/get").value()
+  test::equal<string>(claro.text().value_or(""), "hola h2c", "h2c")
+  claro_eco = h2c.post("/echo", tinta::text_body("eco h2c")).value()
+  test::equal<string>(claro_eco.text().value_or(""), "eco h2c", "POST h2c")
+
+  -- La configuración inválida no se recorta en silencio.
+  invalida = tinta::http2_tls().with_max_concurrent_streams(0)
+  rechazada = cliente.with_http2(invalida).get("/get")
+  test::is_true(rechazada.is_err(), "configuración HTTP/2 inválida")
+  test::equal<string>(rechazada.error().kind().name(), "invalid_limit", "configuración HTTP/2 inválida kind")
+
+  test::is_true( true, "http2 integración ok")

@@ -1,0 +1,97 @@
+realm tinta
+
+-- Modo y opciones del cliente HTTP/2 nativo de `tinta` (F11.B.4a).
+--
+-- HTTP/1.1 es el valor por defecto: activar HTTP/2 es siempre explícito con
+-- `Client.with_http2`. `Tls` exige ALPN `h2`; `TlsFallback` anuncia `h2` y
+-- `http/1.1` y usa HTTP/1.1 si el servidor elige ese protocolo o no elige
+-- ninguno; `PriorKnowledge` habla h2c en claro sobre `http://`, sin upgrade.
+--
+-- El cliente nativo abre una conexión por petición y usa un solo stream. Estos
+-- límites de SETTINGS son los que se anuncian al servidor; la multiplexación
+-- entre peticiones concurrentes no existe en B.4a.
+
+invoke "./base"
+
+const HTTP2_DEFAULT_MAX_CONCURRENT_STREAMS = 100
+const HTTP2_DEFAULT_INITIAL_WINDOW = 1048576
+const HTTP2_MIN_CONCURRENT_STREAMS = 1
+const HTTP2_MAX_CONCURRENT_STREAMS = 1000
+const HTTP2_MIN_INITIAL_WINDOW = 16384
+const HTTP2_MAX_INITIAL_WINDOW = 16777216
+
+omen Http2Mode
+  Disabled
+  Tls
+  TlsFallback
+  PriorKnowledge
+
+enchanting Http2Mode
+  name = -> string
+    match @
+      when Disabled then "disabled"
+      when Tls then "tls"
+      when TlsFallback then "tls_fallback"
+      when PriorKnowledge then "prior_knowledge"
+
+  enabled = -> bool
+    match @
+      when Disabled then false
+      else
+        true
+
+rune Http2Options
+  _mode: Http2Mode
+  _max_concurrent_streams: int
+  _initial_window_bytes: int
+
+  constructor(mode: Http2Mode = Http2Mode::Disabled, max_concurrent_streams: int = 100, initial_window_bytes: int = 1048576)
+    @_mode = mode
+    @_max_concurrent_streams = max_concurrent_streams
+    @_initial_window_bytes = initial_window_bytes
+
+enchanting Http2Options
+  mode = -> Http2Mode
+    @_mode
+
+  max_concurrent_streams = -> int
+    @_max_concurrent_streams
+
+  initial_window_bytes = -> int
+    @_initial_window_bytes
+
+  is_enabled = -> bool
+    @_mode.enabled()
+
+  with_mode = (modo: Http2Mode) -> Http2Options
+    Http2Options(modo, @_max_concurrent_streams, @_initial_window_bytes)
+
+  with_max_concurrent_streams = (maximo: int) -> Http2Options
+    Http2Options(@_mode, maximo, @_initial_window_bytes)
+
+  with_initial_window = (bytes: int) -> Http2Options
+    Http2Options(@_mode, @_max_concurrent_streams, bytes)
+
+http2_disabled = -> Http2Options
+  Http2Options(Http2Mode::Disabled, HTTP2_DEFAULT_MAX_CONCURRENT_STREAMS, HTTP2_DEFAULT_INITIAL_WINDOW)
+
+-- HTTP/2 estricto sobre TLS: el servidor debe seleccionar `h2`.
+http2_tls = -> Http2Options
+  Http2Options(Http2Mode::Tls, HTTP2_DEFAULT_MAX_CONCURRENT_STREAMS, HTTP2_DEFAULT_INITIAL_WINDOW)
+
+-- Prefiere `h2` y cae a HTTP/1.1 si el servidor no lo negocia.
+http2_tls_fallback = -> Http2Options
+  Http2Options(Http2Mode::TlsFallback, HTTP2_DEFAULT_MAX_CONCURRENT_STREAMS, HTTP2_DEFAULT_INITIAL_WINDOW)
+
+-- h2c con conocimiento previo sobre `http://`; no hay upgrade por cabecera.
+http2_prior_knowledge = -> Http2Options
+  Http2Options(Http2Mode::PriorKnowledge, HTTP2_DEFAULT_MAX_CONCURRENT_STREAMS, HTTP2_DEFAULT_INITIAL_WINDOW)
+
+validate_http2_options = (opciones: Http2Options) -> HttpError?
+  if not opciones.is_enabled()
+    return none
+  if opciones.max_concurrent_streams() < HTTP2_MIN_CONCURRENT_STREAMS or opciones.max_concurrent_streams() > HTTP2_MAX_CONCURRENT_STREAMS
+    return HttpError(HttpErrorKind::InvalidLimit, "el máximo de streams HTTP/2 debe estar entre 1 y 1000", "#{opciones.max_concurrent_streams()}")
+  if opciones.initial_window_bytes() < HTTP2_MIN_INITIAL_WINDOW or opciones.initial_window_bytes() > HTTP2_MAX_INITIAL_WINDOW
+    return HttpError(HttpErrorKind::InvalidLimit, "la ventana inicial HTTP/2 debe estar entre 16384 y 16777216 bytes", "#{opciones.initial_window_bytes()}")
+  none

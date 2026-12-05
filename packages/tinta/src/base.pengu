@@ -105,6 +105,9 @@ omen HttpErrorKind
   UnsupportedEncoding
   ProxyConnectFailed
   ProxyTlsUnsupported
+  Http2Unsupported
+  Http2Goaway
+  Http2StreamReset
 
 enchanting HttpErrorKind
   name = -> string
@@ -148,6 +151,9 @@ enchanting HttpErrorKind
       when UnsupportedEncoding then "unsupported_encoding"
       when ProxyConnectFailed then "proxy_connect_failed"
       when ProxyTlsUnsupported then "proxy_tls_unsupported"
+      when Http2Unsupported then "http2_unsupported"
+      when Http2Goaway then "http2_goaway"
+      when Http2StreamReset then "http2_stream_reset"
 
 rune HttpError
   _kind: HttpErrorKind

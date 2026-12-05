@@ -2,7 +2,7 @@
 
 # API de `tinta`
 
-HTTP de PenguScript: núcleo portable, cliente HTTP/1.1 con TLS, compresión, cookies, pool, streaming y proxy con CONNECT, y servidor HTTP/1.1 básico
+HTTP de PenguScript: núcleo portable, cliente HTTP/1.1 y HTTP/2 con TLS, compresión, cookies, pool, streaming y proxy con CONNECT, y servidor HTTP/1.1 básico
 
 - **Versión:** `0.2.0`
 - **Tipo:** `lib`
@@ -27,6 +27,12 @@ convención.
 - main() -> void
 
 ## `benchmarks/client_bench.pengu`
+
+### Funciones
+
+- main() -> void
+
+## `benchmarks/http2_bench.pengu`
 
 ### Funciones
 
@@ -68,6 +74,22 @@ convención.
 ### Funciones
 
 - main() -> void
+
+## `bindings/tinta/tinta_h2.d.pengu`
+
+Enlaces generados por «pengu bindgen» desde tinta_h2.h. Plataforma: linux x64 (LP64). No edites este archivo a mano: vuelve a ejecutar bindgen.
+
+Realm: `tinta_native`.
+
+### Constantes y estado
+
+- define TINTA_H2_TRANSPORT_TCP: int
+- define TINTA_H2_TRANSPORT_TLS: int
+
+### Runes
+
+- `rune tinta_h2_result` — campos: `ok: int`, `kind: int`, `handle: int64_t`, `status: int`, `headers_needed: size_t`, `trailers_needed: size_t`, `body_needed: size_t`, `stream_id: int32_t`, `goaway_last_stream_id: int32_t`, `goaway: int`, `reset: int`
+- `rune tinta_h2_status` — campos: `ok: int`, `kind: int`, `needed: size_t`
 
 ## `bindings/tinta/tinta_http.d.pengu`
 
@@ -118,7 +140,7 @@ Realm: `tinta_native`.
 ### Runes
 
 - `rune tinta_tls_status` — campos: `ok: int`, `kind: int`, `needed: size_t`
-- `rune tinta_tls_connect_result` — campos: `ok: int`, `kind: int`, `handle: int64_t`
+- `rune tinta_tls_connect_result` — campos: `ok: int`, `kind: int`, `handle: int64_t`, `protocol: int`
 - `rune tinta_tls_read_result` — campos: `ok: int`, `kind: int`, `needed: size_t`, `eof: int`
 - `rune tinta_tls_write_result` — campos: `ok: int`, `kind: int`, `written: size_t`
 
@@ -135,6 +157,12 @@ Realm: `tinta_native`.
 - `rune tinta_zlib_read_result` — campos: `ok: int`, `kind: int`, `needed: size_t`, `written: size_t`
 
 ## `examples/client.pengu`
+
+### Funciones
+
+- main() -> void
+
+## `examples/client_http2.pengu`
 
 ### Funciones
 
@@ -219,7 +247,7 @@ Realm: `tinta`.
 ### Omens
 
 - `omen Method` — Get; Post; Put; Patch; Delete; Head; Options
-- `omen HttpErrorKind` — InvalidUrl; UnsupportedScheme; RelativeUrl; InvalidHost; InvalidPort; InvalidPath; InvalidEscape; InvalidHeaderName; InvalidHeaderValue; InvalidStatus; InvalidRequest; InvalidResponse; InvalidTimeout; InvalidLimit; TlsUnsupported; TlsHandshakeFailed; CertificateVerification; HostnameMismatch; InvalidCaFile; InvalidAlpn; AlpnMismatch; TlsBackendFailure; ConnectionRefused; DnsFailure; ConnectFailed; BindFailed; AddressInUse; AcceptFailed; UnsupportedMethod; Timeout; Closed; IoFailure; BodyTooLarge; HeaderTooLarge; ChunkedUnsupported; TooManyRedirects; UnsupportedEncoding; ProxyConnectFailed; ProxyTlsUnsupported
+- `omen HttpErrorKind` — InvalidUrl; UnsupportedScheme; RelativeUrl; InvalidHost; InvalidPort; InvalidPath; InvalidEscape; InvalidHeaderName; InvalidHeaderValue; InvalidStatus; InvalidRequest; InvalidResponse; InvalidTimeout; InvalidLimit; TlsUnsupported; TlsHandshakeFailed; CertificateVerification; HostnameMismatch; InvalidCaFile; InvalidAlpn; AlpnMismatch; TlsBackendFailure; ConnectionRefused; DnsFailure; ConnectFailed; BindFailed; AddressInUse; AcceptFailed; UnsupportedMethod; Timeout; Closed; IoFailure; BodyTooLarge; HeaderTooLarge; ChunkedUnsupported; TooManyRedirects; UnsupportedEncoding; ProxyConnectFailed; ProxyTlsUnsupported; Http2Unsupported; Http2Goaway; Http2StreamReset
 
 ### Métodos (enchantings)
 
@@ -269,12 +297,12 @@ Realm: `tinta`.
 
 ### Runes
 
-- `rune Client` — campos: `_base: Url?`, `_headers: Headers`, `_timeout_ms: int`, `_max_body: size_t`, `_max_header: size_t`, `_tls: TlsOptions`, `_error: HttpError?`, `_closed: bool`, `_redirects: RedirectPolicy`, `_compression: bool`, `_proxy: Proxy`; constructor `Client(base: Url?, headers: Headers, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, error: HttpError?, closed: bool, redirects: RedirectPolicy = …, compression: bool = true, proxy: Proxy = …)`
+- `rune Client` — campos: `_base: Url?`, `_headers: Headers`, `_timeout_ms: int`, `_max_body: size_t`, `_max_header: size_t`, `_tls: TlsOptions`, `_error: HttpError?`, `_closed: bool`, `_redirects: RedirectPolicy`, `_compression: bool`, `_proxy: Proxy`, `_http2: Http2Options`; constructor `Client(base: Url?, headers: Headers, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, error: HttpError?, closed: bool, redirects: RedirectPolicy = …, compression: bool = true, proxy: Proxy = …, http2: Http2Options = …)`
 - `rune ClientSession` — campos: `_client: Client?`, `_jar: CookieJar`, `_pool: shared<ClientPool>`; constructor `ClientSession(client: Client, jar: CookieJar, pool: ClientPool = …)`
 
 ### Métodos (enchantings)
 
-- `enchanting Client` — `base_url() -> string`, `timeout_ms() -> int`, `max_body() -> size_t`, `max_header() -> size_t`, `tls() -> TlsOptions`, `headers() -> Headers`, `last_error() -> HttpError?`, `redirects() -> RedirectPolicy`, `compression() -> bool`, `proxy() -> Proxy`, `is_closed() -> bool`, `with_base_url(texto: string) -> Client`, `with_header(nombre: string, valor: string) -> Client`, `with_headers(cabeceras: Headers) -> Client`, `with_tls(opciones: TlsOptions) -> Client`, `with_redirects(politica: RedirectPolicy) -> Client`, `with_proxy(configuracion: Proxy) -> Client`, `with_compression(activa: bool) -> Client`, `with_timeout(milisegundos: int) -> Client`, `with_max_body(bytes: size_t) -> Client`, `with_max_header(bytes: size_t) -> Client`, `mut close() -> void`, `resolve_target(target: string) -> UrlResult`, `request(metodo: Method, target: string, cuerpo: Body) -> ClientResult`, `send(pedido: Request) -> ClientResult`, `open_stream(metodo: Method, target: string, cuerpo: Body) -> StreamOpenResult`, `get(target: string) -> ClientResult`, `post(target: string, cuerpo: Body) -> ClientResult`, `put(target: string, cuerpo: Body) -> ClientResult`, `patch(target: string, cuerpo: Body) -> ClientResult`, `delete(target: string) -> ClientResult`, `head(target: string) -> ClientResult`, `options(target: string) -> ClientResult`
+- `enchanting Client` — `base_url() -> string`, `timeout_ms() -> int`, `max_body() -> size_t`, `max_header() -> size_t`, `tls() -> TlsOptions`, `headers() -> Headers`, `last_error() -> HttpError?`, `redirects() -> RedirectPolicy`, `compression() -> bool`, `proxy() -> Proxy`, `http2() -> Http2Options`, `is_closed() -> bool`, `with_base_url(texto: string) -> Client`, `with_header(nombre: string, valor: string) -> Client`, `with_headers(cabeceras: Headers) -> Client`, `with_tls(opciones: TlsOptions) -> Client`, `with_redirects(politica: RedirectPolicy) -> Client`, `with_proxy(configuracion: Proxy) -> Client`, `with_http2(opciones: Http2Options) -> Client`, `with_compression(activa: bool) -> Client`, `with_timeout(milisegundos: int) -> Client`, `with_max_body(bytes: size_t) -> Client`, `with_max_header(bytes: size_t) -> Client`, `mut close() -> void`, `resolve_target(target: string) -> UrlResult`, `request(metodo: Method, target: string, cuerpo: Body) -> ClientResult`, `send(pedido: Request) -> ClientResult`, `open_stream(metodo: Method, target: string, cuerpo: Body) -> StreamOpenResult`, `get(target: string) -> ClientResult`, `post(target: string, cuerpo: Body) -> ClientResult`, `put(target: string, cuerpo: Body) -> ClientResult`, `patch(target: string, cuerpo: Body) -> ClientResult`, `delete(target: string) -> ClientResult`, `head(target: string) -> ClientResult`, `options(target: string) -> ClientResult`
 - `enchanting ClientSession` — `client() -> Client`, `jar() -> CookieJar`, `is_closed() -> bool`, `cookies() -> vector<Cookie>`, `pool_options() -> PoolOptions`, `is_pool_enabled() -> bool`, `idle_connections() -> size_t`, `cookie_header(target: string) -> string`, `mut with_client(cliente: Client) -> ClientSession`, `mut with_jar(jar: CookieJar) -> ClientSession`, `mut with_pool(opciones: PoolOptions) -> ClientSession`, `mut with_pool_enabled(activa: bool) -> ClientSession`, `mut add_cookie(cookie: Cookie) -> void`, `mut remove_cookie(nombre: string) -> bool`, `mut clear_cookies() -> void`, `mut close() -> void`, `mut request(metodo: Method, target: string, cuerpo: Body) -> ClientResult`, `mut send(pedido: Request) -> ClientResult`, `mut open_stream(metodo: Method, target: string, cuerpo: Body) -> StreamOpenResult`, `mut get(target: string) -> ClientResult`, `mut post(target: string, cuerpo: Body) -> ClientResult`, `mut put(target: string, cuerpo: Body) -> ClientResult`, `mut patch(target: string, cuerpo: Body) -> ClientResult`, `mut delete(target: string) -> ClientResult`, `mut head(target: string) -> ClientResult`, `mut options(target: string) -> ClientResult`
 
 ## `src/client_stream.pengu`
@@ -349,7 +377,7 @@ Realm: `tinta`.
 - connect_for_request(modo_proxy: string, url: Url, url_proxy: Url, tls: TlsOptions, timeout_ms: int, max_header: size_t) -> TcpConnectResult
 - connection_pool_key(modo_proxy: string, url_proxy: Url, url: Url, tls: TlsOptions) -> string
 - http_exchange(metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: bool, proxy: Proxy) -> ClientResult
-- http_exchange_pooled(metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: bool, mut pool: ClientPool, usar_pool: bool, proxy: Proxy) -> ClientResult
+- http_exchange_pooled(metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: bool, mut pool: ClientPool, usar_pool: bool, proxy: Proxy, http2: Http2Options) -> ClientResult
 - is_redirect_status(status: int) -> bool
 - redirect_location(respuesta: Response, actual: Url) -> UrlResult
 - same_origin(primera: Url, segunda: Url) -> bool
@@ -364,9 +392,9 @@ Realm: `tinta`.
 - manual_cookie_header(base: Headers, extra: Headers) -> string
 - cookie_names_in(valor: string) -> vector<string>
 - combine_cookie_header(manual: string, jar: string) -> string
-- http_follow_with_jar(metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, redirects: RedirectPolicy, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: bool, mut jar: CookieJar, usar_jar: bool, proxy: Proxy) -> ClientResult
-- http_follow_with_jar_pooled(metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, redirects: RedirectPolicy, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: bool, mut jar: CookieJar, usar_jar: bool, mut pool: ClientPool, usar_pool: bool, proxy: Proxy) -> ClientResult
-- http_follow(metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, redirects: RedirectPolicy, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: bool, proxy: Proxy) -> ClientResult
+- http_follow_with_jar(metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, redirects: RedirectPolicy, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: bool, mut jar: CookieJar, usar_jar: bool, proxy: Proxy, http2: Http2Options) -> ClientResult
+- http_follow_with_jar_pooled(metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, redirects: RedirectPolicy, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: bool, mut jar: CookieJar, usar_jar: bool, mut pool: ClientPool, usar_pool: bool, proxy: Proxy, http2: Http2Options) -> ClientResult
+- http_follow(metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, redirects: RedirectPolicy, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: bool, proxy: Proxy, http2: Http2Options) -> ClientResult
 
 ### Runes
 
@@ -462,6 +490,48 @@ Realm: `tinta`.
 
 Sin símbolos públicos.
 
+## `src/h2_native.pengu`
+
+Realm: `tinta`.
+
+### Constantes y estado
+
+- const H2_OK
+- const H2_INVALID_ARGUMENT
+- const H2_TIMEOUT
+- const H2_CLOSED
+- const H2_IO_FAILURE
+- const H2_PROTOCOL
+- const H2_GOAWAY
+- const H2_STREAM_RESET
+- const H2_REFUSED_STREAM
+- const H2_BODY_TOO_LARGE
+- const H2_HEADER_TOO_LARGE
+- const H2_INVALID_HEADER
+- const H2_BACKEND_FAILURE
+- const H2_UNSUPPORTED
+
+### Funciones
+
+- h2_error_kind(kind: int) -> HttpErrorKind
+- h2_error_message(kind: int) -> string
+- h2_decode_hex(texto: string) -> string
+- h2_decode_bytes(texto: string) -> vector<uint8_t>
+- h2_bytes_to_uint8(datos: vector<byte>) -> vector<uint8_t>
+- h2_uint8_to_bytes(datos: vector<uint8_t>) -> vector<byte>
+- h2_read_headers(handle: int64_t, needed: size_t) -> string
+- h2_read_trailers(handle: int64_t, needed: size_t) -> string
+- h2_read_body(handle: int64_t, needed: size_t) -> vector<uint8_t>
+- h2_request(transport: int, handle: int64_t, method: string, scheme: string, authority: string, path: string, header_block: string, body: vector<uint8_t>, max_header: size_t, max_body: size_t, timeout_ms: int, max_concurrent_streams: int, initial_window_bytes: int) -> H2Response
+
+### Runes
+
+- `rune H2Response` — campos: `_status: int`, `_headers: string`, `_trailers: string`, `_body: vector<uint8_t>`, `_error: HttpError?`; constructor `H2Response(status: int, headers: string, trailers: string, body: vector<uint8_t>, error: HttpError?)`
+
+### Métodos (enchantings)
+
+- `enchanting H2Response` — `is_ok() -> bool`, `is_err() -> bool`, `status() -> int`, `headers() -> string`, `trailers() -> string`, `body() -> vector<uint8_t>`, `error() -> HttpError`
+
 ## `src/headers.pengu`
 
 Realm: `tinta`.
@@ -481,6 +551,63 @@ Realm: `tinta`.
 
 - `enchanting HeaderResult` — `is_ok() -> bool`, `is_err() -> bool`, `error() -> HttpError`
 - `enchanting Headers` — `get(nombre: string) -> string?`, `get_all(nombre: string) -> vector<string>`, `has(nombre: string) -> bool`, `mut remove(nombre: string) -> bool`, `mut set(nombre: string, valor: string) -> HeaderResult`, `mut add(nombre: string, valor: string) -> HeaderResult`, `keys() -> vector<string>`, `len() -> size_t`, `entries() -> vector<Header>`
+
+## `src/http2.pengu`
+
+Realm: `tinta`.
+
+### Funciones
+
+- h2_authority(url: Url) -> string
+- h2_path(url: Url) -> string
+- h2_forbidden(nombre: string) -> bool
+- h2_prepare_headers(base: Headers, extra: Headers, url: Url, cuerpo: Body, compresion: bool) -> H2PrepareResult
+- h2_header_block(cabeceras: Headers) -> string
+- h2_header_block_size(cabeceras: Headers) -> int
+- h2_parse_headers(texto: string) -> Headers?
+- http2_exchange(transport: int, handle: int64_t, metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, compresion: bool, timeout_ms: int, max_body: size_t, max_header: size_t, opciones: Http2Options) -> ClientResult
+
+### Runes
+
+- `rune H2PrepareResult` — campos: `_headers: Headers`, `_error: HttpError?`, `_ok: bool`; constructor `H2PrepareResult(headers: Headers, error: HttpError?, ok: bool)`
+
+### Métodos (enchantings)
+
+- `enchanting H2PrepareResult` — `is_ok() -> bool`, `is_err() -> bool`, `headers() -> Headers`, `error() -> HttpError`
+
+## `src/http2_types.pengu`
+
+Realm: `tinta`.
+
+### Constantes y estado
+
+- const HTTP2_DEFAULT_MAX_CONCURRENT_STREAMS
+- const HTTP2_DEFAULT_INITIAL_WINDOW
+- const HTTP2_MIN_CONCURRENT_STREAMS
+- const HTTP2_MAX_CONCURRENT_STREAMS
+- const HTTP2_MIN_INITIAL_WINDOW
+- const HTTP2_MAX_INITIAL_WINDOW
+
+### Funciones
+
+- http2_disabled() -> Http2Options
+- http2_tls() -> Http2Options
+- http2_tls_fallback() -> Http2Options
+- http2_prior_knowledge() -> Http2Options
+- validate_http2_options(opciones: Http2Options) -> HttpError?
+
+### Runes
+
+- `rune Http2Options` — campos: `_mode: Http2Mode`, `_max_concurrent_streams: int`, `_initial_window_bytes: int`; constructor `Http2Options(mode: Http2Mode = …, max_concurrent_streams: int = 100, initial_window_bytes: int = 1048576)`
+
+### Omens
+
+- `omen Http2Mode` — Disabled; Tls; TlsFallback; PriorKnowledge
+
+### Métodos (enchantings)
+
+- `enchanting Http2Mode` — `name() -> string`, `enabled() -> bool`
+- `enchanting Http2Options` — `mode() -> Http2Mode`, `max_concurrent_streams() -> int`, `initial_window_bytes() -> int`, `is_enabled() -> bool`, `with_mode(modo: Http2Mode) -> Http2Options`, `with_max_concurrent_streams(maximo: int) -> Http2Options`, `with_initial_window(bytes: int) -> Http2Options`
 
 ## `src/http_native.pengu`
 
@@ -540,7 +667,7 @@ Realm: `tinta`.
 
 - `rune Request` — campos: `_method: Method`, `_url: Url`, `_headers: Headers`, `_body: Body`, `_version: string`; constructor `Request(method: Method, url: Url, headers: Headers, body: Body, version: string = "HTTP/1.1")`
 - `rune RequestResult` — campos: `_request: Request?`, `_error: HttpError?`; constructor `RequestResult(request: Request?, error: HttpError?)`
-- `rune Response` — campos: `_status: int`, `_headers: Headers`, `_body: Body`, `_error: HttpError?`; constructor `Response(status: int, headers: Headers, body: Body, error: HttpError?)`
+- `rune Response` — campos: `_status: int`, `_headers: Headers`, `_body: Body`, `_error: HttpError?`, `_trailers: Headers`; constructor `Response(status: int, headers: Headers, body: Body, error: HttpError?)`
 - `rune ResponseResult` — campos: `_response: Response?`, `_error: HttpError?`; constructor `ResponseResult(response: Response?, error: HttpError?)`
 
 ### Métodos (enchantings)
@@ -548,7 +675,7 @@ Realm: `tinta`.
 - `enchanting RequestResult` — `is_ok() -> bool`, `is_err() -> bool`, `value() -> Request`, `error() -> HttpError`
 - `enchanting Request` — `with_headers(cabeceras: Headers) -> Request`, `with_body(cuerpo: Body) -> Request`, `method() -> Method`, `url() -> Url`, `headers() -> Headers`, `body() -> Body`, `version() -> string`, `path() -> string`, `query() -> string`
 - `enchanting ResponseResult` — `is_ok() -> bool`, `is_err() -> bool`, `value() -> Response`, `error() -> HttpError`
-- `enchanting Response` — `with_headers(cabeceras: Headers) -> Response`, `with_body(cuerpo: Body) -> Response`, `status() -> int`, `headers() -> Headers`, `body() -> Body`, `header(nombre: string) -> string?`, `text() -> string?`, `bytes() -> vector<uint8_t>`, `json() -> string?`, `is_ok() -> bool`, `error() -> HttpError?`, `reason() -> string`
+- `enchanting Response` — `with_headers(cabeceras: Headers) -> Response`, `with_body(cuerpo: Body) -> Response`, `mut set_trailers(nuevos: Headers) -> void`, `status() -> int`, `headers() -> Headers`, `trailers() -> Headers`, `trailer(nombre: string) -> string?`, `body() -> Body`, `header(nombre: string) -> string?`, `text() -> string?`, `bytes() -> vector<uint8_t>`, `json() -> string?`, `is_ok() -> bool`, `error() -> HttpError?`, `reason() -> string`
 
 ## `src/native_ops.pengu`
 
@@ -951,6 +1078,10 @@ Realm: `tinta`.
 - const TLS_INVALID_CA_FILE
 - const TLS_INVALID_ALPN
 - const TLS_ALPN_MISMATCH
+- const TLS_ALPN_NONE
+- const TLS_ALPN_HTTP1
+- const TLS_ALPN_H2
+- const TLS_ALPN_OTHER
 
 ### Funciones
 
@@ -959,12 +1090,21 @@ Realm: `tinta`.
 - tls_error(kind: int) -> HttpError
 - tls_closed_error() -> HttpError
 - connect_tls_stream(servidor: string, port: int, ca_file: string, alpn: string, timeout_ms: int) -> TcpConnectResult
+- connect_tls_negotiated(servidor: string, port: int, ca_file: string, alpn: string, accept: string, allow_no_alpn: bool, timeout_ms: int) -> TlsNegotiatedResult
 - connect_tls_adopted(handle: int64_t, servidor: string, ca_file: string, alpn: string, timeout_ms: int) -> TcpConnectResult
 - read_tls_stream(handle: int64_t, max_bytes: int, timeout_ms: int) -> TcpReadResult
 - write_tls_raw_stream(handle: int64_t, data: vector<byte>, timeout_ms: int) -> TcpWriteResult
 - write_tls_stream(handle: int64_t, data: vector<uint8_t>, timeout_ms: int) -> TcpWriteResult
 - write_tls_text_stream(handle: int64_t, text: string, timeout_ms: int) -> TcpWriteResult
 - close_tls_stream(handle: int64_t) -> TcpCloseResult
+
+### Runes
+
+- `rune TlsNegotiatedResult` — campos: `_handle: int64_t`, `_protocol: int`, `_error: HttpError?`, `_ok: bool`; constructor `TlsNegotiatedResult(handle: int64_t, protocol: int, error: HttpError?, ok: bool)`
+
+### Métodos (enchantings)
+
+- `enchanting TlsNegotiatedResult` — `is_ok() -> bool`, `is_err() -> bool`, `handle() -> int64_t`, `protocol() -> int`, `error() -> HttpError`
 
 ## `src/tls_types.pengu`
 
@@ -1089,17 +1229,17 @@ Realm: `tinta`.
 - eco(c: ref<umbral::Context>) -> tinta::Response
 - main() -> void
 
-## `tests/fixtures/serve_smoke.pengu`
-
-### Funciones
-
-- responder(pedido: tinta::Request) -> tinta::Response
-- main() -> void
-
 ## `tests/fixtures/server_client.pengu`
 
 ### Funciones
 
+- main() -> void
+
+## `tests/http2_integration.pengu`
+
+### Funciones
+
+- base_tls(puerto: int) -> string
 - main() -> void
 
 ## `tests/integration.pengu`

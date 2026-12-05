@@ -1,0 +1,36 @@
+-- Enlaces generados por «pengu bindgen» desde tinta_h2.h.
+-- Plataforma: linux x64 (LP64).
+-- No edites este archivo a mano: vuelve a ejecutar bindgen.
+
+realm tinta_native
+
+invoke "std/ffi"
+
+rune tinta_h2_result
+  ok: int
+  kind: int
+  handle: int64_t
+  status: int
+  headers_needed: size_t
+  trailers_needed: size_t
+  body_needed: size_t
+  stream_id: int32_t
+  goaway_last_stream_id: int32_t
+  goaway: int
+  reset: int
+
+rune tinta_h2_status
+  ok: int
+  kind: int
+  needed: size_t
+
+define TINTA_H2_TRANSPORT_TCP: int = 0
+
+define TINTA_H2_TRANSPORT_TLS: int = 1
+
+extern "C"
+  tinta_h2_request = (transport: int, stream_handle: int64_t, method: string, method_len: size_t, scheme: string, scheme_len: size_t, authority: string, authority_len: size_t, path: string, path_len: size_t, headers: string, headers_len: size_t, body: string, body_len: size_t, max_header: size_t, max_body: size_t, timeout_ms: int, max_concurrent_streams: int, initial_window_bytes: int) -> tinta_h2_result
+  tinta_h2_headers = (handle: int64_t, mut out: ref<ffi::CString>, cap: size_t) -> tinta_h2_status
+  tinta_h2_trailers = (handle: int64_t, mut out: ref<ffi::CString>, cap: size_t) -> tinta_h2_status
+  tinta_h2_body = (handle: int64_t, mut out: ref<ffi::CString>, cap: size_t) -> tinta_h2_status
+  tinta_h2_close = (handle: int64_t) -> tinta_h2_status

@@ -180,12 +180,17 @@ chunked y framing conservan sus decodificadores probados. F11.B.3a añade un
 acceptor `poll`, colas acotadas, pool acotado de workers de transporte y parada
 ordenada; el handler se ejecuta serializado en el hilo de `serve`, sin prometer
 un pool de handlers. F11.B.3b conecta `umbral::serve_router` con ese servidor
-para 404/405, HEAD sobre GET, OPTIONS, middleware y error handler. No hay
-autenticación de proxy, servidor TLS, reactor libuv completo, streaming de
-petición, HTTP/2 ni HTTP/3. `tinta`
+para 404/405, HEAD sobre GET, OPTIONS, middleware y error handler. F11.B.4a
+añade un cliente HTTP/2 de un solo stream sobre nghttp2 1.71.0 vendorizado:
+ALPN `h2` explícito, fallback opcional a HTTP/1.1, h2c de conocimiento previo,
+trailers, SETTINGS, flow control, GOAWAY y RST_STREAM. HTTP/1.1 sigue siendo el
+protocolo por defecto; no hay servidor HTTP/2, multiplexación ni HTTP/3. No hay
+autenticación de proxy, servidor TLS, reactor libuv completo ni streaming de
+petición. `tinta`
 declara `[binding.upstreams.openssl]` para el TLS nativo,
-`[binding.upstreams.zlib]` para la compresión y `[binding.upstreams.llhttp]`
-para el parser HTTP/1.1 vendorizado. `umbral` queda
+`[binding.upstreams.zlib]` para la compresión,
+`[binding.upstreams.llhttp]` para el parser HTTP/1.1 y
+`[binding.upstreams.nghttp2]` para el cliente HTTP/2, ambos vendorizados. `umbral` queda
 reclasificado como híbrido y conserva su router portable. El detalle está en
 [packages/tinta/README.md](packages/tinta/README.md),
 [docs/libraries.md](docs/libraries.md#101113-f11b12c--servidor-http11-básico),

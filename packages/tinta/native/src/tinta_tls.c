@@ -56,9 +56,12 @@ typedef struct tinta_tls_slot {
   int closed;
   int closing;
   int used;
+  int protocol;
   uint32_t generation;
   size_t index;
   size_t refs;
+  char alpn[256];
+  size_t alpn_len;
   pthread_mutex_t lock;
 } tinta_tls_slot;
 
@@ -95,7 +98,37 @@ static tinta_tls_connect_result connect_error(int kind) {
   result.ok = 0;
   result.kind = kind;
   result.handle = 0;
+  result.protocol = TINTA_TLS_ALPN_NONE;
   return result;
+}
+
+/* Compara el ALPN elegido con una lista separada por comas. */
+static int alpn_accepted(const unsigned char *selected, size_t selected_len,
+                         const char *accept) {
+  const char *cursor = accept;
+  if (accept == NULL || accept[0] == '\0') return 1;
+  while (*cursor != '\0') {
+    const char *comma = strchr(cursor, ',');
+    size_t chunk = comma == NULL ? strlen(cursor) : (size_t)(comma - cursor);
+    if (chunk > 0 && chunk == selected_len &&
+        memcmp(cursor, selected, selected_len) == 0) {
+      return 1;
+    }
+    if (comma == NULL) break;
+    cursor = comma + 1;
+  }
+  return 0;
+}
+
+static int alpn_protocol(const unsigned char *selected, size_t selected_len) {
+  if (selected_len == 0) return TINTA_TLS_ALPN_NONE;
+  if (selected_len == 8 && memcmp(selected, "http/1.1", 8) == 0) {
+    return TINTA_TLS_ALPN_HTTP1;
+  }
+  if (selected_len == 2 && memcmp(selected, "h2", 2) == 0) {
+    return TINTA_TLS_ALPN_H2;
+  }
+  return TINTA_TLS_ALPN_OTHER;
 }
 
 static tinta_tls_read_result read_error(int kind) {
@@ -540,7 +573,7 @@ static SSL_CTX *prepare_context(const char *ca_text, int *kind_out) {
 static tinta_tls_connect_result tls_upgrade_fd(
     SSL_CTX *ctx, int fd, const char *host_text,
     const unsigned char *alpn_wire, unsigned int alpn_wire_len,
-    int timeout_ms) {
+    const char *accept, int allow_no_alpn, int timeout_ms) {
   tinta_tls_connect_result failure;
   SSL *ssl = NULL;
   int64_t handle = 0;
@@ -548,6 +581,7 @@ static tinta_tls_connect_result tls_upgrade_fd(
   int kind = TINTA_TLS_OK;
   const unsigned char *selected = NULL;
   unsigned int selected_len = 0;
+  int protocol = TINTA_TLS_ALPN_NONE;
 
   pthread_once(&sigpipe_once, ignore_sigpipe);
   if (!set_nonblocking(fd)) {
@@ -597,8 +631,15 @@ static tinta_tls_connect_result tls_upgrade_fd(
       kind = TINTA_TLS_TIMEOUT;
     } else {
       long verify_result = SSL_get_verify_result(ssl);
+      unsigned long ssl_error_code = ERR_peek_last_error();
       if (verify_result != X509_V_OK) {
         kind = certificate_error_kind(verify_result);
+      } else if (ERR_GET_LIB(ssl_error_code) == ERR_LIB_SSL &&
+                 (ERR_GET_REASON(ssl_error_code) ==
+                      SSL_R_NO_APPLICATION_PROTOCOL ||
+                  ERR_GET_REASON(ssl_error_code) ==
+                      SSL_R_TLSV1_ALERT_NO_APPLICATION_PROTOCOL)) {
+        kind = TINTA_TLS_ALPN_MISMATCH;
       } else {
         kind = TINTA_TLS_HANDSHAKE_FAILED;
       }
@@ -609,20 +650,41 @@ static tinta_tls_connect_result tls_upgrade_fd(
 
   if (alpn_wire_len > 0) {
     SSL_get0_alpn_selected(ssl, &selected, &selected_len);
-    if (selected_len > 0 &&
-        !(selected_len == 8 && memcmp(selected, "http/1.1", 8) == 0)) {
+    if (selected_len == 0) {
+      if (!allow_no_alpn) {
+        failure = connect_error(TINTA_TLS_ALPN_MISMATCH);
+        goto done;
+      }
+    } else if (!alpn_accepted(selected, selected_len, accept)) {
       failure = connect_error(TINTA_TLS_ALPN_MISMATCH);
       goto done;
     }
+    protocol = alpn_protocol(selected, selected_len);
   }
 
   if (!register_stream(ctx, ssl, fd, &handle)) {
     failure = connect_error(TINTA_TLS_BACKEND_FAILURE);
     goto done;
   }
+  {
+    tinta_tls_slot *slot = slot_acquire(handle);
+    if (slot != NULL) {
+      size_t copy_len = selected_len < sizeof(slot->alpn)
+                            ? (size_t)selected_len
+                            : sizeof(slot->alpn) - 1;
+      pthread_mutex_lock(&slot->lock);
+      slot->protocol = protocol;
+      slot->alpn_len = copy_len;
+      if (copy_len > 0) memcpy(slot->alpn, selected, copy_len);
+      slot->alpn[copy_len] = '\0';
+      pthread_mutex_unlock(&slot->lock);
+      slot_release(slot);
+    }
+  }
   failure.ok = 1;
   failure.kind = TINTA_TLS_OK;
   failure.handle = handle;
+  failure.protocol = protocol;
   ERR_clear_error();
   return failure;
 
@@ -701,9 +763,97 @@ tinta_tls_connect_result tinta_tls_connect(
     result = connect_error(kind);
   } else {
     result = tls_upgrade_fd(ctx, fd, host_text, alpn_wire, alpn_wire_len,
-                            timeout_ms);
+                            "http/1.1", 1, timeout_ms);
   }
   free(alpn_wire);
+  free(alpn_text);
+  free(ca_text);
+  free(host_text);
+  return result;
+}
+
+tinta_tls_connect_result tinta_tls_connect_negotiated(
+    const char *host, size_t host_len, int port, const char *ca_file,
+    size_t ca_len, const char *alpn, size_t alpn_len, const char *accept,
+    size_t accept_len, int allow_no_alpn, int timeout_ms) {
+  char *host_text = NULL;
+  char *ca_text = NULL;
+  char *alpn_text = NULL;
+  char *accept_text = NULL;
+  unsigned char *alpn_wire = NULL;
+  unsigned int alpn_wire_len = 0;
+  SSL_CTX *ctx = NULL;
+  int ctx_kind = TINTA_TLS_OK;
+  int fd = -1;
+  int kind = TINTA_TLS_OK;
+  tinta_tls_connect_result result;
+
+  if (host_len == 0 || host_len > TINTA_TLS_MAX_HOST) {
+    return connect_error(TINTA_TLS_INVALID_HOST);
+  }
+  if (port <= 0 || port > 65535) {
+    return connect_error(TINTA_TLS_INVALID_PORT);
+  }
+  if (timeout_ms <= 0 || timeout_ms > TINTA_TLS_MAX_TIMEOUT) {
+    return connect_error(TINTA_TLS_INVALID_TIMEOUT);
+  }
+  if (ca_len > TINTA_TLS_MAX_PATH || alpn_len > TINTA_TLS_MAX_ALPN ||
+      accept_len > TINTA_TLS_MAX_ALPN) {
+    return connect_error(TINTA_TLS_INPUT_TOO_LARGE);
+  }
+
+  host_text = copy_text(host, host_len);
+  if (host_text == NULL || host_text[0] == '\0') {
+    free(host_text);
+    return connect_error(TINTA_TLS_INVALID_HOST);
+  }
+  ca_text = copy_text(ca_file, ca_len);
+  if (ca_text == NULL) {
+    free(host_text);
+    return connect_error(TINTA_TLS_INVALID_CA_FILE);
+  }
+  alpn_text = copy_text(alpn, alpn_len);
+  if (alpn_text == NULL) {
+    free(ca_text);
+    free(host_text);
+    return connect_error(TINTA_TLS_INVALID_ALPN);
+  }
+  accept_text = copy_text(accept, accept_len);
+  if (accept_text == NULL) {
+    free(alpn_text);
+    free(ca_text);
+    free(host_text);
+    return connect_error(TINTA_TLS_INVALID_ALPN);
+  }
+  if (!build_alpn(alpn_text, &alpn_wire, &alpn_wire_len)) {
+    free(accept_text);
+    free(alpn_text);
+    free(ca_text);
+    free(host_text);
+    return connect_error(TINTA_TLS_INVALID_ALPN);
+  }
+
+  ctx = prepare_context(ca_text, &ctx_kind);
+  if (ctx == NULL) {
+    free(alpn_wire);
+    free(accept_text);
+    free(alpn_text);
+    free(ca_text);
+    free(host_text);
+    return connect_error(ctx_kind);
+  }
+
+  pthread_once(&sigpipe_once, ignore_sigpipe);
+  fd = connect_socket(host_text, port, timeout_ms, &kind);
+  if (fd < 0) {
+    SSL_CTX_free(ctx);
+    result = connect_error(kind);
+  } else {
+    result = tls_upgrade_fd(ctx, fd, host_text, alpn_wire, alpn_wire_len,
+                            accept_text, allow_no_alpn, timeout_ms);
+  }
+  free(alpn_wire);
+  free(accept_text);
   free(alpn_text);
   free(ca_text);
   free(host_text);
@@ -779,7 +929,7 @@ tinta_tls_connect_result tinta_tls_connect_adopted(
   }
 
   result = tls_upgrade_fd(ctx, fd, host_text, alpn_wire, alpn_wire_len,
-                          timeout_ms);
+                          "http/1.1", 1, timeout_ms);
   free(alpn_wire);
   free(alpn_text);
   free(ca_text);

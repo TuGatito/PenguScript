@@ -153,6 +153,13 @@ main = ->
   test::equal<string>(tinta::response_new(99).error().kind().name(), "invalid_status")
   test::equal<string>(tinta::response_new(600).error().kind().name(), "invalid_status")
   test::equal<string>(tinta::response_new(204).value().reason(), "No Content")
+  test::equal<int>(int::try_from(#respuesta.trailers().entries()).value_or(-1), 0)
+  mut trailers = tinta::headers_new()
+  trailers.set("X-Trailer", "si")
+  mut con_trailers = tinta::response_new(200).value()
+  con_trailers.set_trailers(trailers)
+  test::equal<string>(con_trailers.trailer("x-trailer").value_or(""), "si")
+  test::equal<string>(con_trailers.with_body(tinta::text_body("x")).trailer("x-trailer").value_or(""), "si")
 
   -- Métodos: nombres y propiedades.
   test::equal<string>(tinta::Method::Get.name(), "GET")

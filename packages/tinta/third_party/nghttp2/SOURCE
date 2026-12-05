@@ -1,0 +1,10 @@
+Upstream: nghttp2
+Version:  1.71.0
+License:  MIT (texto en COPYING)
+Source:   https://github.com/nghttp2/nghttp2/releases/download/v1.71.0/nghttp2-1.71.0.tar.xz
+Tarball:  sha256:c0f55121d88650e4b9227aec28cebaf664d2417ca60fe70be0f8d38829f52116
+Uso:      copia de `lib/` (fuentes, cabeceras internas y cabeceras públicas) de
+          la release oficial. `nghttp2_posix.c` es un envoltorio de build de
+          este paquete que activa las declaraciones POSIX que el `config.h`
+          generado por upstream habría definido; las fuentes de `lib/` no se
+          modifican.

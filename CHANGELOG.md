@@ -4,6 +4,54 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 11.B.4a: cliente HTTP/2 sobre nghttp2
+
+- **Cliente HTTP/2 de un stream:** `Client.with_http2(Http2Options)` activa
+  HTTP/2 de forma explícita; HTTP/1.1 sigue siendo el valor por defecto.
+  `Http2Mode` ofrece `Disabled`, `Tls` (ALPN `h2` obligatorio),
+  `TlsFallback` (`h2,http/1.1` con caída a HTTP/1.1 en la misma conexión) y
+  `PriorKnowledge` (h2c en claro sobre `http://`, sin upgrade). Una llamada usa
+  exactamente un stream; la multiplexación queda para B.4b.
+- **Wire:** `native/src/tinta_h2.c` usa nghttp2 1.71.0 para HEADERS/DATA,
+  pseudo-campos, HPACK, SETTINGS, flow control, trailers, GOAWAY, RST_STREAM y
+  ventana inicial. Se anuncian `MAX_CONCURRENT_STREAMS`,
+  `INITIAL_WINDOW_SIZE`, `MAX_HEADER_LIST_SIZE` y `ENABLE_PUSH=0`. Los cuerpos
+  grandes de petición y respuesta respetan flow control; `max_body` y
+  `max_header` se aplican sin truncar en silencio.
+- **TLS:** el shim TLS devuelve el ALPN negociado y añade
+  `tinta_tls_connect_negotiated`. `Tls` exige `h2`; `TlsFallback` acepta
+  `http/1.1` o ningún ALPN y continúa HTTP/1.1 por la misma conexión. La
+  verificación de certificado y nombre, SNI, CA y timeouts siguen siempre
+  activos; no hay modo inseguro. Un fallo de ALPN se reporta como
+  `alpn_mismatch` cuando OpenSSL recibe el alert correspondiente.
+- **Respuesta y errores:** `Response` gana `trailers()` y `trailer(nombre)` sin
+  duplicar el tipo. Se añaden `http2_unsupported`, `http2_goaway` y
+  `http2_stream_reset` a `HttpErrorKind`; el resto reutiliza los códigos
+  estables existentes. Cookies, redirects, gzip/deflate, timeouts y límites
+  conservan su semántica.
+- **Upstream:** `[binding.upstreams.nghttp2]` fija nghttp2 1.71.0 (MIT), URL de
+  la release y el SHA-256 real del tarball, con
+  `vendored = "third_party/nghttp2"`. `pengu audit` lo verifica como árbol
+  vendorizado íntegro. `nghttp2_posix.c` es un envoltorio de build que aporta
+  las declaraciones POSIX que el `config.h` de upstream habría definido; las
+  fuentes de `lib/` no se modifican. `licenses/nghttp2.txt`, `COPYING` y
+  `NOTICE` conservan la atribución. No se enlaza la `libnghttp2` del host.
+- **Límites declarados:** no hay servidor HTTP/2, multiplexación entre
+  peticiones concurrentes, pool HTTP/2, `open_stream` HTTP/2, HTTP/2 sobre
+  proxy ni HTTP/3. `open_stream` y el proxy con HTTP/2 devuelven
+  `http2_unsupported`; `ClientSession.idle_connections()` sigue en cero porque
+  cada petición abre y cierra su conexión.
+- **Tests:** nueva `tests/packages/tinta_http2.test.ts` con servidores HTTP/2
+  TLS y h2c locales, GET/POST, trailers, cuerpos grandes y flow control,
+  compresión, cookies, redirects, RST_STREAM, GOAWAY, timeout, fallback a
+  HTTP/1.1, ALPN incorrecto, certificado/hostname y límites; comprueba la
+  versión de nghttp2, compila el shim con `-Wall -Wextra -Werror` y exige que
+  el binario enlace `nghttp2_session_client_new`, `nghttp2_submit_request2` y
+  `tinta_h2_request`. Se añaden `tests/http2_integration.pengu`,
+  `examples/client_http2.pengu` y `benchmarks/http2_bench.pengu`.
+- **Fuera:** B.4b (servidor HTTP/2 y multiplexación), B.5, B.6, HTTP/3,
+  WebSocket, SSE, multipart, proxy auth y TLS contra el proxy.
+
 ## Fase 11.B.3: servidor con acceptor, pool y routing
 
 - **B.3a — acceptor y workers:** `native/src/tinta_server.c` añade un acceptor

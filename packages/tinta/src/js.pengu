@@ -5,9 +5,9 @@ realm tinta_js
 -- Este corte no implementa el cliente `fetch`/`Promise`, TLS ni el servidor:
 -- la capa JS expone el núcleo portable de F11.A para que URLs, cabeceras,
 -- cuerpos y mensajes mantengan paridad, incluido el tipo `Proxy` y su matching
--- de F11.B.2f. El cliente nativo (TCP, TLS y proxy) y el servidor HTTP/1.1 se
--- piden con `invoke "tinta/cpp"`; con `--target js` el selector de capa C++
--- responde `E0812`. El servidor es exclusivo de C++ y no hay ninguna API de
--- servidor que finja funcionar en JavaScript.
+-- de F11.B.2f. El cliente nativo (TCP, TLS, proxy y HTTP/2) y el servidor
+-- HTTP/1.1 se piden con `invoke "tinta/cpp"`; con `--target js` el selector de
+-- capa C++ responde `E0812`. El servidor y el transporte HTTP/2 son exclusivos
+-- de C++ y no hay ninguna API de servidor que finja funcionar en JavaScript.
 
 invoke "./tinta"

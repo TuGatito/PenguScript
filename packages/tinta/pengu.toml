@@ -4,7 +4,7 @@ version = "0.2.0"
 type = "lib"
 kind = "hybrid"
 entry = "src/tinta.pengu"
-description = "HTTP de PenguScript: núcleo portable, cliente HTTP/1.1 con TLS, compresión, cookies, pool, streaming y proxy con CONNECT, y servidor HTTP/1.1 básico"
+description = "HTTP de PenguScript: núcleo portable, cliente HTTP/1.1 y HTTP/2 con TLS, compresión, cookies, pool, streaming y proxy con CONNECT, y servidor HTTP/1.1 básico"
 license = "MIT AND Apache-2.0"
 
 [targets.cpp]
@@ -14,8 +14,8 @@ entry = "src/cpp.pengu"
 entry = "src/js.pengu"
 
 [native]
-include_dirs = ["native/include", "third_party/llhttp/include"]
-c_sources = ["native/src/tinta_tcp.c", "native/src/tinta_tls.c", "native/src/tinta_server.c", "native/src/tinta_zlib.c", "native/src/tinta_http.c", "third_party/llhttp/src/llhttp.c", "third_party/llhttp/src/api.c", "third_party/llhttp/src/http.c"]
+include_dirs = ["native/include", "third_party/llhttp/include", "third_party/nghttp2/lib/includes"]
+c_sources = ["native/src/tinta_tcp.c", "native/src/tinta_tls.c", "native/src/tinta_server.c", "native/src/tinta_zlib.c", "native/src/tinta_http.c", "native/src/tinta_h2.c", "third_party/llhttp/src/llhttp.c", "third_party/llhttp/src/api.c", "third_party/llhttp/src/http.c", "third_party/nghttp2/lib/nghttp2_alpn.c", "third_party/nghttp2/lib/nghttp2_buf.c", "third_party/nghttp2/lib/nghttp2_callbacks.c", "third_party/nghttp2/lib/nghttp2_debug.c", "third_party/nghttp2/lib/nghttp2_extpri.c", "third_party/nghttp2/lib/nghttp2_frame.c", "third_party/nghttp2/lib/nghttp2_hd.c", "third_party/nghttp2/lib/nghttp2_hd_huffman_data.c", "third_party/nghttp2/lib/nghttp2_http.c", "third_party/nghttp2/lib/nghttp2_map.c", "third_party/nghttp2/lib/nghttp2_mem.c", "third_party/nghttp2/lib/nghttp2_option.c", "third_party/nghttp2/lib/nghttp2_outbound_item.c", "third_party/nghttp2/lib/nghttp2_pq.c", "third_party/nghttp2/lib/nghttp2_priority_spec.c", "third_party/nghttp2/lib/nghttp2_queue.c", "third_party/nghttp2/lib/nghttp2_ratelim.c", "third_party/nghttp2/lib/nghttp2_rcbuf.c", "third_party/nghttp2/lib/nghttp2_session.c", "third_party/nghttp2/lib/nghttp2_stream.c", "third_party/nghttp2/lib/nghttp2_submit.c", "third_party/nghttp2/lib/nghttp2_time.c", "third_party/nghttp2/lib/nghttp2_version.c", "third_party/nghttp2/lib/sfparse.c", "third_party/nghttp2/nghttp2_posix.c"]
 
 [native.linux]
 links = ["ssl", "crypto", "pthread", "z"]
@@ -47,9 +47,18 @@ checksum = "sha256:60aba8d98dc69ecdf0551978a9bdcf5abfb5894b4e2e82efc55ecf1727e23
 license = "MIT"
 vendored = "third_party/llhttp"
 
+[binding.upstreams.nghttp2]
+upstream = "nghttp2"
+version = "1.71.0"
+source = "https://github.com/nghttp2/nghttp2/releases/download/v1.71.0/nghttp2-1.71.0.tar.xz"
+checksum = "sha256:913c104df7c25bcfc8f52a322a358d503e2ca5501fbfc0808f0d8c5a62c5d99a"
+license = "MIT"
+vendored = "third_party/nghttp2"
+
 [binding.generated]
 "bindings/tinta/tinta_tcp.d.pengu" = "sha256:68931325106d60812b5c911bf3dd5855440f73a4cc04ac3a2a43a941fdd8cd0e"
-"bindings/tinta/tinta_tls.d.pengu" = "sha256:0d700bc66bed7a08844399bd6c3cc8d3506d1eee1e884850dc5d9ad994cf2d35"
+"bindings/tinta/tinta_tls.d.pengu" = "sha256:41c4b4b1448a256f4fbf1f257cb8c2f778d8d94248338844e5a3b6cbe5ba1b0b"
 "bindings/tinta/tinta_server.d.pengu" = "sha256:73c3553cccc3660974b128f05bdde1eb95495e5320c480dc8a8a28885ef796f7"
 "bindings/tinta/tinta_zlib.d.pengu" = "sha256:c2fab59dc9487a29a96927726a42a6d5b97063c86cd5fcbb97ff609420de1a28"
 "bindings/tinta/tinta_http.d.pengu" = "sha256:30e5a4054aada703aff087ed6afc17bf2f9e3f2d3f1d00d2154e9939d86781f5"
+"bindings/tinta/tinta_h2.d.pengu" = "sha256:a3aab011d4d71ab3e76cd777f6642c92d1c7669a9937892261cb7a22d8696b12"

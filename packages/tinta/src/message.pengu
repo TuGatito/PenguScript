@@ -85,12 +85,17 @@ rune Response
   _headers: Headers
   _body: Body
   _error: HttpError?
+  _trailers: Headers
 
+  -- `_trailers` es aditivo: HTTP/1.1 lo deja vacío y HTTP/2 lo rellena con
+  -- los campos recibidos tras el cuerpo. El constructor conserva sus cuatro
+  -- argumentos; `set_trailers` es interno del transporte.
   constructor(status: int, headers: Headers, body: Body, error: HttpError?)
     @_status = status
     @_headers = headers
     @_body = body
     @_error = error
+    @_trailers = headers_new()
 
 rune ResponseResult
   _response: Response?
@@ -119,16 +124,31 @@ enchanting ResponseResult
 
 enchanting Response
   with_headers = (cabeceras: Headers) -> Response
-    Response(@_status, cabeceras, @_body, @_error)
+    mut copia = Response(@_status, cabeceras, @_body, @_error)
+    copia.set_trailers(@_trailers)
+    copia
 
   with_body = (cuerpo: Body) -> Response
-    Response(@_status, @_headers, cuerpo, @_error)
+    mut copia = Response(@_status, @_headers, cuerpo, @_error)
+    copia.set_trailers(@_trailers)
+    copia
+
+  mut set_trailers = (nuevos: Headers) -> void
+    @_trailers = nuevos
 
   status = -> int
     @_status
 
   headers = -> Headers
     @_headers
+
+  -- Cabeceras de trailer recibidas tras el cuerpo. En HTTP/1.1 y en las
+  -- respuestas sin trailers es un `Headers` vacío.
+  trailers = -> Headers
+    @_trailers
+
+  trailer = (nombre: string) -> string?
+    @_trailers.get(nombre)
 
   body = -> Body
     @_body

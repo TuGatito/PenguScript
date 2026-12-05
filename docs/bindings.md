@@ -15,7 +15,9 @@ propiedad desde `tinta_tcp.c`, sin upstream nuevo. F11.B.2h añade llhttp 9.5.0
 vendorizado y el shim `tinta_http.c` para la línea inicial y las cabeceras de
 cliente y servidor. F11.B.3a añade colas acotadas, acceptor `poll` y cierre
 forzado al shim `tinta_server.c`, sin upstream nuevo; F11.B.3b conecta `umbral`
-sin shims. El reactor libuv completo sigue pendiente.**
+sin shims. F11.B.4a añade nghttp2 1.71.0 vendorizado, el shim `tinta_h2.c` para
+el cliente HTTP/2 de un solo stream y la extensión ALPN negociada del shim TLS;
+el reactor libuv completo y la multiplexación HTTP/2 siguen pendientes.**
 Este documento define qué debe demostrar un binding de PenguScript antes de
 considerarse confiable. No sustituye a `docs/ffi.md`, que explica la mecánica
 de `.d.pengu`, `pengu bindgen` y el codegen; aquí se fija qué se puede
@@ -312,7 +314,20 @@ lecturas con `shutdown`; F11.B.3b no añade shims. No se incorpora libuv ni un
 upstream nuevo: el reactor no bloqueante completo sigue pendiente y se
 documenta como límite. `bindings/tinta/tinta_server.d.pengu` se regenera con
 `pengu bindgen` y su SHA-256 se actualiza en `[binding.generated]`; la API
-pública no expone `raw<T>`, `unsafe` ni `extern`.
+pública no expone `raw<T>`, `unsafe` ni `extern`. F11.B.4a añade
+`[binding.upstreams.nghttp2]` con nghttp2 1.71.0, licencia `MIT` y
+`vendored = "third_party/nghttp2"`; se audita como árbol vendorizado íntegro.
+El shim `native/src/tinta_h2.c` usa nghttp2 para HEADERS/DATA, HPACK, SETTINGS,
+flow control, trailers, GOAWAY y RST_STREAM, y se fija en
+`bindings/tinta/tinta_h2.d.pengu`. El shim TLS amplía su resultado con el ALPN
+negociado y una función `tinta_tls_connect_negotiated` para exigir `h2` o
+aceptar `h2,http/1.1`; el ALPN `http/1.1` histórico se conserva. La release
+oficial de nghttp2 espera un `config.h` generado; `third_party/nghttp2/nghttp2_posix.c`
+es un envoltorio de build de este paquete que declara las funciones POSIX de
+red que ese `config.h` habría activado, sin modificar las fuentes de `lib/`.
+`licenses/nghttp2.txt`, `COPYING` y `NOTICE` conservan la atribución. La API
+pública no expone punteros, `raw<T>`, `unsafe` ni `extern`; el handle de
+respuesta se valida por generación y se libera con `tinta_h2_close`.
 
 ## 3. `.d.pengu` reproducible y `bindgen --check`
 
@@ -545,9 +560,10 @@ Además:
   árboles `vendored` y los `.d.pengu` declarados; no inspecciona cabeceras
   nativas, ABI ni símbolos.
 - La metadata `[binding.upstreams.<id>]` está implementada en F11.B.1.1 y
-  `tinta` la usa desde F11.B.1.2b para OpenSSL 3, desde F11.B.2b para zlib y
-  desde F11.B.2h para llhttp; el checksum de OpenSSL y zlib es declarativo
-  porque no hay árbol vendorizado, y el de llhttp es el árbol vendorizado real.
+  `tinta` la usa desde F11.B.1.2b para OpenSSL 3, desde F11.B.2b para zlib,
+  desde F11.B.2h para llhttp y desde F11.B.4a para nghttp2; el checksum de
+  OpenSSL y zlib es declarativo porque no hay árbol vendorizado, y el de llhttp
+  y nghttp2 es el árbol vendorizado real.
 - Sin `vendored`, el checksum del upstream es declarativo: no se descarga ni se
   verifica contra el artefacto remoto.
 - El checksum del árbol usa el mismo recorrido que `pengu.lock`: excluye

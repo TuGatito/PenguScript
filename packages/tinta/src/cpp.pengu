@@ -1,18 +1,21 @@
 realm tinta
 
--- Capa C++ de `tinta`: núcleo portable, cliente HTTP/1.1 nativo con cookies de
--- sesión y pool keep-alive, y servidor HTTP/1.1 básico.
+-- Capa C++ de `tinta`: núcleo portable, cliente HTTP/1.1 y HTTP/2 nativo con
+-- cookies de sesión y pool keep-alive, y servidor HTTP/1.1 básico.
 --
 -- El cliente usa el shim TCP de `native/src/tinta_tcp.c`, el shim TLS de
 -- `native/src/tinta_tls.c`, el shim zlib de `native/src/tinta_zlib.c`, el
 -- parser HTTP/1.1 de `native/src/tinta_http.c` sobre llhttp 9.5.0 y la capa de
 -- `client_support.pengu`; el pool de `pool.pengu` reutiliza esos handles dentro
 -- de una `ClientSession` y `client_stream.pengu` entrega el cuerpo por bloques
--- con `ResponseStream`. El servidor usa el shim POSIX de
+-- con `ResponseStream`. F11.B.4a añade el cliente HTTP/2 de un solo stream
+-- sobre `native/src/tinta_h2.c` y nghttp2 1.71.0, explícito con
+-- `Client.with_http2`, con ALPN `h2`, fallback opcional a HTTP/1.1 y h2c de
+-- conocimiento previo. El servidor usa el shim POSIX de
 -- `native/src/tinta_server.c`, el mismo parser llhttp y `server_support.pengu`.
 -- Hay proxy HTTP para `http://` y túneles `CONNECT` con TLS de extremo a extremo
--- para `https://`; no hay TLS contra el proxy (`Https`), servidor TLS, HTTP/2,
--- HTTP/3, ni cookie jar o pool globales.
+-- para `https://`; no hay TLS contra el proxy (`Https`), servidor TLS, servidor
+-- HTTP/2, multiplexación, HTTP/3, ni cookie jar o pool globales.
 
 invoke "./tinta"
 invoke "./client_types"
@@ -24,6 +27,9 @@ invoke "./stream"
 invoke "./zlib_native"
 invoke "./pool_types"
 invoke "./pool"
+invoke "./http2_types"
+invoke "./h2_native"
+invoke "./http2"
 invoke "./client_support"
 invoke "./client"
 invoke "./server_types"

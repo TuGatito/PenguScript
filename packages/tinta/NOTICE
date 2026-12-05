@@ -25,14 +25,24 @@ Licencia: MIT (texto en licenses/llhttp.txt y third_party/llhttp/LICENSE)
 Fuente:   https://github.com/nodejs/llhttp/releases/tag/release/v9.5.0
 Autor:    Fedor Indutny y colaboradores de Node.js
 
+Upstream: nghttp2
+Versión:  1.71.0 (árbol vendorizado en third_party/nghttp2)
+Licencia: MIT (texto en licenses/nghttp2.txt y third_party/nghttp2/COPYING)
+Fuente:   https://github.com/nghttp2/nghttp2/releases/download/v1.71.0/nghttp2-1.71.0.tar.xz
+Tarball:  sha256:c0f55121d88650e4b9227aec28cebaf664d2417ca60fe70be0f8d38829f52116
+Autor:    Tatsuhiro Tsujikawa y colaboradores de nghttp2
+
 El paquete no vendoriza los árboles de OpenSSL ni de zlib: enlaza las
 bibliotecas del sistema con `links = ["ssl", "crypto", "pthread", "z"]` en
 Linux y `links = ["ssl", "crypto", "z"]` en macOS. La versión y el checksum de
 `[binding.upstreams.openssl]` y `[binding.upstreams.zlib]` fijan la referencia
 mínima de cada API; `pengu audit` los reporta como declarativos porque no hay
-árbol vendorizado. llhttp sí se vendoriza para que el parser HTTP/1.1 sea
-reproducible y auditables sus fuentes; `[binding.upstreams.llhttp]` fija el
-checksum del árbol completo.
+árbol vendorizado. llhttp y nghttp2 sí se vendorizan para que el parser HTTP/1.1
+y el cliente HTTP/2 sean reproducibles y auditables sus fuentes;
+`[binding.upstreams.llhttp]` y `[binding.upstreams.nghttp2]` fijan el checksum
+del árbol completo. `third_party/nghttp2/nghttp2_posix.c` es un envoltorio de
+build de este paquete que declara `htonl`/`ntohl` como haría el `config.h`
+generado por upstream; las fuentes de `third_party/nghttp2/lib` no se modifican.
 
 Los fixtures de `tests/fixtures/tls-expired/` y la PKI de
 `packages/sello-tls/tests/fixtures/tls/` son certificados de prueba, no
@@ -49,3 +59,8 @@ Copyright Fedor Indutny, distributed under the MIT license. The vendored
 sources live in third_party/llhttp and their license texts in
 third_party/llhttp/LICENSE, third_party/llhttp/LICENSE-MIT and
 licenses/llhttp.txt.
+
+This product includes nghttp2 1.71.0 (https://github.com/nghttp2/nghttp2),
+Copyright Tatsuhiro Tsujikawa and nghttp2 contributors, distributed under the
+MIT license. The vendored sources live in third_party/nghttp2 and their license
+text in third_party/nghttp2/COPYING and licenses/nghttp2.txt.

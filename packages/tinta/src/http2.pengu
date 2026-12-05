@@ -1,0 +1,179 @@
+realm tinta
+
+-- Intercambio HTTP/2 de una petición de `tinta` (F11.B.4a).
+--
+-- Construye el bloque de cabeceras que espera el shim nativo, valida las
+-- cabeceras prohibidas por HTTP/2 y convierte la respuesta en el `Response`
+-- común. No sigue redirects ni gestiona cookies: eso lo hace el cliente antes
+-- y después de este intercambio. El transporte ya está conectado; aquí no se
+-- abre ni se cierra ninguna conexión y solo se usa un stream.
+
+invoke "std/string"
+invoke "std/vector"
+invoke "./base"
+invoke "./body"
+invoke "./headers"
+invoke "./message"
+invoke "./url"
+invoke "./client_types"
+invoke "./http2_types"
+invoke "./h2_native"
+
+rune H2PrepareResult
+  _headers: Headers
+  _error: HttpError?
+  _ok: bool
+
+  constructor(headers: Headers, error: HttpError?, ok: bool)
+    @_headers = headers
+    @_error = error
+    @_ok = ok
+
+enchanting H2PrepareResult
+  is_ok = -> bool
+    @_ok
+
+  is_err = -> bool
+    not @_ok
+
+  headers = -> Headers
+    @_headers
+
+  error = -> HttpError
+    @_error.value_or(HttpError(HttpErrorKind::InvalidRequest, "la preparación HTTP/2 falló", ""))
+
+h2_authority = (url: Url) -> string
+  mut servidor = url.host_name()
+  if url.explicit_port().is_some() and url.port() != default_port(url.scheme())
+    servidor += ":#{url.port()}"
+  servidor
+
+h2_path = (url: Url) -> string
+  mut camino = url.path()
+  if camino.is_empty()
+    camino = "/"
+  if not url.query().is_empty()
+    camino += "?" + url.query()
+  camino
+
+h2_forbidden = (nombre: string) -> bool
+  if nombre == "connection" or nombre == "proxy-connection"
+    return true
+  if nombre == "keep-alive" or nombre == "upgrade" or nombre == "host"
+    return true
+  false
+
+h2_prepare_headers = (base: Headers, extra: Headers, url: Url, cuerpo: Body, compresion: bool) -> H2PrepareResult
+  mut salida = headers_new()
+  for entrada in base.entries()
+    nombre = entrada.name().to_lower()
+    if h2_forbidden(nombre)
+      continue
+    if nombre == "content-length"
+      continue
+    if nombre == "transfer-encoding" or nombre == "expect"
+      return H2PrepareResult(headers_new(), HttpError(HttpErrorKind::InvalidRequest, "HTTP/2 no admite Transfer-Encoding ni Expect", nombre), false)
+    if nombre == "proxy-authorization"
+      return H2PrepareResult(headers_new(), HttpError(HttpErrorKind::InvalidRequest, "la autenticación de proxy no está soportada", nombre), false)
+    if nombre == "te" and entrada.value().trim().to_lower() != "trailers"
+      return H2PrepareResult(headers_new(), HttpError(HttpErrorKind::InvalidRequest, "HTTP/2 solo admite TE: trailers", entrada.value()), false)
+    agregado = salida.add(nombre, entrada.value())
+    if agregado.is_err()
+      return H2PrepareResult(headers_new(), agregado.error(), false)
+  for entrada in extra.entries()
+    nombre = entrada.name().to_lower()
+    if h2_forbidden(nombre)
+      continue
+    if nombre == "content-length"
+      continue
+    if nombre == "transfer-encoding" or nombre == "expect"
+      return H2PrepareResult(headers_new(), HttpError(HttpErrorKind::InvalidRequest, "HTTP/2 no admite Transfer-Encoding ni Expect", nombre), false)
+    if nombre == "proxy-authorization"
+      return H2PrepareResult(headers_new(), HttpError(HttpErrorKind::InvalidRequest, "la autenticación de proxy no está soportada", nombre), false)
+    if nombre == "te" and entrada.value().trim().to_lower() != "trailers"
+      return H2PrepareResult(headers_new(), HttpError(HttpErrorKind::InvalidRequest, "HTTP/2 solo admite TE: trailers", entrada.value()), false)
+    agregado = salida.add(nombre, entrada.value())
+    if agregado.is_err()
+      return H2PrepareResult(headers_new(), agregado.error(), false)
+  if not salida.has("accept-encoding")
+    if compresion
+      fijado = salida.set("accept-encoding", "gzip, deflate")
+      if fijado.is_err()
+        return H2PrepareResult(headers_new(), fijado.error(), false)
+    else
+      fijado = salida.set("accept-encoding", "identity")
+      if fijado.is_err()
+        return H2PrepareResult(headers_new(), fijado.error(), false)
+  largo = int::try_from(body_len(cuerpo)).value_or(0)
+  if largo > 0 and not salida.has("content-type")
+    tipo = body_content_type(cuerpo)
+    if not tipo.is_empty()
+      agregado = salida.add("content-type", tipo)
+      if agregado.is_err()
+        return H2PrepareResult(headers_new(), agregado.error(), false)
+  H2PrepareResult(salida, none, true)
+
+h2_header_block = (cabeceras: Headers) -> string
+  mut texto = ""
+  for entrada in cabeceras.entries()
+    texto += "#{entrada.name().to_lower()}: #{entrada.value()}\n"
+  texto
+
+h2_header_block_size = (cabeceras: Headers) -> int
+  mut total = 0
+  for entrada in cabeceras.entries()
+    total += #entrada.name() + #entrada.value() + 32
+  total
+
+-- Parsea `name: value\n` devuelto por el shim. Un nombre o valor inválido no
+-- se convierte en cabecera: la respuesta completa es inválida.
+h2_parse_headers = (texto: string) -> Headers?
+  mut salida = headers_new()
+  for linea in texto.split("\n")
+    if linea.is_empty()
+      continue
+    separador = linea.find(": ")
+    if separador.is_none()
+      return none
+    nombre = linea.substr(0, separador.value()).to_lower()
+    valor = linea.substr(separador.value() + 2, #linea - separador.value() - 2)
+    if not valid_header_name(nombre)
+      return none
+    if not valid_header_value(valor)
+      return none
+    agregado = salida.add(nombre, valor)
+    if agregado.is_err()
+      return none
+  salida
+
+-- `transport` es 0 (TCP/h2c) o 1 (TLS/h2). El llamador ya validó el esquema y
+-- la configuración de proxy. `handle` pertenece al transporte conectado.
+http2_exchange = (transport: int, handle: int64_t, metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, compresion: bool, timeout_ms: int, max_body: size_t, max_header: size_t, opciones: Http2Options) -> ClientResult
+  if transport == 0 and url.scheme() != "http"
+    return ClientResult( none, HttpError(HttpErrorKind::Http2Unsupported, "h2c con conocimiento previo solo se admite sobre http://", url.scheme()))
+  if transport == 1 and url.scheme() != "https"
+    return ClientResult( none, HttpError(HttpErrorKind::Http2Unsupported, "HTTP/2 sobre TLS requiere https://", url.scheme()))
+  preparadas = h2_prepare_headers(base, extra, url, cuerpo, compresion)
+  if preparadas.is_err()
+    return ClientResult( none, preparadas.error())
+  cabeceras = preparadas.headers()
+  tamano = h2_header_block_size(cabeceras)
+  if size_t::try_from(tamano).value_or(size_t::from(0)) > max_header
+    return ClientResult( none, HttpError(HttpErrorKind::HeaderTooLarge, "las cabeceras de la petición HTTP/2 superan el límite", "#{tamano} bytes"))
+  datos = body_as_bytes(cuerpo)
+  mut cuerpo_bytes = vector<uint8_t>[]
+  if datos.is_some()
+    cuerpo_bytes = datos.value()
+  bloque = h2_header_block(cabeceras)
+  respuesta = h2_request(transport, handle, metodo.name(), url.scheme(), h2_authority(url), h2_path(url), bloque, cuerpo_bytes, max_header, max_body, timeout_ms, opciones.max_concurrent_streams(), opciones.initial_window_bytes())
+  if respuesta.is_err()
+    return ClientResult( none, respuesta.error())
+  cabeceras_respuesta = h2_parse_headers(respuesta.headers())
+  if cabeceras_respuesta.is_none()
+    return ClientResult( none, HttpError(HttpErrorKind::InvalidResponse, "las cabeceras de la respuesta HTTP/2 no son válidas", ""))
+  trailers = h2_parse_headers(respuesta.trailers())
+  if trailers.is_none()
+    return ClientResult( none, HttpError(HttpErrorKind::InvalidResponse, "los trailers de la respuesta HTTP/2 no son válidos", ""))
+  mut respuesta_final = Response(respuesta.status(), cabeceras_respuesta.value(), Body::Bytes(respuesta.body()), none)
+  respuesta_final.set_trailers(trailers.value())
+  ClientResult(respuesta_final, none)

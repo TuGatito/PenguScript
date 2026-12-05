@@ -41,6 +41,8 @@ typedef struct tinta_tls_connect_result {
   int kind;
   /* Identificador opaco del stream; 0 si la conexión falló. */
   int64_t handle;
+  /* Protocolo ALPN negociado: 0 ninguno, 1 http/1.1, 2 h2, 3 otro. */
+  int protocol;
 } tinta_tls_connect_result;
 
 typedef struct tinta_tls_read_result {
@@ -80,6 +82,26 @@ enum {
   TINTA_TLS_INVALID_ALPN = 17,
   TINTA_TLS_ALPN_MISMATCH = 18
 };
+
+enum {
+  TINTA_TLS_ALPN_NONE = 0,
+  TINTA_TLS_ALPN_HTTP1 = 1,
+  TINTA_TLS_ALPN_H2 = 2,
+  TINTA_TLS_ALPN_OTHER = 3
+};
+
+/*
+ * Conecta y hace el handshake TLS aceptando solo los protocolos ALPN de
+ * `accept` (lista separada por comas) y exigiendo selección salvo que
+ * `allow_no_alpn` sea distinto de cero. `protocol` del resultado distingue
+ * `http/1.1`, `h2`, ningún ALPN u otro. La verificación del certificado y del
+ * nombre sigue siendo obligatoria. `tinta_tls_connect` conserva la semántica
+ * histórica: acepta solo `http/1.1` y tolera que el servidor no elija ALPN.
+ */
+tinta_tls_connect_result tinta_tls_connect_negotiated(
+    const char *host, size_t host_len, int port, const char *ca_file,
+    size_t ca_len, const char *alpn, size_t alpn_len, const char *accept,
+    size_t accept_len, int allow_no_alpn, int timeout_ms);
 
 /*
  * Conecta y hace el handshake TLS como cliente.

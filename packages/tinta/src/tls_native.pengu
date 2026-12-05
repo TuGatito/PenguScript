@@ -10,6 +10,7 @@ realm tinta
 
 invoke "std/encoding"
 invoke "std/ffi"
+invoke "std/assert"
 invoke "std/int"
 invoke "std/vector"
 invoke "../bindings/tinta/tinta_tls"
@@ -123,6 +124,58 @@ connect_tls_stream = (servidor: string, port: int, ca_file: string, alpn: string
   if resultado.ok == 0
     return TcpConnectResult(0, tls_error(resultado.kind), false)
   TcpConnectResult(resultado.handle, none, true)
+
+const TLS_ALPN_NONE = 0
+const TLS_ALPN_HTTP1 = 1
+const TLS_ALPN_H2 = 2
+const TLS_ALPN_OTHER = 3
+
+-- Resultado de una conexión TLS con ALPN negociado. `protocol` distingue
+-- `http/1.1` (1), `h2` (2), ningún ALPN (0) u otro (3).
+rune TlsNegotiatedResult
+  _handle: int64_t
+  _protocol: int
+  _error: HttpError?
+  _ok: bool
+
+  constructor(handle: int64_t, protocol: int, error: HttpError?, ok: bool)
+    @_handle = handle
+    @_protocol = protocol
+    @_error = error
+    @_ok = ok
+
+enchanting TlsNegotiatedResult
+  is_ok = -> bool
+    @_ok
+
+  is_err = -> bool
+    not @_ok
+
+  handle = -> int64_t
+    if not @_ok
+      assert::fail("TlsNegotiatedResult::handle sobre un error")
+    @_handle
+
+  protocol = -> int
+    @_protocol
+
+  error = -> HttpError
+    if @_ok
+      assert::fail("TlsNegotiatedResult::error sobre un valor")
+    @_error.value()
+
+-- Conecta con TLS aceptando solo `accept` (lista separada por comas) y
+-- devolviendo el ALPN realmente negociado. `allow_no_alpn` permite el caso sin
+-- selección para la política de fallback; la verificación del certificado y del
+-- nombre sigue siendo obligatoria.
+connect_tls_negotiated = (servidor: string, port: int, ca_file: string, alpn: string, accept: string, allow_no_alpn: bool, timeout_ms: int) -> TlsNegotiatedResult
+  mut permitir = 0
+  if allow_no_alpn
+    permitir = 1
+  resultado = tinta_native::tinta_tls_connect_negotiated(servidor, #servidor, port, ca_file, #ca_file, alpn, #alpn, accept, #accept, permitir, timeout_ms)
+  if resultado.ok == 0
+    return TlsNegotiatedResult(0, TLS_ALPN_NONE, tls_error(resultado.kind), false)
+  TlsNegotiatedResult(resultado.handle, resultado.protocol, none, true)
 
 -- Hace el handshake TLS sobre un TCP ya conectado y transfiere la propiedad
 -- del descriptor del shim TCP al shim TLS. `handle` deja de ser válido aunque

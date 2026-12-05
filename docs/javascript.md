@@ -283,8 +283,17 @@ un proxy HTTP, pero solo en el transporte C++; el tipo `Proxy` y su matching
 siguen compilando en JavaScript. Un programa que use el cliente C++ con proxy
 sigue respondiendo `E0812` con `--target js`; no hay un `CONNECT` JavaScript ni
 se simula TLS en el navegador. **F11.B.2h** añade llhttp 9.5.0 solo al
-transporte C++; el núcleo portable y el backend JavaScript no cambian y siguen
-sin socket, TLS crudo, HTTP/2 ni HTTP/3.
+transporte C++; el núcleo portable y el backend JavaScript no cambian.
+**F11.B.4a** añade el cliente HTTP/2 nativo sobre nghttp2 1.71.0, también solo
+en C++. `Http2Mode`, `Http2Options`, `Client.with_http2`, `Client.http2`,
+`Response.trailers`, `Response.trailer` y el transporte HTTP/2 no existen en
+JavaScript: un programa que pida `invoke "tinta/cpp"` con `--target js`
+responde `E0812` antes del codegen. No hay h2c, ALPN, multiplexación ni un
+cliente HTTP/2 simulado en el navegador; la alternativa documentada es
+`fetch`/`Promise`, que negocia lo que el host permita sin exponer trailers ni
+streams de `tinta`. El núcleo portable conserva los nombres de error
+`http2_unsupported`, `http2_goaway` y `http2_stream_reset` y el campo de
+trailers de `Response`, pero no implementa transporte.
 
 El servidor HTTP no existe en JavaScript. Las APIs de servidor (`server`,
 `ServerConfig`, `Server`, `accept_request`, `serve`, `serve_until`, `shutdown`

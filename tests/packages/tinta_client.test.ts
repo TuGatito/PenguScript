@@ -1648,7 +1648,7 @@ describe("tinta cliente HTTP/1.1 (F11.B.1.2a/B.1.2b/B.2a/B.2b/B.2c/B.2d/B.2e/B.2
           prefix: "tinta_tls",
           queries: [
             { type: "tinta_tls_status", fields: ["ok", "kind", "needed"] },
-            { type: "tinta_tls_connect_result", fields: ["ok", "kind", "handle"] },
+            { type: "tinta_tls_connect_result", fields: ["ok", "kind", "handle", "protocol"] },
             { type: "tinta_tls_read_result", fields: ["ok", "kind", "needed", "eof"] },
             { type: "tinta_tls_write_result", fields: ["ok", "kind", "written"] },
           ],
@@ -1662,6 +1662,7 @@ describe("tinta cliente HTTP/1.1 (F11.B.1.2a/B.1.2b/B.2a/B.2b/B.2c/B.2d/B.2e/B.2
             "  ok: int",
             "  kind: int",
             "  handle: int64_t",
+            "  protocol: int",
             "",
             "rune tinta_tls_read_result",
             "  ok: int",

@@ -1,0 +1,20 @@
+invoke "std/int"
+invoke "std/os"
+invoke "std/string"
+invoke "std/test"
+invoke "../src/cpp"
+
+-- RST_STREAM aislado (F11.B.4a). El servidor h2c de fixture cierra el stream
+-- con NGHTTP2_INTERNAL_ERROR; el cliente debe devolver un error de transporte
+-- `http2_stream_reset`, no truncar ni fingir una respuesta.
+
+main = ->
+  argumentos = os::args()
+  if argumentos.size() < size_t::from(2)
+    test::is_true( false, "faltan argumentos: <puerto>")
+  puerto = argumentos[1].to_int().value_or(0)
+  cliente = tinta::client().with_base_url("http://127.0.0.1:#{puerto}").with_http2(tinta::http2_prior_knowledge())
+  respuesta = cliente.get("/reset")
+  test::is_true(respuesta.is_err(), "RST_STREAM es error")
+  test::equal<string>(respuesta.error().kind().name(), "http2_stream_reset", "RST_STREAM kind")
+  test::is_true( true, "RST_STREAM ok")
