@@ -14,12 +14,14 @@ rune Request
   _url: Url
   _headers: Headers
   _body: Body
+  _version: string
 
   constructor(method: Method, url: Url, headers: Headers, body: Body)
     @_method = method
     @_url = url
     @_headers = headers
     @_body = body
+    @_version = "HTTP/1.1"
 
 rune RequestResult
   _request: Request?
@@ -64,6 +66,19 @@ enchanting Request
 
   body = -> Body
     @_body
+
+  -- Versión HTTP de la petición. El cliente emite siempre `HTTP/1.1`; el
+  -- servidor conserva la versión recibida en la línea de petición.
+  version = -> string
+    @_version
+
+  -- Ruta sin query, tomada de la URL asociada.
+  path = -> string
+    @_url.path()
+
+  -- Query sin `?`, vacía si no hay.
+  query = -> string
+    @_url.query()
 
 rune Response
   _status: int

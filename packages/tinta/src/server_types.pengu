@@ -1,0 +1,289 @@
+realm tinta
+
+-- Tipos del servidor HTTP/1.1 de `tinta` (F11.B.1.2c).
+--
+-- `ServerConfig` es configuración explícita; `Server` vive en `server.pengu`.
+-- Los resultados no lanzan excepciones: un timeout de `accept`, un error de
+-- parseo o un fallo de transporte se distinguen sin inventar un `Request`.
+
+invoke "std/assert"
+invoke "std/int"
+invoke "./tinta"
+
+const SERVER_DEFAULT_HOST = "127.0.0.1"
+const SERVER_DEFAULT_PORT = 8080
+const SERVER_DEFAULT_BACKLOG = 128
+const SERVER_DEFAULT_TIMEOUT_MS = 30000
+const SERVER_DEFAULT_MAX_HEADER = 65536
+const SERVER_DEFAULT_MAX_BODY = 16777216
+
+rune ServerConfig
+  _host: string
+  _port: int
+  _backlog: int
+  _timeout_ms: int
+  _max_header: size_t
+  _max_body: size_t
+  _keep_alive: bool
+
+  constructor(servidor: string = "127.0.0.1", port: int = 8080, backlog: int = 128, timeout_ms: int = 30000, max_header: size_t = size_t::from(65536), max_body: size_t = size_t::from(16777216), keep_alive: bool = false)
+    @_host = servidor
+    @_port = port
+    @_backlog = backlog
+    @_timeout_ms = timeout_ms
+    @_max_header = max_header
+    @_max_body = max_body
+    @_keep_alive = keep_alive
+
+enchanting ServerConfig
+  host_name = -> string
+    @_host
+
+  port = -> int
+    @_port
+
+  backlog = -> int
+    @_backlog
+
+  timeout_ms = -> int
+    @_timeout_ms
+
+  max_header_bytes = -> size_t
+    @_max_header
+
+  max_body_bytes = -> size_t
+    @_max_body
+
+  -- Se acepta en la configuración, pero B.1.2c cierra la conexión después de
+  -- cada respuesta. La reutilización queda para B.1.2d/B.3.
+  keep_alive = -> bool
+    @_keep_alive
+
+  with_host = (servidor: string) -> ServerConfig
+    ServerConfig(servidor, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive)
+
+  with_port = (port: int) -> ServerConfig
+    ServerConfig(@_host, port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive)
+
+  with_backlog = (backlog: int) -> ServerConfig
+    ServerConfig(@_host, @_port, backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive)
+
+  with_timeout = (timeout_ms: int) -> ServerConfig
+    ServerConfig(@_host, @_port, @_backlog, timeout_ms, @_max_header, @_max_body, @_keep_alive)
+
+  with_max_header = (bytes: size_t) -> ServerConfig
+    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, bytes, @_max_body, @_keep_alive)
+
+  with_max_body = (bytes: size_t) -> ServerConfig
+    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, bytes, @_keep_alive)
+
+  with_keep_alive = (activo: bool) -> ServerConfig
+    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, activo)
+
+-- Configuración por defecto: 127.0.0.1:8080, backlog 128, 30 s, 64 KiB de
+-- cabeceras, 16 MiB de cuerpo y sin keep-alive real.
+server_config = -> ServerConfig
+  ServerConfig(SERVER_DEFAULT_HOST, SERVER_DEFAULT_PORT, SERVER_DEFAULT_BACKLOG, SERVER_DEFAULT_TIMEOUT_MS, size_t::from(SERVER_DEFAULT_MAX_HEADER), size_t::from(SERVER_DEFAULT_MAX_BODY), false)
+
+validate_server_config = (config: ServerConfig) -> HttpError?
+  if config.host_name().is_empty()
+    return HttpError(HttpErrorKind::InvalidHost, "el host del servidor no puede estar vacío", "")
+  if config.port() < 0 or config.port() > 65535
+    return HttpError(HttpErrorKind::InvalidPort, "el puerto del servidor debe estar entre 0 y 65535", "#{config.port()}")
+  if config.backlog() <= 0 or config.backlog() > 1024
+    return HttpError(HttpErrorKind::InvalidLimit, "el backlog del servidor debe estar entre 1 y 1024", "#{config.backlog()}")
+  if config.timeout_ms() <= 0 or config.timeout_ms() > 600000
+    return HttpError(HttpErrorKind::InvalidTimeout, "el timeout del servidor debe estar entre 1 y 600000 ms", "#{config.timeout_ms()}")
+  if config.max_header_bytes() == size_t::from(0)
+    return HttpError(HttpErrorKind::InvalidLimit, "el límite de cabeceras debe ser mayor que cero", "0")
+  if config.max_body_bytes() == size_t::from(0)
+    return HttpError(HttpErrorKind::InvalidLimit, "el límite de cuerpo debe ser mayor que cero", "0")
+  none
+
+rune ServerBindResult
+  _handle: int64_t
+  _port: int
+  _error: HttpError?
+  _ok: bool
+
+  constructor(handle: int64_t, port: int, error: HttpError?, ok: bool)
+    @_handle = handle
+    @_port = port
+    @_error = error
+    @_ok = ok
+
+enchanting ServerBindResult
+  is_ok = -> bool
+    @_ok
+
+  is_err = -> bool
+    not @_ok
+
+  handle = -> int64_t
+    if not @_ok
+      assert::fail("ServerBindResult::handle sobre un error")
+    @_handle
+
+  local_port = -> int
+    if not @_ok
+      assert::fail("ServerBindResult::local_port sobre un error")
+    @_port
+
+  error = -> HttpError
+    if @_ok
+      assert::fail("ServerBindResult::error sobre un valor")
+    @_error.value()
+
+rune ServerConnectionResult
+  _handle: int64_t
+  _error: HttpError?
+  _timed_out: bool
+  _ok: bool
+
+  constructor(handle: int64_t, error: HttpError?, timed_out: bool, ok: bool)
+    @_handle = handle
+    @_error = error
+    @_timed_out = timed_out
+    @_ok = ok
+
+enchanting ServerConnectionResult
+  is_ok = -> bool
+    @_ok
+
+  is_err = -> bool
+    not @_ok and not @_timed_out
+
+  is_timed_out = -> bool
+    @_timed_out
+
+  handle = -> int64_t
+    if not @_ok
+      assert::fail("ServerConnectionResult::handle sin conexión")
+    @_handle
+
+  error = -> HttpError
+    if @_ok or @_timed_out
+      assert::fail("ServerConnectionResult::error sin error")
+    @_error.value()
+
+rune ServerAcceptResult
+  _request: Request?
+  _error: HttpError?
+  _timed_out: bool
+
+  constructor(request: Request?, error: HttpError?, timed_out: bool)
+    @_request = request
+    @_error = error
+    @_timed_out = timed_out
+
+enchanting ServerAcceptResult
+  is_ok = -> bool
+    @_request.is_some()
+
+  is_err = -> bool
+    @_error.is_some()
+
+  is_timed_out = -> bool
+    @_timed_out
+
+  value = -> Request
+    if @_request.is_none()
+      assert::fail("ServerAcceptResult::value sin petición")
+    @_request.value()
+
+  request = -> Request?
+    @_request
+
+  error = -> HttpError
+    if @_error.is_none()
+      assert::fail("ServerAcceptResult::error sin error")
+    @_error.value()
+
+rune ServerRequestLine
+  _method: Method?
+  _target: string
+  _version: string
+  _error: HttpError?
+
+  constructor(method: Method?, target: string, version: string, error: HttpError?)
+    @_method = method
+    @_target = target
+    @_version = version
+    @_error = error
+
+enchanting ServerRequestLine
+  is_ok = -> bool
+    @_error.is_none() and @_method.is_some()
+
+  is_err = -> bool
+    @_error.is_some()
+
+  method = -> Method
+    if @_method.is_none()
+      assert::fail("ServerRequestLine::method sin método")
+    @_method.value()
+
+  target = -> string
+    @_target
+
+  version = -> string
+    @_version
+
+  error = -> HttpError
+    if @_error.is_none()
+      assert::fail("ServerRequestLine::error sin error")
+    @_error.value()
+
+rune ServerParseResult
+  _request: Request?
+  _error: HttpError?
+
+  constructor(request: Request?, error: HttpError?)
+    @_request = request
+    @_error = error
+
+enchanting ServerParseResult
+  is_ok = -> bool
+    @_request.is_some()
+
+  is_err = -> bool
+    @_error.is_some()
+
+  value = -> Request
+    if @_request.is_none()
+      assert::fail("ServerParseResult::value sin petición")
+    @_request.value()
+
+  request = -> Request?
+    @_request
+
+  error = -> HttpError
+    if @_error.is_none()
+      assert::fail("ServerParseResult::error sin error")
+    @_error.value()
+
+-- Estado HTTP recomendado para un error de parseo/transporte del servidor.
+-- El handler decide si lo usa; `tinta` no envía respuestas por su cuenta.
+server_status_for_error = (kind: HttpErrorKind) -> int
+  if kind == HttpErrorKind::HeaderTooLarge
+    return 431
+  if kind == HttpErrorKind::BodyTooLarge
+    return 413
+  if kind == HttpErrorKind::ChunkedUnsupported
+    return 501
+  if kind == HttpErrorKind::UnsupportedMethod
+    return 501
+  if kind == HttpErrorKind::Timeout
+    return 408
+  if kind == HttpErrorKind::Closed
+    return 400
+  if kind == HttpErrorKind::TlsUnsupported
+    return 400
+  400
+
+-- Respuesta de error mínima y determinista, en texto plano. El cuerpo incluye
+-- el código estable para que el cliente no tenga que adivinar la causa.
+server_error_response = (fallo: HttpError) -> Response
+  base = response_new(server_status_for_error(fallo.kind())).value()
+  con_tipo = response_with_header(base, "Content-Type", "text/plain; charset=utf-8").value()
+  con_tipo.with_body(text_body("#{fallo.kind().name()}: #{fallo.message()}"))

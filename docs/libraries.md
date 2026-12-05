@@ -3,8 +3,8 @@
 Estado: **F10.7 completado; F11.A completada; F11.B.0 completado: contrato de
 `tinta` completa; F11.B.1.1 completado: metadata multi-upstream y auditoría por
 upstream; F11.B.1.2a completado: cliente HTTP/1.1 nativo sin TLS; F11.B.1.2b
-completado: TLS cliente con OpenSSL; servidor, HTTP/2 y HTTP/3 quedan para
-F11.B.1.2c–F11.B.6**.
+completado: TLS cliente con OpenSSL; F11.B.1.2c completado: servidor HTTP/1.1
+básico en C++/POSIX; HTTP/2 y HTTP/3 quedan para F11.B.4–F11.B.6**.
 F8 fijó la constitución
 del ecosistema: qué es una librería pura, un binding y una capa híbrida. F10.0
 clasifica las familias oficiales de la fase 10, su inclusión condicional y el
@@ -1256,15 +1256,18 @@ F11.B deberá fijar versión/checksum si introduce un binding.
 
 ### 10.11 Fase 11.B — contrato de `tinta` completa
 
-Estado: **F11.B.0 completado; F11.B.1.2a y F11.B.1.2b implementados**. B.0 fija
-el contrato, la arquitectura, la paridad funcional, las licencias y la metadata
-de `tinta` completa. B.1.2a convierte `packages/tinta` en `kind = "hybrid"`,
-añade el shim TCP POSIX, el cliente HTTP/1.1 nativo y reclasifica `umbral` como
-híbrido. B.1.2b añade TLS cliente sobre OpenSSL 3 con verificación de cadena y
-nombre siempre activa, SNI, CA del sistema o archivo PEM, ALPN y los mismos
-timeouts y límites. **No implementa servidor, HTTP/2, HTTP/3, WebSocket, SSE,
-redirects, cookies, proxy, pooling ni chunked.** El núcleo portable de F11.A
-sigue compilando en C++ y JavaScript; el cliente nativo es solo C++.
+Estado: **F11.B.0 completado; F11.B.1.2a, F11.B.1.2b y F11.B.1.2c
+implementados**. B.0 fija el contrato, la arquitectura, la paridad funcional,
+las licencias y la metadata de `tinta` completa. B.1.2a convierte
+`packages/tinta` en `kind = "hybrid"`, añade el shim TCP POSIX, el cliente
+HTTP/1.1 nativo y reclasifica `umbral` como híbrido. B.1.2b añade TLS cliente
+sobre OpenSSL 3 con verificación de cadena y nombre siempre activa, SNI, CA del
+sistema o archivo PEM, ALPN y los mismos timeouts y límites. B.1.2c añade un
+servidor HTTP/1.1 básico en C++/POSIX, una conexión por vez y sin callback C.
+**No implementa servidor TLS, HTTP/2, HTTP/3, WebSocket, SSE, redirects,
+cookies, proxy, compresión, keep-alive real ni pool de workers.** El núcleo
+portable de F11.A sigue compilando en C++ y JavaScript; cliente y servidor
+nativos son solo C++.
 
 #### 10.11.1 Una sola `tinta`, ahora híbrida
 
@@ -1349,7 +1352,7 @@ el cliente JS en un navegador—, `tinta` documenta la divergencia en
 | Corte | Entrega | Puerta de salida |
 | --- | --- | --- |
 | B.0 | Este contrato, la matriz, la política de licencias, el diseño multi-upstream y los tests documentales | Sin transporte, sin código nativo, sin cambio de manifiesto y sin diagnósticos nuevos |
-| B.1 | Esqueleto híbrido de `tinta` y primer cliente HTTP/1.1: `kind = "hybrid"`, `[targets.cpp]`/`[targets.js]`, shim TCP POSIX, metadata multi-upstream cuando haya upstream | B.1.1 cierra la metadata; B.1.2a entrega cliente HTTP/1.1 en claro con tests locales; B.1.2b añade TLS cliente con OpenSSL 3, timeouts, SNI y verificación obligatoria. El núcleo F11.A sigue pasando en C++ y JS; el servidor queda en B.1.2c |
+| B.1 | Esqueleto híbrido de `tinta` y primer cliente HTTP/1.1: `kind = "hybrid"`, `[targets.cpp]`/`[targets.js]`, shim TCP POSIX, metadata multi-upstream cuando haya upstream | B.1.1 cierra la metadata; B.1.2a entrega cliente HTTP/1.1 en claro con tests locales; B.1.2b añade TLS cliente con OpenSSL 3, timeouts, SNI y verificación obligatoria; B.1.2c entrega un servidor HTTP/1.1 básico, una conexión por vez, sin TLS servidor ni pool. El núcleo F11.A sigue pasando en C++ y JS |
 | B.2 | Cliente HTTP/1.1 real: DNS, TCP, TLS, llhttp, redirects, cookies, proxy, pool, gzip/deflate y streaming de respuesta | Pruebas locales de cliente, backpressure, timeouts, certificados, proxy y límites; paridad JS documentada |
 | B.3 | Servidor HTTP/1.1: event loop, pool de workers, routing con `umbral`, cuerpo por bloques, límites y graceful shutdown | Servidor local bajo carga, 404/405, keep-alive, drenaje, cancelación y ausencia de fugas; E0812 en JS |
 | B.4 | HTTP/2 cliente y servidor con nghttp2: ALPN, multiplexación, flow control, trailers y h2c explícito | Interoperabilidad con un servidor/cliente de referencia, límites de streams y pruebas de flujo |
@@ -1571,16 +1574,18 @@ corte vertical del transporte:
   30 s por operación, todos configurables. Superarlos devuelve
   `header_too_large`, `body_too_large` o `timeout`; nunca se trunca en
   silencio.
-- **Fuera de este corte:** TLS (`tls_unsupported`), servidor, HTTP/2, HTTP/3,
+- **Fuera de este corte histórico:** TLS cliente en B.1.2a
+  (`tls_unsupported`; B.1.2b lo añade), servidor (B.1.2c), HTTP/2, HTTP/3,
   redirects automáticos, cookies, proxy, compresión, pooling, keep-alive,
   chunked y streaming. El cliente JavaScript con `fetch`/`Promise` tampoco se
-  implementa todavía: `src/js.pengu` solo expone el núcleo portable y el
-  servidor sigue respondiendo `E0812` cuando exista esa API.
+  implementa: `src/js.pengu` solo expone el núcleo portable y el servidor
+  responde `E0812` cuando se pide la capa C++ con `--target js`.
 - **Plataformas:** el shim es POSIX; Linux y macOS son las plataformas
   previstas en B.1.2a. Windows queda fuera de este corte y no se finge paridad.
 - **`umbral`:** pasa a `kind = "hybrid"` porque depende de `tinta` híbrida.
   Conserva su router portable y sus tests; sus capas `cpp`/`js` son reexports
-  del núcleo hasta que el servidor de `tinta` llegue en B.1.2c.
+  del núcleo. B.1.2c entrega el servidor de `tinta`, pero no rediseña `umbral`:
+  conectarlo al servidor con un adaptador explícito queda para B.3.
 - **Cierre:** `tests/packages/tinta_client.test.ts` levanta un servidor
   HTTP/1.1 local y cubre GET, POST, cabeceras repetidas, estados no 2xx,
   timeout, conexión rechazada, límites, respuesta malformada y chunked
@@ -1625,6 +1630,56 @@ HTTP/2, HTTP/3, redirects, cookies, proxy, pooling ni chunked:
   `http://`. Se añaden ABI de los structs TLS, compilación con
   `-Wall -Wextra -Werror`, `pengu audit`, `pengu bindgen --check` y la
   comprobación de que no hay API pública insegura.
+
+#### 10.11.13 F11.B.1.2c — servidor HTTP/1.1 básico
+
+B.1.2c añade el primer servidor HTTP/1.1 de `tinta`, solo C++/POSIX y sin
+callback C. El handler vive en PenguScript con un modelo explícito:
+
+- **API:** `ServerConfig(host, port, backlog, timeout_ms, max_header_bytes,
+  max_body_bytes, keep_alive)`, `server_config()`, `server(config)` y `Server`
+  con `bind()`, `local_port()`, `accept_request(timeout_ms)`,
+  `send_response(response)`, `close_connection()` y `close()`. `Request`
+  conserva `method()`, `headers()`, `body()`, `version()`, `path()` y
+  `query()`; `Response` es el mismo tipo de F11.A.
+- **Modelo:** `accept_request` acepta una conexión y lee exactamente una
+  petición. Un timeout se devuelve con `ServerAcceptResult::is_timed_out()`. Un
+  error de parseo deja la conexión pendiente para que el handler envíe
+  `server_error_response(error)` o su propia respuesta; `send_response` añade
+  `Connection: close` y `Content-Length`, no escribe cuerpo en `HEAD` y cierra
+  la conexión.
+- **Shim POSIX:** `native/include/tinta_server.h` y
+  `native/src/tinta_server.c` ofrecen `bind` (puerto efímero incluido),
+  `accept`, `read`, `write` y `close` con timeouts y handles opacos validados
+  por generación. El C solo transporta bytes; el parser HTTP/1.1 y los límites
+  viven en `server_support.pengu`. No hay TLS servidor, hilos, event loop ni
+  pool.
+- **HTTP/1.1 estricto:** línea de petición `METHOD SP /target SP HTTP/1.1`,
+  `CRLF`, `Host` obligatorio, cabeceras válidas, `Content-Length` y cuerpos.
+  `HEAD` no lleva cuerpo. Se rechazan `Transfer-Encoding: chunked`
+  (`chunked_unsupported`), métodos desconocidos (`unsupported_method`),
+  cabeceras excesivas (`header_too_large` → 431), cuerpos excesivos
+  (`body_too_large` → 413) y peticiones malformadas (`invalid_request` → 400).
+  Un ClientHello TLS se detecta y devuelve `tls_unsupported`; no se finge TLS
+  servidor.
+- **Concurrencia:** una conexión por vez y sin keep-alive real. `keep_alive` se
+  acepta en la configuración, pero cada respuesta cierra la conexión. El event
+  loop, el pool de workers, el drenaje y la reutilización quedan para
+  B.1.2d/B.3; no se anuncia antes de existir.
+- **Metadata:** el manifiesto añade `native/src/tinta_server.c` y fija
+  `bindings/tinta/tinta_server.d.pengu` con su SHA-256. No se añade ningún
+  upstream nuevo: el servidor usa sockets del sistema.
+- **JS:** el servidor no existe en `--target js`. Usar la capa
+  `invoke "tinta/cpp"` con target JavaScript responde `E0812`; no hay stubs que
+  simulen aceptar peticiones.
+- **Cierre:** `tests/packages/tinta_server.test.ts` ejecuta un binario del
+  servidor en otro proceso con puerto efímero y cubre GET/POST, método, ruta,
+  query, versión, cabeceras, cuerpo, `HEAD`, 404, 405, 400, 413, 431, método
+  desconocido, chunked, intento TLS, puerto ocupado, timeout de accept y
+  `E0812` en JS. La suite sin red del paquete prueba configuración, bind
+  efímero, puerto ocupado y cierre. El shim compila con `-Wall -Wextra
+  -Werror`, se mide su ABI y `pengu audit`/`pengu bindgen --check` cierran la
+  puerta.
 
 ## 11. Roadmap
 

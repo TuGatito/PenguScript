@@ -4,6 +4,46 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 11.B.1.2c: servidor HTTP/1.1
+
+- **Servidor nativo en `tinta`**: `packages/tinta` añade `ServerConfig`,
+  `server_config()`, `server(config)` y `Server` con `bind`, `local_port`,
+  `accept_request`, `send_response`, `close_connection` y `close`. El modelo es
+  explícito, sin callback C: el handler vive en PenguScript. Una conexión por
+  vez, sin hilos, event loop ni pool; `keep_alive` se acepta pero todavía no
+  reutiliza la conexión.
+- **Shim POSIX**: `native/include/tinta_server.h` y
+  `native/src/tinta_server.c` ofrecen bind/listen/accept/read/write/close con
+  puerto efímero, timeouts y handles opacos validados por generación. El C solo
+  transporta bytes; el parser HTTP/1.1, los límites y la serialización viven en
+  `server_support.pengu`.
+- **HTTP/1.1 estricto**: línea de petición, `Host` obligatorio, cabeceras CRLF,
+  `Content-Length` y cuerpo; `HEAD` sin cuerpo; 400 para peticiones
+  malformadas, 413 para `body_too_large`, 431 para `header_too_large`, 501 para
+  chunked o método desconocido y `tls_unsupported` ante un ClientHello TLS. No
+  hay TLS servidor, HTTP/2, HTTP/3, redirects, cookies, proxy, compresión ni
+  pool.
+- **API pública**: `Request` se reutiliza y gana `version()`, `path()` y
+  `query()`; `Response` sigue siendo el mismo tipo. `ServerAcceptResult`
+  distingue petición, error y timeout. `server_error_response` y
+  `server_status_for_error` dan una respuesta estable sin obligar a `tinta` a
+  decidir por el handler.
+- **Metadata**: `pengu.toml` añade `native/src/tinta_server.c` y fija
+  `bindings/tinta/tinta_server.d.pengu` en `[binding.generated]`. No se añade
+  un upstream nuevo: el servidor usa sockets del sistema. El lock se actualiza
+  y `pengu audit` sigue verificando OpenSSL y los tres `.d.pengu`.
+- **Tests**: `tests/packages/tinta_server.test.ts` arranca el servidor en un
+  proceso separado con puerto efímero y cubre GET/POST, método, ruta, query,
+  versión, cabeceras, cuerpo, `HEAD`, 404, 405, 400, 413, 431, método
+  desconocido, chunked, intento TLS, puerto ocupado, timeout de accept y
+  `E0812` en JS. La suite sin red añade configuración, bind efímero, puerto
+  ocupado y cierre; se amplían la compilación `-Wall -Wextra -Werror`, el ABI
+  de los structs, `pengu audit` y `pengu bindgen --check`.
+- **Documentación**: README de `tinta`, `docs/libraries.md`,
+  `docs/bindings.md`, `docs/javascript.md`, `README.md`, API generada, ejemplo
+  `examples/server.pengu`, fixture de cliente y `benchmarks/server_bench.pengu`.
+  No se implementan B.1.2d (keep-alive/pool), B.2 ni B.3.
+
 ## Fase 11.B.1.2b: TLS cliente
 
 - **TLS cliente en `tinta`**: `packages/tinta` añade `TlsOptions` con

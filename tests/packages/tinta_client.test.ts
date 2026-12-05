@@ -265,7 +265,7 @@ describe("tinta cliente HTTP/1.1 (F11.B.1.2a/B.1.2b)", () => {
   test("la suite PenguScript sin red pasa con el cliente nativo y TLS", () => {
     const result = run(["test", "."], package_root);
     expect(result.stderr).toBe("");
-    expect(result.stdout).toContain("2 pass / 0 fail");
+    expect(result.stdout).toContain("3 pass / 0 fail");
     expect(result.status).toBe(0);
   }, 300000);
 
@@ -340,12 +340,14 @@ describe("tinta cliente HTTP/1.1 (F11.B.1.2a/B.1.2b)", () => {
     expect(manifest).toContain("[native]");
     expect(manifest).toContain("native/src/tinta_tcp.c");
     expect(manifest).toContain("native/src/tinta_tls.c");
+    expect(manifest).toContain("native/src/tinta_server.c");
     expect(manifest).toContain("[binding]");
     expect(manifest).toContain("[binding.upstreams.openssl]");
     expect(manifest).toContain('license = "Apache-2.0"');
     expect(manifest).toContain("checksum = \"sha256:");
     expect(manifest).toContain("bindings/tinta/tinta_tls.d.pengu");
     expect(manifest).toContain("bindings/tinta/tinta_tcp.d.pengu");
+    expect(manifest).toContain("bindings/tinta/tinta_server.d.pengu");
 
     const core = readFileSync(join(package_root, "src", "tinta.pengu"), "utf8");
     for (const line of core.split("\n")) {
@@ -354,7 +356,7 @@ describe("tinta cliente HTTP/1.1 (F11.B.1.2a/B.1.2b)", () => {
         expect(line).not.toContain(forbidden);
       }
     }
-    for (const name of ["client", "client_support", "client_types", "transport", "native_ops", "tls_types", "tls_native", "stream"]) {
+    for (const name of ["client", "client_support", "client_types", "transport", "native_ops", "tls_types", "tls_native", "stream", "server", "server_support", "server_types", "server_native"]) {
       const source = readFileSync(join(package_root, "src", `${name}.pengu`), "utf8");
       for (const line of source.split("\n")) {
         if (line.trimStart().startsWith("--")) continue;
@@ -385,6 +387,7 @@ describe("tinta cliente HTTP/1.1 (F11.B.1.2a/B.1.2b)", () => {
     for (const [header_file, output, realm] of [
       ["native/include/tinta_tcp.h", "bindings/tinta/tinta_tcp.d.pengu", "tinta_native"],
       ["native/include/tinta_tls.h", "bindings/tinta/tinta_tls.d.pengu", "tinta_native"],
+      ["native/include/tinta_server.h", "bindings/tinta/tinta_server.d.pengu", "tinta_native"],
     ] as const) {
       const bindgen = run(["bindgen", header_file, "--out", output, "--realm", realm, "--check"], package_root);
       expect(bindgen.stderr).toBe("");
@@ -404,7 +407,7 @@ describe("tinta cliente HTTP/1.1 (F11.B.1.2a/B.1.2b)", () => {
     if (compiler === undefined) return;
     const dir = mkdtempSync(join(tmpdir(), "pengu-tinta-cc-"));
     try {
-      for (const name of ["tinta_tcp", "tinta_tls"]) {
+      for (const name of ["tinta_tcp", "tinta_tls", "tinta_server"]) {
         const object = join(dir, `${name}.o`);
         const built = spawnSync(
           compiler,
@@ -497,6 +500,46 @@ describe("tinta cliente HTTP/1.1 (F11.B.1.2a/B.1.2b)", () => {
             "  eof: int",
             "",
             "rune tinta_tls_write_result",
+            "  ok: int",
+            "  kind: int",
+            "  written: size_t",
+          ],
+        },
+        {
+          header: "tinta_server.h",
+          prefix: "tinta_server",
+          queries: [
+            { type: "tinta_server_status", fields: ["ok", "kind", "needed"] },
+            { type: "tinta_server_bind_result", fields: ["ok", "kind", "handle", "port"] },
+            { type: "tinta_server_accept_result", fields: ["ok", "kind", "handle", "timed_out"] },
+            { type: "tinta_server_read_result", fields: ["ok", "kind", "needed", "eof"] },
+            { type: "tinta_server_write_result", fields: ["ok", "kind", "written"] },
+          ],
+          declarations: [
+            "rune tinta_server_status",
+            "  ok: int",
+            "  kind: int",
+            "  needed: size_t",
+            "",
+            "rune tinta_server_bind_result",
+            "  ok: int",
+            "  kind: int",
+            "  handle: int64_t",
+            "  port: int",
+            "",
+            "rune tinta_server_accept_result",
+            "  ok: int",
+            "  kind: int",
+            "  handle: int64_t",
+            "  timed_out: int",
+            "",
+            "rune tinta_server_read_result",
+            "  ok: int",
+            "  kind: int",
+            "  needed: size_t",
+            "  eof: int",
+            "",
+            "rune tinta_server_write_result",
             "  ok: int",
             "  kind: int",
             "  written: size_t",

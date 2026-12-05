@@ -1,8 +1,9 @@
 # Bindings confiables
 
 Estado: **F11.B.1.1, metadata multi-upstream implementada en el manifiesto y
-en `pengu audit`; F11.B.1.2a usa sockets del sistema y F11.B.1.2b fija OpenSSL 3
-en `[binding.upstreams.openssl]` para el TLS cliente de `tinta`.**
+en `pengu audit`; F11.B.1.2a usa sockets del sistema, F11.B.1.2b fija OpenSSL 3
+en `[binding.upstreams.openssl]` para el TLS cliente de `tinta` y F11.B.1.2c
+añade el shim POSIX `tinta_server.c` sin upstream nuevo.**
 Este documento define qué debe demostrar un binding de PenguScript antes de
 considerarse confiable. No sustituye a `docs/ffi.md`, que explica la mecánica
 de `.d.pengu`, `pengu bindgen` y el codegen; aquí se fija qué se puede
@@ -245,9 +246,12 @@ formas, licencia, checksum, ids, árbol vendorizado, fuente ausente y checksum
 declarativo. F11.B.1.2a convierte `tinta` en un paquete híbrido con un shim TCP
 propio sobre sockets POSIX. F11.B.1.2b añade el shim TLS cliente y declara
 `[binding.upstreams.openssl]` con OpenSSL 3.0.0, licencia Apache-2.0 y el mismo
-checksum declarativo que `sello-tls`; no hay árbol vendorizado. Los `.d.pengu`
-de ambos shims viven en `bindings/tinta/`, se verifican con `pengu bindgen
---check` y se fijan en `[binding.generated]`. No se publica un checksum
+checksum declarativo que `sello-tls`; no hay árbol vendorizado. F11.B.1.2c
+añade el shim de servidor `tinta_server.c` sobre sockets POSIX: solo liga,
+acepta y transporta bytes, con handles opacos y timeouts. Los `.d.pengu` de los
+tres shims viven en `bindings/tinta/`, se verifican con `pengu bindgen --check`
+y se fijan en `[binding.generated]`. El servidor no añade ningún upstream
+externo: no hay TLS servidor, event loop ni pool. No se publica un checksum
 agregado ni se presenta la capa nativa como código puro. `NOTICE` y
 `licenses/openssl.txt` conservan la atribución de OpenSSL.
 

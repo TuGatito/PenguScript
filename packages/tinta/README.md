@@ -5,22 +5,25 @@ HTTP en **PenguScript**. `tinta` es una sola librería con dos capas explícitas
 - **Núcleo portable** (`kind = "hybrid"`, entrada `src/tinta.pengu`): `Method`,
   `Url`, `Headers`, `Body`, `Request`, `Response` y errores. Compila en C++ y
   JavaScript, no importa `extern`, `link`, `meld` ni `std/js/*`.
-- **Cliente HTTP/1.1 nativo** (`src/cpp.pengu`): cliente bloqueante sobre shims
-  TCP y TLS POSIX. Solo C++.
+- **Transporte C++** (`src/cpp.pengu`): cliente bloqueante sobre shims TCP y
+  TLS POSIX, y servidor HTTP/1.1 básico sobre un shim POSIX propio. Solo C++.
 
-Este corte es **F11.B.1.2b**. Implementa HTTP/1.1 en claro y TLS cliente, sin
-servidor, HTTP/2, HTTP/3, redirects automáticos, cookies, proxy, pooling ni
-chunked. La API de servidor y el cliente JavaScript llegan en cortes
-posteriores.
+Este corte es **F11.B.1.2c**. Implementa HTTP/1.1 en claro, TLS cliente y un
+servidor HTTP/1.1 con una conexión por vez, sin servidor TLS, HTTP/2, HTTP/3,
+redirects automáticos, cookies, proxy, pooling, keep-alive real, compresión ni
+chunked. El cliente JavaScript con `fetch`/`Promise`, el event loop del servidor
+y el pool de workers llegan en cortes posteriores; las APIs de servidor no
+existen en JavaScript.
 
 ## Problema
 
 Una aplicación necesita construir y validar URLs, cabeceras y mensajes HTTP y,
 cuando corre en C++, hacer peticiones reales con timeouts, límites explícitos y
-verificación TLS. `tinta` mantiene el núcleo de F11.A y añade un cliente mínimo,
-verificable y sin magia: una conexión por petición, `Connection: close` y
-errores estables. No hay ninguna opción para desactivar la verificación del
-certificado ni del nombre.
+verificación TLS, o atender peticiones con un handler propio. `tinta` mantiene
+el núcleo de F11.A y añade un cliente mínimo y un servidor básico, verificables
+y sin magia: una conexión por petición/respuesta, `Connection: close` y errores
+estables. No hay ninguna opción para desactivar la verificación del certificado
+ni del nombre, ni un callback C escondido en el servidor.
 
 ## Uso del núcleo
 
@@ -70,13 +73,54 @@ defecto. Una lista ALPN vacía desactiva ALPN. Si el servidor negocia algo
 distinto de `http/1.1`, la petición falla con `alpn_mismatch` en lugar de enviar
 HTTP/1.1 por un canal que no lo es.
 
+## Uso del servidor nativo
+
+```pengu
+invoke "std/io"
+invoke "tinta/cpp"
+
+main = -> void
+  mut servidor = tinta::server(tinta::server_config().with_port(8080))
+  fallo = servidor.bind()
+  if fallo.is_some()
+    io::println("bind_error=#{fallo.value().kind().name()}")
+    return
+
+  while true
+    resultado = servidor.accept_request(30000)
+    if resultado.is_timed_out()
+      break
+    if resultado.is_err()
+      servidor.send_response(tinta::server_error_response(resultado.error()))
+      continue
+    pedido = resultado.value()
+    base = tinta::response_new(200).value()
+    respuesta = base.with_body(tinta::text_body("#{pedido.method().name()} #{pedido.path()}"))
+    servidor.send_response(respuesta)
+
+  servidor.close()
+```
+
+`bind()` liga el listener; con `port = 0` el sistema elige un puerto efímero y
+`local_port()` devuelve el real. `accept_request(timeout_ms)` acepta una
+conexión y lee una petición; `send_response` escribe la respuesta y cierra la
+conexión. Una petición malformada no lanza: el resultado trae un `HttpError` que
+el handler puede convertir con `server_error_response` (400, 413, 431, 501…) o
+ignorar con su propia respuesta. En este corte no hay TLS servidor ni pool: un
+ClientHello TLS devuelve `tls_unsupported` y `keep_alive` todavía no reutiliza
+la conexión.
+
 En el monorepo, el ejemplo equivalente usa
-`invoke "../src/cpp"` desde `packages/tinta/examples/client.pengu`:
+`invoke "../src/cpp"` desde `packages/tinta/examples/client.pengu` y
+`packages/tinta/examples/server.pengu`:
 
 ```sh
 pengu run examples/client.pengu -- http://127.0.0.1:8080
 pengu run examples/client.pengu -- https://localhost:8443 ruta/a/ca.pem
+pengu run examples/server.pengu -- 8080 8
+pengu run examples/server.pengu -- 0 8          # puerto efímero impreso
 pengu run benchmarks/client_bench.pengu -- http://127.0.0.1:8080 100
+pengu run benchmarks/server_bench.pengu -- 0 500
 pengu run benchmarks/tls_bench.pengu -- https://localhost:8443 ruta/a/ca.pem 25
 ```
 
@@ -146,6 +190,35 @@ de F11.B en
   Un estado HTTP 4xx/5xx es una respuesta válida (`ClientResult.is_ok` es
   verdadero) con `Response.is_ok()` falso.
 
+### Servidor
+
+- `server_config()` devuelve `127.0.0.1:8080`, backlog 128, timeout de 30 s,
+  64 KiB de cabeceras, 16 MiB de cuerpo y `keep_alive = false`.
+  `host_name()`, `port()`, `backlog()`, `timeout_ms()`, `max_header_bytes()`,
+  `max_body_bytes()` y `keep_alive()` consultan la configuración; `with_host`,
+  `with_port`, `with_backlog`, `with_timeout`, `with_max_header`,
+  `with_max_body` y `with_keep_alive` devuelven una copia. `port = 0` pide un
+  puerto efímero.
+- `server(config) -> Server`; `bind() -> HttpError?`, `local_port() -> int`,
+  `is_bound()`, `is_closed()` y `last_error()`. El bind valida host, puerto,
+  backlog, timeout y límites antes de abrir el socket; un puerto ocupado
+  devuelve `address_in_use`.
+- `accept_request(timeout_ms) -> ServerAcceptResult` con `is_ok()`,
+  `is_timed_out()`, `is_err()`, `value() -> Request` y `error()`. Un error de
+  parseo deja la conexión pendiente para responder; un timeout no es un error
+  de transporte.
+- `send_response(response) -> HttpError?` añade `Connection: close` y
+  `Content-Length`, omite el cuerpo en `HEAD`, y cierra la conexión. No envía
+  `Transfer-Encoding`.
+- `Request` del servidor conserva `method()`, `path()`, `query()`,
+  `version()`, `headers()` y `body()`. La URL se construye con `Host` y el
+  target en forma origen.
+- `server_error_response(error)` usa `server_status_for_error`: 400 por
+  defecto, 413 para `body_too_large`, 431 para `header_too_large`, 501 para
+  chunked o método desconocido y 408 para timeout.
+- `close_connection()` cierra solo la conexión pendiente; `close()` cierra
+  también el listener y es idempotente.
+
 ## Semántica HTTP/1.1
 
 - Se envía `HTTP/1.1`, `Host`, `Connection: close` y `Content-Length`.
@@ -162,20 +235,41 @@ de F11.B en
   verifica la cadena y el nombre (IP contra los SAN de IP). No hay mTLS ni
   revocación OCSP/CRL en este corte.
 
+En el servidor:
+
+- Solo se acepta `HTTP/1.1` con `METHOD SP /target SP HTTP/1.1` y `Host`
+  obligatorio. Las cabeceras exigen `CRLF`, nombre válido y valor sin CR/LF/NUL.
+- El cuerpo de la petición se delimita con `Content-Length`; no hay cuerpo
+  delimitado por cierre ni `Expect: 100-continue`.
+- `HEAD` devuelve las cabeceras y `Content-Length` de la respuesta, pero no el
+  cuerpo.
+- `Transfer-Encoding: chunked` se rechaza con `chunked_unsupported`; un método
+  desconocido es `unsupported_method`; una petición malformada es
+  `invalid_request`. El handler decide el estado con
+  `server_error_response(error)`.
+- El servidor no ofrece TLS: un ClientHello TLS se detecta y devuelve
+  `tls_unsupported` con estado 400. No hay keep-alive real, redirects, cookies,
+  proxy, compresión ni streaming.
+
 ## Frontera nativa
 
 El shim `native/src/tinta_tcp.c` usa sockets POSIX (`getaddrinfo`, `connect`,
 `poll`, `recv`, `send`, `close`). El shim `native/src/tinta_tls.c` usa la API
 libssl de OpenSSL 3 sobre un socket no bloqueante y aplica el mismo plazo con
-`poll` al connect TCP, al handshake, a cada lectura y a cada escritura. Los
-handles son opacos y se validan en una tabla con generación; un handle
-inventado devuelve `closed` y no se desreferencia.
+`poll` al connect TCP, al handshake, a cada lectura y a cada escritura. El shim
+`native/src/tinta_server.c` usa `getaddrinfo`/`bind`/`listen`/`accept`, con
+`poll` para el timeout de accept, y solo transporta bytes; el parser HTTP/1.1
+vive en `server_support.pengu`. Los handles son opacos y se validan en una
+tabla con generación; un handle inventado devuelve `closed` y no se
+desreferencia.
 
-- La capa nativa es POSIX (Linux y macOS). Windows queda fuera de B.1.2b.
+- La capa nativa es POSIX (Linux y macOS). Windows queda fuera de B.1.2c.
 - El paquete declara `[binding.upstreams.openssl]` con OpenSSL 3.0.0 como
   referencia mínima, licencia Apache-2.0 y checksum declarativo; `pengu audit`
   no descarga el upstream. La versión realmente enlazada es la del sistema.
 - `NOTICE` y `licenses/openssl.txt` conservan la atribución de OpenSSL.
+- El servidor no añade upstream: usa sockets del sistema. No hay TLS servidor,
+  hilos, event loop ni pool; una instancia atiende una conexión por vez.
 - La API pública no expone `raw<T>`, `unsafe` ni `extern`.
 
 ### Decisión de implementación
@@ -191,15 +285,16 @@ librería criptográfica o fingir que `sello-tls` aplica plazos que no tiene.
 
 ## Límites explícitos
 
-- Una conexión por petición, sin keep-alive ni pool.
+- Una conexión por petición/respuesta, sin keep-alive real ni pool.
 - Timeout por operación, configurable con `with_timeout`; máximo 600000 ms.
   El mismo plazo se aplica a conexión TCP, handshake TLS, lectura y escritura.
 - Cuerpo de respuesta máximo de 16 MiB por defecto; límite configurable.
 - Cabeceras de respuesta máximas de 64 KiB por defecto; límite configurable.
-- No hay límite de cuerpo de petición más allá de la memoria del shim (16 MiB
-  por escritura).
+- En el servidor, 64 KiB de cabeceras y 16 MiB de cuerpo por defecto; ambos
+  límites son configurables y se aplican antes de reservar el cuerpo completo.
+  Superarlos devuelve `header_too_large`/`body_too_large`.
 - No hay streaming, backpressure, HTTP/2, HTTP/3, WebSocket, SSE, multipart,
-  compresión, cookies, redirects, proxy, mTLS ni servidor.
+  compresión, cookies, redirects, proxy, mTLS, TLS servidor ni pool de workers.
 - No se promete seguridad sobre el sistema operativo ni sobre OpenSSL.
 
 ## Tests y benchmarks
@@ -213,8 +308,11 @@ pengu run examples/demo.pengu
 pengu run --target js examples/demo.pengu
 pengu run examples/client.pengu -- http://127.0.0.1:8080
 pengu run examples/client.pengu -- https://localhost:8443 ruta/a/ca.pem
+pengu run examples/server.pengu -- 8080 8
+pengu run examples/server.pengu -- 0 8
 pengu run benchmarks/bench.pengu
 pengu run benchmarks/client_bench.pengu -- http://127.0.0.1:8080 100
+pengu run benchmarks/server_bench.pengu -- 0 100
 pengu run benchmarks/tls_bench.pengu -- https://localhost:8443 ruta/a/ca.pem 25
 pengu audit
 ```
@@ -226,6 +324,15 @@ rechazada, límites de cuerpo/cabeceras, respuesta malformada, chunked
 rechazado, `HEAD`, `OPTIONS`, cierre ordenado, redirect no seguido, SNI, ALPN,
 CA incorrecta, hostname incorrecto, certificado caducado, servidor en claro
 contra HTTPS, `http://` y la ausencia de `unsafe`/`raw` en la API pública.
+
+`tests/packages/tinta_server.test.ts` compila `examples/server.pengu` y
+`tests/fixtures/server_client.pengu` como binarios separados, arranca el
+servidor en un puerto efímero y comprueba con el cliente nativo método, ruta,
+query, versión, cabeceras, cuerpo, `HEAD`, 404 y 405. Además envía peticiones
+crudas para 400, 413, 431, método desconocido, chunked, un ClientHello TLS, un
+puerto ocupado, el timeout de accept y `E0812` al pedir la capa C++ con
+`--target js`. `tests/server_offline.test.pengu` cubre configuración, bind
+efímero, puerto ocupado, cierre y mapeo de errores sin red.
 
 ## Licencia
 

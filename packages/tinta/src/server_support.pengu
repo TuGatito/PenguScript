@@ -1,0 +1,271 @@
+realm tinta
+
+-- Parser y serialización HTTP/1.1 del servidor nativo.
+--
+-- El shim solo transporta bytes. Aquí viven la línea de petición, las
+-- cabeceras, `Content-Length`, los límites y la cabecera de respuesta. No hay
+-- chunked, TLS servidor, keep-alive real, redirects ni cookies.
+
+invoke "std/encoding"
+invoke "std/int"
+invoke "std/string"
+invoke "std/vector"
+invoke "./tinta"
+invoke "./server_types"
+invoke "./server_native"
+
+const SERVER_READ_CHUNK = 8192
+const SERVER_WRITE_CHUNK = 16384
+const SERVER_TLS_RECORD = 22
+
+server_invalid = (kind: HttpErrorKind, message: string, detail: string) -> HttpError
+  HttpError(kind, message, detail)
+
+server_parse_error = (fallo: HttpError) -> ServerParseResult
+  ServerParseResult( none, fallo)
+
+server_bytes_at = (datos: vector<uint8_t>, indice: int) -> int
+  if indice < 0 or indice >= int::try_from(#datos).value_or(0)
+    return -1
+  int::try_from(datos[indice]).value_or(-1)
+
+server_bytes_slice = (datos: vector<uint8_t>, inicio: int, cantidad: int) -> vector<uint8_t>
+  mut salida = vector<uint8_t>[]
+  if cantidad <= 0
+    return salida
+  mut i = 0
+  while i < cantidad and inicio + i < int::try_from(#datos).value_or(0)
+    salida.push(datos[inicio + i])
+    i += 1
+  salida
+
+server_append_bytes = (destino: vector<uint8_t>, origen: vector<uint8_t>) -> vector<uint8_t>
+  mut salida = destino
+  for valor in origen
+    salida.push(valor)
+  salida
+
+server_find_header_end = (datos: vector<uint8_t>) -> int
+  mut i: int = 0
+  mut total: int = int::try_from(#datos).value_or(0)
+  mut limite: int = total - 3
+  mut encontrado: int = -1
+  while i < limite and encontrado < 0
+    if server_bytes_at(datos, i) == 13 and server_bytes_at(datos, i + 1) == 10 and server_bytes_at(datos, i + 2) == 13 and server_bytes_at(datos, i + 3) == 10
+      encontrado = i
+    else
+      i += 1
+  encontrado
+
+server_bytes_text = (datos: vector<uint8_t>) -> string
+  mut salida = vector<byte>[]
+  for valor in datos
+    salida.push(byte::try_from(int::try_from(valor).value_or(0)).value())
+  encoding::bytes_text_raw(salida)
+
+parse_server_request_line = (head: string) -> ServerRequestLine
+  fin = head.find("\r\n")
+  if fin.is_none()
+    return ServerRequestLine( none, "", "", server_invalid(HttpErrorKind::InvalidRequest, "la línea de petición no termina en CRLF", ""))
+  linea = head.substr(0, fin.value())
+  primero = linea.find(" ")
+  if primero.is_none()
+    return ServerRequestLine( none, "", "", server_invalid(HttpErrorKind::InvalidRequest, "la línea de petición no tiene método, target y versión", linea))
+  segundo = linea.find_from(" ", primero.value() + 1)
+  if segundo.is_none()
+    return ServerRequestLine( none, "", "", server_invalid(HttpErrorKind::InvalidRequest, "la línea de petición no tiene target y versión", linea))
+  metodo_texto = linea.substr(0, primero.value())
+  target = linea.substr(primero.value() + 1, segundo.value() - primero.value() - 1)
+  version = linea.substr(segundo.value() + 1, #linea - segundo.value() - 1)
+  if metodo_texto.is_empty() or target.is_empty() or version.is_empty()
+    return ServerRequestLine( none, "", "", server_invalid(HttpErrorKind::InvalidRequest, "la línea de petición tiene un campo vacío", linea))
+  if target.contains(" ") or version.contains(" ")
+    return ServerRequestLine( none, "", "", server_invalid(HttpErrorKind::InvalidRequest, "la línea de petición tiene espacios extra", linea))
+  metodo = method_from_text(metodo_texto)
+  if metodo.is_none()
+    return ServerRequestLine( none, target, version, server_invalid(HttpErrorKind::UnsupportedMethod, "el método HTTP no está soportado por este servidor", metodo_texto))
+  if metodo.value().name() != metodo_texto
+    return ServerRequestLine( none, target, version, server_invalid(HttpErrorKind::UnsupportedMethod, "el método HTTP debe escribirse en mayúsculas canónicas", metodo_texto))
+  if version != "HTTP/1.1"
+    return ServerRequestLine( none, target, version, server_invalid(HttpErrorKind::InvalidRequest, "el servidor solo habla HTTP/1.1", version))
+  if not target.starts_with("/")
+    return ServerRequestLine( none, target, version, server_invalid(HttpErrorKind::InvalidRequest, "el target debe empezar por «/» en forma origen", target))
+  if target.contains("#")
+    return ServerRequestLine( none, target, version, server_invalid(HttpErrorKind::InvalidRequest, "el target no puede contener un fragmento", target))
+  ServerRequestLine(metodo, target, version, none)
+
+parse_server_headers = (head: string) -> Headers?
+  fin_estado = head.find("\r\n")
+  if fin_estado.is_none()
+    return none
+  mut inicio = fin_estado.value() + 2
+  mut salida = headers_new()
+  while inicio < #head
+    fin = head.find_from("\r\n", inicio)
+    mut linea = ""
+    if fin.is_none()
+      linea = head.substr(inicio, #head - inicio)
+      inicio = #head
+    else
+      linea = head.substr(inicio, fin.value() - inicio)
+      inicio = fin.value() + 2
+    if linea.is_empty()
+      continue
+    if linea.starts_with(" ") or linea.starts_with("\t")
+      return none
+    separador = linea.find(":")
+    if separador.is_none()
+      return none
+    nombre = linea.substr(0, separador.value())
+    valor = linea.substr(separador.value() + 1, #linea - separador.value() - 1).trim()
+    if not valid_header_name(nombre)
+      return none
+    if not valid_header_value(valor)
+      return none
+    agregado = salida.add(nombre, valor)
+    if agregado.is_err()
+      return none
+  salida
+
+-- Devuelve el Content-Length: -1 si no existe, -2 si es inválido.
+server_content_length = (cabeceras: Headers) -> int
+  valores = cabeceras.get_all("content-length")
+  if #valores == 0
+    return -1
+  mut largo = -1
+  mut visto = false
+  for texto in valores
+    valor = texto.trim().to_int()
+    if valor.is_none()
+      return -2
+    if valor.value() < 0
+      return -2
+    if not visto
+      largo = valor.value()
+      visto = true
+    else if largo != valor.value()
+      return -2
+  largo
+
+server_transfer_encoding = (cabeceras: Headers) -> string
+  valores = cabeceras.get_all("transfer-encoding")
+  if #valores == 0
+    return ""
+  valores.join(",")
+
+server_header_host = (cabeceras: Headers) -> string
+  cabeceras.get("host").value_or("").trim()
+
+read_server_request = (handle: int64_t, config: ServerConfig) -> ServerParseResult
+  timeout = config.timeout_ms()
+  max_header = int::try_from(config.max_header_bytes()).value_or(0)
+  max_body = int::try_from(config.max_body_bytes()).value_or(0)
+  mut buffer: vector<uint8_t> = []
+  mut header_end = -1
+  mut primera = true
+  while header_end < 0
+    if int::try_from(#buffer).value_or(0) > max_header
+      return server_parse_error(server_invalid(HttpErrorKind::HeaderTooLarge, "el bloque de cabeceras supera el límite configurado", "#{#buffer} bytes"))
+    trozo = read_server_stream(handle, SERVER_READ_CHUNK, timeout)
+    if trozo.is_err()
+      return server_parse_error(trozo.error())
+    if trozo.eof()
+      return server_parse_error(server_invalid(HttpErrorKind::InvalidRequest, "el par cerró antes de terminar las cabeceras", ""))
+    buffer = server_append_bytes(buffer, trozo.value())
+    if primera and #buffer > 0 and server_bytes_at(buffer, 0) == SERVER_TLS_RECORD
+      return server_parse_error(server_invalid(HttpErrorKind::TlsUnsupported, "el servidor de tinta no ofrece TLS; un ClientHello TLS no se interpreta como HTTP/1.1", "bytes 0x16"))
+    primera = false
+    header_end = server_find_header_end(buffer)
+  if header_end + 4 > max_header
+    return server_parse_error(server_invalid(HttpErrorKind::HeaderTooLarge, "el bloque de cabeceras supera el límite configurado", "#{header_end + 4} bytes"))
+
+  head = server_bytes_text(server_bytes_slice(buffer, 0, header_end))
+  resto = server_bytes_slice(buffer, header_end + 4, int::try_from(#buffer).value_or(0) - header_end - 4)
+  linea = parse_server_request_line(head)
+  if linea.is_err()
+    return ServerParseResult( none, linea.error())
+  cabeceras = parse_server_headers(head)
+  if cabeceras.is_none()
+    return server_parse_error(server_invalid(HttpErrorKind::InvalidRequest, "las cabeceras contienen una línea sin «:», un nombre/valor inválido o una continuación obsoleta", ""))
+  cabeceras_validas = cabeceras.value()
+
+  if #cabeceras_validas.get_all("host") != 1
+    return server_parse_error(server_invalid(HttpErrorKind::InvalidRequest, "HTTP/1.1 exige exactamente una cabecera Host", ""))
+  servidor = server_header_host(cabeceras_validas)
+  if servidor.is_empty()
+    return server_parse_error(server_invalid(HttpErrorKind::InvalidRequest, "HTTP/1.1 exige la cabecera Host", ""))
+  url = parse_url("http://#{servidor}#{linea.target()}")
+  if url.is_err()
+    return server_parse_error(server_invalid(HttpErrorKind::InvalidRequest, "el target o el Host no forman una URL HTTP válida", url.error().to_string()))
+
+  transferencia = server_transfer_encoding(cabeceras_validas).to_lower()
+  if transferencia.contains("chunked")
+    return server_parse_error(server_invalid(HttpErrorKind::ChunkedUnsupported, "Transfer-Encoding: chunked no está implementado en este corte", transferencia))
+  if not transferencia.is_empty() and transferencia != "identity"
+    return server_parse_error(server_invalid(HttpErrorKind::InvalidRequest, "Transfer-Encoding no soportado", transferencia))
+
+  largo = server_content_length(cabeceras_validas)
+  if largo == -2
+    return server_parse_error(server_invalid(HttpErrorKind::InvalidRequest, "Content-Length no es un entero no negativo o hay valores contradictorios", ""))
+  if not transferencia.is_empty() and largo >= 0
+    return server_parse_error(server_invalid(HttpErrorKind::InvalidRequest, "no se admite Transfer-Encoding junto con Content-Length", ""))
+  if largo > max_body
+    return server_parse_error(server_invalid(HttpErrorKind::BodyTooLarge, "el cuerpo declarado supera el límite configurado", "#{largo} bytes"))
+  mut cuerpo: vector<uint8_t> = resto
+  if largo > 0
+    while int::try_from(#cuerpo).value_or(0) < largo
+      trozo = read_server_stream(handle, SERVER_READ_CHUNK, timeout)
+      if trozo.is_err()
+        return server_parse_error(trozo.error())
+      if trozo.eof()
+        return server_parse_error(server_invalid(HttpErrorKind::InvalidRequest, "el par cerró antes de completar Content-Length", ""))
+      cuerpo = server_append_bytes(cuerpo, trozo.value())
+    cuerpo = server_bytes_slice(cuerpo, 0, largo)
+  else
+    cuerpo = vector<uint8_t>[]
+
+  ServerParseResult(Request(linea.method(), url.value(), cabeceras_validas, Body::Bytes(cuerpo)), none)
+
+write_server_all = (handle: int64_t, datos: vector<uint8_t>, timeout_ms: int) -> TcpWriteResult
+  mut offset = 0
+  mut total = int::try_from(#datos).value_or(0)
+  while offset < total
+    mut cantidad = total - offset
+    if cantidad > SERVER_WRITE_CHUNK
+      cantidad = SERVER_WRITE_CHUNK
+    trozo = server_bytes_slice(datos, offset, cantidad)
+    escrito = write_server_stream(handle, trozo, timeout_ms)
+    if escrito.is_err()
+      return escrito
+    offset += escrito.value()
+  TcpWriteResult(offset, none, true)
+
+write_server_text = (handle: int64_t, texto: string, timeout_ms: int) -> TcpWriteResult
+  write_server_all(handle, body_as_bytes(Body::Text(texto)).value_or(vector<uint8_t>[]), timeout_ms)
+
+server_response_has_body = (status: int) -> bool
+  if status < 200
+    return false
+  if status == 204 or status == 304
+    return false
+  true
+
+server_response_head = (respuesta: Response) -> string
+  status = respuesta.status()
+  mut razon = respuesta.reason()
+  if razon.is_empty()
+    razon = "Unknown"
+  mut cabeceras = respuesta.headers()
+  cabeceras.set("connection", "close")
+  if server_response_has_body(status)
+    largo = int::try_from(body_len(respuesta.body())).value_or(0)
+    cabeceras.set("content-length", "#{largo}")
+    if largo > 0 and not cabeceras.has("content-type")
+      tipo = body_content_type(respuesta.body())
+      if not tipo.is_empty()
+        cabeceras.set("content-type", tipo)
+  mut cabeza = "HTTP/1.1 #{status} #{razon}\r\n"
+  for entrada in cabeceras.entries()
+    cabeza += "#{entrada.name()}: #{entrada.value()}\r\n"
+  cabeza += "\r\n"
+  cabeza

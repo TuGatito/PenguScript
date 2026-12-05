@@ -1,0 +1,79 @@
+invoke "std/int"
+invoke "std/string"
+invoke "std/test"
+invoke "../src/cpp"
+
+-- Pruebas sin red del servidor: configuración, bind efímero, timeout de
+-- accept, puerto ocupado, cierre y mapeo de errores. La integración HTTP real
+-- vive en `tests/packages/tinta_server.test.ts`, que arranca un binario del
+-- ejemplo en otro proceso.
+
+main = -> void
+  config = tinta::server_config()
+  test::equal<string>(config.host_name(), "127.0.0.1")
+  test::equal<int>(config.port(), 8080)
+  test::equal<int>(config.backlog(), 128)
+  test::equal<int>(config.timeout_ms(), 30000)
+  test::equal<int>(int::try_from(config.max_header_bytes()).value_or(-1), 65536)
+  test::equal<int>(int::try_from(config.max_body_bytes()).value_or(-1), 16777216)
+  test::is_false(config.keep_alive())
+
+  ajustada = config.with_host("0.0.0.0").with_port(0).with_backlog(8).with_timeout(100).with_max_header(size_t::from(128)).with_max_body(size_t::from(256)).with_keep_alive( true)
+  test::equal<string>(ajustada.host_name(), "0.0.0.0")
+  test::equal<int>(ajustada.port(), 0)
+  test::equal<int>(ajustada.backlog(), 8)
+  test::equal<int>(ajustada.timeout_ms(), 100)
+  test::is_true(ajustada.keep_alive())
+
+  -- Configuración inválida: el error se devuelve al ligar, no se lanza.
+  mut host_malo = tinta::server(config.with_host(""))
+  test::equal<string>(host_malo.bind().value().kind().name(), "invalid_host")
+  mut puerto_malo = tinta::server(config.with_port(70000))
+  test::equal<string>(puerto_malo.bind().value().kind().name(), "invalid_port")
+  mut backlog_malo = tinta::server(config.with_backlog(0))
+  test::equal<string>(backlog_malo.bind().value().kind().name(), "invalid_limit")
+  mut timeout_malo = tinta::server(config.with_timeout(0))
+  test::equal<string>(timeout_malo.bind().value().kind().name(), "invalid_timeout")
+  mut cabecera_mala = tinta::server(config.with_max_header(size_t::from(0)))
+  test::equal<string>(cabecera_mala.bind().value().kind().name(), "invalid_limit")
+  mut cuerpo_malo = tinta::server(config.with_max_body(size_t::from(0)))
+  test::equal<string>(cuerpo_malo.bind().value().kind().name(), "invalid_limit")
+
+  -- Bind efímero y timeout de accept sin conexiones.
+  mut servidor = tinta::server(config.with_port(0))
+  test::is_false(servidor.is_bound())
+  test::is_none(servidor.bind())
+  test::is_true(servidor.is_bound())
+  test::is_true(servidor.local_port() > 0)
+  test::equal<int>(servidor.local_port(), servidor.local_port())
+  test::is_none(servidor.bind())
+  resultado = servidor.accept_request(100)
+  test::is_true(resultado.is_timed_out())
+  test::is_false(resultado.is_ok())
+  test::is_false(resultado.is_err())
+  test::is_false(servidor.has_connection())
+
+  -- Puerto ocupado por el primer listener.
+  mut segundo = tinta::server(config.with_port(servidor.local_port()))
+  fallo = segundo.bind()
+  test::is_some(fallo)
+  test::equal<string>(fallo.value().kind().name(), "address_in_use")
+  test::is_false(segundo.is_bound())
+  segundo.close()
+
+  -- Cierre idempotente y accept sobre un servidor cerrado.
+  servidor.close()
+  test::is_true(servidor.is_closed())
+  servidor.close()
+  test::equal<string>(servidor.accept_request(100).error().kind().name(), "closed")
+
+  -- El handler decide la respuesta; el mapeo de estado es explícito.
+  test::equal<int>(tinta::server_status_for_error(tinta::HttpErrorKind::HeaderTooLarge), 431)
+  test::equal<int>(tinta::server_status_for_error(tinta::HttpErrorKind::BodyTooLarge), 413)
+  test::equal<int>(tinta::server_status_for_error(tinta::HttpErrorKind::ChunkedUnsupported), 501)
+  test::equal<int>(tinta::server_status_for_error(tinta::HttpErrorKind::UnsupportedMethod), 501)
+  test::equal<int>(tinta::server_status_for_error(tinta::HttpErrorKind::Timeout), 408)
+  test::equal<int>(tinta::server_status_for_error(tinta::HttpErrorKind::TlsUnsupported), 400)
+  respuesta = tinta::server_error_response(tinta::HttpError(tinta::HttpErrorKind::HeaderTooLarge, "demasiado", ""))
+  test::equal<int>(respuesta.status(), 431)
+  test::is_true(respuesta.text().value_or("").contains("header_too_large"))

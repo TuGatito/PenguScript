@@ -1,0 +1,55 @@
+invoke "std/int"
+invoke "std/io"
+invoke "std/os"
+invoke "std/string"
+invoke "std/test"
+invoke "../../src/cpp"
+
+-- Cliente de integración del servidor de `tinta` (F11.B.1.2c).
+--
+-- Se ejecuta como proceso separado contra `examples/server.pengu`:
+--   pengu build tests/fixtures/server_client.pengu --out <bin>
+--   <bin> <puerto>
+--
+-- Verifica GET, POST con cuerpo, método, ruta, query, versión, cabeceras,
+-- HEAD sin cuerpo, 404 y 405 con `Allow`.
+
+main = -> void
+  argumentos = os::args()
+  if argumentos.size() < 2
+    test::is_true( false, "falta el puerto del servidor")
+  puerto = argumentos[1].to_int().value_or(0)
+  test::is_true(puerto > 0, "el puerto debe ser válido")
+  base = "http://127.0.0.1:#{puerto}"
+  cliente = tinta::client().with_base_url(base).with_header("X-Cliente", "tinta")
+
+  respuesta = cliente.get("/get").value()
+  test::equal<int>(respuesta.status(), 200)
+  test::equal<string>(respuesta.text().value_or(""), "hola")
+  test::equal<string>(respuesta.header("x-tinta").value_or(""), "uno")
+
+  eco = cliente.post("/echo", tinta::text_body("hola desde tinta")).value()
+  test::equal<int>(eco.status(), 200)
+  test::equal<string>(eco.text().value_or(""), "hola desde tinta")
+
+  detalle = cliente.get("/request-headers?x=1&y=2").value()
+  texto = detalle.text().value_or("")
+  test::is_true(texto.contains("method=GET"), texto)
+  test::is_true(texto.contains("path=/request-headers"), texto)
+  test::is_true(texto.contains("query=x=1&y=2"), texto)
+  test::is_true(texto.contains("version=HTTP/1.1"), texto)
+  test::is_true(texto.contains("x-cliente=tinta"), texto)
+
+  cabeza = cliente.head("/head").value()
+  test::equal<int>(cabeza.status(), 200)
+  test::equal<int>(int::try_from(#cabeza.bytes()).value_or(-1), 0)
+  test::equal<string>(cabeza.header("content-length").value_or(""), "4")
+
+  perdida = cliente.get("/status/404").value()
+  test::equal<int>(perdida.status(), 404)
+
+  no_permitido = cliente.post("/get", tinta::empty_body()).value()
+  test::equal<int>(no_permitido.status(), 405)
+  test::equal<string>(no_permitido.header("allow").value_or(""), "GET, HEAD")
+
+  io::println("client_ok")

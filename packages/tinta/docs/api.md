@@ -2,7 +2,7 @@
 
 # API de `tinta`
 
-HTTP de PenguScript: núcleo portable y cliente HTTP/1.1 nativo con TLS cliente en B.1.2b
+HTTP de PenguScript: núcleo portable, cliente HTTP/1.1 con TLS y servidor HTTP/1.1 básico
 
 - **Versión:** `0.2.0`
 - **Tipo:** `lib`
@@ -32,11 +32,31 @@ convención.
 
 - main() -> void
 
+## `benchmarks/server_bench.pengu`
+
+### Funciones
+
+- main() -> void
+
 ## `benchmarks/tls_bench.pengu`
 
 ### Funciones
 
 - main() -> void
+
+## `bindings/tinta/tinta_server.d.pengu`
+
+Enlaces generados por «pengu bindgen» desde tinta_server.h. Plataforma: linux x64 (LP64). No edites este archivo a mano: vuelve a ejecutar bindgen.
+
+Realm: `tinta_native`.
+
+### Runes
+
+- `rune tinta_server_status` — campos: `ok: int`, `kind: int`, `needed: size_t`
+- `rune tinta_server_bind_result` — campos: `ok: int`, `kind: int`, `handle: int64_t`, `port: int`
+- `rune tinta_server_accept_result` — campos: `ok: int`, `kind: int`, `handle: int64_t`, `timed_out: int`
+- `rune tinta_server_read_result` — campos: `ok: int`, `kind: int`, `needed: size_t`, `eof: int`
+- `rune tinta_server_write_result` — campos: `ok: int`, `kind: int`, `written: size_t`
 
 ## `bindings/tinta/tinta_tcp.d.pengu`
 
@@ -76,6 +96,20 @@ Realm: `tinta_native`.
 
 - main() -> void
 
+## `examples/server.pengu`
+
+### Funciones
+
+- sin_cuerpo(status: int) -> tinta::Response
+- metodo_no_permitido(permitidos: string) -> tinta::Response
+- no_encontrado() -> tinta::Response
+- respuesta_texto(texto: string) -> tinta::Response
+- cabeceras_repetidas() -> tinta::Response
+- eco(pedido: tinta::Request) -> tinta::Response
+- detalle_peticion(pedido: tinta::Request) -> string
+- atender(pedido: tinta::Request) -> tinta::Response
+- main() -> void
+
 ## `src/base.pengu`
 
 Realm: `tinta`.
@@ -96,7 +130,7 @@ Realm: `tinta`.
 ### Omens
 
 - `omen Method` — Get; Post; Put; Patch; Delete; Head; Options
-- `omen HttpErrorKind` — InvalidUrl; UnsupportedScheme; RelativeUrl; InvalidHost; InvalidPort; InvalidPath; InvalidEscape; InvalidHeaderName; InvalidHeaderValue; InvalidStatus; InvalidRequest; InvalidResponse; InvalidTimeout; InvalidLimit; TlsUnsupported; TlsHandshakeFailed; CertificateVerification; HostnameMismatch; InvalidCaFile; InvalidAlpn; AlpnMismatch; TlsBackendFailure; ConnectionRefused; DnsFailure; ConnectFailed; Timeout; Closed; IoFailure; BodyTooLarge; HeaderTooLarge; ChunkedUnsupported
+- `omen HttpErrorKind` — InvalidUrl; UnsupportedScheme; RelativeUrl; InvalidHost; InvalidPort; InvalidPath; InvalidEscape; InvalidHeaderName; InvalidHeaderValue; InvalidStatus; InvalidRequest; InvalidResponse; InvalidTimeout; InvalidLimit; TlsUnsupported; TlsHandshakeFailed; CertificateVerification; HostnameMismatch; InvalidCaFile; InvalidAlpn; AlpnMismatch; TlsBackendFailure; ConnectionRefused; DnsFailure; ConnectFailed; BindFailed; AddressInUse; AcceptFailed; UnsupportedMethod; Timeout; Closed; IoFailure; BodyTooLarge; HeaderTooLarge; ChunkedUnsupported
 
 ### Métodos (enchantings)
 
@@ -246,7 +280,7 @@ Realm: `tinta`.
 
 ### Runes
 
-- `rune Request` — campos: `_method: Method`, `_url: Url`, `_headers: Headers`, `_body: Body`; constructor `Request(method: Method, url: Url, headers: Headers, body: Body)`
+- `rune Request` — campos: `_method: Method`, `_url: Url`, `_headers: Headers`, `_body: Body`, `_version: string`; constructor `Request(method: Method, url: Url, headers: Headers, body: Body)`
 - `rune RequestResult` — campos: `_request: Request?`, `_error: HttpError?`; constructor `RequestResult(request: Request?, error: HttpError?)`
 - `rune Response` — campos: `_status: int`, `_headers: Headers`, `_body: Body`, `_error: HttpError?`; constructor `Response(status: int, headers: Headers, body: Body, error: HttpError?)`
 - `rune ResponseResult` — campos: `_response: Response?`, `_error: HttpError?`; constructor `ResponseResult(response: Response?, error: HttpError?)`
@@ -254,7 +288,7 @@ Realm: `tinta`.
 ### Métodos (enchantings)
 
 - `enchanting RequestResult` — `is_ok() -> bool`, `is_err() -> bool`, `value() -> Request`, `error() -> HttpError`
-- `enchanting Request` — `with_headers(cabeceras: Headers) -> Request`, `with_body(cuerpo: Body) -> Request`, `method() -> Method`, `url() -> Url`, `headers() -> Headers`, `body() -> Body`
+- `enchanting Request` — `with_headers(cabeceras: Headers) -> Request`, `with_body(cuerpo: Body) -> Request`, `method() -> Method`, `url() -> Url`, `headers() -> Headers`, `body() -> Body`, `version() -> string`, `path() -> string`, `query() -> string`
 - `enchanting ResponseResult` — `is_ok() -> bool`, `is_err() -> bool`, `value() -> Response`, `error() -> HttpError`
 - `enchanting Response` — `with_headers(cabeceras: Headers) -> Response`, `with_body(cuerpo: Body) -> Response`, `status() -> int`, `headers() -> Headers`, `body() -> Body`, `header(nombre: string) -> string?`, `text() -> string?`, `bytes() -> vector<uint8_t>`, `json() -> string?`, `is_ok() -> bool`, `error() -> HttpError?`, `reason() -> string`
 
@@ -292,6 +326,127 @@ Realm: `tinta`.
 - write_stream(handle: int64_t, data: vector<uint8_t>, timeout_ms: int) -> TcpWriteResult
 - write_text_stream(handle: int64_t, text: string, timeout_ms: int) -> TcpWriteResult
 - close_stream(handle: int64_t) -> TcpCloseResult
+
+## `src/server.pengu`
+
+Realm: `tinta`.
+
+### Funciones
+
+- server(config: ServerConfig) -> Server
+- server_default() -> Server
+
+### Runes
+
+- `rune Server` — campos: `_config: ServerConfig`, `_handle: int64_t`, `_local_port: int`, `_connection: int64_t`, `_pending_head: bool`, `_error: HttpError?`, `_closed: bool`; constructor `Server(config: ServerConfig, handle: int64_t, local_port: int, connection: int64_t, pending_head: bool, error: HttpError?, closed: bool)`
+
+### Métodos (enchantings)
+
+- `enchanting Server` — `config() -> ServerConfig`, `is_bound() -> bool`, `is_closed() -> bool`, `local_port() -> int`, `last_error() -> HttpError?`, `has_connection() -> bool`, `mut bind() -> HttpError?`, `mut accept_request(timeout_ms: int) -> ServerAcceptResult`, `mut send_response(respuesta: Response) -> HttpError?`, `mut close_connection() -> HttpError?`, `mut close() -> void`
+
+## `src/server_native.pengu`
+
+Realm: `tinta`.
+
+### Constantes y estado
+
+- const SERVER_OK
+- const SERVER_INVALID_HOST
+- const SERVER_INVALID_PORT
+- const SERVER_INVALID_TIMEOUT
+- const SERVER_INVALID_ARGUMENT
+- const SERVER_BIND_FAILED
+- const SERVER_ADDRESS_IN_USE
+- const SERVER_LISTEN_FAILED
+- const SERVER_ACCEPT_FAILED
+- const SERVER_TIMEOUT
+- const SERVER_CLOSED
+- const SERVER_IO_FAILURE
+- const SERVER_INPUT_TOO_LARGE
+- const SERVER_BACKEND_FAILURE
+
+### Funciones
+
+- server_error_kind(kind: int) -> HttpErrorKind
+- server_error_message(kind: int) -> string
+- server_error_for_status(kind: int) -> HttpError
+- bind_server_native(servidor: string, port: int, backlog: int) -> ServerBindResult
+- accept_server_native(handle: int64_t, timeout_ms: int) -> ServerConnectionResult
+- read_server_stream(handle: int64_t, max_bytes: int, timeout_ms: int) -> TcpReadResult
+- server_byte_vector_to_uint8(datos: vector<byte>) -> vector<uint8_t>
+- server_uint8_to_byte_vector(datos: vector<uint8_t>) -> vector<byte>
+- write_server_raw_stream(handle: int64_t, data: vector<byte>, timeout_ms: int) -> TcpWriteResult
+- write_server_stream(handle: int64_t, data: vector<uint8_t>, timeout_ms: int) -> TcpWriteResult
+- write_server_text_stream(handle: int64_t, text: string, timeout_ms: int) -> TcpWriteResult
+- close_server_stream(handle: int64_t) -> TcpCloseResult
+
+## `src/server_support.pengu`
+
+Realm: `tinta`.
+
+### Constantes y estado
+
+- const SERVER_READ_CHUNK
+- const SERVER_WRITE_CHUNK
+- const SERVER_TLS_RECORD
+
+### Funciones
+
+- server_invalid(kind: HttpErrorKind, message: string, detail: string) -> HttpError
+- server_parse_error(fallo: HttpError) -> ServerParseResult
+- server_bytes_at(datos: vector<uint8_t>, indice: int) -> int
+- server_bytes_slice(datos: vector<uint8_t>, inicio: int, cantidad: int) -> vector<uint8_t>
+- server_append_bytes(destino: vector<uint8_t>, origen: vector<uint8_t>) -> vector<uint8_t>
+- server_find_header_end(datos: vector<uint8_t>) -> int
+- server_bytes_text(datos: vector<uint8_t>) -> string
+- parse_server_request_line(head: string) -> ServerRequestLine
+- parse_server_headers(head: string) -> Headers?
+- server_content_length(cabeceras: Headers) -> int
+- server_transfer_encoding(cabeceras: Headers) -> string
+- server_header_host(cabeceras: Headers) -> string
+- read_server_request(handle: int64_t, config: ServerConfig) -> ServerParseResult
+- write_server_all(handle: int64_t, datos: vector<uint8_t>, timeout_ms: int) -> TcpWriteResult
+- write_server_text(handle: int64_t, texto: string, timeout_ms: int) -> TcpWriteResult
+- server_response_has_body(status: int) -> bool
+- server_response_head(respuesta: Response) -> string
+
+## `src/server_types.pengu`
+
+Realm: `tinta`.
+
+### Constantes y estado
+
+- const SERVER_DEFAULT_HOST
+- const SERVER_DEFAULT_PORT
+- const SERVER_DEFAULT_BACKLOG
+- const SERVER_DEFAULT_TIMEOUT_MS
+- const SERVER_DEFAULT_MAX_HEADER
+- const SERVER_DEFAULT_MAX_BODY
+
+### Funciones
+
+- server_config() -> ServerConfig
+- validate_server_config(config: ServerConfig) -> HttpError?
+- server_status_for_error(kind: HttpErrorKind) -> int
+- server_error_response(fallo: HttpError) -> Response
+
+### Runes
+
+- `rune ServerConfig` — campos: `_host: string`, `_port: int`, `_backlog: int`, `_timeout_ms: int`, `_max_header: size_t`, `_max_body: size_t`, `_keep_alive: bool`; constructor `ServerConfig(servidor: string = "127.0.0.1", port: int = 8080, backlog: int = 128, timeout_ms: int = 30000, max_header: size_t = …, max_body: size_t = …, keep_alive: bool = false)`
+- `rune ServerBindResult` — campos: `_handle: int64_t`, `_port: int`, `_error: HttpError?`, `_ok: bool`; constructor `ServerBindResult(handle: int64_t, port: int, error: HttpError?, ok: bool)`
+- `rune ServerConnectionResult` — campos: `_handle: int64_t`, `_error: HttpError?`, `_timed_out: bool`, `_ok: bool`; constructor `ServerConnectionResult(handle: int64_t, error: HttpError?, timed_out: bool, ok: bool)`
+- `rune ServerAcceptResult` — campos: `_request: Request?`, `_error: HttpError?`, `_timed_out: bool`; constructor `ServerAcceptResult(request: Request?, error: HttpError?, timed_out: bool)`
+- `rune ServerRequestLine` — campos: `_method: Method?`, `_target: string`, `_version: string`, `_error: HttpError?`; constructor `ServerRequestLine(method: Method?, target: string, version: string, error: HttpError?)`
+- `rune ServerParseResult` — campos: `_request: Request?`, `_error: HttpError?`; constructor `ServerParseResult(request: Request?, error: HttpError?)`
+
+### Métodos (enchantings)
+
+- `enchanting ServerConfig` — `host_name() -> string`, `port() -> int`, `backlog() -> int`, `timeout_ms() -> int`, `max_header_bytes() -> size_t`, `max_body_bytes() -> size_t`, `keep_alive() -> bool`, `with_host(servidor: string) -> ServerConfig`, `with_port(port: int) -> ServerConfig`, `with_backlog(backlog: int) -> ServerConfig`, `with_timeout(timeout_ms: int) -> ServerConfig`, `with_max_header(bytes: size_t) -> ServerConfig`, `with_max_body(bytes: size_t) -> ServerConfig`, `with_keep_alive(activo: bool) -> ServerConfig`
+- `enchanting ServerBindResult` — `is_ok() -> bool`, `is_err() -> bool`, `handle() -> int64_t`, `local_port() -> int`, `error() -> HttpError`
+- `enchanting ServerConnectionResult` — `is_ok() -> bool`, `is_err() -> bool`, `is_timed_out() -> bool`, `handle() -> int64_t`, `error() -> HttpError`
+- `enchanting ServerAcceptResult` — `is_ok() -> bool`, `is_err() -> bool`, `is_timed_out() -> bool`, `value() -> Request`, `request() -> Request?`, `error() -> HttpError`
+- `enchanting ServerRequestLine` — `is_ok() -> bool`, `is_err() -> bool`, `method() -> Method`, `target() -> string`, `version() -> string`, `error() -> HttpError`
+- `enchanting ServerParseResult` — `is_ok() -> bool`, `is_err() -> bool`, `value() -> Request`, `request() -> Request?`, `error() -> HttpError`
 
 ## `src/stream.pengu`
 
@@ -428,6 +583,12 @@ Realm: `tinta`.
 - parse_port(texto: string) -> int?
 - normalize_path(camino: string) -> string
 - join_path(base: string, referencia: string) -> string
+
+## `tests/fixtures/server_client.pengu`
+
+### Funciones
+
+- main() -> void
 
 ## `tests/integration.pengu`
 

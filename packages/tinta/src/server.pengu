@@ -1,0 +1,154 @@
+realm tinta
+
+-- Servidor HTTP/1.1 básico de `tinta` (F11.B.1.2c).
+--
+-- Modelo explícito `accept_request` / `send_response`: el handler vive en
+-- PenguScript, no hay callback C. Una conexión por vez, sin hilos, event loop
+-- ni pool; cada respuesta cierra la conexión. `keep_alive` se acepta en la
+-- configuración pero todavía no se reutiliza. No hay TLS servidor, HTTP/2,
+-- HTTP/3, proxy, cookies, redirects ni compresión.
+
+invoke "std/assert"
+invoke "std/int"
+invoke "std/string"
+invoke "std/vector"
+invoke "./tinta"
+invoke "./server_types"
+invoke "./server_native"
+invoke "./server_support"
+
+rune Server
+  _config: ServerConfig
+  _handle: int64_t
+  _local_port: int
+  _connection: int64_t
+  _pending_head: bool
+  _error: HttpError?
+  _closed: bool
+
+  constructor(config: ServerConfig, handle: int64_t, local_port: int, connection: int64_t, pending_head: bool, error: HttpError?, closed: bool)
+    @_config = config
+    @_handle = handle
+    @_local_port = local_port
+    @_connection = connection
+    @_pending_head = pending_head
+    @_error = error
+    @_closed = closed
+
+enchanting Server
+  config = -> ServerConfig
+    @_config
+
+  is_bound = -> bool
+    @_handle != 0
+
+  is_closed = -> bool
+    @_closed
+
+  local_port = -> int
+    @_local_port
+
+  last_error = -> HttpError?
+    @_error
+
+  has_connection = -> bool
+    @_connection != 0
+
+  -- Liga el listener. `port == 0` elige un puerto efímero que se consulta con
+  -- `local_port()`. Devuelve el error sin lanzar; es idempotente si ya está
+  -- ligado.
+  mut bind = -> HttpError?
+    if @_closed
+      return HttpError(HttpErrorKind::Closed, "el servidor ya está cerrado", "")
+    if @_handle != 0
+      return none
+    fallo = validate_server_config(@_config)
+    if fallo.is_some()
+      @_error = fallo
+      return fallo
+    resultado = bind_server_native(@_config.host_name(), @_config.port(), @_config.backlog())
+    if resultado.is_err()
+      @_error = resultado.error()
+      return resultado.error()
+    @_handle = resultado.handle()
+    @_local_port = resultado.local_port()
+    @_error = none
+    none
+
+  -- Espera una conexión y lee exactamente una petición. Un timeout de accept
+  -- devuelve `is_timed_out()` sin error. Un error de parseo (400/413/431,
+  -- chunked, método desconocido o TLS) deja la conexión pendiente para que el
+  -- handler pueda llamar a `send_response` con el estado adecuado.
+  mut accept_request = (timeout_ms: int) -> ServerAcceptResult
+    if @_closed
+      return ServerAcceptResult( none, HttpError(HttpErrorKind::Closed, "el servidor ya está cerrado", ""), false)
+    if @_error.is_some()
+      return ServerAcceptResult( none, @_error, false)
+    if @_handle == 0
+      return ServerAcceptResult( none, HttpError(HttpErrorKind::Closed, "el servidor no está ligado", ""), false)
+    cierre = @.close_connection()
+    if cierre.is_some()
+      return ServerAcceptResult( none, cierre, false)
+    aceptado = accept_server_native(@_handle, timeout_ms)
+    if aceptado.is_timed_out()
+      return ServerAcceptResult( none, none, true)
+    if aceptado.is_err()
+      return ServerAcceptResult( none, aceptado.error(), false)
+    @_connection = aceptado.handle()
+    @_pending_head = false
+    parseado = read_server_request(@_connection, @_config)
+    if parseado.is_err()
+      return ServerAcceptResult( none, parseado.error(), false)
+    pedido = parseado.value()
+    @_pending_head = pedido.method() == Method::Head
+    ServerAcceptResult(pedido, none, false)
+
+  -- Serializa y envía una respuesta. Añade `Connection: close` y
+  -- `Content-Length`; en respuestas a `HEAD` no escribe el cuerpo. Cierra la
+  -- conexión después de escribir, haya o no keep-alive configurado.
+  mut send_response = (respuesta: Response) -> HttpError?
+    if @_connection == 0
+      return HttpError(HttpErrorKind::Closed, "no hay una conexión aceptada pendiente", "")
+    if respuesta.headers().has("transfer-encoding")
+      @.close_connection()
+      return HttpError(HttpErrorKind::InvalidResponse, "el servidor no envía Transfer-Encoding", "usa Content-Length")
+    timeout = @_config.timeout_ms()
+    cabeza = server_response_head(respuesta)
+    escrito = write_server_text(@_connection, cabeza, timeout)
+    if escrito.is_err()
+      @.close_connection()
+      return escrito.error()
+    if server_response_has_body(respuesta.status()) and not @_pending_head
+      datos = body_as_bytes(respuesta.body()).value_or(vector<uint8_t>[])
+      if #datos > 0
+        cuerpo = write_server_all(@_connection, datos, timeout)
+        if cuerpo.is_err()
+          @.close_connection()
+          return cuerpo.error()
+    @.close_connection()
+    none
+
+  -- Cierra la conexión pendiente, si existe.
+  mut close_connection = -> HttpError?
+    if @_connection == 0
+      return none
+    cerrado = close_server_stream(@_connection)
+    @_connection = 0
+    @_pending_head = false
+    if cerrado.is_err()
+      return cerrado.error()
+    none
+
+  -- Cierra la conexión pendiente y el listener. Es idempotente.
+  mut close = -> void
+    @.close_connection()
+    if @_handle != 0
+      close_server_stream(@_handle)
+      @_handle = 0
+    @_closed = true
+
+server = (config: ServerConfig) -> Server
+  Server(config, 0, 0, 0, false, none, false)
+
+server_default = -> Server
+  server(server_config())

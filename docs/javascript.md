@@ -243,20 +243,25 @@ El núcleo portable (`src/tinta.pengu`) mantiene `Method`, `Url`, `Headers`,
 `Body`, `Request`, `Response` y sus errores con paridad C++/JavaScript. En
 **F11.B.1.2a** la capa JS (`src/js.pengu`) solo expone ese núcleo: el cliente
 HTTP/1.1 nativo es exclusivo de C++ y se pide con `invoke "tinta/cpp"`. En
-**F11.B.1.2b** ese cliente añade TLS sobre OpenSSL 3, también solo C++. La
-capa JS conserva el error `tls_unsupported` del núcleo y el cliente JavaScript
-con `fetch`/`Promise` llegará en un corte posterior.
+**F11.B.1.2b** ese cliente añade TLS sobre OpenSSL 3, también solo C++. En
+**F11.B.1.2c** la capa C++ añade un servidor HTTP/1.1 básico con el shim POSIX
+`tinta_server.c`; sigue siendo exclusivo de C++ y no tiene callback C ni
+equivalente JavaScript. La capa JS conserva el error `tls_unsupported` del
+núcleo y el cliente JavaScript con `fetch`/`Promise` llegará en un corte
+posterior.
 
-El servidor HTTP no existe en JavaScript; cuando se añada la API de servidor,
-las funciones de servidor (`server`, `serve`, `shutdown`, `ServerConfig`,
-`ConnectionInfo` de servidor y `ServerTlsOptions`) responderán
-`E0812` con una nota que indica que el servidor es exclusivo de C++.
+El servidor HTTP no existe en JavaScript. Las APIs de servidor (`server`,
+`ServerConfig`, `Server` y `accept_request`) responderán `E0812` con una nota
+que indica que el servidor es exclusivo de C++. Cualquier programa que pida
+`invoke "tinta/cpp"` con `--target js` falla con `E0812` antes del codegen. No
+hay stubs que acepten peticiones falsas ni una emulación de sockets en el
+navegador.
 
-El cliente C++ es bloqueante; cada petición abre una conexión TCP o TLS y
-envía `Connection: close`. No se añade `async/await` a C++. Las capacidades del
-cliente JS dependerán del host (Node, Bun o navegador) y se documentarán como
-divergencia, no como paridad total. El contrato de F11.B, la matriz de paridad
-y los límites están en
+El cliente C++ es bloqueante y el servidor atiende una conexión por vez; cada
+respuesta cierra la conexión. No se añade `async/await` a C++. Las capacidades
+del cliente JS dependerán del host (Node, Bun o navegador) y se documentarán
+como divergencia, no como paridad total. El contrato de F11.B, la matriz de
+paridad y los límites están en
 [`docs/libraries.md`](libraries.md#1011-fase-11b--contrato-de-tinta-completa).
 
 ## Opciones

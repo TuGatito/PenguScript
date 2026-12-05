@@ -91,6 +91,10 @@ omen HttpErrorKind
   ConnectionRefused
   DnsFailure
   ConnectFailed
+  BindFailed
+  AddressInUse
+  AcceptFailed
+  UnsupportedMethod
   Timeout
   Closed
   IoFailure
@@ -126,6 +130,10 @@ enchanting HttpErrorKind
       when ConnectionRefused then "connection_refused"
       when DnsFailure then "dns_failure"
       when ConnectFailed then "connect_failed"
+      when BindFailed then "bind_failed"
+      when AddressInUse then "address_in_use"
+      when AcceptFailed then "accept_failed"
+      when UnsupportedMethod then "unsupported_method"
       when Timeout then "timeout"
       when Closed then "closed"
       when IoFailure then "io_failure"

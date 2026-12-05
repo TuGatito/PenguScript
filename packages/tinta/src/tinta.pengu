@@ -8,9 +8,9 @@ realm tinta
 -- no importa `extern`, `link`, `meld` ni `std/js/*`, así que sigue compilando
 -- con `--target js`.
 --
--- El cliente nativo es solo C++ y no implementa servidor, HTTP/2 ni HTTP/3.
--- Los consumidores piden explícitamente `invoke "tinta/cpp"` para usar
--- `Client` o `TlsOptions`.
+-- El cliente y el servidor nativos son solo C++ y no implementan HTTP/2 ni
+-- HTTP/3. Los consumidores piden explícitamente `invoke "tinta/cpp"` para usar
+-- `Client`, `TlsOptions` o `Server`.
 
 invoke "./types"
 invoke "./url"
