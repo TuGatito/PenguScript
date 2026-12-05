@@ -4,6 +4,37 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 11.B.1.1: metadata multi-upstream
+
+- **F11.B.1.1 — manifiesto y auditoría**: `src/project/manifest.ts` acepta
+  `[binding.upstreams.<id>]` con `upstream`, `version`, `source`, `checksum`,
+  `license` y `vendored` opcional. Cada entrada valida id, campos no vacíos,
+  `sha256:<64 hex>`, ruta relativa y una licencia de la lista cerrada (`MIT`,
+  `BSD-2-Clause`, `BSD-3-Clause`, `Apache-2.0`, `ISC`, `Zlib`). La forma simple
+  `[binding]` sigue siendo válida y se expone como un único upstream con
+  `id = ""`.
+- Mezclar `[binding]` simple con `[binding.upstreams.*]`, declarar un binding
+  agregado sin upstreams, una licencia no permitida, un id inválido o una
+  entrada sin `checksum`/`license` produce E0310. Un id repetido lo rechaza el
+  parser TOML con E0309 porque una tabla no se define dos veces. No se añaden
+  códigos nuevos ni se admite un checksum agregado.
+- `src/packages/binding_audit.ts` recorre cada upstream: recalcula el árbol
+  `vendored` con `tree_checksum`, informa el checksum declarativo cuando no hay
+  fuente local y falla con E0326 nombrando upstream e id si falta el árbol o no
+  coincide. `[binding.generated]` se sigue verificando una vez para el paquete.
+  Los bindings simples (`bruma-yaml`, `sello-aes`, `sello-sign`, `sello-tls`)
+  conservan su resumen y su comportamiento.
+- Tests nuevos en `tests/project/manifest.test.ts` y
+  `tests/packages/binding_audit.test.ts`: manifiesto multi-upstream válido,
+  mezcla de formas, licencia inválida, checksum inválido, upstream vacío, id
+  vacío, id duplicado, auditoría limpia, árbol manipulado, árbol ausente,
+  binding completamente declarativo y compatibilidad del binding simple.
+- `docs/bindings.md`, `docs/packages.md`, `docs/errors.md`,
+  `docs/libraries.md` y este changelog describen la forma implementada. No se
+  implementan sockets, TLS, HTTP/1.1, HTTP/2, HTTP/3 ni código nativo, y
+  `packages/tinta` sigue siendo `kind = "pengu"`; su paso a híbrido queda para
+  F11.B.1.2.
+
 ## Fase 11.B.0: contrato de tinta completa
 
 - **F11.B.0 — contrato y arquitectura**: `docs/libraries.md` fija la decisión

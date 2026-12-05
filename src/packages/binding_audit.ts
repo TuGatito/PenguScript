@@ -3,7 +3,7 @@
 
 import { existsSync, lstatSync } from "node:fs";
 import { join } from "node:path";
-import type { BindingInfo, GeneratedBindingFile } from "../project/manifest.ts";
+import type { BindingInfo, GeneratedBindingFile, UpstreamInfo } from "../project/manifest.ts";
 import type { Diagnostic } from "../diagnostics/diagnostic.ts";
 import { error as make_error } from "../diagnostics/diagnostic.ts";
 import { CODES } from "../diagnostics/codes.ts";
@@ -30,31 +30,42 @@ function lstat_or_undefined(path: string): ReturnType<typeof lstatSync> | undefi
   }
 }
 
-function audit_vendored(root: string, binding: BindingInfo): Diagnostic | undefined {
-  if (binding.vendored === "") return undefined;
-  const directory = join(root, binding.vendored);
+function upstream_label(upstream: UpstreamInfo): string {
+  return upstream.id === ""
+    ? "«" + upstream.upstream + "»"
+    : "«" + upstream.upstream + "» (id «" + upstream.id + "»)";
+}
+
+function upstream_field(upstream: UpstreamInfo): string {
+  return upstream.id === "" ? "[binding]" : "[binding.upstreams." + upstream.id + "]";
+}
+
+function audit_vendored(root: string, upstream: UpstreamInfo): Diagnostic | undefined {
+  if (upstream.vendored === "") return undefined;
+  const directory = join(root, upstream.vendored);
+  const field = upstream_field(upstream);
   if (!existsSync(directory)) {
     return fail(
-      "falta el árbol vendorizado de «" + binding.upstream + "»",
-      binding.span,
-      "ruta: " + binding.vendored,
-      "vendoriza la fuente upstream o corrige [binding].vendored",
+      "falta el árbol vendorizado de " + upstream_label(upstream),
+      upstream.span,
+      "ruta: " + upstream.vendored,
+      "vendoriza la fuente upstream o corrige " + field + ".vendored",
     );
   }
   const stat = lstat_or_undefined(directory);
   if (stat === undefined) {
     return fail(
-      "no se pudo inspeccionar el árbol vendorizado de «" + binding.upstream + "»",
-      binding.span,
-      "ruta: " + binding.vendored,
+      "no se pudo inspeccionar el árbol vendorizado de " + upstream_label(upstream),
+      upstream.span,
+      "ruta: " + upstream.vendored,
       "revisa permisos y la ruta",
     );
   }
   if (!stat.isDirectory()) {
     return fail(
-      "el árbol vendorizado de «" + binding.upstream + "» no es un directorio",
-      binding.span,
-      "ruta: " + binding.vendored,
+      "el árbol vendorizado de " + upstream_label(upstream) + " no es un directorio",
+      upstream.span,
+      "ruta: " + upstream.vendored,
       "usa una copia real del directorio, no un archivo ni un enlace simbólico",
     );
   }
@@ -63,19 +74,19 @@ function audit_vendored(root: string, binding: BindingInfo): Diagnostic | undefi
     actual = tree_checksum(directory);
   } catch (error) {
     return fail(
-      "no se pudo leer el árbol vendorizado de «" + binding.upstream + "»",
-      binding.span,
-      "ruta: " + binding.vendored,
+      "no se pudo leer el árbol vendorizado de " + upstream_label(upstream),
+      upstream.span,
+      "ruta: " + upstream.vendored,
       "detalle: " + hash_error(error),
     );
   }
-  if (actual !== binding.checksum) {
+  if (actual !== upstream.checksum) {
     return fail(
-      "el árbol vendorizado de «" + binding.upstream + "» no coincide con el checksum",
-      binding.span,
-      "esperado: " + binding.checksum,
+      "el árbol vendorizado de " + upstream_label(upstream) + " no coincide con el checksum",
+      upstream.span,
+      "esperado: " + upstream.checksum,
       "actual:   " + actual,
-      "revisa el contenido vendorizado o actualiza [binding].checksum",
+      "revisa el contenido vendorizado o actualiza " + field + ".checksum",
     );
   }
   return undefined;
@@ -129,8 +140,20 @@ function audit_generated(root: string, file: GeneratedBindingFile): Diagnostic |
 
 export function audit_binding(root: string, binding: BindingInfo): BindingAudit {
   const diagnostics: Diagnostic[] = [];
-  const vendored = audit_vendored(root, binding);
-  if (vendored !== undefined) diagnostics.push(vendored);
+  const simple =
+    binding.upstreams.length === 1 &&
+    binding.upstreams[0]?.id === "" &&
+    binding.upstream !== "";
+  const statuses: string[] = [];
+  for (const upstream of binding.upstreams) {
+    const invalid = audit_vendored(root, upstream);
+    if (invalid !== undefined) diagnostics.push(invalid);
+    const state =
+      upstream.vendored === ""
+        ? "checksum de upstream declarativo (no se descarga)"
+        : "árbol vendorizado íntegro";
+    statuses.push(simple ? state : upstream.upstream + " " + upstream.version + " (" + state + ")");
+  }
 
   let generated_ok = 0;
   for (const file of binding.generated) {
@@ -139,23 +162,10 @@ export function audit_binding(root: string, binding: BindingInfo): BindingAudit 
     else generated_ok += 1;
   }
 
-  const upstream =
-    binding.vendored === ""
-      ? "checksum de upstream declarativo (no se descarga)"
-      : "árbol vendorizado íntegro";
-  return {
-    diagnostics,
-    summary:
-      "binding «" +
-      binding.upstream +
-      "» " +
-      binding.version +
-      ": " +
-      upstream +
-      "; " +
-      generated_ok +
-      "/" +
-      binding.generated.length +
-      " archivo(s) generado(s) íntegro(s)",
-  };
+  const generated_summary =
+    generated_ok + "/" + binding.generated.length + " archivo(s) generado(s) íntegro(s)";
+  const summary = simple
+    ? "binding «" + binding.upstream + "» " + binding.version + ": " + statuses[0] + "; " + generated_summary
+    : "binding multi-upstream: " + statuses.join("; ") + "; " + generated_summary;
+  return { diagnostics, summary };
 }

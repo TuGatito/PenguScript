@@ -73,11 +73,77 @@ function setup(options: FixtureOptions = {}): Fixture {
   return { root, generated, vendored_file };
 }
 
+interface MultiFixture {
+  readonly root: string;
+  readonly generated: string;
+  readonly openssl_file: string;
+}
+
+interface MultiFixtureOptions {
+  readonly openssl_vendored?: boolean;
+}
+
+function multi_manifest(
+  openssl_checksum: string,
+  openssl_vendored: boolean,
+  libuv_checksum: string,
+  generated: string,
+): string {
+  return `[package]
+name = "tinta"
+version = "0.2.0"
+type = "lib"
+kind = "cpp"
+entry = "src/lib.pengu"
+license = "Apache-2.0 AND MIT"
+
+[binding]
+
+[binding.upstreams.openssl]
+upstream = "openssl"
+version = "3.6.5"
+source = "https://github.com/openssl/openssl/releases/tag/openssl-3.6.5"
+checksum = "${openssl_checksum}"
+license = "Apache-2.0"${openssl_vendored ? '\nvendored = "vendor/openssl"' : ""}
+
+[binding.upstreams.libuv]
+upstream = "libuv"
+version = "1.53.0"
+source = "https://github.com/libuv/libuv/releases/tag/v1.53.0"
+checksum = "${libuv_checksum}"
+license = "MIT"
+
+[binding.generated]
+"bindings/tinta.d.pengu" = "${generated}"
+`;
+}
+
+function setup_multi(options: MultiFixtureOptions = {}): MultiFixture {
+  const root = mkdtempSync(join(tmpdir(), "pengu-binding-multi-"));
+  mkdirSync(join(root, "bindings"), { recursive: true });
+  const generated = join(root, "bindings", "tinta.d.pengu");
+  writeFileSync(generated, "-- generado por pengu bindgen\nrealm tinta\n");
+
+  let openssl_checksum = DECLARATIVE_CHECKSUM;
+  let openssl_file = "";
+  if (options.openssl_vendored !== false) {
+    mkdirSync(join(root, "vendor", "openssl"), { recursive: true });
+    openssl_file = join(root, "vendor", "openssl", "openssl.h");
+    writeFileSync(openssl_file, "#define OPENSSL_VERSION \"3.6.5\"\n");
+    openssl_checksum = tree_checksum(join(root, "vendor", "openssl"));
+  }
+
+  const text = multi_manifest(openssl_checksum, options.openssl_vendored !== false, DECLARATIVE_CHECKSUM, sha256_file(generated));
+  writeFileSync(join(root, "pengu.toml"), text);
+  write_lock_file(root, empty_lock(text));
+  return { root, generated, openssl_file };
+}
+
 function audit(root: string): ReturnType<typeof run_audit> {
   return run_audit(parse_args(["audit"]), root);
 }
 
-function cleanup(fixture: Fixture): void {
+function cleanup(fixture: { readonly root: string }): void {
   rmSync(fixture.root, { recursive: true, force: true });
 }
 
@@ -195,6 +261,63 @@ describe("auditoría de bindings nativos", () => {
       expect(result.exit_code).toBe(0);
       expect(result.output).toContain("checksum de upstream declarativo");
       expect(result.output).toContain("1/1 archivo(s) generado(s) íntegro(s)");
+    } finally {
+      cleanup(fixture);
+    }
+  });
+
+  test("audita cada upstream de un binding agregado sin ocultar el declarativo", () => {
+    const fixture = setup_multi();
+    try {
+      const result = audit(fixture.root);
+      expect(result.exit_code).toBe(0);
+      expect(result.output).toContain("binding multi-upstream");
+      expect(result.output).toContain("openssl 3.6.5 (árbol vendorizado íntegro)");
+      expect(result.output).toContain(
+        "libuv 1.53.0 (checksum de upstream declarativo (no se descarga))",
+      );
+      expect(result.output).toContain("1/1 archivo(s) generado(s) íntegro(s)");
+    } finally {
+      cleanup(fixture);
+    }
+  });
+
+  test("detecta la manipulación del árbol de un upstream concreto", () => {
+    const fixture = setup_multi();
+    try {
+      appendFileSync(fixture.openssl_file, "// cambiado\n");
+      const result = audit(fixture.root);
+      expect(result.exit_code).toBe(1);
+      expect(result.output).toContain("E0326");
+      expect(result.output).toContain("árbol vendorizado");
+      expect(result.output).toContain("id «openssl»");
+      expect(result.output).toContain("no coincide con el checksum");
+    } finally {
+      cleanup(fixture);
+    }
+  });
+
+  test("falla si falta el árbol de un upstream concreto", () => {
+    const fixture = setup_multi();
+    try {
+      rmSync(join(fixture.root, "vendor", "openssl"), { recursive: true, force: true });
+      const result = audit(fixture.root);
+      expect(result.exit_code).toBe(1);
+      expect(result.output).toContain("E0326");
+      expect(result.output).toContain("falta el árbol vendorizado");
+      expect(result.output).toContain("id «openssl»");
+    } finally {
+      cleanup(fixture);
+    }
+  });
+
+  test("un binding agregado completamente declarativo se informa como tal", () => {
+    const fixture = setup_multi({ openssl_vendored: false });
+    try {
+      const result = audit(fixture.root);
+      expect(result.exit_code).toBe(0);
+      expect(result.output).toContain("openssl 3.6.5 (checksum de upstream declarativo (no se descarga))");
+      expect(result.output).toContain("libuv 1.53.0 (checksum de upstream declarativo (no se descarga))");
     } finally {
       cleanup(fixture);
     }

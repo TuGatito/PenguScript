@@ -1,7 +1,7 @@
 # Bindings confiables
 
-Estado: **F11.B.0, contrato de confianza de los puentes y diseño multi-upstream
-para `tinta`**. Este documento define qué debe demostrar un binding de
+Estado: **F11.B.1.1, metadata multi-upstream implementada en el manifiesto y
+en `pengu audit`**. Este documento define qué debe demostrar un binding de
 PenguScript antes de considerarse confiable. No sustituye a `docs/ffi.md`, que
 explica la mecánica de `.d.pengu`, `pengu bindgen` y el codegen; aquí se fija
 qué se puede prometer, qué no y cómo se verifica.
@@ -111,11 +111,10 @@ el valor `actual:` que debe fijarse en `checksum`.
 `tinta` no envuelve una sola biblioteca: su capa nativa usa OpenSSL, libuv,
 llhttp, nghttp2, nghttp3, ngtcp2, zlib y, opcionalmente, Brotli, Zstandard y
 c-ares. Un único `[binding].checksum` no puede representar ese árbol: ocultaría
-qué versión de qué upstream se compila. F11.B.0 diseña una forma agregada,
-compatible con el parser TOML actual y con `pengu audit`, que se implementará en
-B.1.
+qué versión de qué upstream se compila. F11.B.1.1 implementa la forma agregada,
+compatible con el parser TOML actual y con `pengu audit`.
 
-#### Forma propuesta
+#### Forma implementada
 
 ```toml
 [package]
@@ -157,7 +156,9 @@ license = "MIT"
 ```
 
 Los valores entre `<>` son marcadores de esquema, **no checksums publicados**.
-B.1 no se acepta hasta que cada entrada tenga su tag/commit y su SHA-256 real.
+La metadata multi-upstream ya es válida en el manifiesto, pero `tinta` no
+declara esta tabla hasta que exista su código nativo en B.1.2 y cada entrada
+tenga su tag/commit y su SHA-256 real.
 
 #### Reglas de esquema
 
@@ -167,16 +168,22 @@ B.1 no se acepta hasta que cada entrada tenga su tag/commit y su SHA-256 real.
   quedaría fuera de él.
 - El `<id>` es estable, en minúsculas, y no sustituye al campo `upstream`: es
   la clave de la tabla y el nombre legible del upstream. El campo `upstream`
-  conserva el nombre oficial.
+  conserva el nombre oficial. Un `<id>` vacío o con caracteres fuera de
+  `[a-z0-9_-]` es E0310; un id repetido lo rechaza el parser TOML con E0309
+  porque una tabla no se puede definir dos veces.
 - Cada entrada exige `upstream`, `version`, `source`, `checksum` y `license`.
   `vendored` sigue siendo opcional y relativo al paquete.
 - Cada `checksum` es independiente. No existe un campo `checksum` agregado ni
   un checksum que cubra varios upstreams; el checksum de cada árbol es el que
   `pengu audit` recalcula.
 - `license` es un identificador SPDX de la lista cerrada de
-  [`docs/libraries.md`](libraries.md#93-política-de-licencias). Si un upstream
-  es dual, se declara la opción elegida: Zstandard se fija como
-  `BSD-3-Clause`, nunca como `GPL-2.0`.
+  [`docs/libraries.md`](libraries.md#93-política-de-licencias): `MIT`,
+  `BSD-2-Clause`, `BSD-3-Clause`, `Apache-2.0`, `ISC` o `Zlib`. Cualquier otro
+  valor es E0310. Si un upstream es dual, se declara la opción elegida:
+  Zstandard se fija como `BSD-3-Clause`, nunca como `GPL-2.0`.
+- `upstream`, `version`, `source` y `license` no pueden estar vacíos;
+  `checksum` debe ser `sha256:<64 hex en minúscula>`. `pengu audit` no descarga
+  `source`, solo valida su presencia.
 - `[binding.generated]` sigue siendo global al paquete: un `.d.pengu` puede
   declarar símbolos de varios upstreams y se verifica una sola vez. Si en el
   futuro un upstream necesitara su propio `.d.pengu`, se añadirá una ruta más a
@@ -197,24 +204,27 @@ Hay exactamente dos formas válidas:
 
 Es `E0310` (manifiesto inválido) mezclar las dos formas en el mismo binding,
 declarar un binding agregado sin ningún upstream, dejar una entrada sin
-`checksum`/`license`, o usar un `<id>` repetido o inválido. Un checksum con
-formato incorrecto sigue siendo `E0310`; una discrepancia con el disco sigue
-siendo `E0326` (integridad del binding). No se añaden códigos nuevos para esta
-metadata.
+`checksum`/`license`, usar una `license` fuera de la lista o un `<id>` inválido
+o vacío. Un id repetido se detecta antes, en el parser TOML, con `E0309`. Un
+checksum con formato incorrecto sigue siendo `E0310`; una discrepancia con el
+disco sigue siendo `E0326` (integridad del binding). No se añaden códigos nuevos
+para esta metadata.
 
-#### Qué debe hacer `pengu audit` en B.1
+#### Qué hace `pengu audit`
 
-- Recorrer cada entrada de `[binding.upstreams.<id>]` por separado y recalcular
-  el árbol vendorizado de cada una.
-- Reportar el resultado por upstream:
-  `tinta: openssl 3.6.5 (árbol vendorizado íntegro); libuv 1.53.0 (checksum
-  declarativo, no se descarga); …; N/N archivo(s) generado(s) íntegro(s)`.
-- Fallar con `E0326` indicando el `<id>` y el upstream afectado si falta el
+- Recorre cada entrada de `[binding.upstreams.<id>]` por separado y recalcula el
+  árbol vendorizado de cada una.
+- Reporta el resultado por upstream:
+  `binding multi-upstream: openssl 3.6.5 (árbol vendorizado íntegro); libuv
+  1.53.0 (checksum de upstream declarativo (no se descarga)); …; N/N archivo(s)
+  generado(s) íntegro(s)`.
+- Falla con `E0326` indicando el `<id>` y el upstream afectado si falta el
   árbol, cambió el checksum o el `.d.pengu` no coincide.
-- No descargar fuentes ni convertir un checksum declarativo en una garantía.
+- No descarga fuentes ni convierte un checksum declarativo en una garantía.
   La diferencia entre “vendorizado” y “declarativo” se conserva por upstream.
-- Mantener el comportamiento actual para bindings simples: los paquetes
-  existentes (`bruma-yaml`, `sello-aes`, `sello-sign`, `sello-tls`) no cambian.
+- Mantiene el comportamiento y el resumen actuales para bindings simples: los
+  paquetes existentes (`bruma-yaml`, `sello-aes`, `sello-sign`, `sello-tls`) no
+  cambian.
 
 #### Atribución y licencias
 
@@ -227,9 +237,11 @@ de tests, no una promesa que el audit actual ya implemente.
 
 #### Estado de implementación
 
-F11.B.0 **solo diseña** esta metadata. El parser de manifiesto, `pengu audit` y
-los tests de B.1 todavía no entienden `[binding.upstreams.<id>]`; hasta entonces
-solo es válida la forma simple. No se publica `tinta` híbrida con un checksum
+F11.B.1.1 implementa el parseo, la validación y la auditoría por upstream de
+`[binding.upstreams.<id>]`; los tests cubren manifiesto válido, mezcla de
+formas, licencia, checksum, ids, árbol vendorizado, fuente ausente y checksum
+declarativo. No implementa sockets, TLS, HTTP ni código nativo: `tinta` sigue
+siendo pura y no declara `[binding]` hasta B.1.2. No se publica un checksum
 agregado ni se presenta la capa nativa como código puro.
 
 ## 3. `.d.pengu` reproducible y `bindgen --check`
@@ -459,12 +471,12 @@ Además:
 
 ## 11. Límites actuales
 
-- `pengu audit` verifica `[binding]`, el árbol `vendored` y los `.d.pengu`
-  declarados; no inspecciona cabeceras nativas, ABI ni símbolos.
-- La metadata `[binding.upstreams.<id>]` está diseñada en F11.B.0 pero **no
-  implementada**: el parser y el audit actuales solo aceptan la forma simple de
-  un upstream. B.1 debe implementarla y probar cada checksum por separado antes
-  de publicar `tinta` como híbrida.
+- `pengu audit` verifica `[binding]` o cada `[binding.upstreams.<id>]`, los
+  árboles `vendored` y los `.d.pengu` declarados; no inspecciona cabeceras
+  nativas, ABI ni símbolos.
+- La metadata `[binding.upstreams.<id>]` está implementada en F11.B.1.1, pero
+  ningún paquete la usa todavía: `tinta` sigue siendo pura y su tabla real solo
+  entra cuando exista el código nativo de B.1.2.
 - Sin `vendored`, el checksum del upstream es declarativo: no se descarga ni se
   verifica contra el artefacto remoto.
 - El checksum del árbol usa el mismo recorrido que `pengu.lock`: excluye

@@ -68,7 +68,11 @@ export interface GeneratedBindingFile {
   readonly span: Span;
 }
 
-export interface BindingInfo {
+export interface UpstreamInfo {
+  /**
+   * Clave de `[binding.upstreams.<id>]`. Vacía en la forma simple `[binding]`.
+   */
+  readonly id: string;
   readonly upstream: string;
   readonly version: string;
   readonly source: string;
@@ -78,9 +82,26 @@ export interface BindingInfo {
    * `pengu audit` no lo descarga y por tanto no puede verificarlo.
    */
   readonly checksum: string;
+  /** SPDX permitido en la forma agregada; vacío en la forma simple. */
+  readonly license: string;
   /** Directorio relativo con la fuente upstream vendorizada, si existe. */
   readonly vendored: string;
+  readonly span: Span;
+}
+
+export interface BindingInfo {
+  /** Campos heredados de la forma simple; vacíos en un binding agregado. */
+  readonly upstream: string;
+  readonly version: string;
+  readonly source: string;
+  readonly checksum: string;
+  readonly vendored: string;
   readonly generated: readonly GeneratedBindingFile[];
+  /**
+   * Upstreams efectivos. La forma simple contiene una entrada con `id = ""`;
+   * la forma agregada contiene una entrada por `[binding.upstreams.<id>]`.
+   */
+  readonly upstreams: readonly UpstreamInfo[];
   readonly span: Span;
 }
 
@@ -104,7 +125,18 @@ const PACKAGE_KEYS = new Set(["name", "version", "type", "kind", "entry", "descr
 const TARGET_KEYS = new Set(["entry"]);
 const DEPENDENCY_KEYS = new Set(["git", "ref", "version", "subpath"]);
 const REGISTRY_KEYS = new Set(["url"]);
-const BINDING_KEYS = new Set(["upstream", "version", "source", "checksum", "vendored", "generated"]);
+const BINDING_KEYS = new Set([
+  "upstream",
+  "version",
+  "source",
+  "checksum",
+  "vendored",
+  "generated",
+  "upstreams",
+]);
+const UPSTREAM_KEYS = new Set(["upstream", "version", "source", "checksum", "license", "vendored"]);
+const BINDING_UPSTREAM_KEYS = new Set(["upstream", "version", "source", "checksum", "vendored"]);
+const ALLOWED_LICENSES = new Set(["MIT", "BSD-2-Clause", "BSD-3-Clause", "Apache-2.0", "ISC", "Zlib"]);
 const NATIVE_ARRAY_KEYS = new Set([
   "include_dirs",
   "lib_dirs",
@@ -119,6 +151,7 @@ const ARCH_NAMES = new Set(["x86_64", "x64", "amd64", "aarch64", "arm64"]);
 const PACKAGE_NAME = /^[a-z][a-z0-9_-]*$/;
 const VERSION = /^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?$/;
 const SHA256_CHECKSUM = /^sha256:[0-9a-f]{64}$/;
+const UPSTREAM_ID = /^[a-z0-9][a-z0-9_-]*$/;
 
 export function is_package_name(value: string): boolean {
   return PACKAGE_NAME.test(value);
@@ -471,6 +504,107 @@ function parse_binding_generated(state: ManifestState, table: TomlTable): readon
   return generated;
 }
 
+function parse_binding_upstream(
+  state: ManifestState,
+  id: string,
+  table: TomlTable,
+): UpstreamInfo | undefined {
+  const context = "[binding.upstreams." + id + "]";
+  if (!UPSTREAM_ID.test(id)) {
+    report(
+      state,
+      "id de upstream no válido «" + id + "»",
+      table.span,
+      "usa minúsculas, números, «-» o «_», y empieza por letra o número",
+    );
+  }
+  check_unknown(state, table, UPSTREAM_KEYS, "la tabla " + context);
+  const upstream = read_string(state, table, "upstream", true, context);
+  const version = read_string(state, table, "version", true, context);
+  const source = read_string(state, table, "source", true, context);
+  const checksum = read_string(state, table, "checksum", true, context);
+  const license = read_string(state, table, "license", true, context);
+  const vendored = read_string(state, table, "vendored", false, context);
+
+  for (const [label, field] of [
+    ["upstream", upstream],
+    ["version", version],
+    ["source", source],
+    ["license", license],
+  ] as const) {
+    if (field !== undefined && field.value.trim() === "") {
+      report(state, "«" + label + "» no puede estar vacío", field.span, "upstream «" + id + "»");
+    }
+  }
+  if (checksum !== undefined && !SHA256_CHECKSUM.test(checksum.value)) {
+    report(
+      state,
+      "«checksum» no es un SHA-256 válido",
+      checksum.span,
+      "upstream «" + id + "»: usa «sha256:» seguido de 64 dígitos hexadecimales en minúscula",
+    );
+  }
+  if (license !== undefined && license.value.trim() !== "" && !ALLOWED_LICENSES.has(license.value)) {
+    report(
+      state,
+      "licencia no permitida «" + license.value + "»",
+      license.span,
+      "las licencias admitidas son: " + [...ALLOWED_LICENSES].join(", "),
+      "Zstandard se declara solo como «BSD-3-Clause», nunca como GPL-2.0",
+    );
+  }
+  if (vendored !== undefined) {
+    if (vendored.value.trim() === "" || !safe_relative(vendored.value)) {
+      report(
+        state,
+        "«vendored» debe ser un directorio relativo dentro del paquete",
+        vendored.span,
+        "upstream «" + id + "»: no uses rutas absolutas, «..» ni un directorio vacío",
+      );
+    }
+  }
+  if (
+    upstream === undefined ||
+    version === undefined ||
+    source === undefined ||
+    checksum === undefined ||
+    license === undefined
+  ) {
+    return undefined;
+  }
+  return {
+    id,
+    upstream: upstream.value,
+    version: version.value,
+    source: source.value,
+    checksum: checksum.value,
+    license: license.value,
+    vendored: vendored?.value ?? "",
+    span: table.span,
+  };
+}
+
+function parse_binding_upstreams(
+  state: ManifestState,
+  table: TomlTable,
+): readonly UpstreamInfo[] {
+  const upstreams: UpstreamInfo[] = [];
+  for (const [id, node] of table.entries) {
+    if (!is_table(node)) {
+      report(
+        state,
+        "«binding.upstreams." + id + "» debe ser una tabla",
+        node.span,
+        "declara el upstream con [binding.upstreams." + id + "]",
+      );
+      continue;
+    }
+    const upstream = parse_binding_upstream(state, id, node);
+    if (upstream !== undefined) upstreams.push(upstream);
+  }
+  return upstreams;
+}
+
 function parse_binding(state: ManifestState, root: TomlTable, kind: PackageKind): BindingInfo | undefined {
   const node = root.entries.get("binding");
   if (node === undefined) return undefined;
@@ -488,13 +622,53 @@ function parse_binding(state: ManifestState, root: TomlTable, kind: PackageKind)
     return undefined;
   }
   check_unknown(state, node, BINDING_KEYS, "la tabla [binding]");
+
+  const upstreams_node = node.entries.get("upstreams");
+  const simple_fields = [...BINDING_UPSTREAM_KEYS].some((key) => node.entries.has(key));
+  const generated_table = read_table(state, node, "generated", true, "[binding]");
+  const generated = generated_table === undefined ? [] : parse_binding_generated(state, generated_table);
+
+  if (upstreams_node !== undefined) {
+    if (simple_fields) {
+      report(
+        state,
+        "no se pueden mezclar «[binding]» simple y «[binding.upstreams.*]»",
+        upstreams_node.span,
+        "usa la forma simple con upstream/version/source/checksum o la forma agregada con una subtabla por upstream",
+      );
+      return undefined;
+    }
+    if (!is_table(upstreams_node)) {
+      report(state, "«binding.upstreams» debe ser una tabla", upstreams_node.span);
+      return undefined;
+    }
+    if (upstreams_node.entries.size === 0) {
+      report(
+        state,
+        "«[binding.upstreams]» no declara ningún upstream",
+        upstreams_node.span,
+        "un binding agregado necesita al menos una tabla [binding.upstreams.<id>]",
+      );
+      return undefined;
+    }
+    const upstreams = parse_binding_upstreams(state, upstreams_node);
+    return {
+      upstream: "",
+      version: "",
+      source: "",
+      checksum: "",
+      vendored: "",
+      generated,
+      upstreams,
+      span: node.span,
+    };
+  }
+
   const upstream = read_string(state, node, "upstream", true, "[binding]");
   const version = read_string(state, node, "version", true, "[binding]");
   const source = read_string(state, node, "source", true, "[binding]");
   const checksum = read_string(state, node, "checksum", true, "[binding]");
   const vendored = read_string(state, node, "vendored", false, "[binding]");
-  const generated_table = read_table(state, node, "generated", true, "[binding]");
-  const generated = generated_table === undefined ? [] : parse_binding_generated(state, generated_table);
 
   for (const [label, field] of [
     ["upstream", upstream],
@@ -526,6 +700,16 @@ function parse_binding(state: ManifestState, root: TomlTable, kind: PackageKind)
   if (upstream === undefined || version === undefined || source === undefined || checksum === undefined) {
     return undefined;
   }
+  const info: UpstreamInfo = {
+    id: "",
+    upstream: upstream.value,
+    version: version.value,
+    source: source.value,
+    checksum: checksum.value,
+    license: "",
+    vendored: vendored?.value ?? "",
+    span: node.span,
+  };
   return {
     upstream: upstream.value,
     version: version.value,
@@ -533,6 +717,7 @@ function parse_binding(state: ManifestState, root: TomlTable, kind: PackageKind)
     checksum: checksum.value,
     vendored: vendored?.value ?? "",
     generated,
+    upstreams: [info],
     span: node.span,
   };
 }

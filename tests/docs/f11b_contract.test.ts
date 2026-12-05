@@ -210,7 +210,8 @@ describe("docs/bindings.md — metadata multi-upstream", () => {
     expect(bindings).toContain("No existe un campo `checksum` agregado");
     expect(bindings).toContain("Cada `checksum` es independiente");
     expect(bindings).toContain("checksum que cubra varios upstreams");
-    expect(bindings_flat).toContain("B.1 no se acepta hasta que cada entrada tenga su tag/commit y su SHA-256 real");
+    expect(bindings_flat).toContain("La metadata multi-upstream ya es válida en el manifiesto");
+    expect(bindings_flat).toContain("cada entrada tenga su tag/commit y su SHA-256 real");
   });
 
   test("diseña compatibilidad, ambigüedad y auditoría por upstream", () => {
@@ -219,7 +220,7 @@ describe("docs/bindings.md — metadata multi-upstream", () => {
     expect(bindings).toContain("Es `E0310` (manifiesto inválido) mezclar las dos formas");
     expect(bindings).toContain("`E0326` (integridad del binding)");
     expect(bindings).toContain("por separado");
-    expect(bindings_flat).toContain("checksum declarativo, no se descarga");
+    expect(bindings_flat).toContain("checksum de upstream declarativo (no se descarga)");
     expect(bindings).toContain("No se añaden códigos nuevos");
   });
 
@@ -228,7 +229,7 @@ describe("docs/bindings.md — metadata multi-upstream", () => {
     expect(bindings).toContain("`NOTICE`");
     expect(bindings).toContain("SPDX");
     expect(bindings).toContain("no se ejecutan scripts de instalación");
-    expect(bindings).toContain("F11.B.0 **solo diseña** esta metadata");
+    expect(bindings).toContain("F11.B.1.1 implementa el parseo");
   });
 });
 

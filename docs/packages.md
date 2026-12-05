@@ -322,6 +322,61 @@ Un paquete `kind = "cpp"` sin `[binding]` puede seguir siendo una librería
 nativa propia; el audit no puede adivinar la intención. Un binding que no
 declare la tabla no cumple el contrato de [`docs/bindings.md`](bindings.md).
 
+#### Varios upstreams
+
+Un binding que envuelve varias bibliotecas declara sus upstreams en subtablas
+con nombre. La forma simple y la agregada son **excluyentes**:
+
+```toml
+[package]
+name = "tinta"
+version = "0.2.0"
+type = "lib"
+kind = "hybrid"
+license = "Apache-2.0 AND MIT"
+entry = "src/core.pengu"
+
+[targets.cpp]
+entry = "src/cpp.pengu"
+
+[targets.js]
+entry = "src/js.pengu"
+
+[binding]
+
+[binding.upstreams.openssl]
+upstream = "openssl"
+version = "3.6.5"
+source = "https://github.com/openssl/openssl/releases/tag/openssl-3.6.5"
+checksum = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+license = "Apache-2.0"
+vendored = "vendor/openssl"
+
+[binding.upstreams.libuv]
+upstream = "libuv"
+version = "1.53.0"
+source = "https://github.com/libuv/libuv/releases/tag/v1.53.0"
+checksum = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+license = "MIT"
+
+[binding.generated]
+"bindings/tinta/tinta.d.pengu" = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+```
+
+- Cada `[binding.upstreams.<id>]` exige `upstream`, `version`, `source`,
+  `checksum` y `license`; `vendored` es opcional y relativo al paquete.
+- `license` debe ser `MIT`, `BSD-2-Clause`, `BSD-3-Clause`, `Apache-2.0`, `ISC`
+  o `Zlib`. Zstandard se declara como `BSD-3-Clause`, no como `GPL-2.0`.
+- El `<id>` es estable, en minúsculas (`[a-z0-9_-]`), no vacío y distinto por
+  upstream. Un id repetido lo rechaza el parser TOML con E0309.
+- No existe un `checksum` agregado: cada upstream tiene el suyo. Mezclar
+  `[binding]` simple con `[binding.upstreams.*]`, dejar una entrada sin
+  `license` o declarar un binding agregado sin upstreams es E0310.
+- `[binding.generated]` sigue siendo global al paquete y se verifica una vez.
+- `pengu audit` recorre cada upstream: verifica el árbol `vendored` con su
+  checksum y, si no hay `vendored`, reporta el checksum como declarativo sin
+  descargar la fuente. `E0326` nombra el `<id>` y el upstream afectado.
+
 ### Paquetes híbridos
 
 ```toml
@@ -396,7 +451,7 @@ manifiesto cambió o si un checkout no coincide con el checksum.
 | `pengu install` | Resuelve, extrae checkouts y escribe `pengu.lock` |
 | `pengu install --frozen` | Verifica sin red y falla ante cualquier deriva |
 | `pengu install --force` | Reextrae los checkouts afectados y recalcula checksums |
-| `pengu audit` | Verifica `pengu.lock` contra `pengu.toml`, los checksums cacheados y, si existe, `[binding]` (árbol vendorizado y `.d.pengu` generados), sin red ni escrituras |
+| `pengu audit` | Verifica `pengu.lock` contra `pengu.toml`, los checksums cacheados y, si existe, `[binding]` o cada `[binding.upstreams.<id>]` (árbol vendorizado, checksum declarativo y `.d.pengu` generados), sin red ni escrituras |
 
 Especificaciones aceptadas:
 
@@ -475,7 +530,7 @@ Dos proyectos que piden el mismo commit reutilizan el mismo checkout.
 | E0323 | El commit o el índice no coinciden con el checksum; repubblica o corrige el índice |
 | E0324 | Limpia el repositorio, configura `origin` o sube la versión antes de publicar |
 | E0325 | El nombre/versión que intentas marcar como yanked no existe en el índice |
-| E0326 | Revisa `[binding]`: árbol vendorizado manipulado/ausente, `.d.pengu` ausente o checksum distinto; regenera o corrige la metadata |
+| E0326 | Revisa `[binding]` o el `[binding.upstreams.<id>]` indicado: árbol vendorizado manipulado/ausente, `.d.pengu` ausente o checksum distinto; regenera o corrige la metadata |
 | `dinámicas:` en `build` | Configura `LD_LIBRARY_PATH`/`PATH` o usa `pengu run` |
 
 Los detalles de cada código están en [errors.md](errors.md).

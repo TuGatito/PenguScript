@@ -492,4 +492,166 @@ ${generated}
     expect(codes(base(`"bindings/bridge.d.pengu" = "sha256:no"`))).toContain(CODES.manifest_invalid);
     expect(codes(base(`"bindings/bridge.d.pengu" = "${checksum}"`, "../fuera"))).toContain(CODES.manifest_invalid);
   });
+
+  test("acepta metadata multi-upstream con license y checksum por upstream", () => {
+    const checksum = "sha256:" + "d".repeat(64);
+    const manifest = ok(`
+[package]
+name = "tinta"
+version = "0.2.0"
+type = "lib"
+kind = "cpp"
+entry = "src/lib.pengu"
+
+[binding]
+
+[binding.upstreams.openssl]
+upstream = "openssl"
+version = "3.6.5"
+source = "https://github.com/openssl/openssl/releases/tag/openssl-3.6.5"
+checksum = "${checksum}"
+license = "Apache-2.0"
+vendored = "vendor/openssl"
+
+[binding.upstreams.libuv]
+upstream = "libuv"
+version = "1.53.0"
+source = "https://github.com/libuv/libuv/releases/tag/v1.53.0"
+checksum = "${checksum}"
+license = "MIT"
+
+[binding.generated]
+"bindings/tinta.d.pengu" = "${checksum}"
+`);
+    expect(manifest.binding?.upstream).toBe("");
+    expect(manifest.binding?.checksum).toBe("");
+    expect(manifest.binding?.upstreams).toHaveLength(2);
+    const openssl = manifest.binding?.upstreams.find((item) => item.id === "openssl");
+    expect(openssl?.upstream).toBe("openssl");
+    expect(openssl?.version).toBe("3.6.5");
+    expect(openssl?.license).toBe("Apache-2.0");
+    expect(openssl?.vendored).toBe("vendor/openssl");
+    const libuv = manifest.binding?.upstreams.find((item) => item.id === "libuv");
+    expect(libuv?.license).toBe("MIT");
+    expect(libuv?.vendored).toBe("");
+    expect(manifest.binding?.generated[0]?.path).toBe("bindings/tinta.d.pengu");
+  });
+
+  test("rechaza mezclar [binding] simple con [binding.upstreams.*]", () => {
+    const checksum = "sha256:" + "e".repeat(64);
+    const text = `
+[package]
+name = "tinta"
+version = "0.2.0"
+type = "lib"
+kind = "cpp"
+entry = "src/lib.pengu"
+
+[binding]
+upstream = "openssl"
+version = "3.6.5"
+source = "https://example.com/openssl.tar.gz"
+checksum = "${checksum}"
+
+[binding.upstreams.libuv]
+upstream = "libuv"
+version = "1.53.0"
+source = "https://example.com/libuv.tar.gz"
+checksum = "${checksum}"
+license = "MIT"
+
+[binding.generated]
+"bindings/tinta.d.pengu" = "${checksum}"
+`;
+    expect(codes(text)).toContain(CODES.manifest_invalid);
+    expect(messages(text).join("\n")).toContain("no se pueden mezclar");
+  });
+
+  test("rechaza una licencia no permitida en un upstream", () => {
+    const checksum = "sha256:" + "f".repeat(64);
+    const text = `
+[package]
+name = "tinta"
+version = "0.2.0"
+type = "lib"
+kind = "cpp"
+entry = "src/lib.pengu"
+
+[binding]
+
+[binding.upstreams.zstd]
+upstream = "zstandard"
+version = "1.5.6"
+source = "https://example.com/zstd.tar.gz"
+checksum = "${checksum}"
+license = "GPL-2.0"
+
+[binding.generated]
+"bindings/tinta.d.pengu" = "${checksum}"
+`;
+    expect(codes(text)).toContain(CODES.manifest_invalid);
+    expect(messages(text).join("\n")).toContain("licencia no permitida");
+  });
+
+  test("rechaza checksum, id, upstream y campos vacíos en un upstream", () => {
+    const checksum = "sha256:" + "1".repeat(64);
+    const base = (id: string, upstream: string, checksum_value: string, extra = `license = "MIT"`) => `
+[package]
+name = "tinta"
+version = "0.2.0"
+type = "lib"
+kind = "cpp"
+entry = "src/lib.pengu"
+
+[binding]
+
+[binding.upstreams.${id}]
+upstream = "${upstream}"
+version = "1.53.0"
+source = "https://example.com/libuv.tar.gz"
+checksum = "${checksum_value}"
+${extra}
+
+[binding.generated]
+"bindings/tinta.d.pengu" = "${checksum}"
+`;
+    expect(codes(base("libuv", "libuv", "sha256:no"))).toContain(CODES.manifest_invalid);
+    expect(codes(base("libuv", "", checksum))).toContain(CODES.manifest_invalid);
+    expect(codes(base('""', "libuv", checksum))).toContain(CODES.manifest_invalid);
+    expect(codes(base("libuv", "libuv", checksum, ""))).toContain(CODES.manifest_invalid);
+    expect(messages(base("libuv", "", checksum)).join("\n")).toContain("no puede estar vacío");
+  });
+
+  test("un id de upstream duplicado lo rechaza el parser TOML con E0309", () => {
+    const checksum = "sha256:" + "2".repeat(64);
+    const text = `
+[package]
+name = "tinta"
+version = "0.2.0"
+type = "lib"
+kind = "cpp"
+entry = "src/lib.pengu"
+
+[binding]
+
+[binding.upstreams.libuv]
+upstream = "libuv"
+version = "1.53.0"
+source = "https://example.com/libuv.tar.gz"
+checksum = "${checksum}"
+license = "MIT"
+
+[binding.upstreams.libuv]
+upstream = "libuv"
+version = "1.53.0"
+source = "https://example.com/libuv.tar.gz"
+checksum = "${checksum}"
+license = "MIT"
+
+[binding.generated]
+"bindings/tinta.d.pengu" = "${checksum}"
+`;
+    expect(codes(text)).toContain(CODES.manifest_syntax);
+    expect(messages(text).join("\n")).toContain("ya está definida");
+  });
 });

@@ -1,7 +1,8 @@
 # Librerías y bindings de PenguScript
 
 Estado: **F10.7 completado; F11.A completada; F11.B.0 completado: contrato de
-`tinta` completa; el transporte real queda para F11.B.1–F11.B.6**.
+`tinta` completa; F11.B.1.1 completado: metadata multi-upstream y auditoría por
+upstream; el transporte real queda para F11.B.1.2–F11.B.6**.
 F8 fijó la constitución
 del ecosistema: qué es una librería pura, un binding y una capa híbrida. F10.0
 clasifica las familias oficiales de la fase 10, su inclusión condicional y el

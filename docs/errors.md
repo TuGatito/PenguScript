@@ -53,7 +53,7 @@ Formato: `archivo:línea:columna: severidad[código]: mensaje`.
 | E0307 | `unknown_symbol` | El módulo importado no exporta ese símbolo. |
 | E0308 | `not_const_evaluable` | `define` con un valor que no se puede calcular en compilación. |
 | E0309 | `manifest_syntax` | `pengu.toml` no es TOML válido (clave duplicada, tabla repetida, cadena sin cerrar…). |
-| E0310 | `manifest_invalid` | El manifiesto no cumple el esquema: clave desconocida, tipo incorrecto, combinación bin/lib o nativa inválida, ruta `entry` fuera del paquete, `ref` y `version` juntas o rango semver no soportado. |
+| E0310 | `manifest_invalid` | El manifiesto no cumple el esquema: clave desconocida, tipo incorrecto, combinación bin/lib o nativa inválida, ruta `entry` fuera del paquete, `ref` y `version` juntas, rango semver no soportado, mezcla de `[binding]` simple con `[binding.upstreams.*]`, upstream agregado sin entradas, id/checksum/licencia inválidos. |
 | E0311 | `dependency_spec` | Spec Git/GitHub no reconocido, ref inválido, subpath fuera del repositorio, rango semver sin coincidencias o tags ambiguos. |
 | E0312 | `dependency_lock` | Lock ausente con `--frozen`, manifiesto desincronizado, checksum distinto o lock corrupto. |
 | E0313 | `dependency_conflict` | Mismo source con commits distintos, alias con fuentes distintas en el mismo paquete o ciclo de paquetes. |
@@ -69,7 +69,7 @@ Formato: `archivo:línea:columna: severidad[código]: mensaje`.
 | E0323 | `registry_checksum` | El árbol descargado no coincide con el checksum del índice; el commit o el índice fueron manipulados. |
 | E0324 | `package_publish` | Repositorio sucio, sin `origin`, versión inestable o versión ya publicada con otro checksum. |
 | E0325 | `package_yank` | La versión que se intenta marcar como yanked no existe en el registro. |
-| E0326 | `binding_integrity` | `[binding]` no coincide con el disco: árbol vendorizado ausente o manipulado, `.d.pengu` ausente o con otro checksum. |
+| E0326 | `binding_integrity` | `[binding]` o un `[binding.upstreams.<id>]` no coincide con el disco: árbol vendorizado ausente o manipulado, `.d.pengu` ausente o con otro checksum. El diagnóstico nombra el upstream y su id. |
 
 ## Símbolos (E04xx)
 
