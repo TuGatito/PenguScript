@@ -132,7 +132,7 @@ Realm: `tinta`.
 ### Omens
 
 - `omen Method` — Get; Post; Put; Patch; Delete; Head; Options
-- `omen HttpErrorKind` — InvalidUrl; UnsupportedScheme; RelativeUrl; InvalidHost; InvalidPort; InvalidPath; InvalidEscape; InvalidHeaderName; InvalidHeaderValue; InvalidStatus; InvalidRequest; InvalidResponse; InvalidTimeout; InvalidLimit; TlsUnsupported; TlsHandshakeFailed; CertificateVerification; HostnameMismatch; InvalidCaFile; InvalidAlpn; AlpnMismatch; TlsBackendFailure; ConnectionRefused; DnsFailure; ConnectFailed; BindFailed; AddressInUse; AcceptFailed; UnsupportedMethod; Timeout; Closed; IoFailure; BodyTooLarge; HeaderTooLarge; ChunkedUnsupported
+- `omen HttpErrorKind` — InvalidUrl; UnsupportedScheme; RelativeUrl; InvalidHost; InvalidPort; InvalidPath; InvalidEscape; InvalidHeaderName; InvalidHeaderValue; InvalidStatus; InvalidRequest; InvalidResponse; InvalidTimeout; InvalidLimit; TlsUnsupported; TlsHandshakeFailed; CertificateVerification; HostnameMismatch; InvalidCaFile; InvalidAlpn; AlpnMismatch; TlsBackendFailure; ConnectionRefused; DnsFailure; ConnectFailed; BindFailed; AddressInUse; AcceptFailed; UnsupportedMethod; Timeout; Closed; IoFailure; BodyTooLarge; HeaderTooLarge; ChunkedUnsupported; TooManyRedirects
 
 ### Métodos (enchantings)
 
@@ -180,11 +180,11 @@ Realm: `tinta`.
 
 ### Runes
 
-- `rune Client` — campos: `_base: Url?`, `_headers: Headers`, `_timeout_ms: int`, `_max_body: size_t`, `_max_header: size_t`, `_tls: TlsOptions`, `_error: HttpError?`, `_closed: bool`; constructor `Client(base: Url?, headers: Headers, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, error: HttpError?, closed: bool)`
+- `rune Client` — campos: `_base: Url?`, `_headers: Headers`, `_timeout_ms: int`, `_max_body: size_t`, `_max_header: size_t`, `_tls: TlsOptions`, `_error: HttpError?`, `_closed: bool`, `_redirects: RedirectPolicy`; constructor `Client(base: Url?, headers: Headers, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, error: HttpError?, closed: bool, redirects: RedirectPolicy = …)`
 
 ### Métodos (enchantings)
 
-- `enchanting Client` — `base_url() -> string`, `timeout_ms() -> int`, `max_body() -> size_t`, `max_header() -> size_t`, `tls() -> TlsOptions`, `is_closed() -> bool`, `with_base_url(texto: string) -> Client`, `with_header(nombre: string, valor: string) -> Client`, `with_headers(cabeceras: Headers) -> Client`, `with_tls(opciones: TlsOptions) -> Client`, `with_timeout(milisegundos: int) -> Client`, `with_max_body(bytes: size_t) -> Client`, `with_max_header(bytes: size_t) -> Client`, `mut close() -> void`, `resolve_target(target: string) -> UrlResult`, `request(metodo: Method, target: string, cuerpo: Body) -> ClientResult`, `send(pedido: Request) -> ClientResult`, `get(target: string) -> ClientResult`, `post(target: string, cuerpo: Body) -> ClientResult`, `put(target: string, cuerpo: Body) -> ClientResult`, `patch(target: string, cuerpo: Body) -> ClientResult`, `delete(target: string) -> ClientResult`, `head(target: string) -> ClientResult`, `options(target: string) -> ClientResult`
+- `enchanting Client` — `base_url() -> string`, `timeout_ms() -> int`, `max_body() -> size_t`, `max_header() -> size_t`, `tls() -> TlsOptions`, `redirects() -> RedirectPolicy`, `is_closed() -> bool`, `with_base_url(texto: string) -> Client`, `with_header(nombre: string, valor: string) -> Client`, `with_headers(cabeceras: Headers) -> Client`, `with_tls(opciones: TlsOptions) -> Client`, `with_redirects(politica: RedirectPolicy) -> Client`, `with_timeout(milisegundos: int) -> Client`, `with_max_body(bytes: size_t) -> Client`, `with_max_header(bytes: size_t) -> Client`, `mut close() -> void`, `resolve_target(target: string) -> UrlResult`, `request(metodo: Method, target: string, cuerpo: Body) -> ClientResult`, `send(pedido: Request) -> ClientResult`, `get(target: string) -> ClientResult`, `post(target: string, cuerpo: Body) -> ClientResult`, `put(target: string, cuerpo: Body) -> ClientResult`, `patch(target: string, cuerpo: Body) -> ClientResult`, `delete(target: string) -> ClientResult`, `head(target: string) -> ClientResult`, `options(target: string) -> ClientResult`
 
 ## `src/client_support.pengu`
 
@@ -223,6 +223,15 @@ Realm: `tinta`.
 - exchange_connected(stream: HttpStream, metodo: Method, url: Url, cabeceras: Headers, cuerpo: Body, max_header: size_t, max_body: size_t, timeout_ms: int) -> ClientResult
 - connect_host(url: Url) -> string
 - http_exchange(metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions) -> ClientResult
+- is_redirect_status(status: int) -> bool
+- redirect_location(respuesta: Response, actual: Url) -> UrlResult
+- same_origin(primera: Url, segunda: Url) -> bool
+- without_headers(cabeceras: Headers, nombres: vector<string>) -> Headers
+- strip_cross_origin_headers(cabeceras: Headers) -> Headers
+- strip_entity_headers(cabeceras: Headers) -> Headers
+- redirected_method(metodo: Method, status: int) -> Method
+- redirected_body(metodo: Method, status: int, cuerpo: Body) -> Body
+- http_follow(metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, redirects: RedirectPolicy, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions) -> ClientResult
 
 ## `src/client_types.pengu`
 
@@ -338,6 +347,26 @@ Realm: `tinta`.
 - write_stream(handle: int64_t, data: vector<uint8_t>, timeout_ms: int) -> TcpWriteResult
 - write_text_stream(handle: int64_t, text: string, timeout_ms: int) -> TcpWriteResult
 - close_stream(handle: int64_t) -> TcpCloseResult
+
+## `src/redirect.pengu`
+
+Realm: `tinta`.
+
+### Constantes y estado
+
+- const DEFAULT_REDIRECT_LIMIT
+- const MIN_REDIRECT_LIMIT
+- const MAX_REDIRECT_LIMIT
+
+### Funciones
+
+- follow(saltos: int) -> RedirectPolicy
+- redirect_limit(politica: RedirectPolicy) -> int
+- validate_redirect_policy(politica: RedirectPolicy) -> HttpError?
+
+### Omens
+
+- `omen RedirectPolicy` — None; Manual; Follow(int)
 
 ## `src/server.pengu`
 

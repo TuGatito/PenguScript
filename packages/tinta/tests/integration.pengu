@@ -9,12 +9,12 @@ invoke "../src/cpp"
 --
 -- Argumentos después de `--`:
 --   <puerto_http> <puerto_rechazado> <puerto_tls> <ca> <wrong_ca>
---   <puerto_caducado> <ca_caducada>
+--   <puerto_caducado> <ca_caducada> <puerto_cruzado>
 --
 -- El servidor de fixture es `tests/packages/tinta_client.test.ts`; habla
 -- HTTP/1.1 en claro o TLS con la PKI de `sello-tls` y devuelve respuestas
--- controladas para cada ruta, incluidas respuestas chunked con extensión y
--- trailer. No hay redirects automáticos.
+-- controladas para cada ruta, incluidas respuestas chunked con extensión,
+-- trailer y redirects relativos, absolutos y cross-origin.
 
 base_de = (puerto: int) -> string
   "http://127.0.0.1:#{puerto}"
@@ -24,8 +24,8 @@ https_de = (puerto: int) -> string
 
 main = ->
   argumentos = os::args()
-  if argumentos.size() < size_t::from(8)
-    test::is_true( false, "faltan argumentos: <puerto_http> <puerto_rechazado> <puerto_tls> <ca> <wrong_ca> <puerto_caducado> <ca_caducada>")
+  if argumentos.size() < size_t::from(9)
+    test::is_true( false, "faltan argumentos: <puerto_http> <puerto_rechazado> <puerto_tls> <ca> <wrong_ca> <puerto_caducado> <ca_caducada> <puerto_cruzado>")
   puerto = argumentos[1].to_int().value_or(0)
   puerto_rechazado = argumentos[2].to_int().value_or(0)
   puerto_tls = argumentos[3].to_int().value_or(0)
@@ -33,10 +33,12 @@ main = ->
   ca_mala = argumentos[5]
   puerto_caducado = argumentos[6].to_int().value_or(0)
   ca_caducada = argumentos[7]
+  puerto_cruzado = argumentos[8].to_int().value_or(0)
   test::is_true(puerto > 0, "el puerto HTTP debe ser válido")
   test::is_true(puerto_rechazado > 0, "el puerto rechazado debe ser válido")
   test::is_true(puerto_tls > 0, "el puerto TLS debe ser válido")
   test::is_true(puerto_caducado > 0, "el puerto TLS caducado debe ser válido")
+  test::is_true(puerto_cruzado > 0, "el puerto cruzado debe ser válido")
   base = base_de(puerto)
   cliente = tinta::client().with_base_url(base)
 
@@ -91,10 +93,88 @@ main = ->
   json = cliente.get("/json").value()
   test::equal<string>(json.json().value_or(""), "{\"ok\":true}")
 
-  -- Redirect no se sigue.
+  -- Redirects: por defecto sigue hasta 10 saltos.
   redireccion = cliente.get("/redirect").value()
-  test::equal<int>(redireccion.status(), 302)
-  test::equal<string>(redireccion.header("location").value_or(""), "/get")
+  test::equal<int>(redireccion.status(), 200)
+  test::equal<string>(redireccion.text().value_or(""), "hola")
+
+  -- `None` y `Manual` devuelven el 3xx sin seguirlo.
+  sin_seguir = tinta::client().with_base_url(base).with_redirects(tinta::RedirectPolicy::None).get("/redirect").value()
+  test::equal<int>(sin_seguir.status(), 302)
+  test::equal<string>(sin_seguir.header("location").value_or(""), "/get")
+  manual = tinta::client().with_base_url(base).with_redirects(tinta::RedirectPolicy::Manual).get("/redirect").value()
+  test::equal<int>(manual.status(), 302)
+  test::equal<string>(manual.header("location").value_or(""), "/get")
+
+  -- 302 conserva GET; 301/302/303 convierten POST en GET sin cuerpo.
+  seguido_302 = cliente.get("/redirect/302/get").value()
+  test::equal<int>(seguido_302.status(), 200)
+  test::equal<string>(seguido_302.text().value_or(""), "/redirect/target/302")
+  seguido_301 = cliente.post("/redirect/301/post", tinta::text_body("hola 301")).value()
+  test::equal<int>(seguido_301.status(), 200)
+  test::equal<string>(seguido_301.text().value_or(""), "/redirect/target/301")
+  seguido_302_post = cliente.post("/redirect/302/post", tinta::text_body("hola 302")).value()
+  test::equal<int>(seguido_302_post.status(), 200)
+  seguido_303 = cliente.post("/redirect/303/post", tinta::text_body("hola 303")).value()
+  test::equal<int>(seguido_303.status(), 200)
+  test::equal<string>(seguido_303.text().value_or(""), "/redirect/target/303-post")
+
+  -- 303 conserva el método distinto de POST pero elimina el cuerpo.
+  seguido_303_put = cliente.put("/redirect/303/put", tinta::text_body("hola 303-put")).value()
+  test::equal<int>(seguido_303_put.status(), 200)
+  test::equal<string>(seguido_303_put.text().value_or(""), "/redirect/target/303-put")
+
+  -- 307/308 conservan método y cuerpo; 302 con PUT también.
+  seguido_307 = cliente.post("/redirect/307/post", tinta::text_body("hola 307")).value()
+  test::equal<int>(seguido_307.status(), 200)
+  seguido_308 = cliente.post("/redirect/308/post", tinta::text_body("hola 308")).value()
+  test::equal<int>(seguido_308.status(), 200)
+  seguido_307_put = cliente.put("/redirect/307/put", tinta::text_body("hola 307-put")).value()
+  test::equal<int>(seguido_307_put.status(), 200)
+  seguido_302_put = cliente.put("/redirect/302/put", tinta::text_body("hola 302-put")).value()
+  test::equal<int>(seguido_302_put.status(), 200)
+
+  -- Location relativo y absoluto.
+  relativo_redirect = cliente.get("/redirect/relative").value()
+  test::equal<int>(relativo_redirect.status(), 200)
+  test::equal<string>(relativo_redirect.text().value_or(""), "/redirect/target/relative")
+  absoluto_redirect = cliente.get("/redirect/absolute").value()
+  test::equal<int>(absoluto_redirect.status(), 200)
+  test::equal<string>(absoluto_redirect.text().value_or(""), "/redirect/target/absolute")
+
+  -- Cross-origin: las credenciales se eliminan en el siguiente salto.
+  cruzado_cliente = cliente.with_header("Authorization", "Bearer secreto").with_header("Proxy-Authorization", "Basic x").with_header("Cookie", "a=1")
+  cruzado = cruzado_cliente.get("/redirect/cross").value()
+  test::equal<int>(cruzado.status(), 200)
+  test::equal<string>(cruzado.text().value_or(""), "/redirect/target/cross")
+
+  -- Un redirect HTTP -> HTTPS usa la configuración TLS del cliente.
+  a_https = tinta::client().with_base_url(base).with_tls(tinta::tls_options(ca, "http/1.1")).get("/redirect/https").value()
+  test::equal<int>(a_https.status(), 200)
+  test::equal<string>(a_https.text().value_or(""), "hola")
+
+  -- Límite de saltos, bucle y Location ausente o inválido.
+  limitado_redirect = tinta::client().with_base_url(base).with_redirects(tinta::follow(1)).get("/redirect/two/1")
+  test::is_true(limitado_redirect.is_err())
+  test::equal<string>(limitado_redirect.error().kind().name(), "too_many_redirects")
+  bucle = cliente.get("/redirect/loop/a")
+  test::is_true(bucle.is_err())
+  test::equal<string>(bucle.error().kind().name(), "too_many_redirects")
+  sin_location = cliente.get("/redirect/missing")
+  test::is_true(sin_location.is_err())
+  test::equal<string>(sin_location.error().kind().name(), "invalid_response")
+  location_malo = cliente.get("/redirect/invalid")
+  test::is_true(location_malo.is_err())
+  test::equal<string>(location_malo.error().kind().name(), "invalid_url")
+
+  -- HEAD se conserva y no lleva cuerpo en ningún salto.
+  cabeza_redirect = cliente.head("/redirect/head").value()
+  test::equal<int>(cabeza_redirect.status(), 200)
+  test::equal<int>(int::try_from(#cabeza_redirect.bytes()).value_or(-1), 0)
+
+  -- Política fuera de rango: error de configuración estable.
+  redirect_malo = tinta::client().with_base_url(base).with_redirects(tinta::follow(0)).get("/get")
+  test::equal<string>(redirect_malo.error().kind().name(), "invalid_limit")
 
   -- Resolución relativa contra una base con ruta.
   con_ruta = tinta::client().with_base_url(base + "/base/")

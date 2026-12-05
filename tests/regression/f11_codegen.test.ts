@@ -43,6 +43,16 @@ main = ->
   io::println("ruta=#{ruta.path()} status=#{respuesta.status()} body=#{tinta::body_as_text(respuesta.body()).value_or("")}")
 `;
 
+const REDIRECT_OMEN_SOURCE = `
+invoke "std/io"
+invoke "${join(root, "packages", "tinta", "src", "tinta")}"
+
+main = ->
+  io::println("none=#{tinta::redirect_limit(tinta::RedirectPolicy::None)}")
+  io::println("manual=#{tinta::redirect_limit(tinta::RedirectPolicy::Manual)}")
+  io::println("follow=#{tinta::redirect_limit(tinta::follow(3))}")
+`;
+
 describe("F11.A.4 — codegen JavaScript y locales homónimos", () => {
   test("un local ruta: Url no contamina el for ruta in vector<Route>", () => {
     const cpp = run(SOURCE, "cpp");
@@ -51,6 +61,20 @@ describe("F11.A.4 — codegen JavaScript y locales homónimos", () => {
     expect(cpp.stdout).toContain("ruta=/salud status=200 body=item:7");
 
     const js = run(SOURCE, "js");
+    expect(js.stderr).toBe("");
+    expect(js.status).toBe(0);
+    expect(js.stdout).toBe(cpp.stdout);
+  }, 180000);
+
+  test("una variante sin payload de un omen cualificado con realm emite ()", () => {
+    const cpp = run(REDIRECT_OMEN_SOURCE, "cpp");
+    expect(cpp.stderr).toBe("");
+    expect(cpp.status).toBe(0);
+    expect(cpp.stdout).toContain("none=-1");
+    expect(cpp.stdout).toContain("manual=-1");
+    expect(cpp.stdout).toContain("follow=3");
+
+    const js = run(REDIRECT_OMEN_SOURCE, "js");
     expect(js.stderr).toBe("");
     expect(js.status).toBe(0);
     expect(js.stdout).toBe(cpp.stdout);

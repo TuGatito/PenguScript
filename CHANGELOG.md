@@ -4,6 +4,45 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 11.B.2a: redirects del cliente
+
+- **`RedirectPolicy` portable**: nuevo `omen` con `None`, `Manual` y
+  `Follow(int)`, helper `follow(n)`, `redirect_limit(policy)` y
+  `validate_redirect_policy(policy)`. El rango válido es 1..20; el cliente
+  rechaza una política fuera de rango con `invalid_limit` en lugar de
+  recortarla en silencio. `client()` usa `Follow(10)` por defecto.
+- **`Client` inmutable**: añade `with_redirects(policy)` y `redirects()`. El
+  constructor conserva sus argumentos anteriores y añade la política con valor
+  por defecto, así que `client()` y las copias `with_*` siguen funcionando.
+- **Seguimiento de redirects**: `request` y `send` siguen 301, 302, 303, 307 y
+  308. 301/302/303 convierten `POST` en `GET` sin cuerpo; en 301/302 el resto
+  de métodos conserva cuerpo y en 303 lo elimina; 307/308 conservan método y
+  cuerpo. `HEAD` sigue siendo `HEAD` sin cuerpo en todos los saltos.
+- **`Location` y bucles**: se aceptan URLs absolutas y referencias relativas
+  resueltas con `url_join`. Un `Location` ausente o vacío es
+  `invalid_response`; una URL inválida conserva su error de URL. Un bucle por
+  URL visitada o agotar el límite devuelve `too_many_redirects`, el único
+  `HttpErrorKind` nuevo.
+- **Cross-origin**: al cambiar esquema, host o puerto se eliminan
+  `Authorization`, `Proxy-Authorization` y `Cookie` de la petición siguiente,
+  y se elimina `Host` para recalcularlo. Las cookies todavía no existen como
+  API. El cliente no resucita credenciales si la cadena vuelve al origen
+  original.
+- **HTTP/HTTPS**: un redirect puede cambiar de esquema; el salto `https` usa
+  el `TlsOptions` del cliente con verificación de cadena y nombre siempre
+  activa. Cada salto abre su propia conexión; no hay pooling.
+- **Tests**: la integración con dos servidores HTTP locales y uno TLS cubre
+  301/302/303/307/308, relativo, absoluto, cross-origin con credenciales,
+  límite, bucle, `Location` ausente/inválido, `None`/`Manual`,
+  `POST 303 -> GET`, cuerpo preservado en 307/308, `HEAD`, HTTP -> HTTPS y
+  política fuera de rango. El test de TypeScript verifica método, path,
+  cabeceras y cuerpo recibidos por el servidor. Se añade una regresión de
+  codegen para variantes sin payload de un `omen` cualificado con realm.
+- **Documentación**: se actualizan `docs/libraries.md`, el README de `tinta`,
+  la API generada y este changelog. No se implementan cookies, `CookieJar`,
+  proxy, `CONNECT`, compresión, pooling, streaming, reintentos, `Retry-After`,
+  `Referer`, B.2b, B.3–B.6 ni cambios de servidor.
+
 ## Fase 11.B.1.2d: keep-alive y chunked
 
 - **Keep-alive en el servidor**: `accept_request` reutiliza una conexión

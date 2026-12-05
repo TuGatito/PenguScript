@@ -60,7 +60,7 @@ describe("tinta (F11.A.1 / F11.B.1.2a)", () => {
     expect(manifest).toContain("[binding.upstreams.openssl]");
     expect(manifest).toContain('license = "Apache-2.0"');
 
-    const sources = ["base", "types", "headers", "url_support", "url", "body", "message", "tinta"];
+    const sources = ["base", "types", "headers", "url_support", "url", "body", "message", "redirect", "tinta"];
     for (const name of sources) {
       const source = readFileSync(join(package_root, "src", `${name}.pengu`), "utf8");
       for (const line of source.split("\n")) {

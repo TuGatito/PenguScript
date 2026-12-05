@@ -163,6 +163,19 @@ main = ->
   test::equal<string>(tinta::method_from_text("post").value().name(), "POST")
   test::is_none(tinta::method_from_text("TRACE"))
 
+  -- Política portable de redirects: rango 1..20 y helpers sin magia.
+  test::equal<int>(tinta::DEFAULT_REDIRECT_LIMIT, 10)
+  test::equal<int>(tinta::redirect_limit(tinta::RedirectPolicy::None), -1)
+  test::equal<int>(tinta::redirect_limit(tinta::RedirectPolicy::Manual), -1)
+  test::equal<int>(tinta::redirect_limit(tinta::RedirectPolicy::Follow(3)), 3)
+  test::equal<int>(tinta::redirect_limit(tinta::follow(7)), 7)
+  test::is_none(tinta::validate_redirect_policy(tinta::RedirectPolicy::None))
+  test::is_none(tinta::validate_redirect_policy(tinta::RedirectPolicy::Manual))
+  test::is_none(tinta::validate_redirect_policy(tinta::follow(1)))
+  test::is_none(tinta::validate_redirect_policy(tinta::follow(20)))
+  test::equal<string>(tinta::validate_redirect_policy(tinta::follow(0)).value().kind().name(), "invalid_limit")
+  test::equal<string>(tinta::validate_redirect_policy(tinta::follow(21)).value().kind().name(), "invalid_limit")
+
   -- Mensajes de error estables.
   fallo = tinta::url_parse("ftp://x").error()
   test::is_true(fallo.to_string().contains("unsupported_scheme"))

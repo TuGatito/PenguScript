@@ -4,8 +4,9 @@ Estado: **F10.7 completado; F11.A completada; F11.B.0 completado: contrato de
 `tinta` completa; F11.B.1.1 completado: metadata multi-upstream y auditoría por
 upstream; F11.B.1.2a completado: cliente HTTP/1.1 nativo sin TLS; F11.B.1.2b
 completado: TLS cliente con OpenSSL; F11.B.1.2c completado: servidor HTTP/1.1
-básico en C++/POSIX; F11.B.1.2d completado: keep-alive y chunked; HTTP/2 y
-HTTP/3 quedan para F11.B.4–F11.B.6**.
+básico en C++/POSIX; F11.B.1.2d completado: keep-alive y chunked; F11.B.2a
+completado: redirects del cliente; HTTP/2 y HTTP/3 quedan para
+F11.B.4–F11.B.6**.
 F8 fijó la constitución
 del ecosistema: qué es una librería pura, un binding y una capa híbrida. F10.0
 clasifica las familias oficiales de la fase 10, su inclusión condicional y el
@@ -1257,9 +1258,10 @@ F11.B deberá fijar versión/checksum si introduce un binding.
 
 ### 10.11 Fase 11.B — contrato de `tinta` completa
 
-Estado: **F11.B.0 completado; F11.B.1.2a, F11.B.1.2b, F11.B.1.2c y
-F11.B.1.2d implementados**. B.0 fija el contrato, la arquitectura, la paridad
-funcional, las licencias y la metadata de `tinta` completa. B.1.2a convierte
+Estado: **F11.B.0 completado; F11.B.1.2a, F11.B.1.2b, F11.B.1.2c,
+F11.B.1.2d y F11.B.2a implementados**. B.0 fija el contrato, la arquitectura,
+la paridad funcional, las licencias y la metadata de `tinta` completa. B.1.2a
+convierte
 `packages/tinta` en `kind = "hybrid"`, añade el shim TCP POSIX, el cliente
 HTTP/1.1 nativo y reclasifica `umbral` como híbrido. B.1.2b añade TLS cliente
 sobre OpenSSL 3 con verificación de cadena y nombre siempre activa, SNI, CA del
@@ -1268,10 +1270,13 @@ servidor HTTP/1.1 básico en C++/POSIX, una conexión por vez y sin callback C.
 B.1.2d completa el servidor con keep-alive secuencial, HTTP/1.0, `Connection:
 close`, timeout idle, límite de peticiones por conexión, chunked de entrada y
 salida (extensiones y trailers con límites) y decodificación chunked en el
-cliente. **No implementa servidor TLS, HTTP/2, HTTP/3, WebSocket, SSE,
-redirects, cookies, proxy, compresión, event loop, pool de workers ni streaming
-incremental.** El núcleo portable de F11.A sigue compilando en C++ y
-JavaScript; cliente y servidor nativos son solo C++.
+cliente. B.2a añade redirects configurables al cliente: `RedirectPolicy` con
+`None`, `Manual` y `Follow(n)`, resolución relativa/absoluta, método y cuerpo
+según 301/302/303/307/308, detección de bucles y límite de saltos. **No
+implementa cookies, proxy, compresión, HTTP/2, HTTP/3, WebSocket, SSE,
+servidor TLS, event loop, pool de workers ni streaming incremental.** El
+núcleo portable de F11.A sigue compilando en C++ y JavaScript; cliente y
+servidor nativos son solo C++.
 
 #### 10.11.1 Una sola `tinta`, ahora híbrida
 
@@ -1315,7 +1320,7 @@ ecosistema habitual (stdlib más la librería madura de facto), no una única AP
 | Streaming | `Readable`/`Writable` y `fetch` streams | `io`/async iterables | `io.Reader`/`io.Writer` | Cuerpos de petición y respuesta por bloques | B.2/B.3 |
 | Backpressure | Streams con `highWaterMark` | `asyncio` y `io` | `io.Reader`/`Writer`; el bloqueo es explícito | Agua alta/baja, `WouldBlock`, sin colas ilimitadas | B.2–B.5 |
 | Cookies | `undici`/`tough-cookie` | `http.cookiejar`, `httpx` | `net/http/cookiejar` | `Cookie`, `CookieJar` y política explícita | B.2 |
-| Redirects | `undici`/`fetch` con `redirect` | `urllib` y `httpx` | `Client.CheckRedirect` | Política configurable, límite y método preservado según 301/302/303/307/308 | B.2 |
+| Redirects | `undici`/`fetch` con `redirect` | `urllib` y `httpx` | `Client.CheckRedirect` | Política configurable, límite y método preservado según 301/302/303/307/308 | B.2a |
 | Proxy | `ProxyAgent` de undici | `httpx`/`urllib` | `http.Transport.Proxy` | Proxy HTTP y túnel `CONNECT`; `NO_PROXY` explícito, sin magia | B.2 |
 | Compresión | gzip/deflate; Brotli y Zstd por ecosistema | gzip/deflate; Brotli y Zstd por ecosistema | gzip; Brotli/Zstd por ecosistema | gzip y deflate obligatorios; Brotli y Zstd opcionales | B.2/B.6 |
 | Multipart | `FormData`/`undici` | `email`/`requests`/`httpx` | `mime/multipart` | Parser y constructor `multipart/form-data` con límites | B.5 |
@@ -1359,7 +1364,7 @@ el cliente JS en un navegador—, `tinta` documenta la divergencia en
 | --- | --- | --- |
 | B.0 | Este contrato, la matriz, la política de licencias, el diseño multi-upstream y los tests documentales | Sin transporte, sin código nativo, sin cambio de manifiesto y sin diagnósticos nuevos |
 | B.1 | Esqueleto híbrido de `tinta` y primer cliente HTTP/1.1: `kind = "hybrid"`, `[targets.cpp]`/`[targets.js]`, shim TCP POSIX, metadata multi-upstream cuando haya upstream | B.1.1 cierra la metadata; B.1.2a entrega cliente HTTP/1.1 en claro con tests locales; B.1.2b añade TLS cliente con OpenSSL 3, timeouts, SNI y verificación obligatoria; B.1.2c entrega un servidor HTTP/1.1 básico, una conexión por vez, sin TLS servidor ni pool; B.1.2d añade keep-alive secuencial, HTTP/1.0, timeout idle, límite de peticiones y chunked con extensiones y trailers. El núcleo F11.A sigue pasando en C++ y JS |
-| B.2 | Cliente HTTP/1.1 real: DNS, TCP, TLS, llhttp, redirects, cookies, proxy, pool, gzip/deflate y streaming de respuesta | Pruebas locales de cliente, backpressure, timeouts, certificados, proxy y límites; paridad JS documentada |
+| B.2 | Cliente HTTP/1.1 real: DNS, TCP, TLS, llhttp, redirects, cookies, proxy, pool, gzip/deflate y streaming de respuesta. B.2a entrega redirects; cookies, proxy, pool, compresión y streaming quedan para B.2b/B.3 | Pruebas locales de cliente, backpressure, timeouts, certificados, proxy y límites; paridad JS documentada |
 | B.3 | Servidor HTTP/1.1: event loop, pool de workers, routing con `umbral`, cuerpo por bloques, límites y graceful shutdown | Servidor local bajo carga, 404/405, drenaje, cancelación y ausencia de fugas; el keep-alive secuencial ya está en B.1.2d; E0812 en JS |
 | B.4 | HTTP/2 cliente y servidor con nghttp2: ALPN, multiplexación, flow control, trailers y h2c explícito | Interoperabilidad con un servidor/cliente de referencia, límites de streams y pruebas de flujo |
 | B.5 | WebSocket, SSE, multipart y streaming bidireccional con backpressure | Handshake, frames, fragmentación, cierre, reconexión SSE, multipart adversarial y límites |
@@ -1388,7 +1393,7 @@ F11.A. Ninguna firma de esta sección se anuncia como disponible hasta su corte.
 | `TlsOptions` / `ServerTlsOptions` | `rune` con CA, certificado, clave y mTLS | `system_roots()`, `with_ca_file(string)`, `with_client_identity(string, string)`, `with_min_version(TlsVersion)`; el servidor añade `with_certificate(string, string)`, `with_client_auth(ClientAuth)` |
 | `Cookie` / `CookieJar` | `rune` con pares y política | `cookie_parse(string) -> Cookie?`, `CookieJar::new()`, `add(Cookie)`, `get(string)`, `remove(string)`, `clear()`, `cookies()` |
 | `Proxy` | `omen` con `None`, `Http(Url)`, `Https(Url)`, `NoProxy(vector<string>)` | `proxy_from_env()` solo si el usuario lo pide; no hay lectura implícita |
-| `RedirectPolicy` | `omen` con `None`, `Manual`, `Follow(int)` | `follow(int)` acota el número de saltos; el límite por defecto es 10 |
+| `RedirectPolicy` | `omen` con `None`, `Manual`, `Follow(int)` | `follow(int)` acota el número de saltos entre 1 y 20; el valor por defecto es 10. Implementado en B.2a para el cliente C++ |
 | `Compression` | `omen` con `Identity`, `Gzip`, `Deflate`, `Brotli`, `Zstd` | `name()`, `is_required()`, `is_optional()` |
 | `Multipart` | `rune` con partes y límites | `multipart_new()`, `add_field(string, string)`, `add_file(string, string, Body)`, `finish() -> Body`; el parser devuelve `MultipartForm` |
 | `WebSocket` | `rune` con estado y transporte | `send_text(string)`, `send_binary(vector<uint8_t>)`, `receive() -> Result<WebSocketMessage, TransportError>`, `mut close(int, string)` |
@@ -1725,8 +1730,61 @@ sin añadir código nativo ni upstreams:
   trailer malformados, límites, chunked en HTTP/1.0, respuestas chunked,
   `HEAD`, peticiones secuenciales y encadenadas, `Connection: close`, HTTP/1.0,
   timeout idle y `max_requests`. El cliente cubre chunked válido, malformado,
-  CRLF inválido y límite. Siguen fuera B.2/B.3, TLS servidor, event loop, pool
-  de workers, streaming incremental, HTTP/2 y HTTP/3.
+  CRLF inválido y límite. Siguen fuera B.2b/B.3, TLS servidor, event loop,
+  pool de workers, streaming incremental, HTTP/2 y HTTP/3.
+
+#### 10.11.15 F11.B.2a — redirects del cliente
+
+B.2a entrega el primer corte de B.2: redirects del cliente HTTP/1.1 nativo,
+sin cookies, proxy, pool, compresión, streaming ni cambios en el servidor.
+
+- **API portable:** `RedirectPolicy` es un `omen` con `None`, `Manual` y
+  `Follow(int)`; `follow(n)` construye `Follow(n)` y `redirect_limit` devuelve
+  el límite (-1 para `None`/`Manual`). El rango válido es 1..20 y el valor por
+  defecto de `client()` es `Follow(10)`. `Client.with_redirects(policy)` y
+  `Client.redirects()` completan la API inmutable; el constructor de `Client`
+  conserva sus argumentos anteriores y añade la política con valor por
+  defecto.
+- **Semántica de método y cuerpo:** 301, 302 y 303 convierten `POST` en `GET`
+  sin cuerpo; en 301/302 los demás métodos conservan método y cuerpo, mientras
+  que 303 conserva el método distinto de `POST` pero elimina el cuerpo. 307 y
+  308 conservan método y cuerpo. `HEAD` sigue siendo `HEAD` y nunca lleva
+  cuerpo en un salto, incluso si la petición original tenía uno.
+- **Location:** se acepta una URL absoluta o una referencia relativa resuelta
+  contra la URL actual con `url_join` (incluye `//host` y rutas con `..`). Un
+  `Location` ausente o vacío es `invalid_response`; una URL inválida conserva
+  el error de URL estable (`invalid_url`, `invalid_host`, `invalid_path`…). No
+  se inventa un destino si el 3xx no lo trae.
+- **Límite y bucles:** cada salto debe apuntar a una URL no visitada. Un bucle
+  por URL repetida o agotar `Follow(n)` devuelve `too_many_redirects`
+  (código nuevo y estable). Una política `Follow(n)` fuera de 1..20 no se
+  recorta en silencio: `with_redirects` deja un error de configuración y la
+  primera petición devuelve `invalid_limit`.
+- **`None` y `Manual`:** ambos devuelven la respuesta 3xx sin seguirla; no hay
+  una diferencia de comportamiento oculta entre ellos. `Manual` existe para
+  que el código exprese que la decisión es del llamador.
+- **Cross-origin:** si cambia esquema, host o puerto, el siguiente salto
+  elimina `Authorization`, `Proxy-Authorization` y `Cookie`, y elimina `Host`
+  para que el cliente calcule el del nuevo origen. Las cookies todavía no
+  existen como API; la cabecera se elimina por si el usuario la puso a mano.
+  El cliente no resucita credenciales si la cadena vuelve al origen original.
+- **HTTP y HTTPS:** un redirect puede cambiar de `http` a `https` o al revés.
+  El salto `https` usa `TlsOptions` del cliente con la misma verificación de
+  cadena y nombre; no hay opción insegura. Cada salto abre su propia conexión
+  TCP/TLS porque B.2a no introduce pooling.
+- **Errores:** se reutilizan `invalid_limit`, `invalid_response` y los errores
+  de URL; solo se añade `too_many_redirects` a `HttpErrorKind`.
+- **Fuera de B.2a:** cookies, `CookieJar`, proxy, `CONNECT`, compresión,
+  pooling, streaming, reintentos, `Retry-After`, `Referer`, HTTP/2, HTTP/3 y
+  cualquier cambio de servidor. No se implementa B.2b ni B.3.
+- **Cierre:** `tests/packages/tinta_client.test.ts` levanta dos servidores HTTP
+  locales (uno para cross-origin) y uno TLS; la integración cubre 301/302/303/
+  307/308, relativo, absoluto, cross-origin con credenciales, límite, bucle,
+  `Location` ausente/inválido, `None`/`Manual`, `POST 303 -> GET`, cuerpo
+  preservado en 307/308, `HEAD`, HTTP -> HTTPS y política fuera de rango. El
+  test de TypeScript verifica método, path, cabeceras y cuerpo recibidos por
+  el servidor. También se añade una regresión de codegen para variantes sin
+  payload de un `omen` cualificado con realm.
 
 ## 11. Roadmap
 

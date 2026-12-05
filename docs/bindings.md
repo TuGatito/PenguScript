@@ -3,8 +3,9 @@
 Estado: **F11.B.1.1, metadata multi-upstream implementada en el manifiesto y
 en `pengu audit`; F11.B.1.2a usa sockets del sistema, F11.B.1.2b fija OpenSSL 3
 en `[binding.upstreams.openssl]` para el TLS cliente de `tinta`, F11.B.1.2c
-añade el shim POSIX `tinta_server.c` y F11.B.1.2d completa el parser HTTP/1.1
-(keep-alive y chunked) sin upstream nuevo.**
+añade el shim POSIX `tinta_server.c`, F11.B.1.2d completa el parser HTTP/1.1
+(keep-alive y chunked) y F11.B.2a añade redirects del cliente; ninguno introduce
+un upstream nuevo.**
 Este documento define qué debe demostrar un binding de PenguScript antes de
 considerarse confiable. No sustituye a `docs/ffi.md`, que explica la mecánica
 de `.d.pengu`, `pengu bindgen` y el codegen; aquí se fija qué se puede

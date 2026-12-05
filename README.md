@@ -154,13 +154,16 @@ explícito `bind`/`accept_request`/`send_response`/`close`, una conexión por ve
 límites 400/413/431 y `HEAD` sin cuerpo. F11.B.1.2d añade keep-alive secuencial,
 HTTP/1.0 mínimo, `Connection: close`, timeout idle, límite de peticiones por
 conexión, chunked de entrada/salida con extensiones y trailers y decodificación
-chunked en el cliente. No hay servidor TLS, event loop, pool de workers,
-streaming incremental, HTTP/2, HTTP/3, redirects, cookies, proxy ni compresión.
-`tinta` declara `[binding.upstreams.openssl]` para el TLS nativo. `umbral` queda
+chunked en el cliente. F11.B.2a añade redirects configurables en el cliente
+(`RedirectPolicy`, resolución relativa, método/cuerpo por estado, límite y
+detección de bucles). No hay servidor TLS, event loop, pool de workers,
+streaming incremental, HTTP/2, HTTP/3, cookies, proxy ni compresión. `tinta`
+declara `[binding.upstreams.openssl]` para el TLS nativo. `umbral` queda
 reclasificado como híbrido y conserva su router portable. El detalle está en
 [packages/tinta/README.md](packages/tinta/README.md),
-[docs/libraries.md](docs/libraries.md#101113-f11b12c--servidor-http11-básico) y
-[docs/libraries.md](docs/libraries.md#101114-f11b12d--keep-alive-y-chunked).
+[docs/libraries.md](docs/libraries.md#101113-f11b12c--servidor-http11-básico),
+[docs/libraries.md](docs/libraries.md#101114-f11b12d--keep-alive-y-chunked) y
+[docs/libraries.md](docs/libraries.md#101115-f11b2a--redirects-del-cliente).
 
 ```sh
 scripts/bench_f10.sh              # los ocho paquetes

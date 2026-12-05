@@ -614,11 +614,14 @@ function emit_type_construction(
 // `Shape::Circle(2.0)` → `Shape.Circle(2.0)`; `Color::Red` sin llamada se
 // resuelve en `emit_path_reference`.
 function emit_variant_call(g: JsContext, segments: readonly string[], node: CallNode): string | undefined {
-  if (segments.length !== 2) return undefined;
-  const type_name = segments[0];
-  const variant = segments[1];
+  if (segments.length !== 2 && segments.length !== 3) return undefined;
+  const realm = segments.length === 3 ? segments[0] : undefined;
+  const type_name = segments.length === 3 ? segments[1] : segments[0];
+  const variant = segments.length === 3 ? segments[2] : segments[1];
   if (type_name === undefined || variant === undefined) return undefined;
-  const unit = current_unit(g);
+  const owner_realm = realm === undefined ? current_unit(g).module.realm : (resolve_realm(g, realm) ?? realm);
+  const unit = realm === undefined ? current_unit(g) : g.units.get(owner_realm);
+  if (unit === undefined) return undefined;
   const omen = unit.module.env.omens.get(type_name);
   if (omen === undefined) return undefined;
   const info = omen.variants.get(variant);

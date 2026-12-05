@@ -8,14 +8,14 @@ HTTP en **PenguScript**. `tinta` es una sola librería con dos capas explícitas
 - **Transporte C++** (`src/cpp.pengu`): cliente bloqueante sobre shims TCP y
   TLS POSIX, y servidor HTTP/1.1 básico sobre un shim POSIX propio. Solo C++.
 
-Este corte es **F11.B.1.2d**. Implementa HTTP/1.1 en claro, TLS cliente y un
+Este corte es **F11.B.2a**. Implementa HTTP/1.1 en claro, TLS cliente, un
 servidor HTTP/1.1 con una conexión por vez, keep-alive secuencial, HTTP/1.0
-mínimo, `Connection: close`, timeout idle, límite de peticiones por conexión y
-chunked de entrada/salida con extensiones y trailers. No hay servidor TLS,
-HTTP/2, HTTP/3, redirects automáticos, cookies, proxy, pooling, event loop,
-pool de workers ni streaming incremental. El cliente JavaScript con
-`fetch`/`Promise` llega en un corte posterior; las APIs de servidor no existen
-en JavaScript.
+mínimo, `Connection: close`, timeout idle, límite de peticiones por conexión,
+chunked de entrada/salida con extensiones y trailers, y redirects
+configurables en el cliente (`RedirectPolicy`). No hay servidor TLS, HTTP/2,
+HTTP/3, cookies, proxy, pooling, compresión, event loop, pool de workers ni
+streaming incremental. El cliente JavaScript con `fetch`/`Promise` llega en un
+corte posterior; las APIs de servidor no existen en JavaScript.
 
 ## Problema
 
@@ -54,7 +54,7 @@ invoke "std/io"
 invoke "tinta/cpp"
 
 main = ->
-  cliente = tinta::client().with_base_url("https://localhost:8443").with_timeout(5000).with_tls(tinta::tls_options("ruta/a/ca.pem", "http/1.1"))
+  cliente = tinta::client().with_base_url("https://localhost:8443").with_timeout(5000).with_tls(tinta::tls_options("ruta/a/ca.pem", "http/1.1")).with_redirects(tinta::follow(5))
 
   respuesta = cliente.get("/get")
   if respuesta.is_err()
@@ -75,6 +75,12 @@ una lista ALPN explícita; `tls_system_roots()` devuelve la configuración por
 defecto. Una lista ALPN vacía desactiva ALPN. Si el servidor negocia algo
 distinto de `http/1.1`, la petición falla con `alpn_mismatch` en lugar de enviar
 HTTP/1.1 por un canal que no lo es.
+
+Los redirects siguen `Follow(10)` por defecto. `with_redirects(tinta::follow(n))`
+acota los saltos entre 1 y 20; `RedirectPolicy::None` y
+`RedirectPolicy::Manual` devuelven el 3xx sin seguirlo. Un `Location` ausente o
+inválido, un bucle o agotar el límite devuelven un error estable; nunca se
+recorta el límite en silencio.
 
 ## Uso del servidor nativo
 
@@ -176,18 +182,20 @@ de F11.B en
   `tls_handshake_failed`, `certificate_verification`, `hostname_mismatch`,
   `invalid_ca_file`, `invalid_alpn`, `alpn_mismatch`, `tls_backend_failure`,
   `connection_refused`, `dns_failure`, `connect_failed`, `timeout`, `closed`,
-  `io_failure`, `body_too_large`, `header_too_large` y `chunked_unsupported`
+  `io_failure`, `body_too_large`, `header_too_large`, `chunked_unsupported`
   (este último solo para una petición chunked HTTP/1.0 del servidor y para la
-  capa JavaScript). `tls_unsupported` se usa también cuando el servidor recibe
-  un ClientHello TLS.
+  capa JavaScript) y `too_many_redirects` (límite o bucle de redirects).
+  `tls_unsupported` se usa también cuando el servidor recibe un ClientHello
+  TLS.
 
 ### Cliente
 
 - `client() -> Client` crea un cliente sin base, timeout de 30 s, cuerpo máximo
   de 16 MiB, cabeceras máximas de 64 KiB y TLS con las CAs del sistema.
 - `with_base_url(texto)`, `with_header(nombre, valor)`, `with_headers(headers)`,
-  `with_timeout(ms)`, `with_max_body(bytes)`, `with_max_header(bytes)` y
-  `with_tls(opciones)` devuelven un cliente nuevo; no mutan el original.
+  `with_timeout(ms)`, `with_max_body(bytes)`, `with_max_header(bytes)`,
+  `with_tls(opciones)` y `with_redirects(policy)` devuelven un cliente nuevo;
+  no mutan el original. `redirects()` consulta la política activa.
 - `TlsOptions`: `tls_system_roots()`, `tls_options(ca_file = "", alpn =
   "http/1.1")`, `ca_file()`, `alpn()`, `with_ca_file(ruta)` y
   `with_alpn(protocolos)`. No existe un flag inseguro.
@@ -200,6 +208,13 @@ de F11.B en
 - `ClientResult`: `is_ok`, `is_err`, `value() -> Response` y `error()`.
   Un estado HTTP 4xx/5xx es una respuesta válida (`ClientResult.is_ok` es
   verdadero) con `Response.is_ok()` falso.
+- `RedirectPolicy`: `None`, `Manual` y `Follow(int)`. `follow(n)` construye
+  `Follow(n)`; el rango válido es 1..20 y `with_redirects` rechaza fuera de
+  rango con `invalid_limit`. 301/302/303 convierten `POST` en `GET` sin cuerpo;
+  303 elimina el cuerpo de los demás métodos; 307/308 conservan método y
+  cuerpo; `HEAD` nunca lleva cuerpo. Al cambiar de origen se eliminan
+  `Authorization`, `Proxy-Authorization` y `Cookie` de la petición siguiente.
+  No hay cookies como API todavía.
 
 ### Servidor
 
@@ -247,8 +262,12 @@ de F11.B en
 - Las líneas de estado deben ser `HTTP/1.1 <código>` con un código 200–599.
   Las cabeceras deben usar `CRLF`, tener `:` y pasar la validación de nombre y
   valor del núcleo.
-- No se siguen redirects: una `302` se devuelve tal cual. No hay cookies,
-  proxy, compresión, autenticación ni reintentos.
+- Los redirects se siguen según `RedirectPolicy`: por defecto `Follow(10)`;
+  `None` y `Manual` devuelven la respuesta 3xx. `Location` relativo se resuelve
+  contra la URL actual; un `Location` ausente o inválido es un error estable.
+  Un bucle o agotar el límite es `too_many_redirects`. Al cambiar de origen se
+  eliminan las credenciales y la cookie de la petición siguiente. No hay
+  cookies, proxy, compresión, autenticación ni reintentos.
 - TLS usa OpenSSL 3, exige TLS 1.2 o 1.3, envía SNI para nombres DNS y siempre
   verifica la cadena y el nombre (IP contra los SAN de IP). No hay mTLS ni
   revocación OCSP/CRL en este corte.
@@ -328,8 +347,11 @@ librería criptográfica o fingir que `sello-tls` aplica plazos que no tiene.
   100000, el cuerpo a `max_body` y los trailers al límite de cabeceras. El
   tamaño declarado se valida antes de reservar memoria; nunca se trunca en
   silencio.
+- Los redirects se limitan a 20 saltos como máximo (`follow(n)`, por defecto
+  10). Una política fuera de 1..20 es `invalid_limit`; un bucle o el límite
+  agotado es `too_many_redirects`. Cada salto abre una conexión nueva.
 - No hay streaming, backpressure, HTTP/2, HTTP/3, WebSocket, SSE, multipart,
-  compresión, cookies, redirects, proxy, mTLS, TLS servidor ni pool de workers.
+  compresión, cookies, proxy, mTLS, TLS servidor ni pool de workers.
 - No se promete seguridad sobre el sistema operativo ni sobre OpenSSL.
 
 ## Tests y benchmarks
@@ -352,14 +374,19 @@ pengu run benchmarks/tls_bench.pengu -- https://localhost:8443 ruta/a/ca.pem 25
 pengu audit
 ```
 
-`tests/packages/tinta_client.test.ts` levanta un servidor HTTP/1.1 y dos
-servidores TLS locales (PKI vigente de `sello-tls` y fixture caducada) y cubre
-GET, POST con cuerpo, cabeceras repetidas, estados no 2xx, timeout, conexión
-rechazada, límites de cuerpo/cabeceras, respuesta malformada, chunked válido
-con extensiones/trailers, chunk malformado y CRLF inválido, `HEAD`, `OPTIONS`,
-cierre ordenado, redirect no seguido, SNI, ALPN, CA incorrecta, hostname
-incorrecto, certificado caducado, servidor en claro contra HTTPS, `http://` y
-la ausencia de `unsafe`/`raw` en la API pública.
+`tests/packages/tinta_client.test.ts` levanta dos servidores HTTP/1.1 locales
+(uno para cross-origin) y dos servidores TLS (PKI vigente de `sello-tls` y
+fixture caducada) y cubre GET, POST con cuerpo, cabeceras repetidas, estados no
+2xx, timeout, conexión rechazada, límites de cuerpo/cabeceras, respuesta
+malformada, chunked válido con extensiones/trailers, chunk malformado y CRLF
+inválido, `HEAD`, `OPTIONS`, cierre ordenado, SNI, ALPN, CA incorrecta,
+hostname incorrecto, certificado caducado, servidor en claro contra HTTPS,
+`http://` y la ausencia de `unsafe`/`raw` en la API pública. Para redirects
+cubre 301/302/303/307/308, relativo, absoluto, cross-origin con credenciales,
+límite, bucle, `Location` ausente/inválido, `None`/`Manual`, `POST 303 -> GET`,
+cuerpo preservado en 307/308, `HEAD`, HTTP -> HTTPS y política fuera de rango;
+el mismo test comprueba método, path, cabeceras y cuerpo vistos por el
+servidor.
 
 `tests/packages/tinta_server.test.ts` compila `examples/server.pengu` y
 `tests/fixtures/server_client.pengu` como binarios separados, arranca el

@@ -39,6 +39,15 @@ main = ->
   alpn_malo = base.with_tls(tinta::tls_options("", "h2,,http/1.1"))
   test::equal<string>(alpn_malo.get("https://127.0.0.1:1/").error().kind().name(), "invalid_alpn")
 
+  -- Política de redirects: por defecto Follow(10), copias inmutables y rango.
+  test::equal<int>(tinta::redirect_limit(base.redirects()), 10)
+  test::equal<int>(tinta::redirect_limit(base.with_redirects(tinta::RedirectPolicy::None).redirects()), -1)
+  test::equal<int>(tinta::redirect_limit(base.with_redirects(tinta::RedirectPolicy::Manual).redirects()), -1)
+  test::equal<int>(tinta::redirect_limit(base.with_redirects(tinta::follow(4)).redirects()), 4)
+  test::equal<int>(tinta::redirect_limit(base.redirects()), 10)
+  test::equal<string>(base.with_redirects(tinta::follow(0)).get("http://127.0.0.1/").error().kind().name(), "invalid_limit")
+  test::equal<string>(base.with_redirects(tinta::follow(21)).get("http://127.0.0.1/").error().kind().name(), "invalid_limit")
+
   -- Valores de configuración inválidos.
   test::equal<string>(base.with_timeout(0).get("http://127.0.0.1/").error().kind().name(), "invalid_timeout")
   test::equal<string>(base.with_timeout(600001).get("http://127.0.0.1/").error().kind().name(), "invalid_timeout")

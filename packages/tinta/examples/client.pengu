@@ -3,8 +3,9 @@ invoke "std/os"
 invoke "../src/cpp"
 
 -- Ejemplo del cliente HTTP/1.1 nativo. El servidor debe hablar HTTP/1.1 en
--- claro o TLS; el cliente decodifica respuestas chunked, pero no hay
--- redirects, cookies ni generación de cuerpos chunked.
+-- claro o TLS; el cliente decodifica respuestas chunked y sigue redirects
+-- según `RedirectPolicy` (aquí `Follow(5)`). No hay cookies ni generación de
+-- cuerpos chunked.
 --
 -- Uso:
 --   pengu run examples/client.pengu -- http://127.0.0.1:8080
@@ -23,7 +24,7 @@ main = ->
   if argumentos.size() >= 3
     tls = tinta::tls_options(argumentos[2], "http/1.1")
 
-  cliente = tinta::client().with_base_url(base).with_header("Accept", "text/plain").with_tls(tls)
+  cliente = tinta::client().with_base_url(base).with_header("Accept", "text/plain").with_tls(tls).with_redirects(tinta::follow(5))
   respuesta = cliente.get("/get")
   if respuesta.is_err()
     io::println("error=#{respuesta.error().kind().name()} #{respuesta.error().to_string()}")

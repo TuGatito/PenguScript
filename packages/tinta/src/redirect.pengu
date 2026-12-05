@@ -1,0 +1,45 @@
+realm tinta
+
+-- Política de redirects del cliente HTTP de `tinta` (F11.B.2a).
+--
+-- `RedirectPolicy` es portable: no depende de sockets, TLS ni del cliente
+-- nativo. El cliente C++ la aplica en `Client.with_redirects`; el backend
+-- JavaScript todavía no tiene cliente HTTP, así que solo expone el tipo y sus
+-- helpers.
+--
+-- `None` y `Manual` devuelven la respuesta 3xx sin seguirla. `Follow(n)` sigue
+-- como máximo `n` saltos. El rango válido es 1..20 y el valor por defecto es
+-- 10; `follow(n)` no recorta el argumento, y `with_redirects` rechaza una
+-- política fuera de rango con `invalid_limit` en lugar de ocultarlo.
+
+invoke "./base"
+
+const DEFAULT_REDIRECT_LIMIT = 10
+const MIN_REDIRECT_LIMIT = 1
+const MAX_REDIRECT_LIMIT = 20
+
+omen RedirectPolicy
+  None
+  Manual
+  Follow(int)
+
+-- Construye `Follow(saltos)` sin validar. La validación del rango 1..20
+-- ocurre al configurar el cliente, para que un valor inválido no se convierta
+-- en silencio en otro.
+follow = (saltos: int) -> RedirectPolicy
+  RedirectPolicy::Follow(saltos)
+
+-- Límite de una política `Follow`; -1 para `None` y `Manual`.
+redirect_limit = (politica: RedirectPolicy) -> int
+  match politica
+    when Follow(saltos) then saltos
+    else
+      -1
+
+validate_redirect_policy = (politica: RedirectPolicy) -> HttpError?
+  limite = redirect_limit(politica)
+  if limite < 0
+    return none
+  if limite < MIN_REDIRECT_LIMIT or limite > MAX_REDIRECT_LIMIT
+    return HttpError(HttpErrorKind::InvalidLimit, "el límite de redirects debe estar entre 1 y 20", "#{limite}")
+  none

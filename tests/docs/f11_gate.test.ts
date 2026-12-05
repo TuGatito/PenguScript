@@ -152,7 +152,7 @@ describe("puerta F11.A — paquetes puros y dependencias", () => {
   test("el núcleo de tinta no contiene red y umbral/faro respetan la dirección de dependencia", () => {
     // El cliente y el shim viven en la capa C++; el núcleo portable debe seguir
     // sin sockets, TLS ni dependencias de umbral/faro.
-    for (const name of ["base", "types", "headers", "url_support", "url", "body", "message", "tinta", "js"]) {
+    for (const name of ["base", "types", "headers", "url_support", "url", "body", "message", "redirect", "tinta", "js"]) {
       const text = readFileSync(join(packages, "tinta", "src", `${name}.pengu`), "utf8");
       for (const line of text.split("\n")) {
         if (line.trimStart().startsWith("--")) continue;

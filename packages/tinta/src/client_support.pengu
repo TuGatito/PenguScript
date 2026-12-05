@@ -4,8 +4,9 @@ realm tinta
 --
 -- Este módulo no posee sockets: recibe `TcpStream`, construye la petición,
 -- lee bytes y valida estado, cabeceras, Content-Length, Transfer-Encoding
--- chunked y cuerpo. No implementa redirects, cookies, proxy ni TLS. Los
--- errores son `HttpError`.
+-- chunked y cuerpo. F11.B.2a añade el bucle de redirects con política
+-- explícita; no implementa cookies, proxy ni TLS fuera del stream que recibe.
+-- Los errores son `HttpError`.
 
 invoke "std/char"
 invoke "std/encoding"
@@ -426,3 +427,107 @@ http_exchange = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo
   if resultado.is_ok() and cierre.is_err()
     return ClientResult( none, cierre.error())
   resultado
+
+-- Redirects de F11.B.2a. `None` y `Manual` devuelven la respuesta 3xx.
+is_redirect_status = (status: int) -> bool
+  status == 301 or status == 302 or status == 303 or status == 307 or status == 308
+
+redirect_location = (respuesta: Response, actual: Url) -> UrlResult
+  valor = respuesta.header("location")
+  if valor.is_none()
+    return err_url(HttpError(HttpErrorKind::InvalidResponse, "la respuesta de redirect no incluye Location", "#{respuesta.status()}"))
+  location = valor.value().trim()
+  if location.is_empty()
+    return err_url(HttpError(HttpErrorKind::InvalidResponse, "la cabecera Location del redirect está vacía", "#{respuesta.status()}"))
+  url_join(actual, location)
+
+same_origin = (primera: Url, segunda: Url) -> bool
+  primera.scheme() == segunda.scheme() and primera.host_name() == segunda.host_name() and primera.port() == segunda.port()
+
+without_headers = (cabeceras: Headers, nombres: vector<string>) -> Headers
+  mut salida = cabeceras
+  for nombre in nombres
+    mut borrado = salida.remove(nombre)
+  salida
+
+-- Al cambiar de origen no se reenvían credenciales ni cookies. `host` se
+-- elimina para que `prepare_headers` calcule el del nuevo destino. Las cookies
+-- todavía no existen como API; la cabecera se elimina por si el usuario la
+-- puso a mano.
+strip_cross_origin_headers = (cabeceras: Headers) -> Headers
+  without_headers(cabeceras, vector<string>["authorization", "proxy-authorization", "cookie", "host"])
+
+-- Si el redirect elimina el cuerpo, las cabeceras de entidad tampoco viajan.
+strip_entity_headers = (cabeceras: Headers) -> Headers
+  without_headers(cabeceras, vector<string>["content-type", "content-encoding", "content-language", "content-location"])
+
+redirected_method = (metodo: Method, status: int) -> Method
+  if status == 301 or status == 302 or status == 303
+    if metodo == Method::Post
+      return Method::Get
+  metodo
+
+redirected_body = (metodo: Method, status: int, cuerpo: Body) -> Body
+  if metodo == Method::Head
+    return empty_body()
+  if status == 307 or status == 308
+    return cuerpo
+  if status == 301 or status == 302
+    if metodo == Method::Post
+      return empty_body()
+    return cuerpo
+  if status == 303
+    return empty_body()
+  cuerpo
+
+-- Ejecuta una petición y sigue redirects según la política. `HEAD` nunca
+-- conserva cuerpo en un salto. Un `Location` ausente o inválido, un bucle por
+-- URL visitada o agotar el límite devuelven un error estable.
+http_follow = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, redirects: RedirectPolicy, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions) -> ClientResult
+  limite = redirect_limit(redirects)
+  fallo = validate_redirect_policy(redirects)
+  if fallo.is_some()
+    return ClientResult( none, fallo.value())
+  mut actual = url
+  mut metodo_actual = metodo
+  mut cuerpo_actual = cuerpo
+  mut base_actual = base
+  mut extra_actual = extra
+  mut visitadas = vector<string>[url.to_string()]
+  mut saltos = 0
+  while true
+    resultado = http_exchange(metodo_actual, actual, base_actual, extra_actual, cuerpo_actual, timeout_ms, max_body, max_header, tls)
+    if resultado.is_err()
+      return resultado
+    respuesta = resultado.value()
+    if not is_redirect_status(respuesta.status())
+      return resultado
+    if limite < 0
+      return resultado
+    if saltos >= limite
+      return client_error(HttpErrorKind::TooManyRedirects, "se superó el límite de saltos de redirect", "#{limite} saltos")
+    destino = redirect_location(respuesta, actual)
+    if destino.is_err()
+      return ClientResult( none, destino.error())
+    siguiente = destino.value()
+    clave = siguiente.to_string()
+    if visitadas.contains(clave)
+      return client_error(HttpErrorKind::TooManyRedirects, "se detectó un bucle de redirects", clave)
+    siguiente_metodo = redirected_method(metodo_actual, respuesta.status())
+    siguiente_cuerpo = redirected_body(metodo_actual, respuesta.status(), cuerpo_actual)
+    mut siguiente_base = base_actual
+    mut siguiente_extra = extra_actual
+    if not same_origin(actual, siguiente)
+      siguiente_base = strip_cross_origin_headers(base_actual)
+      siguiente_extra = strip_cross_origin_headers(extra_actual)
+    if body_is_empty(siguiente_cuerpo) and not body_is_empty(cuerpo_actual)
+      siguiente_base = strip_entity_headers(siguiente_base)
+      siguiente_extra = strip_entity_headers(siguiente_extra)
+    saltos += 1
+    visitadas.push(clave)
+    actual = siguiente
+    metodo_actual = siguiente_metodo
+    cuerpo_actual = siguiente_cuerpo
+    base_actual = siguiente_base
+    extra_actual = siguiente_extra
+  ClientResult( none, HttpError(HttpErrorKind::InvalidResponse, "el bucle de redirects no produjo una respuesta final", ""))

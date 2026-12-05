@@ -54,9 +54,29 @@ function run_async(args: readonly string[], cwd: string): Promise<{ status: numb
   });
 }
 
+interface SeenRequest {
+  readonly method: string;
+  readonly target: string;
+  readonly headers: readonly string[];
+  readonly body: string;
+}
+
+interface FixtureState {
+  readonly seen: SeenRequest[];
+  readonly redirect_port?: number;
+  readonly tls_port?: number;
+}
+
+interface FixtureOptions {
+  readonly seen?: SeenRequest[];
+  readonly redirect_port?: number;
+  readonly tls_port?: number;
+}
+
 interface Fixture {
   readonly server: Server;
   readonly port: number;
+  readonly seen: SeenRequest[];
 }
 
 interface TlsFixture {
@@ -77,7 +97,7 @@ function response(status: string, headers: readonly string[], body: string | Buf
   return Buffer.concat([Buffer.from(block, "latin1"), payload]);
 }
 
-function handle_http(socket: Socket | TLSSocket, sni: string, alpn: string): void {
+function handle_http(socket: Socket | TLSSocket, sni: string, alpn: string, state?: FixtureState): void {
   socket.on("error", () => {});
   let data = Buffer.alloc(0);
   let handled = false;
@@ -110,6 +130,12 @@ function handle_http(socket: Socket | TLSSocket, sni: string, alpn: string): voi
     if (data.length < end + 4 + content_length) return;
     handled = true;
     const body = data.subarray(end + 4, end + 4 + content_length);
+    state?.seen.push({
+      method,
+      target,
+      headers: lines.slice(1),
+      body: body.toString("latin1"),
+    });
     const responder = (): void => {
       if (target === "/get") {
         socket.end(response("200 OK", ["Content-Type: text/plain", "X-Tinta: uno"], "hola"));
@@ -143,6 +169,100 @@ function handle_http(socket: Socket | TLSSocket, sni: string, alpn: string): voi
       }
       if (target === "/redirect") {
         socket.end(response("302 Found", ["Location: /get"], ""));
+        return;
+      }
+      if (target === "/redirect/301/post") {
+        socket.end(response("301 Moved Permanently", ["Location: /redirect/target/301"], ""));
+        return;
+      }
+      if (target === "/redirect/302/get") {
+        socket.end(response("302 Found", ["Location: /redirect/target/302"], ""));
+        return;
+      }
+      if (target === "/redirect/302/post") {
+        socket.end(response("302 Found", ["Location: /redirect/target/302-post"], ""));
+        return;
+      }
+      if (target === "/redirect/302/put") {
+        socket.end(response("302 Found", ["Location: /redirect/target/302-put"], ""));
+        return;
+      }
+      if (target === "/redirect/303/post") {
+        socket.end(response("303 See Other", ["Location: /redirect/target/303-post"], ""));
+        return;
+      }
+      if (target === "/redirect/303/put") {
+        socket.end(response("303 See Other", ["Location: /redirect/target/303-put"], ""));
+        return;
+      }
+      if (target === "/redirect/307/post") {
+        socket.end(response("307 Temporary Redirect", ["Location: /redirect/target/307-post"], ""));
+        return;
+      }
+      if (target === "/redirect/307/put") {
+        socket.end(response("307 Temporary Redirect", ["Location: /redirect/target/307-put"], ""));
+        return;
+      }
+      if (target === "/redirect/308/post") {
+        socket.end(response("308 Permanent Redirect", ["Location: /redirect/target/308-post"], ""));
+        return;
+      }
+      if (target === "/redirect/relative") {
+        socket.end(response("302 Found", ["Location: target/relative"], ""));
+        return;
+      }
+      if (target === "/redirect/absolute") {
+        socket.end(response("302 Found", [`Location: http://127.0.0.1:${socket.localPort}/redirect/target/absolute`], ""));
+        return;
+      }
+      if (target === "/redirect/cross") {
+        const port = state?.redirect_port ?? 0;
+        if (port === 0) {
+          socket.end(response("500 Internal Server Error", ["Content-Type: text/plain"], "sin puerto cruzado"));
+          return;
+        }
+        socket.end(response("302 Found", [`Location: http://127.0.0.1:${port}/redirect/target/cross`], ""));
+        return;
+      }
+      if (target === "/redirect/https") {
+        const port = state?.tls_port ?? 0;
+        if (port === 0) {
+          socket.end(response("500 Internal Server Error", ["Content-Type: text/plain"], "sin puerto TLS"));
+          return;
+        }
+        socket.end(response("302 Found", [`Location: https://localhost:${port}/get`], ""));
+        return;
+      }
+      if (target === "/redirect/loop/a") {
+        socket.end(response("302 Found", ["Location: /redirect/loop/b"], ""));
+        return;
+      }
+      if (target === "/redirect/loop/b") {
+        socket.end(response("302 Found", ["Location: /redirect/loop/a"], ""));
+        return;
+      }
+      if (target === "/redirect/two/1") {
+        socket.end(response("302 Found", ["Location: /redirect/two/2"], ""));
+        return;
+      }
+      if (target === "/redirect/two/2") {
+        socket.end(response("302 Found", ["Location: /redirect/target/two"], ""));
+        return;
+      }
+      if (target === "/redirect/missing") {
+        socket.end(response("302 Found", [], ""));
+        return;
+      }
+      if (target === "/redirect/invalid") {
+        socket.end(response("302 Found", ["Location: http://exa mple/"], ""));
+        return;
+      }
+      if (target === "/redirect/head") {
+        socket.end(response("302 Found", ["Location: /redirect/target/head"], ""));
+        return;
+      }
+      if (target.startsWith("/redirect/target/")) {
+        socket.end(response("200 OK", ["Content-Type: text/plain"], target));
         return;
       }
       if (target === "/head") {
@@ -230,6 +350,10 @@ function handle_http(socket: Socket | TLSSocket, sni: string, alpn: string): voi
     };
 
     if (method === "HEAD") {
+      if (target === "/redirect/head") {
+        responder();
+        return;
+      }
       socket.end("HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\n");
       return;
     }
@@ -237,8 +361,10 @@ function handle_http(socket: Socket | TLSSocket, sni: string, alpn: string): voi
   });
 }
 
-function start_fixture(): Promise<Fixture> {
-  const server = createServer((socket: Socket) => handle_http(socket, "", ""));
+function start_fixture(options: FixtureOptions = {}): Promise<Fixture> {
+  const seen = options.seen ?? [];
+  const state: FixtureState = { seen, redirect_port: options.redirect_port, tls_port: options.tls_port };
+  const server = createServer((socket: Socket) => handle_http(socket, "", "", state));
   return new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", () => {
@@ -247,7 +373,7 @@ function start_fixture(): Promise<Fixture> {
         reject(new Error("el servidor de fixture no tiene puerto"));
         return;
       }
-      resolve({ server, port: address.port });
+      resolve({ server, port: address.port, seen });
     });
   });
 }
@@ -296,6 +422,24 @@ async function stop(server: Server | TlsServer): Promise<void> {
   });
 }
 
+function requests_to(seen: readonly SeenRequest[], target: string): SeenRequest[] {
+  return seen.filter((entry) => entry.target === target);
+}
+
+function request_to(seen: readonly SeenRequest[], target: string): SeenRequest {
+  const matches = requests_to(seen, target);
+  if (matches.length !== 1) throw new Error(`se esperaba una petición a ${target}, hay ${matches.length}`);
+  const first = matches[0];
+  if (first === undefined) throw new Error(`no hay petición a ${target}`);
+  return first;
+}
+
+function header_value(entry: SeenRequest, name: string): string | undefined {
+  const prefix = `${name.toLowerCase()}:`;
+  const line = entry.headers.find((header) => header.toLowerCase().startsWith(prefix));
+  return line?.slice(prefix.length).trim();
+}
+
 describe("tinta cliente HTTP/1.1 (F11.B.1.2a/B.1.2b)", () => {
   test("la suite PenguScript sin red pasa con el cliente nativo y TLS", () => {
     const result = run(["test", "."], package_root);
@@ -304,10 +448,11 @@ describe("tinta cliente HTTP/1.1 (F11.B.1.2a/B.1.2b)", () => {
     expect(result.status).toBe(0);
   }, 300000);
 
-  test("integración HTTP/1.1 y TLS contra servidores locales", async () => {
-    const fixture = await start_fixture();
+  test("integración HTTP/1.1, TLS y redirects contra servidores locales", async () => {
     const tls = await start_tls_fixture(join(sello_tls_fixtures, "server.pem"), join(sello_tls_fixtures, "server-key.pem"));
     const expired = await start_tls_fixture(join(expired_fixtures, "server.pem"), join(expired_fixtures, "server-key.pem"));
+    const cross = await start_fixture();
+    const fixture = await start_fixture({ redirect_port: cross.port, tls_port: tls.port });
     const refused = await closed_port();
     try {
       const result = await run_async(
@@ -322,13 +467,66 @@ describe("tinta cliente HTTP/1.1 (F11.B.1.2a/B.1.2b)", () => {
           join(sello_tls_fixtures, "wrong-ca.pem"),
           String(expired.port),
           join(expired_fixtures, "ca.pem"),
+          String(cross.port),
         ],
         package_root,
       );
       expect(result.stderr).toBe("");
       expect(result.status).toBe(0);
+
+      // 302 y 301 conservan GET tras convertir un POST.
+      expect(request_to(fixture.seen, "/redirect/target/302").method).toBe("GET");
+      expect(request_to(fixture.seen, "/redirect/target/302").body).toBe("");
+      expect(request_to(fixture.seen, "/redirect/target/301").method).toBe("GET");
+      expect(request_to(fixture.seen, "/redirect/target/301").body).toBe("");
+      expect(request_to(fixture.seen, "/redirect/target/302-post").method).toBe("GET");
+      expect(request_to(fixture.seen, "/redirect/target/302-post").body).toBe("");
+
+      // 303 convierte POST en GET y deja el resto de métodos sin cuerpo.
+      expect(request_to(fixture.seen, "/redirect/target/303-post").method).toBe("GET");
+      expect(request_to(fixture.seen, "/redirect/target/303-post").body).toBe("");
+      expect(request_to(fixture.seen, "/redirect/target/303-put").method).toBe("PUT");
+      expect(request_to(fixture.seen, "/redirect/target/303-put").body).toBe("");
+
+      // 307 y 308 conservan método y cuerpo. 302 con PUT también.
+      expect(request_to(fixture.seen, "/redirect/target/307-post").method).toBe("POST");
+      expect(request_to(fixture.seen, "/redirect/target/307-post").body).toBe("hola 307");
+      expect(request_to(fixture.seen, "/redirect/target/308-post").method).toBe("POST");
+      expect(request_to(fixture.seen, "/redirect/target/308-post").body).toBe("hola 308");
+      expect(request_to(fixture.seen, "/redirect/target/307-put").method).toBe("PUT");
+      expect(request_to(fixture.seen, "/redirect/target/307-put").body).toBe("hola 307-put");
+      expect(request_to(fixture.seen, "/redirect/target/302-put").method).toBe("PUT");
+      expect(request_to(fixture.seen, "/redirect/target/302-put").body).toBe("hola 302-put");
+
+      // Relativo y absoluto llegan al path resuelto.
+      expect(request_to(fixture.seen, "/redirect/target/relative").method).toBe("GET");
+      expect(request_to(fixture.seen, "/redirect/target/absolute").method).toBe("GET");
+
+      // Cross-origin: se eliminan credenciales y cookies de la petición
+      // siguiente; el Host se recalcula para el nuevo origen.
+      const original = request_to(fixture.seen, "/redirect/cross");
+      expect(header_value(original, "authorization")).toBe("Bearer secreto");
+      const cruzada = request_to(cross.seen, "/redirect/target/cross");
+      expect(header_value(cruzada, "authorization")).toBeUndefined();
+      expect(header_value(cruzada, "proxy-authorization")).toBeUndefined();
+      expect(header_value(cruzada, "cookie")).toBeUndefined();
+      expect(header_value(cruzada, "host")).toBe(`127.0.0.1:${cross.port}`);
+
+      // Límite y bucle se detectan sin enviar la petición repetida.
+      expect(requests_to(fixture.seen, "/redirect/target/two").length).toBe(0);
+      expect(requests_to(fixture.seen, "/redirect/loop/a").length).toBe(1);
+      expect(requests_to(fixture.seen, "/redirect/loop/b").length).toBe(1);
+
+      // HEAD conserva método y no envía cuerpo en ningún salto.
+      const head_inicio = request_to(fixture.seen, "/redirect/head");
+      expect(head_inicio.method).toBe("HEAD");
+      expect(head_inicio.body).toBe("");
+      const head_fin = request_to(fixture.seen, "/redirect/target/head");
+      expect(head_fin.method).toBe("HEAD");
+      expect(head_fin.body).toBe("");
     } finally {
       await stop(fixture.server);
+      await stop(cross.server);
       await stop(tls.server);
       await stop(expired.server);
     }

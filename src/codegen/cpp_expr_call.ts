@@ -381,6 +381,20 @@ export function emit_path(g: GenContext, segments: readonly string[]): string {
       return `${cpp_identifier(first ?? "")}::${cpp_identifier(segments[1] ?? "")}${algebraic ? "()" : ""}`;
     }
   }
+  // `realm::Omen::Variante` sin payload de un omen algebraico: el constructor
+  // estático es una función y necesita `()` aunque el fuente no lo escriba.
+  if (segments.length === 3) {
+    const qualified_module = first !== undefined ? g.external_modules.get(first) : undefined;
+    const qualified = g.module.env.omens.get(segments[1] ?? "") ?? qualified_module?.env.omens.get(segments[1] ?? "");
+    const qualified_realm = first !== undefined ? g.external_realms.get(first) : undefined;
+    if (qualified !== undefined && qualified_realm !== undefined) {
+      const variant = qualified.variants.get(segments[2] ?? "");
+      if (variant !== undefined && variant.payload.length === 0) {
+        const algebraic = [...qualified.variants.values()].some((alternative) => alternative.payload.length > 0);
+        return `${sanitize_namespace(qualified_realm)}::${cpp_identifier(segments[1] ?? "")}::${cpp_identifier(segments[2] ?? "")}${algebraic ? "()" : ""}`;
+      }
+    }
+  }
   const realm = first !== undefined ? g.external_realms.get(first) : undefined;
   if (realm !== undefined) {
     return [sanitize_namespace(realm), ...segments.slice(1).map(cpp_identifier)].join("::");
