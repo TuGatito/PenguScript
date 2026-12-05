@@ -1,13 +1,14 @@
 realm tinta
 
--- Cliente HTTP/1.1 nativo de `tinta` (B.1.2a/B.1.2b/B.1.2d/B.2a).
+-- Cliente HTTP/1.1 nativo de `tinta` (B.1.2a/B.1.2b/B.1.2d/B.2a/B.2b).
 --
--- Es bloqueante y solo C++: sigue redirects según `RedirectPolicy`, pero no
--- hay cookies, proxy, pooling ni servidor, y el cliente no genera cuerpos
--- chunked (sí decodifica respuestas chunked). Cada petición abre una conexión
--- TCP o TLS, envía `Connection: close`, lee la respuesta completa y la cierra.
--- TLS usa OpenSSL 3 con verificación de certificado y nombre siempre activa. La
--- API pública no expone `unsafe`, `raw<T>` ni `extern`.
+-- Es bloqueante y solo C++: sigue redirects según `RedirectPolicy`, decodifica
+-- gzip y deflate, pero no hay cookies, proxy, pooling ni servidor, y el cliente
+-- no genera cuerpos chunked (sí decodifica respuestas chunked). Cada petición
+-- abre una conexión TCP o TLS, envía `Connection: close`, lee la respuesta
+-- completa y la cierra. TLS usa OpenSSL 3 con verificación de certificado y
+-- nombre siempre activa. La API pública no expone `unsafe`, `raw<T>` ni
+-- `extern`.
 
 invoke "std/assert"
 invoke "std/string"
@@ -30,8 +31,9 @@ rune Client
   _error: HttpError?
   _closed: bool
   _redirects: RedirectPolicy
+  _compression: bool
 
-  constructor(base: Url?, headers: Headers, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, error: HttpError?, closed: bool, redirects: RedirectPolicy = RedirectPolicy::Follow(DEFAULT_REDIRECT_LIMIT))
+  constructor(base: Url?, headers: Headers, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, error: HttpError?, closed: bool, redirects: RedirectPolicy = RedirectPolicy::Follow(DEFAULT_REDIRECT_LIMIT), compression: bool = true)
     @_base = base
     @_headers = headers
     @_timeout_ms = timeout_ms
@@ -41,6 +43,7 @@ rune Client
     @_error = error
     @_closed = closed
     @_redirects = redirects
+    @_compression = compression
 
 enchanting Client
   base_url = -> string
@@ -64,6 +67,10 @@ enchanting Client
   redirects = -> RedirectPolicy
     @_redirects
 
+  -- Negociación y decodificación gzip/deflate. Por defecto activa.
+  compression = -> bool
+    @_compression
+
   is_closed = -> bool
     @_closed
 
@@ -72,23 +79,23 @@ enchanting Client
   with_base_url = (texto: string) -> Client
     resultado = url_parse(texto)
     if resultado.is_err()
-      return Client( none, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, resultado.error(), @_closed, @_redirects)
-    Client(resultado.value(), @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, @_error, @_closed, @_redirects)
+      return Client( none, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, resultado.error(), @_closed, @_redirects, @_compression)
+    Client(resultado.value(), @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, @_error, @_closed, @_redirects, @_compression)
 
   with_header = (nombre: string, valor: string) -> Client
     mut cabeceras = @_headers
     resultado = cabeceras.add(nombre, valor)
     if resultado.is_err()
-      return Client(@_base, cabeceras, @_timeout_ms, @_max_body, @_max_header, @_tls, resultado.error(), @_closed, @_redirects)
-    Client(@_base, cabeceras, @_timeout_ms, @_max_body, @_max_header, @_tls, @_error, @_closed, @_redirects)
+      return Client(@_base, cabeceras, @_timeout_ms, @_max_body, @_max_header, @_tls, resultado.error(), @_closed, @_redirects, @_compression)
+    Client(@_base, cabeceras, @_timeout_ms, @_max_body, @_max_header, @_tls, @_error, @_closed, @_redirects, @_compression)
 
   with_headers = (cabeceras: Headers) -> Client
-    Client(@_base, cabeceras, @_timeout_ms, @_max_body, @_max_header, @_tls, @_error, @_closed, @_redirects)
+    Client(@_base, cabeceras, @_timeout_ms, @_max_body, @_max_header, @_tls, @_error, @_closed, @_redirects, @_compression)
 
   -- Sustituye la configuración TLS. El valor por defecto usa las CAs del
   -- sistema y anuncia `http/1.1`; la verificación no se puede desactivar.
   with_tls = (opciones: TlsOptions) -> Client
-    Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, opciones, @_error, @_closed, @_redirects)
+    Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, opciones, @_error, @_closed, @_redirects, @_compression)
 
   -- Sustituye la política de redirects. Un `Follow(n)` fuera de 1..20 no
   -- lanza: la primera petición devuelve `invalid_limit`. `None` y `Manual`
@@ -96,28 +103,35 @@ enchanting Client
   with_redirects = (politica: RedirectPolicy) -> Client
     fallo = validate_redirect_policy(politica)
     if fallo.is_some()
-      return Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, fallo, @_closed, @_redirects)
-    Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, @_error, @_closed, politica)
+      return Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, fallo, @_closed, @_redirects, @_compression)
+    Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, @_error, @_closed, politica, @_compression)
+
+  -- Activa o desactiva la negociación y decodificación gzip/deflate. Con
+  -- `false` se envía `Accept-Encoding: identity` si el usuario no fijó otra
+  -- cabecera y una respuesta comprimida devuelve `unsupported_encoding` en
+  -- lugar de descomprimirse en silencio.
+  with_compression = (activa: bool) -> Client
+    Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, @_error, @_closed, @_redirects, activa)
 
   -- Aplica el mismo plazo a conexión, handshake TLS, lectura y escritura. El
   -- máximo es 10 minutos para que un error de configuración no quede oculto.
   with_timeout = (milisegundos: int) -> Client
     if milisegundos <= 0 or milisegundos > 600000
       error = HttpError(HttpErrorKind::InvalidTimeout, "el timeout debe estar entre 1 y 600000 ms", "#{milisegundos}")
-      return Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, error, @_closed, @_redirects)
-    Client(@_base, @_headers, milisegundos, @_max_body, @_max_header, @_tls, @_error, @_closed, @_redirects)
+      return Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, error, @_closed, @_redirects, @_compression)
+    Client(@_base, @_headers, milisegundos, @_max_body, @_max_header, @_tls, @_error, @_closed, @_redirects, @_compression)
 
   with_max_body = (bytes: size_t) -> Client
     if bytes == 0
       error = HttpError(HttpErrorKind::InvalidLimit, "el límite de cuerpo debe ser mayor que cero", "0")
-      return Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, error, @_closed, @_redirects)
-    Client(@_base, @_headers, @_timeout_ms, bytes, @_max_header, @_tls, @_error, @_closed, @_redirects)
+      return Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, error, @_closed, @_redirects, @_compression)
+    Client(@_base, @_headers, @_timeout_ms, bytes, @_max_header, @_tls, @_error, @_closed, @_redirects, @_compression)
 
   with_max_header = (bytes: size_t) -> Client
     if bytes == 0
       error = HttpError(HttpErrorKind::InvalidLimit, "el límite de cabeceras debe ser mayor que cero", "0")
-      return Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, error, @_closed, @_redirects)
-    Client(@_base, @_headers, @_timeout_ms, @_max_body, bytes, @_tls, @_error, @_closed, @_redirects)
+      return Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, error, @_closed, @_redirects, @_compression)
+    Client(@_base, @_headers, @_timeout_ms, @_max_body, bytes, @_tls, @_error, @_closed, @_redirects, @_compression)
 
   mut close = -> void
     @_closed = true
@@ -139,7 +153,7 @@ enchanting Client
     resuelta = @.resolve_target(target)
     if resuelta.is_err()
       return ClientResult( none, resuelta.error())
-    http_follow(metodo, resuelta.value(), @_headers, headers_new(), cuerpo, @_redirects, @_timeout_ms, @_max_body, @_max_header, @_tls)
+    http_follow(metodo, resuelta.value(), @_headers, headers_new(), cuerpo, @_redirects, @_timeout_ms, @_max_body, @_max_header, @_tls, @_compression)
 
   -- Envía una `Request` ya construida. Sus cabeceras se suman a las del
   -- cliente; las de la petición van después. Los redirects se aplican con la
@@ -149,7 +163,7 @@ enchanting Client
       return client_error(HttpErrorKind::Closed, "el cliente ya está cerrado", "")
     if @_error.is_some()
       return ClientResult( none, @_error.value())
-    http_follow(pedido.method(), pedido.url(), @_headers, pedido.headers(), pedido.body(), @_redirects, @_timeout_ms, @_max_body, @_max_header, @_tls)
+    http_follow(pedido.method(), pedido.url(), @_headers, pedido.headers(), pedido.body(), @_redirects, @_timeout_ms, @_max_body, @_max_header, @_tls, @_compression)
 
   get = (target: string) -> ClientResult
     @.request(Method::Get, target, empty_body())
@@ -173,4 +187,4 @@ enchanting Client
     @.request(Method::Options, target, empty_body())
 
 client = -> Client
-  Client( none, headers_new(), DEFAULT_TIMEOUT_MS, size_t::from(DEFAULT_MAX_BODY), size_t::from(DEFAULT_MAX_HEADER), tls_system_roots(), none, false, RedirectPolicy::Follow(DEFAULT_REDIRECT_LIMIT))
+  Client( none, headers_new(), DEFAULT_TIMEOUT_MS, size_t::from(DEFAULT_MAX_BODY), size_t::from(DEFAULT_MAX_HEADER), tls_system_roots(), none, false, RedirectPolicy::Follow(DEFAULT_REDIRECT_LIMIT), true)

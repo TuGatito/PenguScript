@@ -5,17 +5,19 @@ HTTP en **PenguScript**. `tinta` es una sola librería con dos capas explícitas
 - **Núcleo portable** (`kind = "hybrid"`, entrada `src/tinta.pengu`): `Method`,
   `Url`, `Headers`, `Body`, `Request`, `Response` y errores. Compila en C++ y
   JavaScript, no importa `extern`, `link`, `meld` ni `std/js/*`.
-- **Transporte C++** (`src/cpp.pengu`): cliente bloqueante sobre shims TCP y
-  TLS POSIX, y servidor HTTP/1.1 básico sobre un shim POSIX propio. Solo C++.
+- **Transporte C++** (`src/cpp.pengu`): cliente bloqueante sobre shims TCP,
+  TLS y zlib POSIX, y servidor HTTP/1.1 básico sobre un shim POSIX propio. Solo
+  C++.
 
-Este corte es **F11.B.2a**. Implementa HTTP/1.1 en claro, TLS cliente, un
+Este corte es **F11.B.2b**. Implementa HTTP/1.1 en claro, TLS cliente, un
 servidor HTTP/1.1 con una conexión por vez, keep-alive secuencial, HTTP/1.0
 mínimo, `Connection: close`, timeout idle, límite de peticiones por conexión,
-chunked de entrada/salida con extensiones y trailers, y redirects
-configurables en el cliente (`RedirectPolicy`). No hay servidor TLS, HTTP/2,
-HTTP/3, cookies, proxy, pooling, compresión, event loop, pool de workers ni
-streaming incremental. El cliente JavaScript con `fetch`/`Promise` llega en un
-corte posterior; las APIs de servidor no existen en JavaScript.
+chunked de entrada/salida con extensiones y trailers, redirects configurables
+en el cliente (`RedirectPolicy`) y compresión de respuesta gzip/deflate con
+zlib. No hay servidor TLS, HTTP/2, HTTP/3, cookies, proxy, pooling, streaming
+incremental, compresión de servidor ni compresión de peticiones. El cliente
+JavaScript con `fetch`/`Promise` llega en un corte posterior; las APIs de
+servidor no existen en JavaScript.
 
 ## Problema
 
@@ -81,6 +83,15 @@ acota los saltos entre 1 y 20; `RedirectPolicy::None` y
 `RedirectPolicy::Manual` devuelven el 3xx sin seguirlo. Un `Location` ausente o
 inválido, un bucle o agotar el límite devuelven un error estable; nunca se
 recorta el límite en silencio.
+
+El cliente envía `Accept-Encoding: gzip, deflate` por defecto y descomprime
+`gzip` y `deflate` (zlib o deflate crudo) antes de entregar `Response`. `max_body`
+acota el cuerpo descomprimido y una bomba de compresión devuelve
+`body_too_large`; un gzip truncado o con CRC/tamaño incorrecto devuelve
+`invalid_response`. `with_compression(false)` envía `Accept-Encoding: identity`
+y rechaza una respuesta comprimida con `unsupported_encoding`; una
+codificación desconocida o una cadena de codificaciones también devuelve
+`unsupported_encoding`.
 
 ## Uso del servidor nativo
 
@@ -184,7 +195,9 @@ de F11.B en
   `connection_refused`, `dns_failure`, `connect_failed`, `timeout`, `closed`,
   `io_failure`, `body_too_large`, `header_too_large`, `chunked_unsupported`
   (este último solo para una petición chunked HTTP/1.0 del servidor y para la
-  capa JavaScript) y `too_many_redirects` (límite o bucle de redirects).
+  capa JavaScript), `too_many_redirects` (límite o bucle de redirects) y
+  `unsupported_encoding` (codificación de contenido no admitida o compresión
+  desactivada).
   `tls_unsupported` se usa también cuando el servidor recibe un ClientHello
   TLS.
 
@@ -194,8 +207,9 @@ de F11.B en
   de 16 MiB, cabeceras máximas de 64 KiB y TLS con las CAs del sistema.
 - `with_base_url(texto)`, `with_header(nombre, valor)`, `with_headers(headers)`,
   `with_timeout(ms)`, `with_max_body(bytes)`, `with_max_header(bytes)`,
-  `with_tls(opciones)` y `with_redirects(policy)` devuelven un cliente nuevo;
-  no mutan el original. `redirects()` consulta la política activa.
+  `with_tls(opciones)`, `with_redirects(policy)` y `with_compression(activa)`
+  devuelven un cliente nuevo; no mutan el original. `redirects()` y
+  `compression()` consultan la configuración activa.
 - `TlsOptions`: `tls_system_roots()`, `tls_options(ca_file = "", alpn =
   "http/1.1")`, `ca_file()`, `alpn()`, `with_ca_file(ruta)` y
   `with_alpn(protocolos)`. No existe un flag inseguro.
@@ -267,7 +281,13 @@ de F11.B en
   contra la URL actual; un `Location` ausente o inválido es un error estable.
   Un bucle o agotar el límite es `too_many_redirects`. Al cambiar de origen se
   eliminan las credenciales y la cookie de la petición siguiente. No hay
-  cookies, proxy, compresión, autenticación ni reintentos.
+  cookies, proxy, autenticación ni reintentos.
+- `Content-Encoding: gzip` y `deflate` se decodifican tras resolver el cuerpo
+  del wire. `identity` pasa sin cambios; una codificación desconocida o una
+  cadena de codificaciones es `unsupported_encoding`. `max_body` acota el
+  cuerpo descomprimido; gzip verifica CRC e ISIZE y un flujo truncado o
+  corrupto es `invalid_response`. Tras decodificar se eliminan
+  `Content-Encoding` y `Content-Length`. `HEAD`, 204 y 304 no se decodifican.
 - TLS usa OpenSSL 3, exige TLS 1.2 o 1.3, envía SNI para nombres DNS y siempre
   verifica la cadena y el nombre (IP contra los SAN de IP). No hay mTLS ni
   revocación OCSP/CRL en este corte.
@@ -302,17 +322,23 @@ El shim `native/src/tinta_tcp.c` usa sockets POSIX (`getaddrinfo`, `connect`,
 `poll`, `recv`, `send`, `close`). El shim `native/src/tinta_tls.c` usa la API
 libssl de OpenSSL 3 sobre un socket no bloqueante y aplica el mismo plazo con
 `poll` al connect TCP, al handshake, a cada lectura y a cada escritura. El shim
-`native/src/tinta_server.c` usa `getaddrinfo`/`bind`/`listen`/`accept`, con
-`poll` para el timeout de accept, y solo transporta bytes; el parser HTTP/1.1
-vive en `server_support.pengu`. Los handles son opacos y se validan en una
-tabla con generación; un handle inventado devuelve `closed` y no se
-desreferencia.
+`native/src/tinta_zlib.c` usa la API de zlib (`inflateInit2`, `inflate`,
+`inflateEnd`) y posee el búfer descomprimido; solo expone handles opacos y
+buffers hexadecimales. El shim `native/src/tinta_server.c` usa
+`getaddrinfo`/`bind`/`listen`/`accept`, con `poll` para el timeout de accept, y
+solo transporta bytes; el parser HTTP/1.1 vive en `server_support.pengu`. Los
+handles son opacos y se validan en una tabla con generación; un handle
+inventado devuelve `closed` y no se desreferencia.
 
-- La capa nativa es POSIX (Linux y macOS). Windows queda fuera de B.1.2d.
+- La capa nativa es POSIX (Linux y macOS). Windows queda fuera de B.2b.
 - El paquete declara `[binding.upstreams.openssl]` con OpenSSL 3.0.0 como
   referencia mínima, licencia Apache-2.0 y checksum declarativo; `pengu audit`
   no descarga el upstream. La versión realmente enlazada es la del sistema.
-- `NOTICE` y `licenses/openssl.txt` conservan la atribución de OpenSSL.
+- Declara `[binding.upstreams.zlib]` con zlib 1.4, licencia `Zlib`, URL oficial
+  y el SHA-256 real del tarball. No hay árbol vendorizado: se enlaza la zlib
+  del sistema con `links = ["z"]` y el checksum es declarativo.
+- `NOTICE`, `licenses/openssl.txt` y `licenses/zlib.txt` conservan la
+  atribución de cada upstream.
 - El servidor no añade upstream: usa sockets del sistema. No hay TLS servidor,
   hilos, event loop ni pool; una instancia atiende una conexión por vez y
   reutiliza esa conexión para peticiones secuenciales mientras el keep-alive
@@ -339,6 +365,11 @@ librería criptográfica o fingir que `sello-tls` aplica plazos que no tiene.
   El mismo plazo se aplica a conexión TCP, handshake TLS, lectura, escritura y
   aceptación.
 - Cuerpo de respuesta máximo de 16 MiB por defecto; límite configurable.
+- En compresión, `max_body` se aplica al cuerpo descomprimido y el shim zlib
+  detiene la inflación al alcanzar el límite. El cuerpo comprimido recibido en
+  el wire usa el mismo límite como cota de memoria. Una bomba devuelve
+  `body_too_large`; un gzip truncado o con CRC/tamaño incorrecto devuelve
+  `invalid_response`.
 - Cabeceras de respuesta máximas de 64 KiB por defecto; límite configurable.
 - En el servidor, 64 KiB de cabeceras y 16 MiB de cuerpo por defecto; ambos
   límites son configurables y se aplican antes de reservar el cuerpo completo.
@@ -351,8 +382,9 @@ librería criptográfica o fingir que `sello-tls` aplica plazos que no tiene.
   10). Una política fuera de 1..20 es `invalid_limit`; un bucle o el límite
   agotado es `too_many_redirects`. Cada salto abre una conexión nueva.
 - No hay streaming, backpressure, HTTP/2, HTTP/3, WebSocket, SSE, multipart,
-  compresión, cookies, proxy, mTLS, TLS servidor ni pool de workers.
-- No se promete seguridad sobre el sistema operativo ni sobre OpenSSL.
+  cookies, proxy, mTLS, TLS servidor, compresión de servidor, compresión de
+  peticiones ni pool de workers.
+- No se promete seguridad sobre el sistema operativo, OpenSSL ni zlib.
 
 ## Tests y benchmarks
 
@@ -386,7 +418,11 @@ cubre 301/302/303/307/308, relativo, absoluto, cross-origin con credenciales,
 límite, bucle, `Location` ausente/inválido, `None`/`Manual`, `POST 303 -> GET`,
 cuerpo preservado en 307/308, `HEAD`, HTTP -> HTTPS y política fuera de rango;
 el mismo test comprueba método, path, cabeceras y cuerpo vistos por el
-servidor.
+servidor. Para compresión sirve gzip, deflate zlib, deflate crudo, gzip
+chunked, gzip con redirect, gzip grande, gzip truncado, gzip corrupto, CRC
+incorrecto, codificación desconocida, doble codificación y una bomba que supera
+`max_body`; la integración comprueba `Accept-Encoding` por defecto y
+desactivado, `HEAD`/204 sin cuerpo y la cabecera manual.
 
 `tests/packages/tinta_server.test.ts` compila `examples/server.pengu` y
 `tests/fixtures/server_client.pengu` como binarios separados, arranca el
@@ -402,5 +438,6 @@ ocupado, cierre y mapeo de errores sin red.
 
 ## Licencia
 
-El núcleo y la API son MIT. La capa TLS enlaza OpenSSL 3 (Apache-2.0); consulta
-`NOTICE` y `licenses/openssl.txt`.
+El núcleo y la API son MIT. La capa TLS enlaza OpenSSL 3 (Apache-2.0) y la
+compresión enlaza zlib (licencia Zlib); consulta `NOTICE`,
+`licenses/openssl.txt` y `licenses/zlib.txt`.

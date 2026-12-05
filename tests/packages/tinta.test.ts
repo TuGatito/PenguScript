@@ -57,8 +57,11 @@ describe("tinta (F11.A.1 / F11.B.1.2a)", () => {
     expect(manifest).toContain("[native]");
     expect(manifest).toContain("native/src/tinta_tcp.c");
     expect(manifest).toContain("native/src/tinta_tls.c");
+    expect(manifest).toContain("native/src/tinta_zlib.c");
     expect(manifest).toContain("[binding.upstreams.openssl]");
+    expect(manifest).toContain("[binding.upstreams.zlib]");
     expect(manifest).toContain('license = "Apache-2.0"');
+    expect(manifest).toContain('license = "Zlib"');
 
     const sources = ["base", "types", "headers", "url_support", "url", "body", "message", "redirect", "tinta"];
     for (const name of sources) {

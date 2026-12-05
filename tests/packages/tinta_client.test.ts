@@ -8,6 +8,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { createServer as create_tls_server, type Server as TlsServer, type TLSSocket } from "node:tls";
+import { deflateRawSync, deflateSync, gzipSync } from "node:zlib";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -95,6 +96,28 @@ function response(status: string, headers: readonly string[], body: string | Buf
     "",
   ].join("\r\n");
   return Buffer.concat([Buffer.from(block, "latin1"), payload]);
+}
+
+function chunked_response(headers: readonly string[], body: Buffer): Buffer {
+  const pieces: Buffer[] = [];
+  let offset = 0;
+  while (offset < body.length) {
+    const size = Math.min(16384, body.length - offset);
+    pieces.push(Buffer.from(`${size.toString(16)}\r\n`, "latin1"));
+    pieces.push(body.subarray(offset, offset + size));
+    pieces.push(Buffer.from("\r\n", "latin1"));
+    offset += size;
+  }
+  pieces.push(Buffer.from("0\r\n\r\n", "latin1"));
+  const block = [
+    "HTTP/1.1 200 OK",
+    ...headers,
+    "Transfer-Encoding: chunked",
+    "Connection: close",
+    "",
+    "",
+  ].join("\r\n");
+  return Buffer.concat([Buffer.from(block, "latin1"), ...pieces]);
 }
 
 function handle_http(socket: Socket | TLSSocket, sni: string, alpn: string, state?: FixtureState): void {
@@ -342,6 +365,79 @@ function handle_http(socket: Socket | TLSSocket, sni: string, alpn: string, stat
         socket.end("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n" + pieces.join(""));
         return;
       }
+      if (target === "/gzip") {
+        socket.end(response("200 OK", ["Content-Type: text/plain", "Content-Encoding: gzip"], gzipSync("hola gzip")));
+        return;
+      }
+      if (target === "/deflate") {
+        socket.end(response("200 OK", ["Content-Type: text/plain", "Content-Encoding: deflate"], deflateSync("hola deflate")));
+        return;
+      }
+      if (target === "/deflate-raw") {
+        socket.end(
+          response("200 OK", ["Content-Type: text/plain", "Content-Encoding: deflate"], deflateRawSync("hola deflate raw")),
+        );
+        return;
+      }
+      if (target === "/identity") {
+        socket.end(response("200 OK", ["Content-Type: text/plain", "Content-Encoding: identity"], "hola identity"));
+        return;
+      }
+      if (target === "/encoding/br") {
+        socket.end(response("200 OK", ["Content-Type: text/plain", "Content-Encoding: br"], "no soportado"));
+        return;
+      }
+      if (target === "/encoding/double") {
+        socket.end(
+          response(
+            "200 OK",
+            ["Content-Type: text/plain", "Content-Encoding: gzip, deflate"],
+            gzipSync(deflateSync("doble codificación")),
+          ),
+        );
+        return;
+      }
+      if (target === "/gzip-malformed") {
+        socket.end(response("200 OK", ["Content-Type: text/plain", "Content-Encoding: gzip"], "no es gzip"));
+        return;
+      }
+      if (target === "/gzip-truncated") {
+        const payload = gzipSync("hola truncado");
+        socket.end(
+          response("200 OK", ["Content-Type: text/plain", "Content-Encoding: gzip"], payload.subarray(0, payload.length - 8)),
+        );
+        return;
+      }
+      if (target === "/gzip-bad-crc") {
+        const payload = gzipSync("hola crc");
+        payload[payload.length - 8] = payload[payload.length - 8]! ^ 0xff;
+        socket.end(response("200 OK", ["Content-Type: text/plain", "Content-Encoding: gzip"], payload));
+        return;
+      }
+      if (target === "/gzip-bomb") {
+        socket.end(
+          response("200 OK", ["Content-Type: text/plain", "Content-Encoding: gzip"], gzipSync(Buffer.alloc(1024 * 1024, 0x61))),
+        );
+        return;
+      }
+      if (target === "/gzip-large") {
+        socket.end(
+          response("200 OK", ["Content-Type: text/plain", "Content-Encoding: gzip"], gzipSync(Buffer.alloc(200000, 0x62))),
+        );
+        return;
+      }
+      if (target === "/chunked-gzip") {
+        socket.end(chunked_response(["Content-Type: text/plain", "Content-Encoding: gzip"], gzipSync("hola chunked gzip")));
+        return;
+      }
+      if (target === "/redirect/gzip") {
+        socket.end(response("302 Found", ["Location: /gzip"], ""));
+        return;
+      }
+      if (target === "/no-content-gzip") {
+        socket.end("HTTP/1.1 204 No Content\r\nContent-Encoding: gzip\r\nConnection: close\r\n\r\n");
+        return;
+      }
       if (target.startsWith("/base/items")) {
         socket.end(response("200 OK", ["Content-Type: text/plain"], target));
         return;
@@ -352,6 +448,10 @@ function handle_http(socket: Socket | TLSSocket, sni: string, alpn: string, stat
     if (method === "HEAD") {
       if (target === "/redirect/head") {
         responder();
+        return;
+      }
+      if (target === "/head-gzip") {
+        socket.end("HTTP/1.1 200 OK\r\nContent-Length: 4\r\nContent-Encoding: gzip\r\nConnection: close\r\n\r\n");
         return;
       }
       socket.end("HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\n");
@@ -574,13 +674,17 @@ describe("tinta cliente HTTP/1.1 (F11.B.1.2a/B.1.2b)", () => {
     expect(manifest).toContain("native/src/tinta_tcp.c");
     expect(manifest).toContain("native/src/tinta_tls.c");
     expect(manifest).toContain("native/src/tinta_server.c");
+    expect(manifest).toContain("native/src/tinta_zlib.c");
     expect(manifest).toContain("[binding]");
     expect(manifest).toContain("[binding.upstreams.openssl]");
+    expect(manifest).toContain("[binding.upstreams.zlib]");
     expect(manifest).toContain('license = "Apache-2.0"');
+    expect(manifest).toContain('license = "Zlib"');
     expect(manifest).toContain("checksum = \"sha256:");
     expect(manifest).toContain("bindings/tinta/tinta_tls.d.pengu");
     expect(manifest).toContain("bindings/tinta/tinta_tcp.d.pengu");
     expect(manifest).toContain("bindings/tinta/tinta_server.d.pengu");
+    expect(manifest).toContain("bindings/tinta/tinta_zlib.d.pengu");
 
     const core = readFileSync(join(package_root, "src", "tinta.pengu"), "utf8");
     for (const line of core.split("\n")) {
@@ -589,7 +693,7 @@ describe("tinta cliente HTTP/1.1 (F11.B.1.2a/B.1.2b)", () => {
         expect(line).not.toContain(forbidden);
       }
     }
-    for (const name of ["client", "client_support", "client_types", "transport", "native_ops", "tls_types", "tls_native", "stream", "server", "server_support", "server_types", "server_native"]) {
+    for (const name of ["client", "client_support", "client_types", "transport", "native_ops", "tls_types", "tls_native", "stream", "zlib_native", "server", "server_support", "server_types", "server_native"]) {
       const source = readFileSync(join(package_root, "src", `${name}.pengu`), "utf8");
       for (const line of source.split("\n")) {
         if (line.trimStart().startsWith("--")) continue;
@@ -605,7 +709,7 @@ describe("tinta cliente HTTP/1.1 (F11.B.1.2a/B.1.2b)", () => {
     const tls_source = readFileSync(join(package_root, "native", "src", "tinta_tls.c"), "utf8");
     expect(tls_source).toContain("SSL_VERIFY_PEER");
     expect(tls_source).not.toContain("SSL_VERIFY_NONE");
-    for (const artifact of ["LICENSE", "NOTICE", "README.md", "pengu.lock", "docs/api.md", "benchmarks/bench.pengu"]) {
+    for (const artifact of ["LICENSE", "NOTICE", "README.md", "pengu.lock", "docs/api.md", "benchmarks/bench.pengu", "licenses/zlib.txt"]) {
       expect(readFileSync(join(package_root, artifact), "utf8").length).toBeGreaterThan(0);
     }
   });
@@ -616,11 +720,13 @@ describe("tinta cliente HTTP/1.1 (F11.B.1.2a/B.1.2b)", () => {
     expect(audit.status).toBe(0);
     expect(audit.stdout).toContain("lock íntegro");
     expect(audit.stdout).toContain("binding multi-upstream: openssl 3.0.0");
+    expect(audit.stdout).toContain("zlib 1.4");
 
     for (const [header_file, output, realm] of [
       ["native/include/tinta_tcp.h", "bindings/tinta/tinta_tcp.d.pengu", "tinta_native"],
       ["native/include/tinta_tls.h", "bindings/tinta/tinta_tls.d.pengu", "tinta_native"],
       ["native/include/tinta_server.h", "bindings/tinta/tinta_server.d.pengu", "tinta_native"],
+      ["native/include/tinta_zlib.h", "bindings/tinta/tinta_zlib.d.pengu", "tinta_native"],
     ] as const) {
       const bindgen = run(["bindgen", header_file, "--out", output, "--realm", realm, "--check"], package_root);
       expect(bindgen.stderr).toBe("");
@@ -640,7 +746,7 @@ describe("tinta cliente HTTP/1.1 (F11.B.1.2a/B.1.2b)", () => {
     if (compiler === undefined) return;
     const dir = mkdtempSync(join(tmpdir(), "pengu-tinta-cc-"));
     try {
-      for (const name of ["tinta_tcp", "tinta_tls", "tinta_server"]) {
+      for (const name of ["tinta_tcp", "tinta_tls", "tinta_server", "tinta_zlib"]) {
         const object = join(dir, `${name}.o`);
         const built = spawnSync(
           compiler,
@@ -775,6 +881,33 @@ describe("tinta cliente HTTP/1.1 (F11.B.1.2a/B.1.2b)", () => {
             "rune tinta_server_write_result",
             "  ok: int",
             "  kind: int",
+            "  written: size_t",
+          ],
+        },
+        {
+          header: "tinta_zlib.h",
+          prefix: "tinta_zlib",
+          queries: [
+            { type: "tinta_zlib_status", fields: ["ok", "kind", "needed"] },
+            { type: "tinta_zlib_decode_result", fields: ["ok", "kind", "handle", "out_len"] },
+            { type: "tinta_zlib_read_result", fields: ["ok", "kind", "needed", "written"] },
+          ],
+          declarations: [
+            "rune tinta_zlib_status",
+            "  ok: int",
+            "  kind: int",
+            "  needed: size_t",
+            "",
+            "rune tinta_zlib_decode_result",
+            "  ok: int",
+            "  kind: int",
+            "  handle: int64_t",
+            "  out_len: size_t",
+            "",
+            "rune tinta_zlib_read_result",
+            "  ok: int",
+            "  kind: int",
+            "  needed: size_t",
             "  written: size_t",
           ],
         },

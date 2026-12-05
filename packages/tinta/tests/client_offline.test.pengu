@@ -11,6 +11,9 @@ main = ->
   test::equal<string>(base.base_url(), "")
   test::equal<int>(base.timeout_ms(), 30000)
   test::is_false(base.is_closed())
+  test::is_true(base.compression())
+  test::is_false(base.with_compression( false).compression())
+  test::is_true(base.with_compression( true).compression())
 
   con_base = base.with_base_url("http://example.com/api")
   test::equal<string>(con_base.base_url(), "http://example.com/api")

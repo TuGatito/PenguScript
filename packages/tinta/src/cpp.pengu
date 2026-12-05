@@ -4,10 +4,10 @@ realm tinta
 -- HTTP/1.1 básico.
 --
 -- El cliente usa el shim TCP de `native/src/tinta_tcp.c`, el shim TLS de
--- `native/src/tinta_tls.c` y el parser de `client_support.pengu`. El servidor
--- usa el shim POSIX de `native/src/tinta_server.c` y el parser de
--- `server_support.pengu`. No hay servidor TLS, HTTP/2, HTTP/3, redirects,
--- cookies, proxy, compresión ni pool de workers.
+-- `native/src/tinta_tls.c`, el shim zlib de `native/src/tinta_zlib.c` y el
+-- parser de `client_support.pengu`. El servidor usa el shim POSIX de
+-- `native/src/tinta_server.c` y el parser de `server_support.pengu`. No hay
+-- servidor TLS, HTTP/2, HTTP/3, cookies, proxy ni pool de workers.
 
 invoke "./tinta"
 invoke "./client_types"
@@ -16,6 +16,7 @@ invoke "./transport"
 invoke "./tls_types"
 invoke "./tls_native"
 invoke "./stream"
+invoke "./zlib_native"
 invoke "./client_support"
 invoke "./client"
 invoke "./server_types"

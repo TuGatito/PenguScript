@@ -2,7 +2,8 @@ tinta
 =====
 
 Este paquete es HTTP de PenguScript. El núcleo portable y la API son MIT
-(texto en LICENSE). La capa nativa de transporte TLS enlaza OpenSSL 3.
+(texto en LICENSE). La capa nativa de transporte TLS enlaza OpenSSL 3 y el
+decodificador de contenido enlaza zlib.
 
 Upstream: OpenSSL
 Versión de referencia: 3.0.0 (API libssl; se requiere OpenSSL >= 3.0)
@@ -11,10 +12,19 @@ Fuente:   https://www.openssl.org/source/openssl-3.0.0.tar.gz
 Tarball:  sha256:59eedfcb46c25214c9bd37ed6078297b4df01d012267fe9e9eee31f61bc70536
 Autor:    The OpenSSL Project Authors
 
-El paquete no vendoriza el árbol de OpenSSL: enlaza la biblioteca del sistema
-con `links = ["ssl", "crypto"]`. La versión y el checksum de
-`[binding.upstreams.openssl]` fijan la referencia mínima de la API libssl;
-`pengu audit` los reporta como declarativos porque no hay árbol vendorizado.
+Upstream: zlib
+Versión de referencia: 1.4 (API zlib estable; se requiere zlib >= 1.2)
+Licencia: Zlib (texto en licenses/zlib.txt)
+Fuente:   https://zlib.net/zlib-1.4.tar.gz
+Tarball:  sha256:02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584
+Autores:  Jean-loup Gailly y Mark Adler
+
+El paquete no vendoriza los árboles de OpenSSL ni de zlib: enlaza las
+bibliotecas del sistema con `links = ["ssl", "crypto", "pthread", "z"]` en
+Linux y `links = ["ssl", "crypto", "z"]` en macOS. La versión y el checksum de
+`[binding.upstreams.openssl]` y `[binding.upstreams.zlib]` fijan la referencia
+mínima de cada API; `pengu audit` los reporta como declarativos porque no hay
+árbol vendorizado.
 
 Los fixtures de `tests/fixtures/tls-expired/` y la PKI de
 `packages/sello-tls/tests/fixtures/tls/` son certificados de prueba, no
@@ -22,3 +32,6 @@ material de producción.
 
 This product includes software developed by the OpenSSL Project for use in
 the OpenSSL Toolkit (https://www.openssl.org/).
+
+This product includes zlib software (https://zlib.net/), Copyright (C)
+1995-2026 Jean-loup Gailly and Mark Adler, distributed under the zlib license.

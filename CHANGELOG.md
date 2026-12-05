@@ -4,6 +4,53 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 11.B.2b: gzip y deflate en el cliente
+
+- **Shim zlib nativo**: `packages/tinta` añade
+  `native/include/tinta_zlib.h` y `native/src/tinta_zlib.c`. Expone handles
+  opacos y buffers hexadecimales, sin `raw<T>`, `unsafe` ni `extern` públicos.
+  `inflateInit2`/`inflate` decodifican gzip (RFC 1952) y deflate (zlib RFC 1950
+  o crudo RFC 1951) y `max_out` se comprueba mientras se infla, así que una
+  bomba no reserva más memoria que el límite.
+- **Upstream fijado**: `pengu.toml` declara `[binding.upstreams.zlib]` con zlib
+  1.4, `license = "Zlib"`, la URL oficial
+  `https://zlib.net/zlib-1.4.tar.gz` y el SHA-256 real del tarball
+  (`02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584`). Se
+  enlaza la zlib del sistema con `links = ["z"]` en Linux y macOS; no hay árbol
+  vendorizado y el checksum es declarativo. `licenses/zlib.txt` y `NOTICE`
+  conservan la atribución. `bindings/tinta/tinta_zlib.d.pengu` se genera y se
+  fija en `[binding.generated]`.
+- **Cliente**: envía `Accept-Encoding: gzip, deflate` por defecto y decodifica
+  `Content-Encoding: gzip` y `deflate`; `identity` pasa sin cambios. Las
+  codificaciones desconocidas y las cadenas de codificaciones devuelven
+  `unsupported_encoding`, un `HttpErrorKind` nuevo. No se intenta una doble
+  decodificación. `HEAD`, 204 y 304 no se decodifican.
+- **Límites y verificación**: `max_body` se aplica al cuerpo descomprimido; un
+  cuerpo que lo supera devuelve `body_too_large`. El wire conserva el mismo
+  límite como cota de memoria. gzip verifica CRC-32 e ISIZE; un flujo truncado,
+  corrupto, con CRC/tamaño incorrecto o con basura al final devuelve
+  `invalid_response`. Tras decodificar se eliminan `Content-Encoding` y
+  `Content-Length`.
+- **API**: `Client.with_compression(bool)` y `Client.compression()` permiten
+  desactivar la negociación y la decodificación; con `false` se envía
+  `Accept-Encoding: identity` y una respuesta comprimida devuelve
+  `unsupported_encoding`. Una cabecera `Accept-Encoding` manual se conserva.
+- **Redirects y chunked**: la decodificación se aplica al salto final, después
+  de resolver `Content-Length` o chunked; TLS, timeouts, redirects y límites
+  actuales no cambian.
+- **Tests**: `tests/packages/tinta_client.test.ts` sirve gzip, deflate zlib,
+  deflate crudo, gzip chunked, gzip con redirect, gzip grande, gzip truncado,
+  gzip corrupto, CRC incorrecto, codificación desconocida, doble codificación y
+  una bomba que supera `max_body`. La integración PenguScript cubre
+  `Accept-Encoding` por defecto/desactivado, `HEAD` y 204 sin cuerpo y la
+  cabecera manual. El shim compila con `-Wall -Wextra -Werror`, se mide su ABI y
+  `pengu audit`/`pengu bindgen --check` pasan.
+- **Documentación**: se actualizan `docs/libraries.md` (B.2b y límites),
+  `docs/bindings.md`, `docs/javascript.md`, el README de `tinta`, la API
+  generada y este changelog. No se implementan cookies, `CookieJar`, proxy,
+  `CONNECT`, pooling, streaming, compresión de servidor ni de peticiones,
+  B.2c, B.3–B.6.
+
 ## Fase 11.B.2a: redirects del cliente
 
 - **`RedirectPolicy` portable**: nuevo `omen` con `None`, `Manual` y

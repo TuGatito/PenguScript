@@ -5,8 +5,9 @@ realm tinta
 -- Este módulo no posee sockets: recibe `TcpStream`, construye la petición,
 -- lee bytes y valida estado, cabeceras, Content-Length, Transfer-Encoding
 -- chunked y cuerpo. F11.B.2a añade el bucle de redirects con política
--- explícita; no implementa cookies, proxy ni TLS fuera del stream que recibe.
--- Los errores son `HttpError`.
+-- explícita; F11.B.2b decodifica gzip y deflate con zlib y aplica `max_body`
+-- al cuerpo descomprimido. No implementa cookies, proxy ni TLS fuera del
+-- stream que recibe. Los errores son `HttpError`.
 
 invoke "std/char"
 invoke "std/encoding"
@@ -20,6 +21,7 @@ invoke "./native_ops"
 invoke "./tls_types"
 invoke "./tls_native"
 invoke "./stream"
+invoke "./zlib_native"
 
 const READ_CHUNK = 8192
 const CHUNK_LINE_LIMIT = 8192
@@ -286,11 +288,16 @@ merge_headers = (base: Headers, extra: Headers) -> Headers
     salida.add(entrada.name(), entrada.value())
   salida
 
-prepare_headers = (base: Headers, extra: Headers, url: Url, cuerpo: Body) -> Headers
+prepare_headers = (base: Headers, extra: Headers, url: Url, cuerpo: Body, compresion: bool) -> Headers
   mut salida = merge_headers(base, extra)
   if not salida.has("host")
     salida.set("host", host_header(url))
   salida.set("connection", "close")
+  if not salida.has("accept-encoding")
+    if compresion
+      salida.set("accept-encoding", "gzip, deflate")
+    else
+      salida.set("accept-encoding", "identity")
   largo = int::try_from(body_len(cuerpo)).value_or(0)
   salida.set("content-length", "#{largo}")
   if largo > 0 and not salida.has("content-type")
@@ -402,10 +409,10 @@ connect_host = (url: Url) -> string
     return servidor.substr(1, #servidor - 2)
   servidor
 
-http_exchange = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions) -> ClientResult
+http_exchange = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: bool) -> ClientResult
   if url.scheme() != "http" and url.scheme() != "https"
     return client_error(HttpErrorKind::UnsupportedScheme, "el cliente solo habla HTTP/1.1 sobre http o https", url.scheme())
-  preparadas = prepare_headers(base, extra, url, cuerpo)
+  preparadas = prepare_headers(base, extra, url, cuerpo, compresion)
   if preparadas.has("transfer-encoding")
     return client_error(HttpErrorKind::InvalidRequest, "el cliente no genera cuerpos chunked", "quita Transfer-Encoding")
   if preparadas.has("expect")
@@ -450,6 +457,61 @@ without_headers = (cabeceras: Headers, nombres: vector<string>) -> Headers
     mut borrado = salida.remove(nombre)
   salida
 
+-- `Content-Encoding` de respuesta. Devuelve "" si no hay cabecera, "identity"
+-- si solo hay codificaciones de identidad, "gzip"/"deflate" si hay exactamente
+-- una soportada y "unsupported" si hay varias o alguna desconocida. No se
+-- intenta decodificar dos veces una cadena de codificaciones.
+content_encoding_of = (cabeceras: Headers) -> string
+  mut tokens = vector<string>[]
+  for valor in cabeceras.get_all("content-encoding")
+    for parte in valor.split(",")
+      token = parte.trim().to_lower()
+      if not token.is_empty()
+        tokens.push(token)
+  if #tokens == 0
+    return ""
+  mut codificacion = ""
+  for token in tokens
+    if token == "identity"
+      continue
+    if codificacion != ""
+      return "unsupported"
+    if token == "gzip" or token == "deflate"
+      codificacion = token
+    else
+      return "unsupported"
+  if codificacion == ""
+    return "identity"
+  codificacion
+
+content_encoding_detail = (cabeceras: Headers) -> string
+  valores = cabeceras.get_all("content-encoding")
+  if #valores == 0
+    return ""
+  valores.join(", ")
+
+-- Decodifica gzip/deflate después de resolver `Content-Length` o chunked. El
+-- límite se aplica al cuerpo descomprimido; las cabeceras de entidad se
+-- eliminan para no describir un cuerpo que ya no coincide. Un cuerpo vacío no
+-- se decodifica: `HEAD`, 204 y 304 no tienen cuerpo.
+decode_response_body = (respuesta: Response, compresion: bool, max_body: size_t) -> ClientResult
+  datos = respuesta.bytes()
+  if #datos == 0
+    return ClientResult(respuesta, none)
+  codificacion = content_encoding_of(respuesta.headers())
+  if codificacion.is_empty() or codificacion == "identity"
+    return ClientResult(respuesta, none)
+  detalle = content_encoding_detail(respuesta.headers())
+  if codificacion == "unsupported"
+    return client_error(HttpErrorKind::UnsupportedEncoding, "Content-Encoding no soportado", detalle)
+  if not compresion
+    return client_error(HttpErrorKind::UnsupportedEncoding, "la compresión está desactivada en el cliente", detalle)
+  decodificado = decompress_body(codificacion, datos, max_body)
+  if decodificado.is_err()
+    return ClientResult( none, decodificado.error())
+  cabeceras = without_headers(respuesta.headers(), vector<string>["content-encoding", "content-length"])
+  ClientResult(Response(respuesta.status(), cabeceras, Body::Bytes(decodificado.value()), none), none)
+
 -- Al cambiar de origen no se reenvían credenciales ni cookies. `host` se
 -- elimina para que `prepare_headers` calcule el del nuevo destino. Las cookies
 -- todavía no existen como API; la cabecera se elimina por si el usuario la
@@ -482,8 +544,9 @@ redirected_body = (metodo: Method, status: int, cuerpo: Body) -> Body
 
 -- Ejecuta una petición y sigue redirects según la política. `HEAD` nunca
 -- conserva cuerpo en un salto. Un `Location` ausente o inválido, un bucle por
--- URL visitada o agotar el límite devuelven un error estable.
-http_follow = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, redirects: RedirectPolicy, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions) -> ClientResult
+-- URL visitada o agotar el límite devuelven un error estable. Solo el salto
+-- final decodifica `Content-Encoding`.
+http_follow = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, redirects: RedirectPolicy, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: bool) -> ClientResult
   limite = redirect_limit(redirects)
   fallo = validate_redirect_policy(redirects)
   if fallo.is_some()
@@ -496,14 +559,14 @@ http_follow = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: 
   mut visitadas = vector<string>[url.to_string()]
   mut saltos = 0
   while true
-    resultado = http_exchange(metodo_actual, actual, base_actual, extra_actual, cuerpo_actual, timeout_ms, max_body, max_header, tls)
+    resultado = http_exchange(metodo_actual, actual, base_actual, extra_actual, cuerpo_actual, timeout_ms, max_body, max_header, tls, compresion)
     if resultado.is_err()
       return resultado
     respuesta = resultado.value()
     if not is_redirect_status(respuesta.status())
-      return resultado
+      return decode_response_body(respuesta, compresion, max_body)
     if limite < 0
-      return resultado
+      return decode_response_body(respuesta, compresion, max_body)
     if saltos >= limite
       return client_error(HttpErrorKind::TooManyRedirects, "se superó el límite de saltos de redirect", "#{limite} saltos")
     destino = redirect_location(respuesta, actual)

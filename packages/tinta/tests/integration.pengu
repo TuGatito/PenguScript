@@ -241,6 +241,67 @@ main = ->
   chunked_grande = cliente.get("/chunked-big").value()
   test::equal<int>(int::try_from(#chunked_grande.bytes()).value_or(-1), 70000)
 
+  -- Compresión de respuesta: gzip y deflate (zlib y crudo) se entregan
+  -- descomprimidos y las cabeceras de entidad ya no describen el wire.
+  gzip = cliente.get("/gzip").value()
+  test::equal<int>(gzip.status(), 200)
+  test::equal<string>(gzip.text().value_or(""), "hola gzip")
+  test::is_none(gzip.header("content-encoding"))
+  test::is_none(gzip.header("content-length"))
+
+  deflate = cliente.get("/deflate").value()
+  test::equal<string>(deflate.text().value_or(""), "hola deflate")
+  test::is_none(deflate.header("content-encoding"))
+  deflate_raw = cliente.get("/deflate-raw").value()
+  test::equal<string>(deflate_raw.text().value_or(""), "hola deflate raw")
+
+  identidad = cliente.get("/identity").value()
+  test::equal<string>(identidad.text().value_or(""), "hola identity")
+  test::equal<string>(identidad.header("content-encoding").value_or(""), "identity")
+
+  -- `Accept-Encoding` por defecto y desactivación explícita.
+  por_defecto = cliente.get("/request-headers").value().text().value_or("")
+  test::is_true(por_defecto.contains("accept-encoding: gzip, deflate"), por_defecto)
+  sin_compresion = tinta::client().with_base_url(base).with_compression( false)
+  test::is_false(sin_compresion.compression())
+  cabeceras_identidad = sin_compresion.get("/request-headers").value().text().value_or("")
+  test::is_true(cabeceras_identidad.contains("accept-encoding: identity"), cabeceras_identidad)
+  test::equal<string>(sin_compresion.get("/gzip").error().kind().name(), "unsupported_encoding")
+  test::equal<string>(sin_compresion.get("/identity").value().text().value_or(""), "hola identity")
+
+  -- Codificación desconocida o cadena de codificaciones: error estable.
+  test::equal<string>(cliente.get("/encoding/br").error().kind().name(), "unsupported_encoding")
+  test::equal<string>(cliente.get("/encoding/double").error().kind().name(), "unsupported_encoding")
+
+  -- gzip malformado, truncado o con CRC incorrecto: invalid_response.
+  test::equal<string>(cliente.get("/gzip-malformed").error().kind().name(), "invalid_response")
+  test::equal<string>(cliente.get("/gzip-truncated").error().kind().name(), "invalid_response")
+  test::equal<string>(cliente.get("/gzip-bad-crc").error().kind().name(), "invalid_response")
+
+  -- Bomba: el wire cabe en `max_body`, pero el cuerpo descomprimido no.
+  bomba = tinta::client().with_base_url(base).with_max_body(size_t::from(4096))
+  test::equal<string>(bomba.get("/gzip-bomb").error().kind().name(), "body_too_large")
+
+  -- Cuerpo comprimido grande, chunked + gzip y redirect a comprimido.
+  grande_gzip = cliente.get("/gzip-large").value()
+  test::equal<int>(int::try_from(#grande_gzip.bytes()).value_or(-1), 200000)
+  chunked_gzip = cliente.get("/chunked-gzip").value()
+  test::equal<string>(chunked_gzip.text().value_or(""), "hola chunked gzip")
+  redirect_gzip = cliente.get("/redirect/gzip").value()
+  test::equal<string>(redirect_gzip.text().value_or(""), "hola gzip")
+
+  -- HEAD y 204 no llevan cuerpo: no se intenta descomprimir.
+  cabeza_gzip = cliente.head("/head-gzip").value()
+  test::equal<int>(int::try_from(#cabeza_gzip.bytes()).value_or(-1), 0)
+  test::equal<string>(cabeza_gzip.header("content-encoding").value_or(""), "gzip")
+  sin_cuerpo_gzip = cliente.get("/no-content-gzip").value()
+  test::equal<int>(sin_cuerpo_gzip.status(), 204)
+  test::equal<int>(int::try_from(#sin_cuerpo_gzip.bytes()).value_or(-1), 0)
+
+  -- Una cabecera `Accept-Encoding` manual no impide decodificar gzip.
+  manual_gzip = tinta::client().with_base_url(base).with_header("Accept-Encoding", "gzip").get("/gzip").value()
+  test::equal<string>(manual_gzip.text().value_or(""), "hola gzip")
+
   -- URL relativa sin base.
   relativa = tinta::client().get("/relativo")
   test::equal<string>(relativa.error().kind().name(), "relative_url")

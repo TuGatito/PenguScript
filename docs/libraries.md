@@ -5,7 +5,8 @@ Estado: **F10.7 completado; F11.A completada; F11.B.0 completado: contrato de
 upstream; F11.B.1.2a completado: cliente HTTP/1.1 nativo sin TLS; F11.B.1.2b
 completado: TLS cliente con OpenSSL; F11.B.1.2c completado: servidor HTTP/1.1
 básico en C++/POSIX; F11.B.1.2d completado: keep-alive y chunked; F11.B.2a
-completado: redirects del cliente; HTTP/2 y HTTP/3 quedan para
+completado: redirects del cliente; F11.B.2b completado: gzip y deflate en el
+cliente; HTTP/2 y HTTP/3 quedan para
 F11.B.4–F11.B.6**.
 F8 fijó la constitución
 del ecosistema: qué es una librería pura, un binding y una capa híbrida. F10.0
@@ -1259,7 +1260,8 @@ F11.B deberá fijar versión/checksum si introduce un binding.
 ### 10.11 Fase 11.B — contrato de `tinta` completa
 
 Estado: **F11.B.0 completado; F11.B.1.2a, F11.B.1.2b, F11.B.1.2c,
-F11.B.1.2d y F11.B.2a implementados**. B.0 fija el contrato, la arquitectura,
+F11.B.1.2d, F11.B.2a y F11.B.2b implementados**. B.0 fija el contrato, la
+arquitectura,
 la paridad funcional, las licencias y la metadata de `tinta` completa. B.1.2a
 convierte
 `packages/tinta` en `kind = "hybrid"`, añade el shim TCP POSIX, el cliente
@@ -1272,9 +1274,13 @@ close`, timeout idle, límite de peticiones por conexión, chunked de entrada y
 salida (extensiones y trailers con límites) y decodificación chunked en el
 cliente. B.2a añade redirects configurables al cliente: `RedirectPolicy` con
 `None`, `Manual` y `Follow(n)`, resolución relativa/absoluta, método y cuerpo
-según 301/302/303/307/308, detección de bucles y límite de saltos. **No
-implementa cookies, proxy, compresión, HTTP/2, HTTP/3, WebSocket, SSE,
-servidor TLS, event loop, pool de workers ni streaming incremental.** El
+según 301/302/303/307/308, detección de bucles y límite de saltos. B.2b añade
+compresión de respuesta con zlib: `Accept-Encoding: gzip, deflate` por
+defecto, decodificación gzip y deflate (zlib o crudo), `max_body` aplicado al
+cuerpo descomprimido, verificación CRC/tamaño de gzip y error
+`unsupported_encoding` para codificaciones no soportadas. **No implementa
+cookies, proxy, pooling, streaming incremental, HTTP/2, HTTP/3, WebSocket,
+SSE, servidor TLS, event loop, pool de workers ni compresión de servidor.** El
 núcleo portable de F11.A sigue compilando en C++ y JavaScript; cliente y
 servidor nativos son solo C++.
 
@@ -1322,7 +1328,7 @@ ecosistema habitual (stdlib más la librería madura de facto), no una única AP
 | Cookies | `undici`/`tough-cookie` | `http.cookiejar`, `httpx` | `net/http/cookiejar` | `Cookie`, `CookieJar` y política explícita | B.2 |
 | Redirects | `undici`/`fetch` con `redirect` | `urllib` y `httpx` | `Client.CheckRedirect` | Política configurable, límite y método preservado según 301/302/303/307/308 | B.2a |
 | Proxy | `ProxyAgent` de undici | `httpx`/`urllib` | `http.Transport.Proxy` | Proxy HTTP y túnel `CONNECT`; `NO_PROXY` explícito, sin magia | B.2 |
-| Compresión | gzip/deflate; Brotli y Zstd por ecosistema | gzip/deflate; Brotli y Zstd por ecosistema | gzip; Brotli/Zstd por ecosistema | gzip y deflate obligatorios; Brotli y Zstd opcionales | B.2/B.6 |
+| Compresión | gzip/deflate; Brotli y Zstd por ecosistema | gzip/deflate; Brotli y Zstd por ecosistema | gzip; Brotli/Zstd por ecosistema | gzip y deflate obligatorios; Brotli y Zstd opcionales | B.2b/B.6 |
 | Multipart | `FormData`/`undici` | `email`/`requests`/`httpx` | `mime/multipart` | Parser y constructor `multipart/form-data` con límites | B.5 |
 | Pooling | `undici` | `httpx` | `http.Transport` | Keep-alive por origen, límite de idle y cierre ordenado | B.2 |
 | Límites | Configurables por cliente/servidor | Configurables | Configurables | Límites explícitos por mensaje, conexión y pool; nunca truncar en silencio | B.1–B.3 |
@@ -1364,7 +1370,7 @@ el cliente JS en un navegador—, `tinta` documenta la divergencia en
 | --- | --- | --- |
 | B.0 | Este contrato, la matriz, la política de licencias, el diseño multi-upstream y los tests documentales | Sin transporte, sin código nativo, sin cambio de manifiesto y sin diagnósticos nuevos |
 | B.1 | Esqueleto híbrido de `tinta` y primer cliente HTTP/1.1: `kind = "hybrid"`, `[targets.cpp]`/`[targets.js]`, shim TCP POSIX, metadata multi-upstream cuando haya upstream | B.1.1 cierra la metadata; B.1.2a entrega cliente HTTP/1.1 en claro con tests locales; B.1.2b añade TLS cliente con OpenSSL 3, timeouts, SNI y verificación obligatoria; B.1.2c entrega un servidor HTTP/1.1 básico, una conexión por vez, sin TLS servidor ni pool; B.1.2d añade keep-alive secuencial, HTTP/1.0, timeout idle, límite de peticiones y chunked con extensiones y trailers. El núcleo F11.A sigue pasando en C++ y JS |
-| B.2 | Cliente HTTP/1.1 real: DNS, TCP, TLS, llhttp, redirects, cookies, proxy, pool, gzip/deflate y streaming de respuesta. B.2a entrega redirects; cookies, proxy, pool, compresión y streaming quedan para B.2b/B.3 | Pruebas locales de cliente, backpressure, timeouts, certificados, proxy y límites; paridad JS documentada |
+| B.2 | Cliente HTTP/1.1 real: DNS, TCP, TLS, llhttp, redirects, cookies, proxy, pool, gzip/deflate y streaming de respuesta. B.2a entrega redirects; B.2b entrega gzip/deflate; cookies, proxy, pool y streaming quedan fuera de este corte | Pruebas locales de cliente, backpressure, timeouts, certificados, proxy y límites; paridad JS documentada |
 | B.3 | Servidor HTTP/1.1: event loop, pool de workers, routing con `umbral`, cuerpo por bloques, límites y graceful shutdown | Servidor local bajo carga, 404/405, drenaje, cancelación y ausencia de fugas; el keep-alive secuencial ya está en B.1.2d; E0812 en JS |
 | B.4 | HTTP/2 cliente y servidor con nghttp2: ALPN, multiplexación, flow control, trailers y h2c explícito | Interoperabilidad con un servidor/cliente de referencia, límites de streams y pruebas de flujo |
 | B.5 | WebSocket, SSE, multipart y streaming bidireccional con backpressure | Handshake, frames, fragmentación, cierre, reconexión SSE, multipart adversarial y límites |
@@ -1785,6 +1791,68 @@ sin cookies, proxy, pool, compresión, streaming ni cambios en el servidor.
   test de TypeScript verifica método, path, cabeceras y cuerpo recibidos por
   el servidor. También se añade una regresión de codegen para variantes sin
   payload de un `omen` cualificado con realm.
+
+#### 10.11.16 F11.B.2b — gzip y deflate en el cliente
+
+B.2b entrega la compresión de respuesta del cliente HTTP/1.1 nativo. No añade
+cookies, proxy, `CONNECT`, pooling, streaming incremental, compresión de
+servidor ni cambios de protocolo.
+
+- **Negociación:** `client()` envía `Accept-Encoding: gzip, deflate` si el
+  usuario no fijó esa cabecera. `Client.with_compression(bool)` y
+  `Client.compression()` permiten desactivar la negociación; con `false` se
+  envía `Accept-Encoding: identity` y una respuesta gzip/deflate devuelve
+  `unsupported_encoding` en lugar de descomprimirse en silencio. Una cabecera
+  `Accept-Encoding` puesta a mano se conserva.
+- **Decodificación:** se admiten `Content-Encoding: gzip` y
+  `Content-Encoding: deflate`; `identity` atraviesa sin cambios. El `deflate`
+  puede ser el formato zlib (RFC 1950) o el deflate crudo (RFC 1951): el
+  formato se decide por la cabecera zlib y no se reintenta una segunda
+  decodificación. Una cadena de varias codificaciones o una codificación
+  desconocida devuelve `unsupported_encoding`.
+- **Límite y bombas:** `max_body` se aplica al cuerpo **descomprimido**. El
+  shim zlib comprueba el límite mientras infla, así que no reserva ni produce
+  más bytes que el límite. El cuerpo recibido en el wire conserva el mismo
+  límite como cota de memoria. Un cuerpo descomprimido que supera `max_body`
+  devuelve `body_too_large`.
+- **Verificación:** gzip usa el trailer RFC 1952 y zlib comprueba CRC-32 e
+  ISIZE. Un gzip truncado, corrupto, con CRC/tamaño incorrecto, con basura al
+  final o un deflate inválido devuelve `invalid_response`. Un `deflate` con
+  diccionario preajustado se rechaza. No se aceptan miembros gzip concatenados
+  en este corte.
+- **Sin doble decodificación:** `Content-Encoding: gzip, deflate` no se
+  interpreta como dos pasadas; es `unsupported_encoding`. Tampoco se decodifica
+  un cuerpo que ya venga vacío: `HEAD`, 204 y 304 no tienen cuerpo.
+- **Cabeceras de respuesta:** tras una decodificación correcta se eliminan
+  `Content-Encoding` y `Content-Length`, porque ya no describen el cuerpo
+  entregado. `Transfer-Encoding: chunked` se conserva por compatibilidad con
+  B.1.2d, pero el cuerpo expuesto ya está ensamblado y descomprimido.
+- **Redirects y chunked:** el cuerpo se decodifica después de resolver
+  `Content-Length`/chunked y solo en el salto final; un redirect a un recurso
+  comprimido funciona con la misma política. TLS, timeouts y límites actuales
+  no cambian.
+- **Upstream nativo:** `native/include/tinta_zlib.h` y
+  `native/src/tinta_zlib.c` son un shim mínimo sobre zlib con handles opacos;
+  no exponen `raw<T>`, `unsafe` ni `extern`. `pengu.toml` declara
+  `[binding.upstreams.zlib]` con zlib 1.4, licencia `Zlib`, URL oficial y el
+  SHA-256 real del tarball. `pengu audit` lo reporta como checksum declarativo
+  porque no hay árbol vendorizado; `licenses/zlib.txt` y `NOTICE` conservan la
+  atribución. La capa nativa enlaza la zlib del sistema con `links = ["z"]`.
+- **Errores:** se añade `unsupported_encoding` a `HttpErrorKind`. Los errores
+  de formato reutilizan `invalid_response`; superar el límite reutiliza
+  `body_too_large`.
+- **Fuera de B.2b:** cookies, `CookieJar`, proxy, `CONNECT`, pooling,
+  streaming, compresión de peticiones, compresión de servidor, Brotli,
+  Zstandard, HTTP/2, HTTP/3 y B.2c/B.3–B.6. No se implementa ninguna API de
+  servidor nueva.
+- **Cierre:** `tests/packages/tinta_client.test.ts` sirve respuestas gzip,
+  deflate zlib, deflate crudo, gzip chunked, gzip con redirect, gzip grande,
+  gzip truncado, gzip corrupto, CRC incorrecto, codificación desconocida,
+  doble codificación y una bomba que supera `max_body`. La integración
+  PenguScript comprueba `Accept-Encoding` por defecto y desactivado, `HEAD` y
+  204 sin cuerpo, cabecera manual y todos los errores estables. El shim compila
+  con `-Wall -Wextra -Werror`, se mide su ABI y `pengu audit`/`pengu bindgen
+  --check` cierran la puerta.
 
 ## 11. Roadmap
 

@@ -2,7 +2,7 @@
 
 # API de `tinta`
 
-HTTP de PenguScript: núcleo portable, cliente HTTP/1.1 con TLS y servidor HTTP/1.1 básico
+HTTP de PenguScript: núcleo portable, cliente HTTP/1.1 con TLS y compresión, y servidor HTTP/1.1 básico
 
 - **Versión:** `0.2.0`
 - **Tipo:** `lib`
@@ -84,6 +84,18 @@ Realm: `tinta_native`.
 - `rune tinta_tls_read_result` — campos: `ok: int`, `kind: int`, `needed: size_t`, `eof: int`
 - `rune tinta_tls_write_result` — campos: `ok: int`, `kind: int`, `written: size_t`
 
+## `bindings/tinta/tinta_zlib.d.pengu`
+
+Enlaces generados por «pengu bindgen» desde tinta_zlib.h. Plataforma: linux x64 (LP64). No edites este archivo a mano: vuelve a ejecutar bindgen.
+
+Realm: `tinta_native`.
+
+### Runes
+
+- `rune tinta_zlib_status` — campos: `ok: int`, `kind: int`, `needed: size_t`
+- `rune tinta_zlib_decode_result` — campos: `ok: int`, `kind: int`, `handle: int64_t`, `out_len: size_t`
+- `rune tinta_zlib_read_result` — campos: `ok: int`, `kind: int`, `needed: size_t`, `written: size_t`
+
 ## `examples/client.pengu`
 
 ### Funciones
@@ -132,7 +144,7 @@ Realm: `tinta`.
 ### Omens
 
 - `omen Method` — Get; Post; Put; Patch; Delete; Head; Options
-- `omen HttpErrorKind` — InvalidUrl; UnsupportedScheme; RelativeUrl; InvalidHost; InvalidPort; InvalidPath; InvalidEscape; InvalidHeaderName; InvalidHeaderValue; InvalidStatus; InvalidRequest; InvalidResponse; InvalidTimeout; InvalidLimit; TlsUnsupported; TlsHandshakeFailed; CertificateVerification; HostnameMismatch; InvalidCaFile; InvalidAlpn; AlpnMismatch; TlsBackendFailure; ConnectionRefused; DnsFailure; ConnectFailed; BindFailed; AddressInUse; AcceptFailed; UnsupportedMethod; Timeout; Closed; IoFailure; BodyTooLarge; HeaderTooLarge; ChunkedUnsupported; TooManyRedirects
+- `omen HttpErrorKind` — InvalidUrl; UnsupportedScheme; RelativeUrl; InvalidHost; InvalidPort; InvalidPath; InvalidEscape; InvalidHeaderName; InvalidHeaderValue; InvalidStatus; InvalidRequest; InvalidResponse; InvalidTimeout; InvalidLimit; TlsUnsupported; TlsHandshakeFailed; CertificateVerification; HostnameMismatch; InvalidCaFile; InvalidAlpn; AlpnMismatch; TlsBackendFailure; ConnectionRefused; DnsFailure; ConnectFailed; BindFailed; AddressInUse; AcceptFailed; UnsupportedMethod; Timeout; Closed; IoFailure; BodyTooLarge; HeaderTooLarge; ChunkedUnsupported; TooManyRedirects; UnsupportedEncoding
 
 ### Métodos (enchantings)
 
@@ -180,11 +192,11 @@ Realm: `tinta`.
 
 ### Runes
 
-- `rune Client` — campos: `_base: Url?`, `_headers: Headers`, `_timeout_ms: int`, `_max_body: size_t`, `_max_header: size_t`, `_tls: TlsOptions`, `_error: HttpError?`, `_closed: bool`, `_redirects: RedirectPolicy`; constructor `Client(base: Url?, headers: Headers, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, error: HttpError?, closed: bool, redirects: RedirectPolicy = …)`
+- `rune Client` — campos: `_base: Url?`, `_headers: Headers`, `_timeout_ms: int`, `_max_body: size_t`, `_max_header: size_t`, `_tls: TlsOptions`, `_error: HttpError?`, `_closed: bool`, `_redirects: RedirectPolicy`, `_compression: bool`; constructor `Client(base: Url?, headers: Headers, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, error: HttpError?, closed: bool, redirects: RedirectPolicy = …, compression: bool = true)`
 
 ### Métodos (enchantings)
 
-- `enchanting Client` — `base_url() -> string`, `timeout_ms() -> int`, `max_body() -> size_t`, `max_header() -> size_t`, `tls() -> TlsOptions`, `redirects() -> RedirectPolicy`, `is_closed() -> bool`, `with_base_url(texto: string) -> Client`, `with_header(nombre: string, valor: string) -> Client`, `with_headers(cabeceras: Headers) -> Client`, `with_tls(opciones: TlsOptions) -> Client`, `with_redirects(politica: RedirectPolicy) -> Client`, `with_timeout(milisegundos: int) -> Client`, `with_max_body(bytes: size_t) -> Client`, `with_max_header(bytes: size_t) -> Client`, `mut close() -> void`, `resolve_target(target: string) -> UrlResult`, `request(metodo: Method, target: string, cuerpo: Body) -> ClientResult`, `send(pedido: Request) -> ClientResult`, `get(target: string) -> ClientResult`, `post(target: string, cuerpo: Body) -> ClientResult`, `put(target: string, cuerpo: Body) -> ClientResult`, `patch(target: string, cuerpo: Body) -> ClientResult`, `delete(target: string) -> ClientResult`, `head(target: string) -> ClientResult`, `options(target: string) -> ClientResult`
+- `enchanting Client` — `base_url() -> string`, `timeout_ms() -> int`, `max_body() -> size_t`, `max_header() -> size_t`, `tls() -> TlsOptions`, `redirects() -> RedirectPolicy`, `compression() -> bool`, `is_closed() -> bool`, `with_base_url(texto: string) -> Client`, `with_header(nombre: string, valor: string) -> Client`, `with_headers(cabeceras: Headers) -> Client`, `with_tls(opciones: TlsOptions) -> Client`, `with_redirects(politica: RedirectPolicy) -> Client`, `with_compression(activa: bool) -> Client`, `with_timeout(milisegundos: int) -> Client`, `with_max_body(bytes: size_t) -> Client`, `with_max_header(bytes: size_t) -> Client`, `mut close() -> void`, `resolve_target(target: string) -> UrlResult`, `request(metodo: Method, target: string, cuerpo: Body) -> ClientResult`, `send(pedido: Request) -> ClientResult`, `get(target: string) -> ClientResult`, `post(target: string, cuerpo: Body) -> ClientResult`, `put(target: string, cuerpo: Body) -> ClientResult`, `patch(target: string, cuerpo: Body) -> ClientResult`, `delete(target: string) -> ClientResult`, `head(target: string) -> ClientResult`, `options(target: string) -> ClientResult`
 
 ## `src/client_support.pengu`
 
@@ -216,22 +228,25 @@ Realm: `tinta`.
 - read_chunked_body(stream: HttpStream, inicial: vector<uint8_t>, max_header: size_t, max_body: size_t, timeout_ms: int) -> ClientBodyResult
 - host_header(url: Url) -> string
 - merge_headers(base: Headers, extra: Headers) -> Headers
-- prepare_headers(base: Headers, extra: Headers, url: Url, cuerpo: Body) -> Headers
+- prepare_headers(base: Headers, extra: Headers, url: Url, cuerpo: Body, compresion: bool) -> Headers
 - request_target(url: Url) -> string
 - request_head(metodo: Method, url: Url, cabeceras: Headers) -> string
 - read_response(stream: HttpStream, metodo: Method, max_header: size_t, max_body: size_t, timeout_ms: int) -> ClientResult
 - exchange_connected(stream: HttpStream, metodo: Method, url: Url, cabeceras: Headers, cuerpo: Body, max_header: size_t, max_body: size_t, timeout_ms: int) -> ClientResult
 - connect_host(url: Url) -> string
-- http_exchange(metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions) -> ClientResult
+- http_exchange(metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: bool) -> ClientResult
 - is_redirect_status(status: int) -> bool
 - redirect_location(respuesta: Response, actual: Url) -> UrlResult
 - same_origin(primera: Url, segunda: Url) -> bool
 - without_headers(cabeceras: Headers, nombres: vector<string>) -> Headers
+- content_encoding_of(cabeceras: Headers) -> string
+- content_encoding_detail(cabeceras: Headers) -> string
+- decode_response_body(respuesta: Response, compresion: bool, max_body: size_t) -> ClientResult
 - strip_cross_origin_headers(cabeceras: Headers) -> Headers
 - strip_entity_headers(cabeceras: Headers) -> Headers
 - redirected_method(metodo: Method, status: int) -> Method
 - redirected_body(metodo: Method, status: int, cuerpo: Body) -> Body
-- http_follow(metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, redirects: RedirectPolicy, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions) -> ClientResult
+- http_follow(metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, redirects: RedirectPolicy, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: bool) -> ClientResult
 
 ## `src/client_types.pengu`
 
@@ -638,6 +653,41 @@ Realm: `tinta`.
 - parse_port(texto: string) -> int?
 - normalize_path(camino: string) -> string
 - join_path(base: string, referencia: string) -> string
+
+## `src/zlib_native.pengu`
+
+Realm: `tinta`.
+
+### Constantes y estado
+
+- const ZLIB_OK
+- const ZLIB_INVALID_ARGUMENT
+- const ZLIB_UNSUPPORTED_ENCODING
+- const ZLIB_TRUNCATED
+- const ZLIB_INVALID_DATA
+- const ZLIB_CHECKSUM_MISMATCH
+- const ZLIB_OUTPUT_TOO_LARGE
+- const ZLIB_CLOSED
+- const ZLIB_BACKEND_FAILURE
+- const ZLIB_GZIP
+- const ZLIB_DEFLATE
+- const ZLIB_READ_CHUNK
+
+### Funciones
+
+- zlib_error(kind: int) -> HttpError
+- zlib_encoding_mode(codificacion: string) -> int
+- zlib_bytes_to_byte(datos: vector<uint8_t>) -> vector<byte>
+- zlib_byte_to_uint8(datos: vector<byte>) -> vector<uint8_t>
+- decompress_body(codificacion: string, datos: vector<uint8_t>, limite: size_t) -> DecompressedResult
+
+### Runes
+
+- `rune DecompressedResult` — campos: `_data: vector<uint8_t>`, `_error: HttpError?`, `_ok: bool`; constructor `DecompressedResult(data: vector<uint8_t>, error: HttpError?, ok: bool)`
+
+### Métodos (enchantings)
+
+- `enchanting DecompressedResult` — `is_ok() -> bool`, `is_err() -> bool`, `value() -> vector<uint8_t>`, `error() -> HttpError`
 
 ## `tests/fixtures/server_client.pengu`
 

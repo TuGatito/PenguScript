@@ -250,9 +250,11 @@ equivalente JavaScript. **F11.B.1.2d** añade keep-alive secuencial,
 HTTP/1.0 mínimo, timeout idle, límite de peticiones y chunked de entrada/salida
 con extensiones y trailers, todo en la capa C++. **F11.B.2a** añade
 `RedirectPolicy` al núcleo portable (el tipo y sus helpers compilan en ambos
-backends), pero el cliente que los aplica sigue siendo exclusivo de C++. La
-capa JS conserva el error `tls_unsupported` del núcleo y el cliente JavaScript
-con `fetch`/`Promise` llegará en un corte posterior.
+backends), pero el cliente que los aplica sigue siendo exclusivo de C++.
+**F11.B.2b** añade gzip/deflate al cliente C++ con el shim zlib; el núcleo
+portable solo añade el nombre de error `unsupported_encoding`. La capa JS
+conserva el error `tls_unsupported` del núcleo y el cliente JavaScript con
+`fetch`/`Promise` llegará en un corte posterior.
 
 El servidor HTTP no existe en JavaScript. Las APIs de servidor (`server`,
 `ServerConfig`, `Server` y `accept_request`) responderán `E0812` con una nota

@@ -156,14 +156,19 @@ HTTP/1.0 mínimo, `Connection: close`, timeout idle, límite de peticiones por
 conexión, chunked de entrada/salida con extensiones y trailers y decodificación
 chunked en el cliente. F11.B.2a añade redirects configurables en el cliente
 (`RedirectPolicy`, resolución relativa, método/cuerpo por estado, límite y
-detección de bucles). No hay servidor TLS, event loop, pool de workers,
-streaming incremental, HTTP/2, HTTP/3, cookies, proxy ni compresión. `tinta`
-declara `[binding.upstreams.openssl]` para el TLS nativo. `umbral` queda
+detección de bucles). F11.B.2b añade compresión de respuesta en el cliente:
+`Accept-Encoding: gzip, deflate` por defecto, decodificación gzip/deflate con
+zlib, `max_body` aplicado al cuerpo descomprimido y `unsupported_encoding` para
+codificaciones desconocidas. No hay servidor TLS, event loop, pool de workers,
+streaming incremental, HTTP/2, HTTP/3, cookies ni proxy. `tinta` declara
+`[binding.upstreams.openssl]` para el TLS nativo y
+`[binding.upstreams.zlib]` para la compresión. `umbral` queda
 reclasificado como híbrido y conserva su router portable. El detalle está en
 [packages/tinta/README.md](packages/tinta/README.md),
 [docs/libraries.md](docs/libraries.md#101113-f11b12c--servidor-http11-básico),
-[docs/libraries.md](docs/libraries.md#101114-f11b12d--keep-alive-y-chunked) y
-[docs/libraries.md](docs/libraries.md#101115-f11b2a--redirects-del-cliente).
+[docs/libraries.md](docs/libraries.md#101114-f11b12d--keep-alive-y-chunked),
+[docs/libraries.md](docs/libraries.md#101115-f11b2a--redirects-del-cliente) y
+[docs/libraries.md](docs/libraries.md#101116-f11b2b--gzip-y-deflate-en-el-cliente).
 
 ```sh
 scripts/bench_f10.sh              # los ocho paquetes

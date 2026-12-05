@@ -1,0 +1,30 @@
+-- Enlaces generados por «pengu bindgen» desde tinta_zlib.h.
+-- Plataforma: linux x64 (LP64).
+-- No edites este archivo a mano: vuelve a ejecutar bindgen.
+
+realm tinta_native
+
+invoke "std/ffi"
+
+rune tinta_zlib_status
+  ok: int
+  kind: int
+  needed: size_t
+
+rune tinta_zlib_decode_result
+  ok: int
+  kind: int
+  handle: int64_t
+  out_len: size_t
+
+rune tinta_zlib_read_result
+  ok: int
+  kind: int
+  needed: size_t
+  written: size_t
+
+extern "C"
+  tinta_zlib_decode = (encoding: int, data: string, data_len: size_t, max_out: size_t) -> tinta_zlib_decode_result
+  tinta_zlib_output_measure = (handle: int64_t, offset: size_t, max_bytes: size_t) -> tinta_zlib_status
+  tinta_zlib_output_read = (handle: int64_t, offset: size_t, max_bytes: size_t, mut out: ref<ffi::CString>, cap: size_t) -> tinta_zlib_read_result
+  tinta_zlib_output_close = (handle: int64_t) -> tinta_zlib_status

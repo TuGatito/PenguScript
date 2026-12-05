@@ -4,7 +4,7 @@ version = "0.2.0"
 type = "lib"
 kind = "hybrid"
 entry = "src/tinta.pengu"
-description = "HTTP de PenguScript: núcleo portable, cliente HTTP/1.1 con TLS y servidor HTTP/1.1 básico"
+description = "HTTP de PenguScript: núcleo portable, cliente HTTP/1.1 con TLS y compresión, y servidor HTTP/1.1 básico"
 license = "MIT AND Apache-2.0"
 
 [targets.cpp]
@@ -15,13 +15,13 @@ entry = "src/js.pengu"
 
 [native]
 include_dirs = ["native/include"]
-c_sources = ["native/src/tinta_tcp.c", "native/src/tinta_tls.c", "native/src/tinta_server.c"]
+c_sources = ["native/src/tinta_tcp.c", "native/src/tinta_tls.c", "native/src/tinta_server.c", "native/src/tinta_zlib.c"]
 
 [native.linux]
-links = ["ssl", "crypto", "pthread"]
+links = ["ssl", "crypto", "pthread", "z"]
 
 [native.macos]
-links = ["ssl", "crypto"]
+links = ["ssl", "crypto", "z"]
 
 [binding]
 
@@ -32,7 +32,15 @@ source = "https://www.openssl.org/source/openssl-3.0.0.tar.gz"
 checksum = "sha256:59eedfcb46c25214c9bd37ed6078297b4df01d012267fe9e9eee31f61bc70536"
 license = "Apache-2.0"
 
+[binding.upstreams.zlib]
+upstream = "zlib"
+version = "1.4"
+source = "https://zlib.net/zlib-1.4.tar.gz"
+checksum = "sha256:02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584"
+license = "Zlib"
+
 [binding.generated]
 "bindings/tinta/tinta_tcp.d.pengu" = "sha256:68931325106d60812b5c911bf3dd5855440f73a4cc04ac3a2a43a941fdd8cd0e"
 "bindings/tinta/tinta_tls.d.pengu" = "sha256:9982e14df66fd18ba1abf03246d0696c9ff3e76c353042b61498127930352937"
 "bindings/tinta/tinta_server.d.pengu" = "sha256:ef76261d7b46478ea9185ee66a73526dfe8373f38e99ae617f0d8f5b3175a295"
+"bindings/tinta/tinta_zlib.d.pengu" = "sha256:c2fab59dc9487a29a96927726a42a6d5b97063c86cd5fcbb97ff609420de1a28"

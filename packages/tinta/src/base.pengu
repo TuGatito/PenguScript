@@ -102,6 +102,7 @@ omen HttpErrorKind
   HeaderTooLarge
   ChunkedUnsupported
   TooManyRedirects
+  UnsupportedEncoding
 
 enchanting HttpErrorKind
   name = -> string
@@ -142,6 +143,7 @@ enchanting HttpErrorKind
       when HeaderTooLarge then "header_too_large"
       when ChunkedUnsupported then "chunked_unsupported"
       when TooManyRedirects then "too_many_redirects"
+      when UnsupportedEncoding then "unsupported_encoding"
 
 rune HttpError
   _kind: HttpErrorKind

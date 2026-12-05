@@ -251,14 +251,22 @@ propio sobre sockets POSIX. F11.B.1.2b añade el shim TLS cliente y declara
 checksum declarativo que `sello-tls`; no hay árbol vendorizado. F11.B.1.2c
 añade el shim de servidor `tinta_server.c` sobre sockets POSIX: solo liga,
 acepta y transporta bytes, con handles opacos y timeouts. Los `.d.pengu` de los
-tres shims viven en `bindings/tinta/`, se verifican con `pengu bindgen --check`
-y se fijan en `[binding.generated]`. F11.B.1.2d añade keep-alive secuencial,
-HTTP/1.0 mínimo, timeout idle, límite de peticiones y chunked con extensiones y
-trailers; el parser sigue en PenguScript y el shim C solo transporta bytes. El
-servidor no añade ningún upstream externo: no hay TLS servidor, event loop ni
-pool. No se publica un checksum agregado ni se presenta la capa nativa como
-código puro. `NOTICE` y `licenses/openssl.txt` conservan la atribución de
-OpenSSL.
+tres shims iniciales viven en `bindings/tinta/`, se verifican con `pengu bindgen
+--check` y se fijan en `[binding.generated]`. F11.B.1.2d añade keep-alive
+secuencial, HTTP/1.0 mínimo, timeout idle, límite de peticiones y chunked con
+extensiones y trailers; el parser sigue en PenguScript y el shim C solo
+transporta bytes. F11.B.2a añade `RedirectPolicy` en el núcleo portable y el
+bucle de redirects en el cliente C++. F11.B.2b añade el shim
+`tinta_zlib.c` sobre zlib: decodifica gzip y deflate con handles opacos,
+verifica CRC/tamaño de gzip y aplica `max_body` al cuerpo descomprimido. El
+cuarto `.d.pengu`, `bindings/tinta/tinta_zlib.d.pengu`, también se verifica y se
+fija en `[binding.generated]`. `[binding.upstreams.zlib]` declara zlib 1.4,
+licencia `Zlib`, URL oficial y el SHA-256 real del tarball; se enlaza la zlib
+del sistema con `links = ["z"]` y no hay árbol vendorizado. El servidor no añade
+ningún upstream externo: no hay TLS servidor, event loop ni pool. No se publica
+un checksum agregado ni se presenta la capa nativa como código puro. `NOTICE`,
+`licenses/openssl.txt` y `licenses/zlib.txt` conservan la atribución de cada
+upstream.
 
 ## 3. `.d.pengu` reproducible y `bindgen --check`
 
@@ -491,8 +499,8 @@ Además:
   árboles `vendored` y los `.d.pengu` declarados; no inspecciona cabeceras
   nativas, ABI ni símbolos.
 - La metadata `[binding.upstreams.<id>]` está implementada en F11.B.1.1 y
-  `tinta` la usa desde F11.B.1.2b para OpenSSL 3; el checksum es declarativo
-  porque no hay árbol vendorizado.
+  `tinta` la usa desde F11.B.1.2b para OpenSSL 3 y desde F11.B.2b para zlib; el
+  checksum de ambos es declarativo porque no hay árbol vendorizado.
 - Sin `vendored`, el checksum del upstream es declarativo: no se descarga ni se
   verifica contra el artefacto remoto.
 - El checksum del árbol usa el mismo recorrido que `pengu.lock`: excluye
