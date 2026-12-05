@@ -10,9 +10,11 @@ realm tinta
 -- sesión y las devuelve solo si la respuesta es reutilizable. F11.B.2e añade
 -- `client_stream.pengu`, que reutiliza estos parsers para entregar el cuerpo
 -- por bloques sin leerlo completo. F11.B.2f añade el request-target absoluto y
--- la conexión al proxy HTTP; no implementa `CONNECT` ni proxy HTTPS/TLS. No
--- implementa cookies ni TLS fuera del stream que recibe. Los errores son
--- `HttpError`.
+-- la conexión al proxy HTTP. F11.B.2g añade el túnel `CONNECT` para `https://`
+-- sobre un proxy HTTP: lee la respuesta con límite, exige 2xx y hace el
+-- handshake TLS sobre el descriptor ya conectado con el hostname del destino.
+-- No implementa TLS contra el proxy (`Proxy::Https`), autenticación de proxy
+-- ni cookies fuera del jar. Los errores son `HttpError`.
 
 invoke "std/char"
 invoke "std/encoding"
@@ -460,8 +462,117 @@ connect_host = (url: Url) -> string
     return servidor.substr(1, #servidor - 2)
   servidor
 
-proxy_unsupported = (url: Url) -> ClientResult
-  client_error(HttpErrorKind::ProxyConnectUnsupported, "el proxy HTTPS/CONNECT no está implementado en este corte", url.to_string())
+-- Autoridad del `CONNECT`: siempre `host:puerto`, también para el puerto por
+-- defecto. `host_name` conserva los corchetes de un literal IPv6.
+connect_authority = (url: Url) -> string
+  "#{url.host_name()}:#{url.port()}"
+
+-- Línea de estado de una respuesta `CONNECT`. Acepta HTTP/1.0 y HTTP/1.1 y
+-- exige un código de tres dígitos con separador. Devuelve -1 si no es válida.
+parse_connect_status = (linea: string) -> int
+  mut resto = ""
+  if linea.starts_with("HTTP/1.1 ")
+    resto = linea.substr(9, #linea - 9)
+  else if linea.starts_with("HTTP/1.0 ")
+    resto = linea.substr(9, #linea - 9)
+  else
+    return -1
+  if #resto < 3
+    return -1
+  codigo = resto.substr(0, 3).to_int()
+  if codigo.is_none()
+    return -1
+  valor = codigo.value()
+  if valor < 100 or valor > 599
+    return -1
+  if #resto > 3 and resto.substr(3, 1) != " "
+    return -1
+  valor
+
+-- Lee la respuesta de un `CONNECT` con el límite de cabeceras del cliente. Una
+-- respuesta no 2xx es `proxy_connect_failed`; un cuerpo tras las cabeceras es
+-- un error porque el túnel debe empezar en el ClientHello TLS. No se sigue el
+-- cuerpo de una respuesta de error: el socket se cierra.
+read_connect_response = (stream: TcpStream, max_header: size_t, timeout_ms: int) -> HttpError?
+  limite = int::try_from(max_header).value_or(0)
+  mut buffer: vector<uint8_t> = []
+  mut header_end = -1
+  while header_end < 0
+    if int::try_from(#buffer).value_or(0) > limite
+      return HttpError(HttpErrorKind::HeaderTooLarge, "la respuesta CONNECT del proxy supera el límite de cabeceras", "#{#buffer} bytes")
+    trozo = stream.read(READ_CHUNK, timeout_ms)
+    if trozo.is_err()
+      return trozo.error()
+    if trozo.eof()
+      return HttpError(HttpErrorKind::InvalidResponse, "el proxy cerró antes de responder al CONNECT", "")
+    buffer = append_bytes(buffer, trozo.value())
+    header_end = find_header_end(buffer)
+  if header_end + 4 > limite
+    return HttpError(HttpErrorKind::HeaderTooLarge, "la respuesta CONNECT del proxy supera el límite de cabeceras", "#{header_end + 4} bytes")
+  head = bytes_text_lossless(bytes_slice(buffer, 0, header_end))
+  fin = head.find("\r\n")
+  mut linea_estado = head
+  if fin.is_some()
+    linea_estado = head.substr(0, fin.value())
+  status = parse_connect_status(linea_estado)
+  if status < 0
+    return HttpError(HttpErrorKind::InvalidResponse, "la línea de estado del CONNECT no es HTTP/1.0 o HTTP/1.1 válida", "")
+  if status < 200 or status >= 300
+    return HttpError(HttpErrorKind::ProxyConnectFailed, "el proxy rechazó el túnel CONNECT", "HTTP #{status}")
+  if int::try_from(#buffer).value_or(0) != header_end + 4
+    return HttpError(HttpErrorKind::InvalidResponse, "el proxy envió un cuerpo tras la respuesta CONNECT", "#{int::try_from(#buffer).value_or(0) - header_end - 4} bytes")
+  none
+
+proxy_tls_unsupported_error = (url: Url) -> HttpError
+  HttpError(HttpErrorKind::ProxyTlsUnsupported, "el proxy TLS no está implementado: usa un proxy HTTP con CONNECT", url.to_string())
+
+-- Abre un túnel `CONNECT` contra un proxy HTTP y hace TLS de extremo a
+-- extremo con el hostname del destino. El `Host` del CONNECT es el del
+-- destino, no el del proxy. Si el proxy rechaza el túnel o el handshake TLS
+-- falla, el socket se cierra y ningún handle queda vivo. En éxito devuelve un
+-- handle TLS que el pool o el llamador deben cerrar.
+connect_http_tunnel = (url_proxy: Url, destino: Url, tls: TlsOptions, timeout_ms: int, max_header: size_t) -> TcpConnectResult
+  conectado = connect_stream(connect_host(url_proxy), url_proxy.port(), timeout_ms)
+  if conectado.is_err()
+    return conectado
+  mut tunel = TcpStream(conectado.handle(), false)
+  autoridad = connect_authority(destino)
+  solicitud = "CONNECT #{autoridad} HTTP/1.1\r\nHost: #{autoridad}\r\n\r\n"
+  escrito = tunel.write_text(solicitud, timeout_ms)
+  if escrito.is_err()
+    mut cerrado = tunel.close()
+    return TcpConnectResult(0, escrito.error(), false)
+  fallo = read_connect_response(tunel, max_header, timeout_ms)
+  if fallo.is_some()
+    mut cerrado = tunel.close()
+    return TcpConnectResult(0, fallo.value(), false)
+  adoptado = connect_tls_adopted(conectado.handle(), connect_host(destino), tls.ca_file(), tls.alpn(), timeout_ms)
+  if adoptado.is_err()
+    -- Si el shim TLS tomó propiedad ya cerró el descriptor; si rechazó el
+    -- handle antes, el cierre TCP libera el socket.
+    mut cerrado = tunel.close()
+    return adoptado
+  adoptado
+
+-- Conecta según el modo de proxy ya validado. En `direct` se ignoran
+-- `proxy_url` y `tls` salvo el TLS de extremo a extremo de un destino https.
+connect_for_request = (modo_proxy: string, url: Url, url_proxy: Url, tls: TlsOptions, timeout_ms: int, max_header: size_t) -> TcpConnectResult
+  if modo_proxy == "http"
+    return connect_stream(connect_host(url_proxy), url_proxy.port(), timeout_ms)
+  if modo_proxy == "connect"
+    return connect_http_tunnel(url_proxy, url, tls, timeout_ms, max_header)
+  if url.scheme() == "https"
+    return connect_tls_stream(connect_host(url), url.port(), tls.ca_file(), tls.alpn(), timeout_ms)
+  connect_stream(connect_host(url), url.port(), timeout_ms)
+
+-- Clave del pool para el modo de transporte. El túnel TLS se separa de la
+-- conexión en claro al mismo proxy y conserva CA/ALPN en la clave.
+connection_pool_key = (modo_proxy: string, url_proxy: Url, url: Url, tls: TlsOptions) -> string
+  if modo_proxy == "http"
+    return proxy_pool_key(url_proxy, url)
+  if modo_proxy == "connect"
+    return proxy_connect_pool_key(url_proxy, url, tls)
+  pool_key(url, tls)
 
 http_exchange = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: bool, proxy: Proxy) -> ClientResult
   mut pool = pool_new(pool_options())
@@ -471,7 +582,9 @@ http_exchange = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo
 -- compatible; si no, se conecta. Al terminar se devuelve al pool solo cuando
 -- la respuesta no pide cerrar y el cuerpo quedó completo; en cualquier error
 -- o respuesta no reutilizable se cierra y se descarta. Un proxy HTTP cambia el
--- destino de la conexión y el request-target, no el `Host` del destino.
+-- destino de la conexión y el request-target, no el `Host` del destino: para
+-- `http://` usa la forma absoluta y para `https://` un túnel `CONNECT` con TLS
+-- de extremo a extremo.
 http_exchange_pooled = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: bool, mut pool: ClientPool, usar_pool: bool, proxy: Proxy) -> ClientResult
   if url.scheme() != "http" and url.scheme() != "https"
     return client_error(HttpErrorKind::UnsupportedScheme, "el cliente solo habla HTTP/1.1 sobre http o https", url.scheme())
@@ -482,25 +595,29 @@ http_exchange_pooled = (metodo: Method, url: Url, base: Headers, extra: Headers,
     return client_error(HttpErrorKind::InvalidRequest, "Expect: 100-continue no está implementado", "quita la cabecera Expect")
   modo_proxy = proxy_mode(proxy, url)
   if modo_proxy == "unsupported"
-    return proxy_unsupported(url)
+    return ClientResult( none, proxy_tls_unsupported_error(url))
   mut url_proxy: Url? = none
   mut objetivo = request_target(url)
   mut tls_activo = url.scheme() == "https"
-  if modo_proxy == "http"
+  if modo_proxy == "http" or modo_proxy == "connect"
     url_proxy = proxy_url(proxy)
     if url_proxy.is_none()
       return client_error(HttpErrorKind::InvalidRequest, "la configuración de proxy no tiene URL", proxy_name(proxy))
     if preparadas.has("proxy-authorization")
       return client_error(HttpErrorKind::InvalidRequest, "Proxy-Authorization no está soportado: la autenticación de proxy no está implementada en este corte", "quita Proxy-Authorization")
-    objetivo = absolute_request_target(url)
-    tls_activo = false
+    if modo_proxy == "http"
+      objetivo = absolute_request_target(url)
+      tls_activo = false
+    else
+      objetivo = request_target(url)
+      tls_activo = true
+  mut proxy_efectivo = url
+  if url_proxy.is_some()
+    proxy_efectivo = url_proxy.value()
   mut clave = ""
   mut handle: int64_t = 0
   if usar_pool
-    if modo_proxy == "http"
-      clave = proxy_pool_key(url_proxy.value(), url)
-    else
-      clave = pool_key(url, tls)
+    clave = connection_pool_key(modo_proxy, proxy_efectivo, url, tls)
     arrendada = pool.acquire(clave, tls_activo, time::monotonic_millis())
     if arrendada.is_err()
       return ClientResult( none, arrendada.error())
@@ -508,18 +625,10 @@ http_exchange_pooled = (metodo: Method, url: Url, base: Headers, extra: Headers,
       handle = arrendada.handle()
       tls_activo = arrendada.is_tls()
   if handle == 0
-    mut conectado: TcpConnectResult? = none
-    if modo_proxy == "http"
-      conectado = connect_stream(connect_host(url_proxy.value()), url_proxy.value().port(), timeout_ms)
-    else if url.scheme() == "https"
-      conectado = connect_tls_stream(connect_host(url), url.port(), tls.ca_file(), tls.alpn(), timeout_ms)
-    else
-      conectado = connect_stream(connect_host(url), url.port(), timeout_ms)
-    if conectado.is_none()
-      return client_error(HttpErrorKind::ConnectFailed, "no se intentó conectar", url.scheme())
-    if conectado.value().is_err()
-      return ClientResult( none, conectado.value().error())
-    handle = conectado.value().handle()
+    conectado = connect_for_request(modo_proxy, url, proxy_efectivo, tls, timeout_ms, max_header)
+    if conectado.is_err()
+      return ClientResult( none, conectado.error())
+    handle = conectado.handle()
   mut stream = HttpStream(tls_activo, handle, false)
   resultado = exchange_connected(stream, metodo, objetivo, preparadas, cuerpo, max_header, max_body, timeout_ms)
   if resultado.is_err()

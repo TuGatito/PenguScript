@@ -108,12 +108,21 @@ pool_key = (url: Url, tls: TlsOptions) -> string
     "http|#{url.host_name()}|#{url.port()}"
 
 -- Clave de una conexión abierta a un proxy HTTP para un destino concreto. Se
--- separa del origen directo y del proxy TLS para que una sesión nunca mezcle
--- un socket que habla con el proxy con otro que habla con el servidor.
--- Incluye el destino porque el pool conserva la semántica por origen; un
--- cambio de host, puerto o esquema impide reutilizar.
+-- separa del origen directo y del túnel TLS para que una sesión nunca mezcle
+-- un socket que habla con el proxy, otro que habla en claro con el servidor y
+-- otro que ya tiene TLS de extremo a extremo sobre el túnel. Incluye el
+-- destino porque el pool conserva la semántica por origen; un cambio de host,
+-- puerto o esquema impide reutilizar.
 proxy_pool_key = (proxy_url: Url, url: Url) -> string
   "proxy-http|#{proxy_url.host_name()}|#{proxy_url.port()}|#{url.scheme()}|#{url.host_name()}|#{url.port()}"
+
+-- Clave de un túnel `CONNECT` con TLS de extremo a extremo. La configuración
+-- TLS forma parte de la clave, igual que en una conexión directa: cambiar CA o
+-- ALPN no reutiliza un túnel abierto con otros parámetros.
+proxy_connect_pool_key = (proxy_url: Url, url: Url, tls: TlsOptions) -> string
+  ca = tls.ca_file()
+  alpn = tls.alpn()
+  "proxy-connect|#{proxy_url.host_name()}|#{proxy_url.port()}|#{url.scheme()}|#{url.host_name()}|#{url.port()}|#{#ca}:#{ca}|#{#alpn}:#{alpn}"
 
 rune ClientPool
   _options: PoolOptions

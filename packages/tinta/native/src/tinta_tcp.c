@@ -18,6 +18,7 @@
 #endif
 
 #include "tinta_tcp.h"
+#include "tinta_tcp_internal.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -611,6 +612,26 @@ tinta_tcp_status tinta_tcp_close(int64_t handle) {
   if (slot == NULL) return error_status(TINTA_TCP_CLOSED);
   pthread_mutex_lock(&slot->lock);
   if (!slot->closed) stream_free(slot);
+  pthread_mutex_unlock(&slot->lock);
+  slot_release(slot);
+  return ok_status(0);
+}
+
+tinta_tcp_status tinta_tcp_detach_fd(int64_t handle, int *fd_out) {
+  tinta_tcp_slot *slot = NULL;
+
+  if (fd_out == NULL) return error_status(TINTA_TCP_INVALID_ARGUMENT);
+  slot = slot_begin_close(handle);
+  if (slot == NULL) return error_status(TINTA_TCP_CLOSED);
+  pthread_mutex_lock(&slot->lock);
+  if (slot->closed || slot->fd < 0) {
+    pthread_mutex_unlock(&slot->lock);
+    slot_release(slot);
+    return error_status(TINTA_TCP_CLOSED);
+  }
+  *fd_out = slot->fd;
+  slot->fd = -1;
+  slot->closed = 1;
   pthread_mutex_unlock(&slot->lock);
   slot_release(slot);
   return ok_status(0);

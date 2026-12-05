@@ -103,7 +103,8 @@ omen HttpErrorKind
   ChunkedUnsupported
   TooManyRedirects
   UnsupportedEncoding
-  ProxyConnectUnsupported
+  ProxyConnectFailed
+  ProxyTlsUnsupported
 
 enchanting HttpErrorKind
   name = -> string
@@ -145,7 +146,8 @@ enchanting HttpErrorKind
       when ChunkedUnsupported then "chunked_unsupported"
       when TooManyRedirects then "too_many_redirects"
       when UnsupportedEncoding then "unsupported_encoding"
-      when ProxyConnectUnsupported then "proxy_connect_unsupported"
+      when ProxyConnectFailed then "proxy_connect_failed"
+      when ProxyTlsUnsupported then "proxy_tls_unsupported"
 
 rune HttpError
   _kind: HttpErrorKind

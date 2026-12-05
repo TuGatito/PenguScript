@@ -168,7 +168,11 @@ pide `Connection: close`, con límites por origen y total, timeout idle y cierre
 ordenado; `Client` sigue sin pool y no hay pool global. F11.B.2f añade proxy
 HTTP para peticiones `http://`: `Proxy` portable (`None`, `Http`, `Https`,
 `NoProxy`), `Client.with_proxy`, request-target absoluto y `Host` del destino;
-`NoProxy` no lee variables de entorno. No hay `CONNECT`, proxy HTTPS/TLS,
+`NoProxy` no lee variables de entorno. F11.B.2g añade `CONNECT` y TLS de extremo
+a extremo para `https://` sobre un proxy HTTP: la respuesta del túnel se lee con
+límite y se exige 2xx, el handshake usa el hostname del destino y verifica
+cadena y nombre, el pool reutiliza el túnel y `open_stream` lo comparte.
+`Https(proxy)` (TLS contra el proxy) devuelve `proxy_tls_unsupported`. No hay
 autenticación de proxy, servidor TLS, event loop, pool de workers, HTTP/2 ni
 HTTP/3. `tinta` declara
 `[binding.upstreams.openssl]` para el TLS nativo y
@@ -181,7 +185,8 @@ reclasificado como híbrido y conserva su router portable. El detalle está en
 [docs/libraries.md](docs/libraries.md#101116-f11b2b--gzip-y-deflate-en-el-cliente) y
 [docs/libraries.md](docs/libraries.md#101118-f11b2d--pool-de-conexiones-del-cliente),
 [docs/libraries.md](docs/libraries.md#101119-f11b2e--streaming-de-respuesta) y
-[docs/libraries.md](docs/libraries.md#101120-f11b2f--proxy-http).
+[docs/libraries.md](docs/libraries.md#101120-f11b2f--proxy-http),
+[docs/libraries.md](docs/libraries.md#101121-f11b2g--connect-y-tls-sobre-proxy).
 
 ```sh
 scripts/bench_f10.sh              # los ocho paquetes

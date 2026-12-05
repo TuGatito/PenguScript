@@ -2,7 +2,7 @@
 
 # API de `tinta`
 
-HTTP de PenguScript: núcleo portable, cliente HTTP/1.1 con TLS, compresión, cookies, pool y streaming, y servidor HTTP/1.1 básico
+HTTP de PenguScript: núcleo portable, cliente HTTP/1.1 con TLS, compresión, cookies, pool, streaming y proxy con CONNECT, y servidor HTTP/1.1 básico
 
 - **Versión:** `0.2.0`
 - **Tipo:** `lib`
@@ -33,6 +33,12 @@ convención.
 - main() -> void
 
 ## `benchmarks/pool_bench.pengu`
+
+### Funciones
+
+- main() -> void
+
+## `benchmarks/proxy_connect_bench.pengu`
 
 ### Funciones
 
@@ -126,6 +132,12 @@ Realm: `tinta_native`.
 
 - main() -> void
 
+## `examples/client_proxy_connect.pengu`
+
+### Funciones
+
+- main() -> void
+
 ## `examples/client_stream.pengu`
 
 ### Funciones
@@ -180,7 +192,7 @@ Realm: `tinta`.
 ### Omens
 
 - `omen Method` — Get; Post; Put; Patch; Delete; Head; Options
-- `omen HttpErrorKind` — InvalidUrl; UnsupportedScheme; RelativeUrl; InvalidHost; InvalidPort; InvalidPath; InvalidEscape; InvalidHeaderName; InvalidHeaderValue; InvalidStatus; InvalidRequest; InvalidResponse; InvalidTimeout; InvalidLimit; TlsUnsupported; TlsHandshakeFailed; CertificateVerification; HostnameMismatch; InvalidCaFile; InvalidAlpn; AlpnMismatch; TlsBackendFailure; ConnectionRefused; DnsFailure; ConnectFailed; BindFailed; AddressInUse; AcceptFailed; UnsupportedMethod; Timeout; Closed; IoFailure; BodyTooLarge; HeaderTooLarge; ChunkedUnsupported; TooManyRedirects; UnsupportedEncoding; ProxyConnectUnsupported
+- `omen HttpErrorKind` — InvalidUrl; UnsupportedScheme; RelativeUrl; InvalidHost; InvalidPort; InvalidPath; InvalidEscape; InvalidHeaderName; InvalidHeaderValue; InvalidStatus; InvalidRequest; InvalidResponse; InvalidTimeout; InvalidLimit; TlsUnsupported; TlsHandshakeFailed; CertificateVerification; HostnameMismatch; InvalidCaFile; InvalidAlpn; AlpnMismatch; TlsBackendFailure; ConnectionRefused; DnsFailure; ConnectFailed; BindFailed; AddressInUse; AcceptFailed; UnsupportedMethod; Timeout; Closed; IoFailure; BodyTooLarge; HeaderTooLarge; ChunkedUnsupported; TooManyRedirects; UnsupportedEncoding; ProxyConnectFailed; ProxyTlsUnsupported
 
 ### Métodos (enchantings)
 
@@ -301,7 +313,13 @@ Realm: `tinta`.
 - read_response(stream: HttpStream, metodo: Method, max_header: size_t, max_body: size_t, timeout_ms: int) -> ClientResult
 - exchange_connected(stream: HttpStream, metodo: Method, target: string, cabeceras: Headers, cuerpo: Body, max_header: size_t, max_body: size_t, timeout_ms: int) -> ClientResult
 - connect_host(url: Url) -> string
-- proxy_unsupported(url: Url) -> ClientResult
+- connect_authority(url: Url) -> string
+- parse_connect_status(linea: string) -> int
+- read_connect_response(stream: TcpStream, max_header: size_t, timeout_ms: int) -> HttpError?
+- proxy_tls_unsupported_error(url: Url) -> HttpError
+- connect_http_tunnel(url_proxy: Url, destino: Url, tls: TlsOptions, timeout_ms: int, max_header: size_t) -> TcpConnectResult
+- connect_for_request(modo_proxy: string, url: Url, url_proxy: Url, tls: TlsOptions, timeout_ms: int, max_header: size_t) -> TcpConnectResult
+- connection_pool_key(modo_proxy: string, url_proxy: Url, url: Url, tls: TlsOptions) -> string
 - http_exchange(metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: bool, proxy: Proxy) -> ClientResult
 - http_exchange_pooled(metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: bool, mut pool: ClientPool, usar_pool: bool, proxy: Proxy) -> ClientResult
 - is_redirect_status(status: int) -> bool
@@ -503,6 +521,7 @@ Realm: `tinta`.
 
 - pool_key(url: Url, tls: TlsOptions) -> string
 - proxy_pool_key(proxy_url: Url, url: Url) -> string
+- proxy_connect_pool_key(proxy_url: Url, url: Url, tls: TlsOptions) -> string
 - pool_new(options: PoolOptions) -> ClientPool
 - shared_pool_new(options: PoolOptions) -> shared<ClientPool>
 - shared_pool_options(pool: shared<ClientPool>) -> PoolOptions
@@ -782,6 +801,7 @@ Realm: `tinta`.
 - tls_error(kind: int) -> HttpError
 - tls_closed_error() -> HttpError
 - connect_tls_stream(servidor: string, port: int, ca_file: string, alpn: string, timeout_ms: int) -> TcpConnectResult
+- connect_tls_adopted(handle: int64_t, servidor: string, ca_file: string, alpn: string, timeout_ms: int) -> TcpConnectResult
 - read_tls_stream(handle: int64_t, max_bytes: int, timeout_ms: int) -> TcpReadResult
 - write_tls_raw_stream(handle: int64_t, data: vector<byte>, timeout_ms: int) -> TcpWriteResult
 - write_tls_stream(handle: int64_t, data: vector<uint8_t>, timeout_ms: int) -> TcpWriteResult
@@ -915,6 +935,13 @@ Realm: `tinta`.
 - base_de(puerto: int) -> string
 - https_de(puerto: int) -> string
 - stream_text(mut stream: tinta::ResponseStream, maximo: int) -> string
+- main() -> void
+
+## `tests/proxy_connect_integration.pengu`
+
+### Funciones
+
+- texto_stream(mut stream: tinta::ResponseStream, maximo: int) -> string
 - main() -> void
 
 ## `tests/proxy_integration.pengu`

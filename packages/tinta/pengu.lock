@@ -1,5 +1,5 @@
 lock_version = 1
-manifest = "sha256:bbbdcdef2cf2282939e1b0fcaa260879487f51a2ef18bf17cf24e3caef7fe770"
+manifest = "sha256:3ea5f4f833d3c17ef3547d1141695917596b8c023a6bf6803505f0f796c95448"
 
 [root.requires]
 

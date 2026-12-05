@@ -57,9 +57,10 @@ main = ->
   sin_proxy = tinta::client().with_base_url(base).with_proxy(tinta::proxy_no_proxy(vector<string>["127.0.0.1"]))
   test::equal<string>(sin_proxy.get("/get").value().text().value_or(""), "hola", "proxy: NoProxy va directo")
 
-  -- HTTPS con proxy y proxy HTTPS quedan fuera de este corte.
-  test::equal<string>(cliente.get("https://example.com/").error().kind().name(), "proxy_connect_unsupported", "proxy: https no soportado")
-  test::equal<string>(tinta::client().with_proxy(tinta::proxy_https(tinta::url_parse("https://127.0.0.1:#{puerto_proxy}").value())).get("http://127.0.0.1:#{puerto_destino}/get").error().kind().name(), "proxy_connect_unsupported", "proxy: Https no soportado")
+  -- El proxy Https exigiría TLS contra el proxy: no está soportado. El túnel
+  -- CONNECT sobre un proxy Http se prueba en `proxy_connect_integration.pengu`.
+  test::equal<string>(tinta::proxy_mode(proxy, tinta::url_parse("https://example.com/").value()), "connect", "proxy: https usa CONNECT")
+  test::equal<string>(tinta::client().with_proxy(tinta::proxy_https(tinta::url_parse("https://127.0.0.1:#{puerto_proxy}").value())).get("http://127.0.0.1:#{puerto_destino}/get").error().kind().name(), "proxy_tls_unsupported", "proxy: Https no soportado")
 
   -- Proxy caído y autenticación de proxy no soportada.
   caido = tinta::client().with_base_url(base).with_proxy(tinta::proxy_http(tinta::url_parse("http://127.0.0.1:#{puerto_caido}").value()))

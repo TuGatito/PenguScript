@@ -1,0 +1,120 @@
+invoke "std/int"
+invoke "std/os"
+invoke "std/string"
+invoke "std/test"
+invoke "std/vector"
+invoke "../src/cpp"
+
+-- Integración de `CONNECT` y TLS sobre proxy HTTP de F11.B.2g.
+--
+-- Argumentos después de `--`:
+--   <tls_get> <tls_pool> <proxy> <proxy_pool> <proxy_reject> <ca> <wrong_ca>
+--
+-- `tests/packages/tinta_client.test.ts` levanta un proxy `CONNECT` real que
+-- abre un túnel al servidor TLS de fixture y otro que rechaza el túnel. Los
+-- certificados son de `packages/sello-tls/tests/fixtures/tls`: válidos para
+-- `localhost`, no para `127.0.0.1`.
+
+texto_stream = ( mut stream: tinta::ResponseStream, maximo: int) -> string
+  mut acumulado = vector<uint8_t>[]
+  mut fin = false
+  while not fin
+    trozo = stream.read(maximo)
+    if trozo.is_err()
+      return "error:#{trozo.error().kind().name()}"
+    for valor in trozo.value()
+      acumulado.push(valor)
+    fin = trozo.eof()
+  tinta::body_bytes_text(acumulado).value_or("")
+
+main = ->
+  argumentos = os::args()
+  if argumentos.size() < size_t::from(8)
+    test::is_true( false, "faltan argumentos: <tls_get> <tls_pool> <proxy> <proxy_pool> <proxy_reject> <ca> <wrong_ca>")
+  puerto_tls = argumentos[1].to_int().value_or(0)
+  puerto_tls_pool = argumentos[2].to_int().value_or(0)
+  puerto_proxy = argumentos[3].to_int().value_or(0)
+  puerto_proxy_pool = argumentos[4].to_int().value_or(0)
+  puerto_proxy_reject = argumentos[5].to_int().value_or(0)
+  ca = argumentos[6]
+  ca_mala = argumentos[7]
+  test::is_true(puerto_tls > 0, "el puerto TLS debe ser válido")
+  test::is_true(puerto_tls_pool > 0, "el puerto TLS del pool debe ser válido")
+  test::is_true(puerto_proxy > 0, "el puerto del proxy debe ser válido")
+  test::is_true(puerto_proxy_pool > 0, "el puerto del proxy del pool debe ser válido")
+  test::is_true(puerto_proxy_reject > 0, "el puerto del proxy que rechaza debe ser válido")
+
+  proxy_url = tinta::url_parse("http://127.0.0.1:#{puerto_proxy}").value()
+  proxy = tinta::proxy_http(proxy_url)
+  base = "https://localhost:#{puerto_tls}"
+  cliente = tinta::client().with_base_url(base).with_proxy(proxy).with_tls(tinta::tls_options(ca, "http/1.1"))
+
+  -- GET y POST atraviesan el túnel; el servidor TLS ve el Host del destino y
+  -- las cabeceras del usuario. El proxy solo ve `CONNECT` y bytes TLS.
+  respuesta = cliente.get("/get").value()
+  test::equal<int>(respuesta.status(), 200, "connect: estado del GET")
+  test::equal<string>(respuesta.text().value_or(""), "hola", "connect: cuerpo del GET")
+  eco = cliente.post("/echo", tinta::text_body("hola túnel")).value()
+  test::equal<string>(eco.text().value_or(""), "hola túnel", "connect: POST dentro del túnel")
+  personalizado = cliente.with_header("X-Usuario", "tinta").get("/request-headers").value()
+  vistas = personalizado.text().value_or("")
+  test::is_true(vistas.contains("x-usuario: tinta"), vistas)
+  test::is_true(vistas.contains("host: localhost:#{puerto_tls}"), vistas)
+
+  -- Una CA incorrecta falla en el handshake TLS dentro del túnel, no en el
+  -- CONNECT, que el proxy sí acepta.
+  con_ca_mala = cliente.with_tls(tinta::tls_options(ca_mala, "http/1.1"))
+  test::equal<string>(con_ca_mala.get("/get").error().kind().name(), "certificate_verification", "connect: CA incorrecta")
+
+  -- El certificado es para `localhost`; usar la IP en el destino falla la
+  -- verificación del nombre aunque la CA sea correcta.
+  con_host_malo = tinta::client().with_base_url("https://127.0.0.1:#{puerto_tls}").with_proxy(proxy).with_tls(tinta::tls_options(ca, "http/1.1"))
+  test::equal<string>(con_host_malo.get("/get").error().kind().name(), "hostname_mismatch", "connect: hostname incorrecto")
+
+  -- Un proxy que rechaza CONNECT devuelve un error estable y no deja handle.
+  rechazo_url = tinta::url_parse("http://127.0.0.1:#{puerto_proxy_reject}").value()
+  rechazo = tinta::client().with_base_url(base).with_proxy(tinta::proxy_http(rechazo_url)).with_tls(tinta::tls_options(ca, "http/1.1"))
+  fallo_rechazo = rechazo.get("/get")
+  test::is_true(fallo_rechazo.is_err(), "connect: el proxy rechaza")
+  test::equal<string>(fallo_rechazo.error().kind().name(), "proxy_connect_failed", "connect: error de rechazo")
+  test::is_true(fallo_rechazo.error().message().contains("CONNECT"), fallo_rechazo.error().to_string())
+
+  -- Proxy TLS contra el proxy: no implementado.
+  proxy_tls = tinta::client().with_base_url(base).with_proxy(tinta::proxy_https(tinta::url_parse("https://127.0.0.1:#{puerto_proxy}").value())).with_tls(tinta::tls_options(ca, "http/1.1"))
+  test::equal<string>(proxy_tls.get("/get").error().kind().name(), "proxy_tls_unsupported", "connect: proxy TLS no soportado")
+
+  -- Autenticación de proxy: se rechaza antes de abrir el túnel.
+  con_auth = cliente.with_header("Proxy-Authorization", "Basic c2VjcmV0").get("/get")
+  test::is_true(con_auth.is_err(), "connect: Proxy-Authorization se rechaza")
+  test::equal<string>(con_auth.error().kind().name(), "invalid_request", "connect: error de autenticación")
+
+  -- `NoProxy` sigue siendo modo directo: no toca el proxy y usa TLS directo.
+  directo = tinta::client().with_base_url(base).with_proxy(tinta::proxy_no_proxy(vector<string>["localhost"])).with_tls(tinta::tls_options(ca, "http/1.1"))
+  test::equal<string>(directo.get("/get").value().text().value_or(""), "hola", "connect: NoProxy va directo")
+
+  -- Pool: dos peticiones reutilizan el mismo túnel TLS y `close` lo libera.
+  proxy_pool_url = tinta::url_parse("http://127.0.0.1:#{puerto_proxy_pool}").value()
+  pool_base = "https://localhost:#{puerto_tls_pool}"
+  mut pool = tinta::client_session(tinta::client().with_base_url(pool_base).with_proxy(tinta::proxy_http(proxy_pool_url)).with_tls(tinta::tls_options(ca, "http/1.1")))
+  test::equal<string>(pool.get("/pool/get").value().text().value_or(""), "pool", "connect pool: primer GET")
+  test::equal<string>(pool.get("/pool/get").value().text().value_or(""), "pool", "connect pool: segundo GET")
+  test::equal<int>(int::try_from(pool.idle_connections()).value_or(-1), 1, "connect pool: un túnel ocioso")
+  pool.close()
+  test::equal<int>(int::try_from(pool.idle_connections()).value_or(-1), 0, "connect pool: close vacía el pool")
+
+  -- Streaming sobre el túnel: el cuerpo llega por bloques y la sesión puede
+  -- devolver el túnel al pool al llegar al EOF.
+  abierto = cliente.open_stream(tinta::Method::Get, "/get", tinta::empty_body())
+  test::is_true(abierto.is_ok(), "connect stream: abrir")
+  mut stream = abierto.value()
+  test::equal<string>(texto_stream( mut stream, 3), "hola", "connect stream: cuerpo")
+  stream.close()
+
+  mut pool_stream = tinta::client_session(tinta::client().with_base_url(pool_base).with_proxy(tinta::proxy_http(proxy_pool_url)).with_tls(tinta::tls_options(ca, "http/1.1")))
+  abierto_pool = pool_stream.open_stream(tinta::Method::Get, "/pool/stream", tinta::empty_body())
+  test::is_true(abierto_pool.is_ok(), "connect pool stream: abrir")
+  mut stream_pool = abierto_pool.value()
+  test::equal<string>(texto_stream( mut stream_pool, 2), "stream-body", "connect pool stream: cuerpo")
+  test::equal<int>(int::try_from(pool_stream.idle_connections()).value_or(-1), 1, "connect pool stream: túnel devuelto")
+  test::equal<string>(pool_stream.get("/pool/get").value().text().value_or(""), "pool", "connect pool stream: reutiliza")
+  pool_stream.close()

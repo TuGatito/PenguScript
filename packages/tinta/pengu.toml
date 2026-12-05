@@ -4,7 +4,7 @@ version = "0.2.0"
 type = "lib"
 kind = "hybrid"
 entry = "src/tinta.pengu"
-description = "HTTP de PenguScript: núcleo portable, cliente HTTP/1.1 con TLS, compresión, cookies, pool y streaming, y servidor HTTP/1.1 básico"
+description = "HTTP de PenguScript: núcleo portable, cliente HTTP/1.1 con TLS, compresión, cookies, pool, streaming y proxy con CONNECT, y servidor HTTP/1.1 básico"
 license = "MIT AND Apache-2.0"
 
 [targets.cpp]
@@ -41,6 +41,6 @@ license = "Zlib"
 
 [binding.generated]
 "bindings/tinta/tinta_tcp.d.pengu" = "sha256:68931325106d60812b5c911bf3dd5855440f73a4cc04ac3a2a43a941fdd8cd0e"
-"bindings/tinta/tinta_tls.d.pengu" = "sha256:9982e14df66fd18ba1abf03246d0696c9ff3e76c353042b61498127930352937"
+"bindings/tinta/tinta_tls.d.pengu" = "sha256:0d700bc66bed7a08844399bd6c3cc8d3506d1eee1e884850dc5d9ad994cf2d35"
 "bindings/tinta/tinta_server.d.pengu" = "sha256:ef76261d7b46478ea9185ee66a73526dfe8373f38e99ae617f0d8f5b3175a295"
 "bindings/tinta/tinta_zlib.d.pengu" = "sha256:c2fab59dc9487a29a96927726a42a6d5b97063c86cd5fcbb97ff609420de1a28"

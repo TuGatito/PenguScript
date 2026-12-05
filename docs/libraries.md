@@ -9,8 +9,9 @@ completado: redirects del cliente; F11.B.2b completado: gzip y deflate en el
 cliente; F11.B.2c completado: cookies de cliente con `CookieJar` portable y
 `ClientSession`; F11.B.2d completado: pool de conexiones keep-alive de
 `ClientSession`; F11.B.2e completado: streaming de respuesta en el cliente
-nativo; F11.B.2f completado: proxy HTTP para peticiones `http://`; HTTP/2 y
-HTTP/3 quedan para
+nativo; F11.B.2f completado: proxy HTTP para peticiones `http://`; F11.B.2g
+completado: túnel `CONNECT` y TLS de extremo a extremo para `https://` sobre
+un proxy HTTP; HTTP/2 y HTTP/3 quedan para
 F11.B.4–F11.B.6**.
 F8 fijó la constitución
 del ecosistema: qué es una librería pura, un binding y una capa híbrida. F10.0
@@ -1264,8 +1265,8 @@ F11.B deberá fijar versión/checksum si introduce un binding.
 ### 10.11 Fase 11.B — contrato de `tinta` completa
 
 Estado: **F11.B.0 completado; F11.B.1.2a, F11.B.1.2b, F11.B.1.2c,
-F11.B.1.2d, F11.B.2a, F11.B.2b, F11.B.2c, F11.B.2d, F11.B.2e y F11.B.2f
-implementados**. B.0 fija el
+F11.B.1.2d, F11.B.2a, F11.B.2b, F11.B.2c, F11.B.2d, F11.B.2e, F11.B.2f y
+F11.B.2g implementados**. B.0 fija el
 contrato, la
 arquitectura,
 la paridad funcional, las licencias y la metadata de `tinta` completa. B.1.2a
@@ -1382,7 +1383,7 @@ el cliente JS en un navegador—, `tinta` documenta la divergencia en
 | --- | --- | --- |
 | B.0 | Este contrato, la matriz, la política de licencias, el diseño multi-upstream y los tests documentales | Sin transporte, sin código nativo, sin cambio de manifiesto y sin diagnósticos nuevos |
 | B.1 | Esqueleto híbrido de `tinta` y primer cliente HTTP/1.1: `kind = "hybrid"`, `[targets.cpp]`/`[targets.js]`, shim TCP POSIX, metadata multi-upstream cuando haya upstream | B.1.1 cierra la metadata; B.1.2a entrega cliente HTTP/1.1 en claro con tests locales; B.1.2b añade TLS cliente con OpenSSL 3, timeouts, SNI y verificación obligatoria; B.1.2c entrega un servidor HTTP/1.1 básico, una conexión por vez, sin TLS servidor ni pool; B.1.2d añade keep-alive secuencial, HTTP/1.0, timeout idle, límite de peticiones y chunked con extensiones y trailers. El núcleo F11.A sigue pasando en C++ y JS |
-| B.2 | Cliente HTTP/1.1 real: DNS, TCP, TLS, llhttp, redirects, cookies, proxy, pool, gzip/deflate y streaming de respuesta. B.2a entrega redirects; B.2b entrega gzip/deflate; B.2c entrega cookies; B.2d entrega el pool keep-alive de `ClientSession`; B.2e entrega streaming de respuesta; proxy y streaming de petición quedan fuera de este corte | Pruebas locales de cliente, timeouts, certificados, proxy y límites; streaming de respuesta bloqueante; paridad JS documentada |
+| B.2 | Cliente HTTP/1.1 real: DNS, TCP, TLS, llhttp, redirects, cookies, proxy, pool, gzip/deflate y streaming de respuesta. B.2a entrega redirects; B.2b entrega gzip/deflate; B.2c entrega cookies; B.2d entrega el pool keep-alive de `ClientSession`; B.2e entrega streaming de respuesta; B.2f entrega proxy HTTP para `http://`; B.2g entrega `CONNECT` y TLS sobre el túnel para `https://`; llhttp y streaming de petición quedan fuera de este corte | Pruebas locales de cliente, timeouts, certificados, proxy y límites; streaming de respuesta bloqueante; paridad JS documentada |
 | B.3 | Servidor HTTP/1.1: event loop, pool de workers, routing con `umbral`, cuerpo por bloques, límites y graceful shutdown | Servidor local bajo carga, 404/405, drenaje, cancelación y ausencia de fugas; el keep-alive secuencial ya está en B.1.2d; E0812 en JS |
 | B.4 | HTTP/2 cliente y servidor con nghttp2: ALPN, multiplexación, flow control, trailers y h2c explícito | Interoperabilidad con un servidor/cliente de referencia, límites de streams y pruebas de flujo |
 | B.5 | WebSocket, SSE, multipart y streaming bidireccional con backpressure | Handshake, frames, fragmentación, cierre, reconexión SSE, multipart adversarial y límites |
@@ -2078,10 +2079,11 @@ entorno.
 - **Transporte:** con `Http(proxy)` y un destino `http://`, el cliente conecta
   al host/puerto del proxy y envía el request-target en forma absoluta
   `http://host[:puerto]/ruta?query`. El `Host` sigue siendo el del destino y
-  las cabeceras del usuario se conservan. El fragmento nunca viaja. No se
-  aplica proxy a `https://`: esa combinación devuelve
+  las cabeceras del usuario se conservan. El fragmento nunca viaja. En B.2f no
+  se aplicaba proxy a `https://`: esa combinación devolvía
   `proxy_connect_unsupported`, igual que una configuración `Https(proxy)`,
-  porque exigiría `CONNECT` o TLS contra el proxy. `CONNECT` queda para B.2g.
+  porque exigía `CONNECT` o TLS contra el proxy. B.2g implementa el túnel
+  `CONNECT`; `Https(proxy)` sigue fuera por no implementar TLS contra el proxy.
 - **`NoProxy`:** es el modo directo con una lista de hosts exentos. El matching
   es exacto o por sufijo de subdominio con punto (`example.com` coincide con
   `example.com` y `api.example.com`, no con `notexample.com`); ignora
@@ -2096,13 +2098,16 @@ entorno.
   y el destino, así que una conexión al proxy nunca se mezcla con una conexión
   directa ni con otro origen. `ClientSession` reutiliza conexiones al proxy con
   el mismo `Connection: keep-alive` y los mismos límites. Los redirects usan el
-  proxy en cada salto `http://`; un salto a `https://` devuelve
-  `proxy_connect_unsupported`. El jar envía y guarda cookies con el origen del
+  proxy en cada salto `http://`; un salto a `https://` devolvía
+  `proxy_connect_unsupported` en B.2f. B.2g convierte ese salto en un túnel
+  `CONNECT`. El jar envía y guarda cookies con el origen del
   destino, no con el proxy. `open_stream` también usa el request-target
   absoluto y el pool de la sesión. gzip/deflate, chunked, timeouts, `max_body`
   y `max_header` conservan su semántica.
-- **Errores:** `proxy_connect_unsupported` es estable y se usa para `https://`
-  con proxy y para `Https(proxy)`. Un proxy caído conserva el error de
+- **Errores en B.2f:** `proxy_connect_unsupported` era estable y se usaba para
+  `https://` con proxy y para `Https(proxy)`. B.2g lo sustituye por
+  `proxy_connect_failed` (el proxy rechaza el túnel) y `proxy_tls_unsupported`
+  (`Https(proxy)`). Un proxy caído conserva el error de
   transporte normal (`connection_refused`, `dns_failure`, `timeout`). Un proxy
   `Http` con una URL que no sea `http://` se rechaza con `unsupported_scheme`.
 - **Nativo:** no se añade upstream, shim ni `.d.pengu`. Se reutilizan los
@@ -2121,6 +2126,61 @@ entorno.
   `NoProxy`, proxy caído, `https://` con proxy, `Proxy-Authorization`,
   redirects, cookies, pool y streaming. El test de TypeScript verifica que no
   quedan sockets abiertos.
+
+#### 10.11.21 F11.B.2g — CONNECT y TLS sobre proxy
+
+B.2g añade `CONNECT` para `https://` sobre un proxy HTTP. El TLS se hace de
+extremo a extremo dentro del túnel: el proxy ve `CONNECT` y bytes TLS, nunca el
+tráfico HTTP en claro. No implementa TLS contra el proxy (`Https`),
+autenticación de proxy, llhttp, HTTP/2, HTTP/3 ni B.3.
+
+- **Transporte:** con `Http(proxy)` y un destino `https://`, el cliente conecta
+  al proxy, envía `CONNECT host:puerto HTTP/1.1\r\nHost: host:puerto\r\n\r\n`
+  (autoridad siempre con puerto, corchetes para IPv6) y exige una respuesta
+  2xx. Las cabeceras se leen con `max_header`; un cuerpo tras la respuesta
+  `CONNECT` en un 2xx es un error de protocolo. El fallo del proxy devuelve
+  `proxy_connect_failed` con el código HTTP en el detalle y cierra el socket.
+  Un destino `http://` conserva el request-target absoluto de B.2f.
+- **TLS sobre el túnel:** el handshake usa el hostname del destino para SNI y
+  para verificar el certificado; no se resuelve DNS de nuevo. La cadena y el
+  nombre se verifican siempre con la CA del sistema o el PEM de
+  `TlsOptions.ca_file()`; ALPN sigue siendo `http/1.1`. Una CA incorrecta
+  devuelve `certificate_verification` y un nombre que no coincide con el
+  certificado devuelve `hostname_mismatch`, igual que en TLS directo.
+- **Propiedad del descriptor:** el shim TCP transfiere el socket al shim TLS
+  mediante una función interna (`tinta_tcp_detach_fd`), no pública. A partir de
+  la transferencia el handle TCP queda cerrado; si el handshake falla, el shim
+  TLS cierra el descriptor, y si termina bien `tinta_tls_close` lo libera. Un
+  handle inventado o ya transferido devuelve `closed` sin desreferenciar.
+  `tinta_tls_connect_adopted` se declara en `tinta_tls.h` y el `.d.pengu`
+  generado se verifica con `pengu bindgen --check`.
+- **`Proxy::Https`:** exigiría TLS contra el proxy y devuelve
+  `proxy_tls_unsupported` antes de abrir red. No hay autenticación de proxy:
+  `Proxy-Authorization` sigue devolviendo `invalid_request`. `NoProxy` sigue
+  siendo modo directo y no abre túneles.
+- **Pool:** la clave incluye el proxy, el destino y la configuración TLS
+  (CA/ALPN). El túnel vuelve al pool solo si la respuesta no pide cerrar y el
+  cuerpo quedó completo; un error de `CONNECT`, TLS, framing o E/S cierra el
+  socket y no deja handles. `ClientSession` reutiliza el mismo túnel en
+  peticiones y streams al mismo origen.
+- **Redirects, cookies y streaming:** cada salto `https://` con `Http(proxy)`
+  usa `CONNECT` y TLS; el jar indexa por el origen del destino, no por el
+  proxy. `open_stream` usa el mismo túnel y devuelve la conexión al pool al
+  llegar al EOF. Un 3xx se entrega como respuesta normal en streaming, igual
+  que en B.2e.
+- **JavaScript:** `Proxy`, `proxy_mode` y el matching siguen siendo portables;
+  el túnel, TLS y el transporte con proxy son exclusivos de C++. Un programa
+  que use `Client`/`ClientSession` con proxy y `--target js` responde `E0812`.
+- **Fuera de B.2g:** TLS contra el proxy (`Https`), autenticación de proxy,
+  llhttp, HTTP/2, HTTP/3, streaming de petición, B.2h y B.3–B.6.
+- **Cierre:** `tests/proxy_connect_integration.pengu` y
+  `tests/packages/tinta_client.test.ts` levantan un proxy `CONNECT` real y un
+  servidor TLS de fixture. Cubren GET/POST con TLS verificado, `Host` y
+  cabeceras, CA incorrecta, hostname incorrecto, proxy que rechaza el túnel,
+  `Https(proxy)`, `NoProxy`, `Proxy-Authorization`, pool con un solo túnel,
+  cierre sin sockets y streaming. Se añade
+  `examples/client_proxy_connect.pengu` y
+  `benchmarks/proxy_connect_bench.pengu`.
 
 ## 11. Roadmap
 

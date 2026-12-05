@@ -9,6 +9,9 @@ gzip/deflate y F11.B.2c añade cookies portables con sesión nativa; F11.B.2d
 añade el pool de conexiones de `ClientSession` reutilizando los handles TCP/TLS
 existentes y F11.B.2e añade streaming de respuesta con esos mismos handles.
 F11.B.2f añade proxy HTTP con la misma capa TCP, sin upstream ni shim nuevos.
+F11.B.2g añade `CONNECT` y TLS sobre el descriptor ya conectado: amplía el
+shim TLS con `tinta_tls_connect_adopted` y una transferencia interna de
+propiedad desde `tinta_tcp.c`, sin upstream nuevo.
 Ninguno introduce un upstream nuevo.**
 Este documento define qué debe demostrar un binding de PenguScript antes de
 considerarse confiable. No sustituye a `docs/ffi.md`, que explica la mecánica
@@ -281,8 +284,14 @@ upstreams ni `.d.pengu`. El pool usa el mismo contrato de handles y no comparte
 el socket con otra sesión. F11.B.2f añade el proxy HTTP para `http://`: conecta
 con `tinta_tcp.c`, envía el request-target absoluto y conserva el `Host` del
 destino; no añade `CONNECT`, TLS contra el proxy, autenticación de proxy ni
-variables de entorno. `Https(proxy)` y `https://` con proxy devuelven
-`proxy_connect_unsupported`. El servidor no añade
+variables de entorno. F11.B.2g añade el túnel `CONNECT` para `https://`: el
+shim TCP transfiere el descriptor conectado al shim TLS
+(`tinta_tcp_detach_fd`, interno), el shim TLS hace SNI y verificación de cadena
+y nombre igual que en una conexión directa (`tinta_tls_connect_adopted`) y es
+el único dueño del descriptor. Si el handshake falla, el shim TLS cierra el
+socket; un handle TCP inventado o ya transferido devuelve `closed` sin
+desreferenciar. TLS contra el proxy (`Https`) devuelve `proxy_tls_unsupported`;
+`Proxy-Authorization` sigue rechazado. El servidor no añade
 ningún upstream externo: no hay TLS servidor, event loop ni pool. No se publica
 un checksum agregado ni se presenta la capa nativa como código puro. `NOTICE`,
 `licenses/openssl.txt` y `licenses/zlib.txt` conservan la atribución de cada

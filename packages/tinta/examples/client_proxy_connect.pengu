@@ -1,0 +1,37 @@
+invoke "std/io"
+invoke "std/os"
+invoke "../src/cpp"
+
+-- Ejemplo de `https://` a través de un proxy HTTP con `CONNECT` (F11.B.2g).
+-- El proxy debe permitir el método `CONNECT` hacia el destino; el TLS se hace
+-- de extremo a extremo dentro del túnel y verifica el certificado y el nombre.
+--
+-- Uso:
+--   pengu run examples/client_proxy_connect.pengu -- https://localhost:8443 http://127.0.0.1:3128 ca.pem
+
+main = -> void
+  argumentos = os::args()
+  mut destino = "https://localhost:8443"
+  mut proxy_texto = "http://127.0.0.1:3128"
+  mut ca = ""
+  if argumentos.size() >= 2
+    destino = argumentos[1]
+  if argumentos.size() >= 3
+    proxy_texto = argumentos[2]
+  if argumentos.size() >= 4
+    ca = argumentos[3]
+
+  proxy_url = tinta::url_parse(proxy_texto)
+  if proxy_url.is_err()
+    io::println("error=#{proxy_url.error().kind().name()} #{proxy_url.error().to_string()}")
+    return
+
+  proxy = tinta::proxy_http(proxy_url.value())
+  cliente = tinta::client().with_base_url(destino).with_proxy(proxy).with_tls(tinta::tls_options(ca, "http/1.1"))
+  respuesta = cliente.get("/get")
+  if respuesta.is_err()
+    io::println("error=#{respuesta.error().kind().name()} #{respuesta.error().to_string()}")
+    return
+
+  io::println("status=#{respuesta.value().status()}")
+  io::println("body=#{respuesta.value().text().value_or("")}")

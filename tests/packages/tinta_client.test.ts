@@ -10,7 +10,7 @@ import { describe, expect, test } from "bun:test";
 import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as create_http_server, request as http_request, type Server as HttpServer } from "node:http";
-import { createServer, type Server, type Socket } from "node:net";
+import { createServer, connect as net_connect, type Server, type Socket } from "node:net";
 import { createServer as create_tls_server, type Server as TlsServer, type TLSSocket } from "node:tls";
 import { deflateRawSync, deflateSync, gzipSync } from "node:zlib";
 import { tmpdir } from "node:os";
@@ -933,6 +933,99 @@ function start_tls_fixture(cert_file: string, key_file: string): Promise<TlsFixt
   });
 }
 
+function start_tls_pool_fixture(cert_file: string, key_file: string): Promise<TlsFixture> {
+  const seen: SeenRequest[] = [];
+  const connections = new Map<string, number>();
+  const active = new Set<Socket>();
+  const state: PoolFixtureState = { seen, connections, active };
+  const server = create_tls_server(
+    {
+      key: readFileSync(key_file),
+      cert: readFileSync(cert_file),
+      ALPNProtocols: ["http/1.1"],
+    },
+    (socket: TLSSocket) => handle_pool_http(socket, state),
+  );
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      if (address === null || typeof address === "string") {
+        reject(new Error("el servidor TLS keep-alive de fixture no tiene puerto"));
+        return;
+      }
+      resolve({ server, port: address.port });
+    });
+  });
+}
+
+interface ConnectProxyFixture {
+  readonly server: HttpServer;
+  readonly port: number;
+  readonly tunnels: string[];
+  readonly accepted: () => number;
+  readonly active: Set<Socket>;
+}
+
+function start_connect_proxy(reject: boolean): Promise<ConnectProxyFixture> {
+  const tunnels: string[] = [];
+  const active = new Set<Socket>();
+  let accepted = 0;
+  const server = create_http_server((_request, response) => {
+    response.writeHead(405, { "content-type": "text/plain" });
+    response.end("solo CONNECT");
+  });
+  server.on("connection", (socket: Socket) => {
+    accepted += 1;
+    active.add(socket);
+    socket.on("close", () => active.delete(socket));
+  });
+  server.on("connect", (request, client: Socket, head: Buffer) => {
+    const authority = request.url ?? "";
+    tunnels.push(authority);
+    if (reject) {
+      client.end("HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nContent-Length: 2\r\nConnection: close\r\n\r\nno");
+      return;
+    }
+    const separator = authority.lastIndexOf(":");
+    if (separator <= 0) {
+      client.end("HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n");
+      return;
+    }
+    const host = authority.slice(0, separator).replace(/^\[|\]$/g, "");
+    const port = Number(authority.slice(separator + 1));
+    // El fixture TLS escucha en IPv4; `localhost` se resuelve aquí, no en el
+    // cliente, para que el CONNECT conserve la autoridad del destino.
+    const upstream = net_connect({ host: host === "localhost" ? "127.0.0.1" : host, port });
+    client.on("error", () => {});
+    upstream.on("error", () => {
+      if (!client.destroyed) {
+        client.end("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n");
+      }
+    });
+    client.on("close", () => {
+      if (!upstream.destroyed) upstream.destroy();
+    });
+    upstream.on("connect", () => {
+      client.write("HTTP/1.1 200 Connection established\r\n\r\n");
+      if (head.length > 0) upstream.write(head);
+      upstream.pipe(client);
+      client.pipe(upstream);
+    });
+  });
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      if (address === null || typeof address === "string") {
+        reject(new Error("el proxy CONNECT de fixture no tiene puerto"));
+        return;
+      }
+      resolve({ server, port: address.port, tunnels, accepted: () => accepted, active });
+    });
+  });
+}
+
 async function closed_port(): Promise<number> {
   const temporary = createServer();
   await new Promise<void>((resolve, reject) => {
@@ -1211,6 +1304,82 @@ describe("tinta cliente HTTP/1.1 (F11.B.1.2a/B.1.2b/B.2a/B.2b/B.2c/B.2d/B.2e/B.2
       for (const socket of proxy.active) socket.destroy();
       await stop(proxy.server);
       await stop(target.server);
+    }
+  }, 300000);
+
+  test("CONNECT y TLS sobre proxy HTTP: GET, POST, errores, pool y streaming", async () => {
+    const tls = await start_tls_fixture(join(sello_tls_fixtures, "server.pem"), join(sello_tls_fixtures, "server-key.pem"));
+    const tls_pool = await start_tls_pool_fixture(
+      join(sello_tls_fixtures, "server.pem"),
+      join(sello_tls_fixtures, "server-key.pem"),
+    );
+    const proxy = await start_connect_proxy(false);
+    const proxy_pool = await start_connect_proxy(false);
+    const proxy_reject = await start_connect_proxy(true);
+    try {
+      const result = await run_async(
+        [
+          "run",
+          "tests/proxy_connect_integration.pengu",
+          "--",
+          String(tls.port),
+          String(tls_pool.port),
+          String(proxy.port),
+          String(proxy_pool.port),
+          String(proxy_reject.port),
+          join(sello_tls_fixtures, "ca.pem"),
+          join(sello_tls_fixtures, "wrong-ca.pem"),
+        ],
+        package_root,
+      );
+      expect(result.stderr).toBe("");
+      expect(result.status).toBe(0);
+
+      // El proxy recibe CONNECT con la autoridad del destino, siempre con
+      // puerto, y el túnel lleva TLS de extremo a extremo. El destino HTTPS
+      // del certificado es `localhost`; la prueba de hostname usa la IP.
+      expect(proxy.tunnels).toContain(`localhost:${tls.port}`);
+      expect(proxy.tunnels).toContain(`127.0.0.1:${tls.port}`);
+      expect(proxy_reject.tunnels).toContain(`localhost:${tls.port}`);
+
+      // Pool: dos peticiones en una sesión y un stream más una petición en
+      // otra reutilizan un único túnel cada una. Si no se reutilizara, el
+      // proxy contaría cuatro túneles.
+      expect(proxy_pool.tunnels.length).toBe(2);
+
+      // `NoProxy` no abrió túnel en el proxy principal; las peticiones HTTPS
+      // directas van por TLS del cliente.
+      expect(proxy.tunnels.filter((authority) => authority === `localhost:${tls_pool.port}`).length).toBe(0);
+
+      // El ejemplo público del túnel compila y funciona contra el fixture.
+      const example = await run_async(
+        [
+          "run",
+          "examples/client_proxy_connect.pengu",
+          "--",
+          `https://localhost:${tls.port}`,
+          `http://127.0.0.1:${proxy.port}`,
+          join(sello_tls_fixtures, "ca.pem"),
+        ],
+        package_root,
+      );
+      expect(example.stderr).toBe("");
+      expect(example.status).toBe(0);
+      expect(example.stdout).toContain("status=200");
+      expect(example.stdout).toContain("body=hola");
+
+      // Todas las sesiones cerraron su pool y los errores cerraron el socket:
+      // no quedan conexiones activas en ningún proxy.
+      await wait_for(() => proxy.active.size === 0 && proxy_pool.active.size === 0 && proxy_reject.active.size === 0);
+    } finally {
+      for (const fixture of [proxy, proxy_pool, proxy_reject]) {
+        for (const socket of fixture.active) socket.destroy();
+      }
+      await stop(proxy.server);
+      await stop(proxy_pool.server);
+      await stop(proxy_reject.server);
+      await stop(tls.server);
+      await stop(tls_pool.server);
     }
   }, 300000);
 

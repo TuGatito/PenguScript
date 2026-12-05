@@ -9,16 +9,17 @@ HTTP en **PenguScript**. `tinta` es una sola librería con dos capas explícitas
   TLS y zlib POSIX, y servidor HTTP/1.1 básico sobre un shim POSIX propio. Solo
   C++.
 
-Este corte es **F11.B.2f**. Implementa HTTP/1.1 en claro, TLS cliente, un
+Este corte es **F11.B.2g**. Implementa HTTP/1.1 en claro, TLS cliente, un
 servidor HTTP/1.1 con una conexión por vez, keep-alive secuencial, HTTP/1.0
 mínimo, `Connection: close`, timeout idle, límite de peticiones por conexión,
 chunked de entrada/salida con extensiones y trailers, redirects configurables
 en el cliente (`RedirectPolicy`), compresión de respuesta gzip/deflate con
 zlib, cookies de cliente con `Cookie`, `CookieJar`, `SameSite` y
 `ClientSession`, un pool de conexiones keep-alive propio de cada sesión
-(`PoolOptions`), streaming de respuesta con `ResponseStream` y proxy HTTP para
-peticiones `http://` (`Proxy`). No hay servidor TLS, HTTP/2, HTTP/3, `CONNECT`,
-proxy HTTPS/TLS, autenticación de proxy, streaming de petición, cookies
+(`PoolOptions`), streaming de respuesta con `ResponseStream`, proxy HTTP para
+peticiones `http://` y túneles `CONNECT` con TLS de extremo a extremo para
+`https://` (`Proxy`). No hay TLS contra el proxy (`Https`), autenticación de
+proxy, servidor TLS, HTTP/2, HTTP/3, streaming de petición, cookies
 globales, pool global, compresión de servidor ni compresión de peticiones. El
 cliente JavaScript con `fetch`/`Promise` llega en un corte posterior; las APIs
 de servidor y `open_stream` nativo no existen en JavaScript (`E0812`).
@@ -143,16 +144,15 @@ comparte el handle y no se admite como patrón de uso. En JavaScript esta API
 nativa responde `E0812`; la alternativa es `fetch`/`Promise` del host, sin
 `ResponseStream`.
 
-## Proxy HTTP
+## Proxy HTTP y CONNECT
 
 `Proxy` es portable y se configura explícitamente; no se leen variables de
-entorno. `Http(Url)` se usa para destinos `http://`: el cliente conecta al
-proxy y envía el request-target absoluto, conservando el `Host` del destino y
-las cabeceras del usuario. `NoProxy(hosts)` es el modo directo con matching
-exacto o por sufijo con punto. `Https(Url)` y un destino `https://` con proxy
-devuelven `proxy_connect_unsupported` (`CONNECT` queda para un corte
-posterior). No hay autenticación de proxy: `Proxy-Authorization` devuelve
-`invalid_request`.
+entorno. `Http(Url)` sirve destinos `http://` con el request-target absoluto y
+destinos `https://` con un túnel `CONNECT` y TLS de extremo a extremo,
+conservando el `Host` y las cabeceras del destino. `NoProxy(hosts)` es el modo
+directo con matching exacto o por sufijo con punto. `Https(Url)` exigiría TLS
+contra el proxy y devuelve `proxy_tls_unsupported`. No hay autenticación de
+proxy: `Proxy-Authorization` devuelve `invalid_request`.
 
 ```pengu
 invoke "std/io"
@@ -160,21 +160,29 @@ invoke "tinta/cpp"
 
 main = ->
   proxy = tinta::proxy_http(tinta::url_parse("http://127.0.0.1:3128").value())
-  cliente = tinta::client().with_base_url("http://example.com").with_proxy(proxy)
-  respuesta = cliente.get("/api")
-  if respuesta.is_ok()
-    io::println("body=#{respuesta.value().text().value_or("")}")
+
+  -- http:// usa el request-target absoluto.
+  claro = tinta::client().with_base_url("http://example.com").with_proxy(proxy)
+  clara = claro.get("/api")
+  if clara.is_ok()
+    io::println("body=#{clara.value().text().value_or("")}")
+
+  -- https:// abre CONNECT y hace TLS con el hostname del destino.
+  tunel = tinta::client().with_base_url("https://example.com").with_proxy(proxy).with_tls(tinta::tls_options("ruta/a/ca.pem", "http/1.1"))
+  segura = tunel.get("/api")
+  if segura.is_ok()
+    io::println("body=#{segura.value().text().value_or("")}")
   else
-    io::println("error=#{respuesta.error().kind().name()}")
+    io::println("error=#{segura.error().kind().name()}")
 ```
 
-Los redirects `http://` usan el proxy en cada salto; un salto a `https://`
-devuelve `proxy_connect_unsupported`. Las cookies se guardan para el origen del
+Los redirects usan el proxy en cada salto: `http://` con request-target
+absoluto y `https://` con `CONNECT`. Las cookies se guardan para el origen del
 destino, no para el proxy. El pool de `ClientSession` separa las conexiones
-directas de las que hablan con el proxy y reutiliza las segundas con la misma
-política de keep-alive, límites y timeout idle. `open_stream` también usa el
-proxy. En JavaScript el tipo y los helpers son portables, pero el transporte
-con proxy responde `E0812`.
+directas, las de proxy en claro y los túneles TLS, y reutiliza cada clave con
+la misma política de keep-alive, límites y timeout idle. `open_stream` también
+usa el mismo túnel y lo devuelve al pool al EOF. En JavaScript el tipo y los
+helpers son portables, pero el transporte con proxy responde `E0812`.
 
 ## Cookies de cliente
 
@@ -358,8 +366,9 @@ de F11.B en
   (este último solo para una petición chunked HTTP/1.0 del servidor y para la
   capa JavaScript), `too_many_redirects` (límite o bucle de redirects),
   `unsupported_encoding` (codificación de contenido no admitida o compresión
-  desactivada) y `proxy_connect_unsupported` (destino `https://` con proxy o
-  configuración `Https`).
+  desactivada), `proxy_connect_failed` (el proxy rechaza el túnel `CONNECT` o
+  responde con un protocolo inválido) y `proxy_tls_unsupported` (configuración
+  `Https`, es decir TLS contra el proxy).
   `tls_unsupported` se usa también cuando el servidor recibe un ClientHello
   TLS.
 
@@ -409,8 +418,9 @@ de F11.B en
   `proxy_http(url)`, `proxy_https(url)` y `proxy_no_proxy(hosts)` construyen
   variantes; `proxy_name`, `proxy_url`, `proxy_mode`, `proxy_bypasses` y
   `validate_proxy` son portables. `with_proxy` no lee variables de entorno.
-  `Http` solo acepta URLs `http://`; `Https` y `https://` con proxy devuelven
-  `proxy_connect_unsupported`; `Proxy-Authorization` devuelve `invalid_request`.
+  `Http` solo acepta URLs `http://`; un destino `https://` usa `CONNECT` y TLS
+  de extremo a extremo. `Https` (TLS contra el proxy) devuelve
+  `proxy_tls_unsupported`; `Proxy-Authorization` devuelve `invalid_request`.
   `NoProxy` hace matching exacto o por sufijo con punto. El transporte con
   proxy es solo C++.
 - `open_stream(method, target, body)` existe en `Client` y en `ClientSession`

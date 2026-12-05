@@ -474,7 +474,7 @@ stream_open_error = (kind: HttpErrorKind, message: string, detail: string) -> St
 -- conexión se cierra antes de devolver el error. `pool` se comparte con la
 -- sesión para que la liberación al EOF sea visible en `idle_connections`. Un
 -- proxy HTTP cambia la conexión y el request-target, no el `Host` del destino;
--- `https://` con proxy sigue fuera de este corte (`proxy_connect_unsupported`).
+-- `https://` usa `CONNECT` y el mismo túnel TLS que la petición bufferizada.
 client_open_stream_pooled = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, pool: shared<ClientPool>, usar_pool: bool, proxy: Proxy) -> StreamOpenResult
   if url.scheme() != "http" and url.scheme() != "https"
     return stream_open_error(HttpErrorKind::UnsupportedScheme, "el cliente solo habla HTTP/1.1 sobre http o https", url.scheme())
@@ -487,25 +487,29 @@ client_open_stream_pooled = (metodo: Method, url: Url, base: Headers, extra: Hea
     return stream_open_error(HttpErrorKind::InvalidRequest, "Expect: 100-continue no está implementado", "quita la cabecera Expect")
   modo_proxy = proxy_mode(proxy, url)
   if modo_proxy == "unsupported"
-    return stream_open_error(HttpErrorKind::ProxyConnectUnsupported, "el proxy HTTPS/CONNECT no está implementado en este corte", url.to_string())
+    return StreamOpenResult( none, proxy_tls_unsupported_error(url))
   mut url_proxy: Url? = none
   mut objetivo = request_target(url)
   mut tls_activo = url.scheme() == "https"
-  if modo_proxy == "http"
+  if modo_proxy == "http" or modo_proxy == "connect"
     url_proxy = proxy_url(proxy)
     if url_proxy.is_none()
       return stream_open_error(HttpErrorKind::InvalidRequest, "la configuración de proxy no tiene URL", proxy_name(proxy))
     if preparadas.has("proxy-authorization")
       return stream_open_error(HttpErrorKind::InvalidRequest, "Proxy-Authorization no está soportado: la autenticación de proxy no está implementada en este corte", "quita Proxy-Authorization")
-    objetivo = absolute_request_target(url)
-    tls_activo = false
+    if modo_proxy == "http"
+      objetivo = absolute_request_target(url)
+      tls_activo = false
+    else
+      objetivo = request_target(url)
+      tls_activo = true
+  mut proxy_efectivo = url
+  if url_proxy.is_some()
+    proxy_efectivo = url_proxy.value()
   mut clave = ""
   mut handle: int64_t = 0
   if usar_pool
-    if modo_proxy == "http"
-      clave = proxy_pool_key(url_proxy.value(), url)
-    else
-      clave = pool_key(url, tls)
+    clave = connection_pool_key(modo_proxy, proxy_efectivo, url, tls)
     arrendada = shared_pool_acquire(pool, clave, tls_activo, time::monotonic_millis())
     if arrendada.is_err()
       return StreamOpenResult( none, arrendada.error())
@@ -513,18 +517,10 @@ client_open_stream_pooled = (metodo: Method, url: Url, base: Headers, extra: Hea
       handle = arrendada.handle()
       tls_activo = arrendada.is_tls()
   if handle == 0
-    mut conectado: TcpConnectResult? = none
-    if modo_proxy == "http"
-      conectado = connect_stream(connect_host(url_proxy.value()), url_proxy.value().port(), timeout_ms)
-    else if url.scheme() == "https"
-      conectado = connect_tls_stream(connect_host(url), url.port(), tls.ca_file(), tls.alpn(), timeout_ms)
-    else
-      conectado = connect_stream(connect_host(url), url.port(), timeout_ms)
-    if conectado.is_none()
-      return stream_open_error(HttpErrorKind::ConnectFailed, "no se intentó conectar", url.scheme())
-    if conectado.value().is_err()
-      return StreamOpenResult( none, conectado.value().error())
-    handle = conectado.value().handle()
+    conectado = connect_for_request(modo_proxy, url, proxy_efectivo, tls, timeout_ms, max_header)
+    if conectado.is_err()
+      return StreamOpenResult( none, conectado.error())
+    handle = conectado.handle()
   mut stream = HttpStream(tls_activo, handle, false)
   head_text = request_head(metodo, objetivo, preparadas)
   escrito = stream.write_text(head_text, timeout_ms)

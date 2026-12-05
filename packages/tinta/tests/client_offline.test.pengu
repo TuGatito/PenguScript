@@ -124,7 +124,7 @@ main = ->
   test::equal<string>(tinta::proxy_name(con_proxy.proxy()), "http")
   test::equal<string>(tinta::proxy_url(con_proxy.proxy()).value().to_string(), "http://proxy.local:3128/")
   test::equal<string>(tinta::proxy_mode(con_proxy.proxy(), tinta::url_parse("http://example.com/x").value()), "http")
-  test::equal<string>(tinta::proxy_mode(con_proxy.proxy(), tinta::url_parse("https://example.com/x").value()), "unsupported")
+  test::equal<string>(tinta::proxy_mode(con_proxy.proxy(), tinta::url_parse("https://example.com/x").value()), "connect")
 
   proxy_https_url = tinta::url_parse("https://proxy.local:8443").value()
   con_proxy_https = base.with_proxy(tinta::proxy_https(proxy_https_url))
@@ -140,9 +140,10 @@ main = ->
   test::is_false(tinta::proxy_bypasses(sin_proxy.proxy(), "notexample.com"), "NoProxy: no coincide por sufijo parcial")
   test::is_false(tinta::proxy_bypasses(base.proxy(), "example.com"), "None no tiene lista")
 
-  -- Un proxy Https y un destino https:// no se usan en este corte.
-  test::equal<string>(base.with_proxy(tinta::proxy_https(proxy_https_url)).get("http://127.0.0.1/").error().kind().name(), "proxy_connect_unsupported")
-  test::equal<string>(con_proxy.get("https://example.com/").error().kind().name(), "proxy_connect_unsupported")
+  -- Un proxy Https exige TLS contra el proxy, que este corte no implementa.
+  -- `https://` con proxy Http sí se admite: usa CONNECT y TLS al destino.
+  test::equal<string>(base.with_proxy(tinta::proxy_https(proxy_https_url)).get("http://127.0.0.1/").error().kind().name(), "proxy_tls_unsupported")
+  test::equal<string>(tinta::proxy_mode(con_proxy.proxy(), tinta::url_parse("https://example.com/").value()), "connect")
 
   -- Un proxy Http debe usar http://; el error se devuelve en la primera
   -- petición como configuración pendiente.

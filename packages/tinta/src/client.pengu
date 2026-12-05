@@ -6,10 +6,11 @@ realm tinta
 -- gzip y deflate y, con `ClientSession`, mantiene una cookie jar explícita y un
 -- pool de conexiones keep-alive de la propia sesión. F11.B.2e añade
 -- `open_stream`, que devuelve `ResponseStream` tras las cabeceras y entrega el
--- cuerpo por bloques. F11.B.2f añade `Proxy`: un proxy HTTP para destinos
--- `http://` con request-target absoluto y sin leer variables de entorno; no hay
--- `CONNECT` ni proxy HTTPS/TLS. No hay streaming de petición, servidor TLS,
--- cookies globales ni pool global. `Client` sigue siendo el cliente sin
+-- cuerpo por bloques. F11.B.2f añade `Proxy`: un proxy HTTP sin leer variables
+-- de entorno. F11.B.2g añade `CONNECT` para `https://` sobre un proxy HTTP con
+-- TLS de extremo a extremo dentro del túnel; `Https(proxy)` sigue fuera de este
+-- corte. No hay streaming de petición, servidor TLS, cookies globales ni pool
+-- global. `Client` sigue siendo el cliente sin
 -- estado: cada petición abre una conexión y envía `Connection: close`. Una
 -- `ClientSession` reutiliza conexiones HTTP/1.1 si el servidor no pide
 -- cerrarlas, sin compartirlas con otra sesión. TLS usa OpenSSL 3 con
@@ -135,9 +136,9 @@ enchanting Client
 
   -- Sustituye la configuración de proxy. No lee variables de entorno. Un
   -- proxy `Http` malformado no lanza: la primera petición devuelve el error de
-  -- configuración. Un destino `https://` con proxy y un proxy `Https` quedan
-  -- fuera de este corte y devuelven `proxy_connect_unsupported`; `CONNECT`
-  -- llegará en un corte posterior.
+  -- configuración. Un destino `https://` con `Http` usa `CONNECT` y TLS de
+  -- extremo a extremo; un proxy `Https` exige TLS contra el proxy y devuelve
+  -- `proxy_tls_unsupported` (no implementado en este corte).
   with_proxy = (configuracion: Proxy) -> Client
     fallo = validate_proxy(configuracion)
     if fallo.is_some()

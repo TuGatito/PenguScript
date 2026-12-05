@@ -1,6 +1,6 @@
 realm tinta
 
--- Configuración de proxy del cliente HTTP de `tinta` (F11.B.2f).
+-- Configuración de proxy del cliente HTTP de `tinta` (F11.B.2f/F11.B.2g).
 --
 -- `Proxy` es portable: describe la configuración y el matching de `NoProxy`,
 -- pero solo el cliente C++ aplica el transporte. No se leen variables de
@@ -8,10 +8,11 @@ realm tinta
 -- siempre explícita con `Client.with_proxy`.
 --
 -- - `None`: sin proxy; cada petición conecta al destino.
--- - `Http(Url)`: proxy HTTP para destinos `http://`. La petición usa un
---   request-target absoluto y conserva el `Host` del destino.
--- - `Https(Url)`: proxy TLS/CONNECT. Este corte no lo implementa y una
---   petición que lo use devuelve `proxy_connect_unsupported`.
+-- - `Http(Url)`: proxy HTTP. Para `http://` usa un request-target absoluto;
+--   para `https://` abre un túnel `CONNECT` y hace TLS de extremo a extremo
+--   con el hostname del destino.
+-- - `Https(Url)`: proxy TLS. Este corte no implementa TLS contra el proxy y
+--   una petición que lo use devuelve `proxy_tls_unsupported`.
 -- - `NoProxy(hosts)`: modo directo con una lista de hosts exentos. El
 --   transporte no aplica proxy a ningún host en este corte; la lista queda
 --   disponible para `proxy_bypasses` y para una composición futura.
@@ -66,15 +67,16 @@ validate_proxy = (proxy: Proxy) -> HttpError?
       return HttpError(HttpErrorKind::UnsupportedScheme, "un proxy Http debe usar el esquema http", url.value().scheme())
   none
 
--- Modo de transporte para una URL: `direct`, `http` o `unsupported`. Un
--- destino `https://` con cualquier proxy queda fuera de este corte porque
--- exigiría `CONNECT` o un proxy TLS.
+-- Modo de transporte para una URL: `direct`, `http`, `connect` o
+-- `unsupported`. Un proxy `Http` sirve `http://` con request-target absoluto y
+-- `https://` con un túnel `CONNECT`; un `Https` exigiría TLS contra el proxy y
+-- queda fuera de este corte.
 proxy_mode = (proxy: Proxy, url: Url) -> string
   match proxy
     when None then "direct"
     when NoProxy(_) then "direct"
     when Http(_) then
-      if url.scheme() == "http" then "http" else "unsupported"
+      if url.scheme() == "http" then "http" else "connect"
     when Https(_) then "unsupported"
 
 -- Verdadero si `host` está en la lista de exclusión de `NoProxy`. No se usa

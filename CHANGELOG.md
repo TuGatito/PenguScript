@@ -4,6 +4,49 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 11.B.2g: CONNECT y TLS sobre proxy
+
+- **Túnel `CONNECT`:** `Http(proxy)` sirve `https://` abriendo un túnel con
+  `CONNECT host:puerto HTTP/1.1` (autoridad siempre con puerto) y el `Host` del
+  destino. El cliente lee la respuesta con el límite de cabeceras, exige 2xx y
+  rechaza un cuerpo tras las cabeceras; el fallo del proxy es
+  `proxy_connect_failed`. `Proxy::Https` devuelve `proxy_tls_unsupported`
+  porque TLS contra el proxy no está implementado. `NoProxy` sigue siendo modo
+  directo.
+- **TLS dentro del túnel:** el shim `tinta_tls.c` añade
+  `tinta_tls_connect_adopted`, que hace el handshake sobre el descriptor ya
+  conectado usando el hostname del destino para SNI y verificación. La
+  propiedad pasa del shim TCP al TLS: el handle TCP queda cerrado y, si el
+  handshake falla, el shim TLS cierra el descriptor; un handle inventado o ya
+  transferido devuelve `closed` sin desreferenciar nada. La verificación de
+  cadena y nombre sigue siendo obligatoria.
+- **Pool:** la clave incluye proxy, destino y configuración TLS (CA/ALPN); el
+  túnel se reutiliza solo si la respuesta no pide cerrar. `ClientSession`
+  comparte el túnel entre peticiones y `open_stream`; un error de `CONNECT`,
+  TLS o E/S cierra el socket y no deja handles en el pool.
+- **Redirects, cookies y streaming:** cada salto `https://` usa `CONNECT`, el
+  jar conserva el origen del destino y `open_stream` usa el mismo túnel y
+  devuelve la conexión al pool al EOF.
+- **JavaScript:** el tipo `Proxy` sigue siendo portable, pero `CONNECT`, TLS
+  sobre túnel y el transporte con proxy son exclusivos de C++; un programa que
+  use `Client`/`ClientSession` con proxy y `--target js` responde `E0812`.
+- **Nativo:** nuevo shim interno `tinta_tcp_detach_fd` (no público) y
+  `tinta_tls_connect_adopted` declarado en `tinta_tls.h`. Se regenera
+  `bindings/tinta/tinta_tls.d.pengu` y su checksum; `pengu audit` y
+  `pengu bindgen --check` verifican el árbol. No se añade upstream nuevo: se
+  reutilizan OpenSSL 3 y el shim TCP.
+- **Tests:** `tests/proxy_connect_integration.pengu` y
+  `tests/packages/tinta_client.test.ts` levantan un proxy `CONNECT` real y un
+  servidor TLS de fixture. Cubren GET/POST, hostname y CA incorrectos, proxy
+  que rechaza el túnel, `Https(proxy)`, `NoProxy`, pool con un solo túnel,
+  cierre sin sockets y streaming. Se añade
+  `examples/client_proxy_connect.pengu` y
+  `benchmarks/proxy_connect_bench.pengu`.
+- **Documentación:** se actualizan `docs/libraries.md`, `docs/javascript.md`,
+  `docs/bindings.md`, `README.md`, el README, la API generada y este changelog.
+  No se implementan TLS contra el proxy, autenticación de proxy, llhttp,
+  HTTP/2, HTTP/3 ni B.3.
+
 ## Fase 11.B.2f: proxy HTTP
 
 - **API portable:** `packages/tinta` añade `Proxy` con `None`, `Http(Url)`,

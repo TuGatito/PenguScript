@@ -20,6 +20,7 @@
 #endif
 
 #include "tinta_tls.h"
+#include "tinta_tcp_internal.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -514,80 +515,52 @@ static void stream_free(tinta_tls_slot *slot) {
   slot->closed = 1;
 }
 
-tinta_tls_connect_result tinta_tls_connect(
-    const char *host, size_t host_len, int port, const char *ca_file,
-    size_t ca_len, const char *alpn, size_t alpn_len, int timeout_ms) {
+/* Crea y configura el contexto TLS. Devuelve NULL y el código estable si la
+ * CA no se puede cargar o el backend falla. */
+static SSL_CTX *prepare_context(const char *ca_text, int *kind_out) {
+  SSL_CTX *ctx;
+
+  ERR_clear_error();
+  ctx = SSL_CTX_new(TLS_client_method());
+  if (ctx == NULL) {
+    *kind_out = TINTA_TLS_BACKEND_FAILURE;
+    return NULL;
+  }
+  if (!configure_context(ctx, ca_text)) {
+    SSL_CTX_free(ctx);
+    *kind_out = TINTA_TLS_INVALID_CA_FILE;
+    return NULL;
+  }
+  return ctx;
+}
+
+/* Hace el handshake sobre `fd`, que pasa a ser propiedad de esta función.
+ * `ctx` también pasa a ser propiedad de esta función. Si algo falla cierra
+ * `fd` y libera `ctx`; si termina bien registra el SSL y el socket. */
+static tinta_tls_connect_result tls_upgrade_fd(
+    SSL_CTX *ctx, int fd, const char *host_text,
+    const unsigned char *alpn_wire, unsigned int alpn_wire_len,
+    int timeout_ms) {
   tinta_tls_connect_result failure;
-  SSL_CTX *ctx = NULL;
   SSL *ssl = NULL;
-  char *host_text = NULL;
-  char *ca_text = NULL;
-  char *alpn_text = NULL;
-  unsigned char *alpn_wire = NULL;
-  unsigned int alpn_wire_len = 0;
-  int fd = -1;
   int64_t handle = 0;
   long long deadline;
   int kind = TINTA_TLS_OK;
   const unsigned char *selected = NULL;
   unsigned int selected_len = 0;
 
-  if (host_len == 0 || host_len > TINTA_TLS_MAX_HOST) {
-    return connect_error(TINTA_TLS_INVALID_HOST);
-  }
-  if (port <= 0 || port > 65535) {
-    return connect_error(TINTA_TLS_INVALID_PORT);
-  }
-  if (timeout_ms <= 0 || timeout_ms > TINTA_TLS_MAX_TIMEOUT) {
-    return connect_error(TINTA_TLS_INVALID_TIMEOUT);
-  }
-  if (ca_len > TINTA_TLS_MAX_PATH || alpn_len > TINTA_TLS_MAX_ALPN) {
-    return connect_error(TINTA_TLS_INPUT_TOO_LARGE);
-  }
-
-  host_text = copy_text(host, host_len);
-  if (host_text == NULL || host_text[0] == '\0') {
-    free(host_text);
-    return connect_error(TINTA_TLS_INVALID_HOST);
-  }
-  ca_text = copy_text(ca_file, ca_len);
-  if (ca_text == NULL) {
-    free(host_text);
-    return connect_error(TINTA_TLS_INVALID_CA_FILE);
-  }
-  alpn_text = copy_text(alpn, alpn_len);
-  if (alpn_text == NULL) {
-    free(ca_text);
-    free(host_text);
-    return connect_error(TINTA_TLS_INVALID_ALPN);
-  }
-  if (!build_alpn(alpn_text, &alpn_wire, &alpn_wire_len)) {
-    free(alpn_text);
-    free(ca_text);
-    free(host_text);
-    return connect_error(TINTA_TLS_INVALID_ALPN);
-  }
-
   pthread_once(&sigpipe_once, ignore_sigpipe);
+  if (!set_nonblocking(fd)) {
+    close(fd);
+    SSL_CTX_free(ctx);
+    return connect_error(TINTA_TLS_BACKEND_FAILURE);
+  }
   ERR_clear_error();
-  ctx = SSL_CTX_new(TLS_client_method());
-  if (ctx == NULL) {
-    failure = connect_error(TINTA_TLS_BACKEND_FAILURE);
-    goto done;
-  }
-  if (!configure_context(ctx, ca_text)) {
-    failure = connect_error(TINTA_TLS_INVALID_CA_FILE);
-    goto done;
-  }
   ssl = SSL_new(ctx);
   if (ssl == NULL) {
-    failure = connect_error(TINTA_TLS_BACKEND_FAILURE);
-    goto done;
-  }
-  fd = connect_socket(host_text, port, timeout_ms, &kind);
-  if (fd < 0) {
-    failure = connect_error(kind);
-    goto done;
+    SSL_CTX_free(ctx);
+    close(fd);
+    return connect_error(TINTA_TLS_BACKEND_FAILURE);
   }
   if (SSL_set_fd(ssl, fd) != 1) {
     failure = connect_error(TINTA_TLS_BACKEND_FAILURE);
@@ -647,23 +620,171 @@ tinta_tls_connect_result tinta_tls_connect(
     failure = connect_error(TINTA_TLS_BACKEND_FAILURE);
     goto done;
   }
-  ctx = NULL;
-  ssl = NULL;
-  fd = -1;
   failure.ok = 1;
   failure.kind = TINTA_TLS_OK;
   failure.handle = handle;
+  ERR_clear_error();
+  return failure;
 
 done:
   if (ssl != NULL) SSL_free(ssl);
   if (fd >= 0) close(fd);
   if (ctx != NULL) SSL_CTX_free(ctx);
+  ERR_clear_error();
+  return failure;
+}
+
+tinta_tls_connect_result tinta_tls_connect(
+    const char *host, size_t host_len, int port, const char *ca_file,
+    size_t ca_len, const char *alpn, size_t alpn_len, int timeout_ms) {
+  char *host_text = NULL;
+  char *ca_text = NULL;
+  char *alpn_text = NULL;
+  unsigned char *alpn_wire = NULL;
+  unsigned int alpn_wire_len = 0;
+  SSL_CTX *ctx = NULL;
+  int ctx_kind = TINTA_TLS_OK;
+  int fd = -1;
+  int kind = TINTA_TLS_OK;
+  tinta_tls_connect_result result;
+
+  if (host_len == 0 || host_len > TINTA_TLS_MAX_HOST) {
+    return connect_error(TINTA_TLS_INVALID_HOST);
+  }
+  if (port <= 0 || port > 65535) {
+    return connect_error(TINTA_TLS_INVALID_PORT);
+  }
+  if (timeout_ms <= 0 || timeout_ms > TINTA_TLS_MAX_TIMEOUT) {
+    return connect_error(TINTA_TLS_INVALID_TIMEOUT);
+  }
+  if (ca_len > TINTA_TLS_MAX_PATH || alpn_len > TINTA_TLS_MAX_ALPN) {
+    return connect_error(TINTA_TLS_INPUT_TOO_LARGE);
+  }
+
+  host_text = copy_text(host, host_len);
+  if (host_text == NULL || host_text[0] == '\0') {
+    free(host_text);
+    return connect_error(TINTA_TLS_INVALID_HOST);
+  }
+  ca_text = copy_text(ca_file, ca_len);
+  if (ca_text == NULL) {
+    free(host_text);
+    return connect_error(TINTA_TLS_INVALID_CA_FILE);
+  }
+  alpn_text = copy_text(alpn, alpn_len);
+  if (alpn_text == NULL) {
+    free(ca_text);
+    free(host_text);
+    return connect_error(TINTA_TLS_INVALID_ALPN);
+  }
+  if (!build_alpn(alpn_text, &alpn_wire, &alpn_wire_len)) {
+    free(alpn_text);
+    free(ca_text);
+    free(host_text);
+    return connect_error(TINTA_TLS_INVALID_ALPN);
+  }
+
+  /* La CA se valida antes de abrir el socket, como en B.1.2b. */
+  ctx = prepare_context(ca_text, &ctx_kind);
+  if (ctx == NULL) {
+    free(alpn_wire);
+    free(alpn_text);
+    free(ca_text);
+    free(host_text);
+    return connect_error(ctx_kind);
+  }
+
+  pthread_once(&sigpipe_once, ignore_sigpipe);
+  fd = connect_socket(host_text, port, timeout_ms, &kind);
+  if (fd < 0) {
+    SSL_CTX_free(ctx);
+    result = connect_error(kind);
+  } else {
+    result = tls_upgrade_fd(ctx, fd, host_text, alpn_wire, alpn_wire_len,
+                            timeout_ms);
+  }
   free(alpn_wire);
   free(alpn_text);
   free(ca_text);
   free(host_text);
-  ERR_clear_error();
-  return failure;
+  return result;
+}
+
+tinta_tls_connect_result tinta_tls_connect_adopted(
+    int64_t tcp_handle, const char *host, size_t host_len, const char *ca_file,
+    size_t ca_len, const char *alpn, size_t alpn_len, int timeout_ms) {
+  char *host_text = NULL;
+  char *ca_text = NULL;
+  char *alpn_text = NULL;
+  unsigned char *alpn_wire = NULL;
+  unsigned int alpn_wire_len = 0;
+  SSL_CTX *ctx = NULL;
+  int ctx_kind = TINTA_TLS_OK;
+  tinta_tcp_status detached;
+  tinta_tls_connect_result result;
+  int fd = -1;
+
+  if (host_len == 0 || host_len > TINTA_TLS_MAX_HOST) {
+    return connect_error(TINTA_TLS_INVALID_HOST);
+  }
+  if (timeout_ms <= 0 || timeout_ms > TINTA_TLS_MAX_TIMEOUT) {
+    return connect_error(TINTA_TLS_INVALID_TIMEOUT);
+  }
+  if (ca_len > TINTA_TLS_MAX_PATH || alpn_len > TINTA_TLS_MAX_ALPN) {
+    return connect_error(TINTA_TLS_INPUT_TOO_LARGE);
+  }
+
+  host_text = copy_text(host, host_len);
+  if (host_text == NULL || host_text[0] == '\0') {
+    free(host_text);
+    return connect_error(TINTA_TLS_INVALID_HOST);
+  }
+  ca_text = copy_text(ca_file, ca_len);
+  if (ca_text == NULL) {
+    free(host_text);
+    return connect_error(TINTA_TLS_INVALID_CA_FILE);
+  }
+  alpn_text = copy_text(alpn, alpn_len);
+  if (alpn_text == NULL) {
+    free(ca_text);
+    free(host_text);
+    return connect_error(TINTA_TLS_INVALID_ALPN);
+  }
+  if (!build_alpn(alpn_text, &alpn_wire, &alpn_wire_len)) {
+    free(alpn_text);
+    free(ca_text);
+    free(host_text);
+    return connect_error(TINTA_TLS_INVALID_ALPN);
+  }
+
+  ctx = prepare_context(ca_text, &ctx_kind);
+  if (ctx == NULL) {
+    free(alpn_wire);
+    free(alpn_text);
+    free(ca_text);
+    free(host_text);
+    return connect_error(ctx_kind);
+  }
+
+  detached = tinta_tcp_detach_fd(tcp_handle, &fd);
+  if (!detached.ok) {
+    SSL_CTX_free(ctx);
+    free(alpn_wire);
+    free(alpn_text);
+    free(ca_text);
+    free(host_text);
+    return connect_error(detached.kind == TINTA_TCP_CLOSED
+                             ? TINTA_TLS_CLOSED
+                             : TINTA_TLS_BACKEND_FAILURE);
+  }
+
+  result = tls_upgrade_fd(ctx, fd, host_text, alpn_wire, alpn_wire_len,
+                          timeout_ms);
+  free(alpn_wire);
+  free(alpn_text);
+  free(ca_text);
+  free(host_text);
+  return result;
 }
 
 tinta_tls_status tinta_tls_read_measure(size_t max_bytes) {

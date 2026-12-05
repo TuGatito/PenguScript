@@ -9,8 +9,9 @@ realm tinta
 -- handles dentro de una `ClientSession` y `client_stream.pengu` entrega el
 -- cuerpo por bloques con `ResponseStream`. El servidor usa el shim POSIX de
 -- `native/src/tinta_server.c` y el parser de `server_support.pengu`. Hay proxy
--- HTTP para `http://`, pero no `CONNECT`, proxy HTTPS/TLS, servidor TLS,
--- HTTP/2, HTTP/3, ni cookie jar o pool globales.
+-- HTTP para `http://` y túneles `CONNECT` con TLS de extremo a extremo para
+-- `https://`; no hay TLS contra el proxy (`Https`), servidor TLS, HTTP/2,
+-- HTTP/3, ni cookie jar o pool globales.
 
 invoke "./tinta"
 invoke "./client_types"

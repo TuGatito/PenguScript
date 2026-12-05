@@ -5,7 +5,8 @@ realm tinta
 -- El shim posee los SSL_CTX, SSL y sockets; aquí solo se traducen sus códigos
 -- estables a `HttpError` y se copian los buffers hexadecimales. No se expone
 -- ningún puntero, `raw<T>` ni `unsafe`. La verificación del certificado y del
--- nombre es obligatoria: no hay un flag para desactivarla.
+-- nombre es obligatoria: no hay un flag para desactivarla. F11.B.2g añade el
+-- handshake sobre un descriptor ya conectado para los túneles `CONNECT`.
 
 invoke "std/encoding"
 invoke "std/ffi"
@@ -119,6 +120,16 @@ tls_closed_error = -> HttpError
 
 connect_tls_stream = (servidor: string, port: int, ca_file: string, alpn: string, timeout_ms: int) -> TcpConnectResult
   resultado = tinta_native::tinta_tls_connect(servidor, #servidor, port, ca_file, #ca_file, alpn, #alpn, timeout_ms)
+  if resultado.ok == 0
+    return TcpConnectResult(0, tls_error(resultado.kind), false)
+  TcpConnectResult(resultado.handle, none, true)
+
+-- Hace el handshake TLS sobre un TCP ya conectado y transfiere la propiedad
+-- del descriptor del shim TCP al shim TLS. `handle` deja de ser válido aunque
+-- el handshake falle: el shim TLS cierra el socket en ese caso. `servidor` se
+-- usa para SNI y para verificar el certificado; no se resuelve DNS.
+connect_tls_adopted = (handle: int64_t, servidor: string, ca_file: string, alpn: string, timeout_ms: int) -> TcpConnectResult
+  resultado = tinta_native::tinta_tls_connect_adopted(handle, servidor, #servidor, ca_file, #ca_file, alpn, #alpn, timeout_ms)
   if resultado.ok == 0
     return TcpConnectResult(0, tls_error(resultado.kind), false)
   TcpConnectResult(resultado.handle, none, true)

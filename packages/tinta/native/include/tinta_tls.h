@@ -96,6 +96,26 @@ tinta_tls_connect_result tinta_tls_connect(
     const char *host, size_t host_len, int port, const char *ca_file,
     size_t ca_len, const char *alpn, size_t alpn_len, int timeout_ms);
 
+/*
+ * Hace el handshake TLS como cliente sobre un socket ya conectado.
+ *
+ * `tcp_handle` es el identificador opaco devuelto por `tinta_tcp_connect`.
+ * Esta operación transfiere la propiedad del descriptor desde el registro TCP
+ * al registro TLS: el handle TCP queda cerrado y no debe volver a usarse. Si
+ * el handshake falla, el shim TLS cierra el descriptor; si termina bien, el
+ * nuevo handle TLS es el único dueño y `tinta_tls_close` lo cierra. Un handle
+ * inventado, ya cerrado o ya transferido devuelve `TINTA_TLS_CLOSED` sin tocar
+ * ningún descriptor.
+ *
+ * `host` se usa para SNI y para verificar el certificado y el nombre; no se
+ * resuelve DNS ni se conecta. `ca_file`, `alpn` y `timeout_ms` tienen la misma
+ * semántica que en `tinta_tls_connect`. La verificación del certificado y del
+ * nombre es obligatoria.
+ */
+tinta_tls_connect_result tinta_tls_connect_adopted(
+    int64_t tcp_handle, const char *host, size_t host_len, const char *ca_file,
+    size_t ca_len, const char *alpn, size_t alpn_len, int timeout_ms);
+
 /* Bytes que necesita `tinta_tls_read` para `max_bytes` en hexadecimal. */
 tinta_tls_status tinta_tls_read_measure(size_t max_bytes);
 

@@ -278,6 +278,11 @@ proxy sigue siendo exclusivo de C++. No se leen variables de entorno: la
 configuración es explícita con `Client.with_proxy`. `NoProxy` usa matching
 exacto o por sufijo con punto y no interpreta comodines ni puertos. Un programa
 que use `Client`/`ClientSession` con proxy y `--target js` responde `E0812`.
+**F11.B.2g** añade `CONNECT` y TLS de extremo a extremo para `https://` sobre
+un proxy HTTP, pero solo en el transporte C++; el tipo `Proxy` y su matching
+siguen compilando en JavaScript. Un programa que use el cliente C++ con proxy
+sigue respondiendo `E0812` con `--target js`; no hay un `CONNECT` JavaScript ni
+se simula TLS en el navegador.
 
 El servidor HTTP no existe en JavaScript. Las APIs de servidor (`server`,
 `ServerConfig`, `Server` y `accept_request`) responderán `E0812` con una nota
