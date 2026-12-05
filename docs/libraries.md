@@ -4,7 +4,8 @@ Estado: **F10.7 completado; F11.A completada; F11.B.0 completado: contrato de
 `tinta` completa; F11.B.1.1 completado: metadata multi-upstream y auditoría por
 upstream; F11.B.1.2a completado: cliente HTTP/1.1 nativo sin TLS; F11.B.1.2b
 completado: TLS cliente con OpenSSL; F11.B.1.2c completado: servidor HTTP/1.1
-básico en C++/POSIX; HTTP/2 y HTTP/3 quedan para F11.B.4–F11.B.6**.
+básico en C++/POSIX; F11.B.1.2d completado: keep-alive y chunked; HTTP/2 y
+HTTP/3 quedan para F11.B.4–F11.B.6**.
 F8 fijó la constitución
 del ecosistema: qué es una librería pura, un binding y una capa híbrida. F10.0
 clasifica las familias oficiales de la fase 10, su inclusión condicional y el
@@ -1256,18 +1257,21 @@ F11.B deberá fijar versión/checksum si introduce un binding.
 
 ### 10.11 Fase 11.B — contrato de `tinta` completa
 
-Estado: **F11.B.0 completado; F11.B.1.2a, F11.B.1.2b y F11.B.1.2c
-implementados**. B.0 fija el contrato, la arquitectura, la paridad funcional,
-las licencias y la metadata de `tinta` completa. B.1.2a convierte
+Estado: **F11.B.0 completado; F11.B.1.2a, F11.B.1.2b, F11.B.1.2c y
+F11.B.1.2d implementados**. B.0 fija el contrato, la arquitectura, la paridad
+funcional, las licencias y la metadata de `tinta` completa. B.1.2a convierte
 `packages/tinta` en `kind = "hybrid"`, añade el shim TCP POSIX, el cliente
 HTTP/1.1 nativo y reclasifica `umbral` como híbrido. B.1.2b añade TLS cliente
 sobre OpenSSL 3 con verificación de cadena y nombre siempre activa, SNI, CA del
 sistema o archivo PEM, ALPN y los mismos timeouts y límites. B.1.2c añade un
 servidor HTTP/1.1 básico en C++/POSIX, una conexión por vez y sin callback C.
-**No implementa servidor TLS, HTTP/2, HTTP/3, WebSocket, SSE, redirects,
-cookies, proxy, compresión, keep-alive real ni pool de workers.** El núcleo
-portable de F11.A sigue compilando en C++ y JavaScript; cliente y servidor
-nativos son solo C++.
+B.1.2d completa el servidor con keep-alive secuencial, HTTP/1.0, `Connection:
+close`, timeout idle, límite de peticiones por conexión, chunked de entrada y
+salida (extensiones y trailers con límites) y decodificación chunked en el
+cliente. **No implementa servidor TLS, HTTP/2, HTTP/3, WebSocket, SSE,
+redirects, cookies, proxy, compresión, event loop, pool de workers ni streaming
+incremental.** El núcleo portable de F11.A sigue compilando en C++ y
+JavaScript; cliente y servidor nativos son solo C++.
 
 #### 10.11.1 Una sola `tinta`, ahora híbrida
 
@@ -1339,8 +1343,10 @@ el cliente JS en un navegador—, `tinta` documenta la divergencia en
   loop con pool de workers.
 - **Proxy inverso completo, caché HTTP, terminación ACME, MITM, balanceador o
   gateway**: no forman parte de `tinta`; una aplicación los compone encima.
-- **HTTP/1.0, extensiones propietarias y negociación automática de todo**: no
-  se prometen. HTTP/1.1 es la base; lo demás se decide con tests.
+- **Extensiones propietarias y negociación automática de todo**: no se
+  prometen. HTTP/1.1 es la base; el servidor acepta HTTP/1.0 mínimo (sin
+  `Host` obligatorio y con keep-alive solo explícito), pero no pipelining
+  paralelo ni prioridades. Lo demás se decide con tests.
 - **Reimplementar HPACK, QPACK, TLS, QUIC o compresión**: se usan los
   upstreams fijados; no se escribe criptografía ni protocolos de transporte a
   mano.
@@ -1352,9 +1358,9 @@ el cliente JS en un navegador—, `tinta` documenta la divergencia en
 | Corte | Entrega | Puerta de salida |
 | --- | --- | --- |
 | B.0 | Este contrato, la matriz, la política de licencias, el diseño multi-upstream y los tests documentales | Sin transporte, sin código nativo, sin cambio de manifiesto y sin diagnósticos nuevos |
-| B.1 | Esqueleto híbrido de `tinta` y primer cliente HTTP/1.1: `kind = "hybrid"`, `[targets.cpp]`/`[targets.js]`, shim TCP POSIX, metadata multi-upstream cuando haya upstream | B.1.1 cierra la metadata; B.1.2a entrega cliente HTTP/1.1 en claro con tests locales; B.1.2b añade TLS cliente con OpenSSL 3, timeouts, SNI y verificación obligatoria; B.1.2c entrega un servidor HTTP/1.1 básico, una conexión por vez, sin TLS servidor ni pool. El núcleo F11.A sigue pasando en C++ y JS |
+| B.1 | Esqueleto híbrido de `tinta` y primer cliente HTTP/1.1: `kind = "hybrid"`, `[targets.cpp]`/`[targets.js]`, shim TCP POSIX, metadata multi-upstream cuando haya upstream | B.1.1 cierra la metadata; B.1.2a entrega cliente HTTP/1.1 en claro con tests locales; B.1.2b añade TLS cliente con OpenSSL 3, timeouts, SNI y verificación obligatoria; B.1.2c entrega un servidor HTTP/1.1 básico, una conexión por vez, sin TLS servidor ni pool; B.1.2d añade keep-alive secuencial, HTTP/1.0, timeout idle, límite de peticiones y chunked con extensiones y trailers. El núcleo F11.A sigue pasando en C++ y JS |
 | B.2 | Cliente HTTP/1.1 real: DNS, TCP, TLS, llhttp, redirects, cookies, proxy, pool, gzip/deflate y streaming de respuesta | Pruebas locales de cliente, backpressure, timeouts, certificados, proxy y límites; paridad JS documentada |
-| B.3 | Servidor HTTP/1.1: event loop, pool de workers, routing con `umbral`, cuerpo por bloques, límites y graceful shutdown | Servidor local bajo carga, 404/405, keep-alive, drenaje, cancelación y ausencia de fugas; E0812 en JS |
+| B.3 | Servidor HTTP/1.1: event loop, pool de workers, routing con `umbral`, cuerpo por bloques, límites y graceful shutdown | Servidor local bajo carga, 404/405, drenaje, cancelación y ausencia de fugas; el keep-alive secuencial ya está en B.1.2d; E0812 en JS |
 | B.4 | HTTP/2 cliente y servidor con nghttp2: ALPN, multiplexación, flow control, trailers y h2c explícito | Interoperabilidad con un servidor/cliente de referencia, límites de streams y pruebas de flujo |
 | B.5 | WebSocket, SSE, multipart y streaming bidireccional con backpressure | Handshake, frames, fragmentación, cierre, reconexión SSE, multipart adversarial y límites |
 | B.6 | HTTP/3 con ngtcp2 + nghttp3, Brotli/Zstd opcionales, c-ares opcional, hooks de observabilidad y puerta final | Interoperabilidad QUIC, compresión opcional, auditoría multi-upstream, benchmarks, docs y CI |
@@ -1662,10 +1668,10 @@ callback C. El handler vive en PenguScript con un modelo explícito:
   (`body_too_large` → 413) y peticiones malformadas (`invalid_request` → 400).
   Un ClientHello TLS se detecta y devuelve `tls_unsupported`; no se finge TLS
   servidor.
-- **Concurrencia:** una conexión por vez y sin keep-alive real. `keep_alive` se
-  acepta en la configuración, pero cada respuesta cierra la conexión. El event
-  loop, el pool de workers, el drenaje y la reutilización quedan para
-  B.1.2d/B.3; no se anuncia antes de existir.
+- **Concurrencia en este corte:** una conexión por vez y sin keep-alive real;
+  cada respuesta cierra la conexión. B.1.2d sustituye esta limitación por
+  reutilización secuencial; el event loop, el pool de workers y el drenaje
+  siguen fuera.
 - **Metadata:** el manifiesto añade `native/src/tinta_server.c` y fija
   `bindings/tinta/tinta_server.d.pengu` con su SHA-256. No se añade ningún
   upstream nuevo: el servidor usa sockets del sistema.
@@ -1680,6 +1686,47 @@ callback C. El handler vive en PenguScript con un modelo explícito:
   efímero, puerto ocupado y cierre. El shim compila con `-Wall -Wextra
   -Werror`, se mide su ABI y `pengu audit`/`pengu bindgen --check` cierran la
   puerta.
+
+#### 10.11.14 F11.B.1.2d — keep-alive y chunked
+
+B.1.2d completa la semántica HTTP/1.1 del servidor y del cliente de `tinta`
+sin añadir código nativo ni upstreams:
+
+- **Keep-alive:** en HTTP/1.1 la conexión se reutiliza salvo
+  `Connection: close`; en HTTP/1.0 solo con `Connection: keep-alive`
+  explícito. `accept_request` lee la siguiente petición de la misma conexión,
+  conserva el resto ya leído y responde con la versión recibida.
+  `ServerAcceptResult::is_disconnected()` distingue un cierre ordenado del par
+  de un timeout o un error de parseo.
+- **Límites de conexión:** `idle_timeout_ms` (60 s por defecto) y
+  `max_requests` (100 por defecto) se configuran con `with_idle_timeout` y
+  `with_max_requests`. El timeout idle cierra sin fabricar un error; el límite
+  de peticiones fuerza `Connection: close` en la última respuesta permitida.
+- **Chunked de entrada:** `Transfer-Encoding: chunked` se decodifica con
+  extensiones de chunk y trailers. Se exige CRLF tras cada trozo, se validan
+  los trailers, se limita el tamaño de la línea, el número de trozos, el cuerpo
+  y las cabeceras de trailer, y se comprueba el tamaño declarado antes de
+  reservar memoria. Un chunk no hexadecimal, un trailer sin `:` o un cuerpo
+  truncado producen 400; superar `max_body` produce 413. HTTP/1.0 con chunked
+  petición sigue siendo `chunked_unsupported` (501).
+- **Chunked de salida:** `response_chunked(response)` marca la respuesta para
+  emitir `Transfer-Encoding: chunked` sin `Content-Length`. El cuerpo se
+  codifica completo en memoria en trozos de 16 KiB; `HEAD` no escribe cuerpo y
+  una respuesta a HTTP/1.0 se degrada a `Content-Length`. No hay streaming
+  incremental ni backpressure.
+- **Cliente:** decodifica respuestas chunked con extensiones, trailers y los
+  mismos límites; ya no devuelve `chunked_unsupported` ante una respuesta
+  chunked válida. Un chunk malformado o truncado es `invalid_response` y un
+  cuerpo excesivo es `body_too_large`.
+- **HTTP/1.0:** el servidor no exige `Host` y responde con `HTTP/1.0`. Un
+  ClientHello TLS se detecta tras la primera lectura y devuelve
+  `tls_unsupported` con 400, sin cerrar en silencio.
+- **Cierre:** los tests de servidor cubren extensiones/trailers, chunk y
+  trailer malformados, límites, chunked en HTTP/1.0, respuestas chunked,
+  `HEAD`, peticiones secuenciales y encadenadas, `Connection: close`, HTTP/1.0,
+  timeout idle y `max_requests`. El cliente cubre chunked válido, malformado,
+  CRLF inválido y límite. Siguen fuera B.2/B.3, TLS servidor, event loop, pool
+  de workers, streaming incremental, HTTP/2 y HTTP/3.
 
 ## 11. Roadmap
 

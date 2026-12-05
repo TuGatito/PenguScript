@@ -5,7 +5,7 @@ invoke "std/string"
 invoke "std/test"
 invoke "../../src/cpp"
 
--- Cliente de integración del servidor de `tinta` (F11.B.1.2c).
+-- Cliente de integración del servidor de `tinta` (F11.B.1.2d).
 --
 -- Se ejecuta como proceso separado contra `examples/server.pengu`:
 --   pengu build tests/fixtures/server_client.pengu --out <bin>

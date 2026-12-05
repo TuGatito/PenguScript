@@ -1,9 +1,10 @@
 realm tinta
 
--- Cliente HTTP/1.1 nativo de `tinta` (B.1.2a/B.1.2b).
+-- Cliente HTTP/1.1 nativo de `tinta` (B.1.2a/B.1.2b/B.1.2d).
 --
--- Es bloqueante y solo C++: no hay redirects, cookies, proxy, pooling, chunked
--- ni servidor. Cada petición abre una conexión TCP o TLS, envía
+-- Es bloqueante y solo C++: no hay redirects, cookies, proxy, pooling ni
+-- servidor, y el cliente no genera cuerpos chunked (sí decodifica respuestas
+-- chunked). Cada petición abre una conexión TCP o TLS, envía
 -- `Connection: close`, lee la respuesta completa y la cierra. TLS usa OpenSSL 3
 -- con verificación de certificado y nombre siempre activa. La API pública no
 -- expone `unsafe`, `raw<T>` ni `extern`.

@@ -104,6 +104,8 @@ Realm: `tinta_native`.
 - metodo_no_permitido(permitidos: string) -> tinta::Response
 - no_encontrado() -> tinta::Response
 - respuesta_texto(texto: string) -> tinta::Response
+- respuesta_chunked(texto: string) -> tinta::Response
+- respuesta_chunked_grande() -> tinta::Response
 - cabeceras_repetidas() -> tinta::Response
 - eco(pedido: tinta::Request) -> tinta::Response
 - detalle_peticion(pedido: tinta::Request) -> string
@@ -191,6 +193,8 @@ Realm: `tinta`.
 ### Constantes y estado
 
 - const READ_CHUNK
+- const CHUNK_LINE_LIMIT
+- const MAX_CHUNKS
 
 ### Funciones
 
@@ -205,6 +209,11 @@ Realm: `tinta`.
 - parse_headers(head: string) -> Headers?
 - content_length_of(cabeceras: Headers) -> int?
 - body_expected(metodo: Method, status: int) -> bool
+- find_crlf(datos: vector<uint8_t>, desde: int) -> int
+- parse_hex(texto: string) -> int
+- transfer_mode(cabeceras: Headers) -> string
+- chunked_body_error(fallo: HttpError) -> ClientBodyResult
+- read_chunked_body(stream: HttpStream, inicial: vector<uint8_t>, max_header: size_t, max_body: size_t, timeout_ms: int) -> ClientBodyResult
 - host_header(url: Url) -> string
 - merge_headers(base: Headers, extra: Headers) -> Headers
 - prepare_headers(base: Headers, extra: Headers, url: Url, cuerpo: Body) -> Headers
@@ -225,6 +234,7 @@ Realm: `tinta`.
 - `rune TcpReadResult` — campos: `_data: vector<uint8_t>`, `_eof: bool`, `_error: HttpError?`, `_ok: bool`; constructor `TcpReadResult(data: vector<uint8_t>, eof: bool, error: HttpError?, ok: bool)`
 - `rune TcpWriteResult` — campos: `_written: int`, `_error: HttpError?`, `_ok: bool`; constructor `TcpWriteResult(written: int, error: HttpError?, ok: bool)`
 - `rune TcpCloseResult` — campos: `_error: HttpError?`, `_ok: bool`; constructor `TcpCloseResult(error: HttpError?, ok: bool)`
+- `rune ClientBodyResult` — campos: `_data: vector<uint8_t>`, `_error: HttpError?`, `_ok: bool`; constructor `ClientBodyResult(data: vector<uint8_t>, error: HttpError?, ok: bool)`
 - `rune ClientResult` — campos: `_response: Response?`, `_error: HttpError?`; constructor `ClientResult(response: Response?, error: HttpError?)`
 
 ### Métodos (enchantings)
@@ -233,6 +243,7 @@ Realm: `tinta`.
 - `enchanting TcpReadResult` — `is_ok() -> bool`, `is_err() -> bool`, `value() -> vector<uint8_t>`, `eof() -> bool`, `error() -> HttpError`
 - `enchanting TcpWriteResult` — `is_ok() -> bool`, `is_err() -> bool`, `value() -> int`, `error() -> HttpError`
 - `enchanting TcpCloseResult` — `is_ok() -> bool`, `is_err() -> bool`, `error() -> HttpError`
+- `enchanting ClientBodyResult` — `is_ok() -> bool`, `is_err() -> bool`, `value() -> vector<uint8_t>`, `error() -> HttpError`
 - `enchanting ClientResult` — `is_ok() -> bool`, `is_err() -> bool`, `value() -> Response`, `error() -> HttpError`
 
 ## `src/cpp.pengu`
@@ -277,10 +288,11 @@ Realm: `tinta`.
 - request_with_header(base: Request, nombre: string, valor: string) -> RequestResult
 - response_new(status: int) -> ResponseResult
 - response_with_header(base: Response, nombre: string, valor: string) -> ResponseResult
+- response_chunked(base: Response) -> ResponseResult
 
 ### Runes
 
-- `rune Request` — campos: `_method: Method`, `_url: Url`, `_headers: Headers`, `_body: Body`, `_version: string`; constructor `Request(method: Method, url: Url, headers: Headers, body: Body)`
+- `rune Request` — campos: `_method: Method`, `_url: Url`, `_headers: Headers`, `_body: Body`, `_version: string`; constructor `Request(method: Method, url: Url, headers: Headers, body: Body, version: string = "HTTP/1.1")`
 - `rune RequestResult` — campos: `_request: Request?`, `_error: HttpError?`; constructor `RequestResult(request: Request?, error: HttpError?)`
 - `rune Response` — campos: `_status: int`, `_headers: Headers`, `_body: Body`, `_error: HttpError?`; constructor `Response(status: int, headers: Headers, body: Body, error: HttpError?)`
 - `rune ResponseResult` — campos: `_response: Response?`, `_error: HttpError?`; constructor `ResponseResult(response: Response?, error: HttpError?)`
@@ -338,11 +350,11 @@ Realm: `tinta`.
 
 ### Runes
 
-- `rune Server` — campos: `_config: ServerConfig`, `_handle: int64_t`, `_local_port: int`, `_connection: int64_t`, `_pending_head: bool`, `_error: HttpError?`, `_closed: bool`; constructor `Server(config: ServerConfig, handle: int64_t, local_port: int, connection: int64_t, pending_head: bool, error: HttpError?, closed: bool)`
+- `rune Server` — campos: `_config: ServerConfig`, `_handle: int64_t`, `_local_port: int`, `_connection: int64_t`, `_pending_head: bool`, `_buffered: vector<uint8_t>`, `_request_version: string`, `_request_keep_alive: bool`, `_request_count: int`, `_error: HttpError?`, `_closed: bool`; constructor `Server(config: ServerConfig, handle: int64_t, local_port: int, connection: int64_t, pending_head: bool, buffered: vector<uint8_t>, request_version: string, request_keep_alive: bool, request_count: int, error: HttpError?, closed: bool)`
 
 ### Métodos (enchantings)
 
-- `enchanting Server` — `config() -> ServerConfig`, `is_bound() -> bool`, `is_closed() -> bool`, `local_port() -> int`, `last_error() -> HttpError?`, `has_connection() -> bool`, `mut bind() -> HttpError?`, `mut accept_request(timeout_ms: int) -> ServerAcceptResult`, `mut send_response(respuesta: Response) -> HttpError?`, `mut close_connection() -> HttpError?`, `mut close() -> void`
+- `enchanting Server` — `config() -> ServerConfig`, `is_bound() -> bool`, `is_closed() -> bool`, `local_port() -> int`, `last_error() -> HttpError?`, `has_connection() -> bool`, `requests_on_connection() -> int`, `mut bind() -> HttpError?`, `mut record_request(pedido: Request, sobrante: vector<uint8_t>) -> ServerAcceptResult`, `mut accept_request(timeout_ms: int) -> ServerAcceptResult`, `mut accept_existing(timeout_ms: int) -> ServerAcceptResult`, `mut accept_new(timeout_ms: int) -> ServerAcceptResult`, `mut send_response(respuesta: Response) -> HttpError?`, `mut close_connection() -> HttpError?`, `mut close() -> void`
 
 ## `src/server_native.pengu`
 
@@ -389,6 +401,8 @@ Realm: `tinta`.
 - const SERVER_READ_CHUNK
 - const SERVER_WRITE_CHUNK
 - const SERVER_TLS_RECORD
+- const SERVER_MAX_CHUNK_LINE
+- const SERVER_MAX_CHUNKS
 
 ### Funciones
 
@@ -398,17 +412,25 @@ Realm: `tinta`.
 - server_bytes_slice(datos: vector<uint8_t>, inicio: int, cantidad: int) -> vector<uint8_t>
 - server_append_bytes(destino: vector<uint8_t>, origen: vector<uint8_t>) -> vector<uint8_t>
 - server_find_header_end(datos: vector<uint8_t>) -> int
+- server_find_crlf(datos: vector<uint8_t>, desde: int) -> int
 - server_bytes_text(datos: vector<uint8_t>) -> string
+- server_parse_hex(texto: string) -> int
+- server_hex_text(valor: int) -> string
+- server_transfer_tokens(cabeceras: Headers) -> vector<string>
+- server_transfer_mode(cabeceras: Headers) -> string
+- server_header_has_token(cabeceras: Headers, nombre: string, buscado: string) -> bool
 - parse_server_request_line(head: string) -> ServerRequestLine
 - parse_server_headers(head: string) -> Headers?
 - server_content_length(cabeceras: Headers) -> int
-- server_transfer_encoding(cabeceras: Headers) -> string
 - server_header_host(cabeceras: Headers) -> string
-- read_server_request(handle: int64_t, config: ServerConfig) -> ServerParseResult
+- server_chunk_error(fallo: HttpError) -> ServerChunkResult
+- read_server_chunked_body(handle: int64_t, config: ServerConfig, inicial: vector<uint8_t>, timeout_ms: int) -> ServerChunkResult
+- read_server_request(handle: int64_t, config: ServerConfig, inicial: vector<uint8_t>, timeout_ms: int) -> ServerParseResult
 - write_server_all(handle: int64_t, datos: vector<uint8_t>, timeout_ms: int) -> TcpWriteResult
 - write_server_text(handle: int64_t, texto: string, timeout_ms: int) -> TcpWriteResult
 - server_response_has_body(status: int) -> bool
-- server_response_head(respuesta: Response) -> string
+- server_chunked_body(cuerpo: Body) -> vector<uint8_t>
+- server_response_head(respuesta: Response, version: string, keep_alive: bool, chunked: bool) -> string
 
 ## `src/server_types.pengu`
 
@@ -422,6 +444,8 @@ Realm: `tinta`.
 - const SERVER_DEFAULT_TIMEOUT_MS
 - const SERVER_DEFAULT_MAX_HEADER
 - const SERVER_DEFAULT_MAX_BODY
+- const SERVER_DEFAULT_IDLE_TIMEOUT_MS
+- const SERVER_DEFAULT_MAX_REQUESTS
 
 ### Funciones
 
@@ -432,21 +456,23 @@ Realm: `tinta`.
 
 ### Runes
 
-- `rune ServerConfig` — campos: `_host: string`, `_port: int`, `_backlog: int`, `_timeout_ms: int`, `_max_header: size_t`, `_max_body: size_t`, `_keep_alive: bool`; constructor `ServerConfig(servidor: string = "127.0.0.1", port: int = 8080, backlog: int = 128, timeout_ms: int = 30000, max_header: size_t = …, max_body: size_t = …, keep_alive: bool = false)`
+- `rune ServerConfig` — campos: `_host: string`, `_port: int`, `_backlog: int`, `_timeout_ms: int`, `_max_header: size_t`, `_max_body: size_t`, `_keep_alive: bool`, `_idle_timeout_ms: int`, `_max_requests: int`; constructor `ServerConfig(servidor: string = "127.0.0.1", port: int = 8080, backlog: int = 128, timeout_ms: int = 30000, max_header: size_t = …, max_body: size_t = …, keep_alive: bool = true, idle_timeout_ms: int = 60000, max_requests: int = 100)`
 - `rune ServerBindResult` — campos: `_handle: int64_t`, `_port: int`, `_error: HttpError?`, `_ok: bool`; constructor `ServerBindResult(handle: int64_t, port: int, error: HttpError?, ok: bool)`
 - `rune ServerConnectionResult` — campos: `_handle: int64_t`, `_error: HttpError?`, `_timed_out: bool`, `_ok: bool`; constructor `ServerConnectionResult(handle: int64_t, error: HttpError?, timed_out: bool, ok: bool)`
-- `rune ServerAcceptResult` — campos: `_request: Request?`, `_error: HttpError?`, `_timed_out: bool`; constructor `ServerAcceptResult(request: Request?, error: HttpError?, timed_out: bool)`
+- `rune ServerAcceptResult` — campos: `_request: Request?`, `_error: HttpError?`, `_timed_out: bool`, `_disconnected: bool`; constructor `ServerAcceptResult(request: Request?, error: HttpError?, timed_out: bool, disconnected: bool = false)`
 - `rune ServerRequestLine` — campos: `_method: Method?`, `_target: string`, `_version: string`, `_error: HttpError?`; constructor `ServerRequestLine(method: Method?, target: string, version: string, error: HttpError?)`
-- `rune ServerParseResult` — campos: `_request: Request?`, `_error: HttpError?`; constructor `ServerParseResult(request: Request?, error: HttpError?)`
+- `rune ServerParseResult` — campos: `_request: Request?`, `_error: HttpError?`, `_leftover: vector<uint8_t>`; constructor `ServerParseResult(request: Request?, error: HttpError?, leftover: vector<uint8_t> = …)`
+- `rune ServerChunkResult` — campos: `_body: vector<uint8_t>`, `_leftover: vector<uint8_t>`, `_error: HttpError?`, `_ok: bool`; constructor `ServerChunkResult(body: vector<uint8_t>, leftover: vector<uint8_t>, error: HttpError?, ok: bool)`
 
 ### Métodos (enchantings)
 
-- `enchanting ServerConfig` — `host_name() -> string`, `port() -> int`, `backlog() -> int`, `timeout_ms() -> int`, `max_header_bytes() -> size_t`, `max_body_bytes() -> size_t`, `keep_alive() -> bool`, `with_host(servidor: string) -> ServerConfig`, `with_port(port: int) -> ServerConfig`, `with_backlog(backlog: int) -> ServerConfig`, `with_timeout(timeout_ms: int) -> ServerConfig`, `with_max_header(bytes: size_t) -> ServerConfig`, `with_max_body(bytes: size_t) -> ServerConfig`, `with_keep_alive(activo: bool) -> ServerConfig`
+- `enchanting ServerConfig` — `host_name() -> string`, `port() -> int`, `backlog() -> int`, `timeout_ms() -> int`, `max_header_bytes() -> size_t`, `max_body_bytes() -> size_t`, `keep_alive() -> bool`, `idle_timeout_ms() -> int`, `max_requests() -> int`, `with_host(servidor: string) -> ServerConfig`, `with_port(port: int) -> ServerConfig`, `with_backlog(backlog: int) -> ServerConfig`, `with_timeout(timeout_ms: int) -> ServerConfig`, `with_max_header(bytes: size_t) -> ServerConfig`, `with_max_body(bytes: size_t) -> ServerConfig`, `with_keep_alive(activo: bool) -> ServerConfig`, `with_idle_timeout(timeout_ms: int) -> ServerConfig`, `with_max_requests(peticiones: int) -> ServerConfig`
 - `enchanting ServerBindResult` — `is_ok() -> bool`, `is_err() -> bool`, `handle() -> int64_t`, `local_port() -> int`, `error() -> HttpError`
 - `enchanting ServerConnectionResult` — `is_ok() -> bool`, `is_err() -> bool`, `is_timed_out() -> bool`, `handle() -> int64_t`, `error() -> HttpError`
-- `enchanting ServerAcceptResult` — `is_ok() -> bool`, `is_err() -> bool`, `is_timed_out() -> bool`, `value() -> Request`, `request() -> Request?`, `error() -> HttpError`
+- `enchanting ServerAcceptResult` — `is_ok() -> bool`, `is_err() -> bool`, `is_timed_out() -> bool`, `is_disconnected() -> bool`, `value() -> Request`, `request() -> Request?`, `error() -> HttpError`
 - `enchanting ServerRequestLine` — `is_ok() -> bool`, `is_err() -> bool`, `method() -> Method`, `target() -> string`, `version() -> string`, `error() -> HttpError`
-- `enchanting ServerParseResult` — `is_ok() -> bool`, `is_err() -> bool`, `value() -> Request`, `request() -> Request?`, `error() -> HttpError`
+- `enchanting ServerParseResult` — `is_ok() -> bool`, `is_err() -> bool`, `value() -> Request`, `request() -> Request?`, `leftover() -> vector<uint8_t>`, `error() -> HttpError`
+- `enchanting ServerChunkResult` — `is_ok() -> bool`, `is_err() -> bool`, `value() -> vector<uint8_t>`, `leftover() -> vector<uint8_t>`, `error() -> HttpError`
 
 ## `src/stream.pengu`
 

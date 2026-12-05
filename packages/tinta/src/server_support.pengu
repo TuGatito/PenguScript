@@ -3,10 +3,13 @@ realm tinta
 -- Parser y serialización HTTP/1.1 del servidor nativo.
 --
 -- El shim solo transporta bytes. Aquí viven la línea de petición, las
--- cabeceras, `Content-Length`, los límites y la cabecera de respuesta. No hay
--- chunked, TLS servidor, keep-alive real, redirects ni cookies.
+-- cabeceras, `Content-Length`, `Transfer-Encoding: chunked`, los límites y la
+-- cabecera de respuesta. No hay TLS servidor, redirects, cookies, streaming
+-- incremental ni pipelining paralelo.
 
+invoke "std/char"
 invoke "std/encoding"
+invoke "std/format"
 invoke "std/int"
 invoke "std/string"
 invoke "std/vector"
@@ -17,12 +20,14 @@ invoke "./server_native"
 const SERVER_READ_CHUNK = 8192
 const SERVER_WRITE_CHUNK = 16384
 const SERVER_TLS_RECORD = 22
+const SERVER_MAX_CHUNK_LINE = 8192
+const SERVER_MAX_CHUNKS = 100000
 
 server_invalid = (kind: HttpErrorKind, message: string, detail: string) -> HttpError
   HttpError(kind, message, detail)
 
 server_parse_error = (fallo: HttpError) -> ServerParseResult
-  ServerParseResult( none, fallo)
+  ServerParseResult( none, fallo, vector<uint8_t>[])
 
 server_bytes_at = (datos: vector<uint8_t>, indice: int) -> int
   if indice < 0 or indice >= int::try_from(#datos).value_or(0)
@@ -57,17 +62,81 @@ server_find_header_end = (datos: vector<uint8_t>) -> int
       i += 1
   encontrado
 
+server_find_crlf = (datos: vector<uint8_t>, desde: int) -> int
+  mut i: int = desde
+  mut total: int = int::try_from(#datos).value_or(0)
+  mut limite: int = total - 1
+  mut encontrado: int = -1
+  while i < limite and encontrado < 0
+    if server_bytes_at(datos, i) == 13 and server_bytes_at(datos, i + 1) == 10
+      encontrado = i
+    else
+      i += 1
+  encontrado
+
 server_bytes_text = (datos: vector<uint8_t>) -> string
   mut salida = vector<byte>[]
   for valor in datos
     salida.push(byte::try_from(int::try_from(valor).value_or(0)).value())
   encoding::bytes_text_raw(salida)
 
+-- Convierte un tamaño de chunk hexadecimal. Devuelve -1 si el texto está
+-- vacío, no es hexadecimal o desborda el entero de trabajo.
+server_parse_hex = (texto: string) -> int
+  if texto.is_empty()
+    return -1
+  mut valor = 0
+  for caracter in texto.chars()
+    digito = caracter.hex_value()
+    if digito < 0
+      return -1
+    if valor > 134217727
+      return -1
+    valor = valor * 16 + digito
+  valor
+
+server_hex_text = (valor: int) -> string
+  format::radix(valor, 16)
+
+-- Tokens de Transfer-Encoding, en minúsculas y sin vacíos.
+server_transfer_tokens = (cabeceras: Headers) -> vector<string>
+  mut salida = vector<string>[]
+  for valor in cabeceras.get_all("transfer-encoding")
+    for parte in valor.split(",")
+      token = parte.trim().to_lower()
+      if not token.is_empty()
+        salida.push(token)
+  salida
+
+-- Modo de transferencia admitido: "", "identity", "chunked" o "invalid".
+-- Solo se acepta un único coding; gzip/deflate y chunked no final se
+-- rechazan en este corte.
+server_transfer_mode = (cabeceras: Headers) -> string
+  tokens = server_transfer_tokens(cabeceras)
+  if #tokens == 0
+    return ""
+  if #tokens == 1
+    if tokens[0] == "identity"
+      return "identity"
+    if tokens[0] == "chunked"
+      return "chunked"
+  "invalid"
+
+server_header_has_token = (cabeceras: Headers, nombre: string, buscado: string) -> bool
+  normal = buscado.to_lower()
+  for valor in cabeceras.get_all(nombre)
+    for parte in valor.split(",")
+      if parte.trim().to_lower() == normal
+        return true
+  false
+
+-- `head` llega sin el CRLFCRLF final. Una petición sin cabeceras solo trae la
+-- línea de petición, así que la ausencia de CRLF no es un error.
 parse_server_request_line = (head: string) -> ServerRequestLine
   fin = head.find("\r\n")
-  if fin.is_none()
-    return ServerRequestLine( none, "", "", server_invalid(HttpErrorKind::InvalidRequest, "la línea de petición no termina en CRLF", ""))
-  linea = head.substr(0, fin.value())
+  mut linea = head
+  if fin.is_some()
+    linea = head.substr(0, fin.value())
   primero = linea.find(" ")
   if primero.is_none()
     return ServerRequestLine( none, "", "", server_invalid(HttpErrorKind::InvalidRequest, "la línea de petición no tiene método, target y versión", linea))
@@ -86,8 +155,8 @@ parse_server_request_line = (head: string) -> ServerRequestLine
     return ServerRequestLine( none, target, version, server_invalid(HttpErrorKind::UnsupportedMethod, "el método HTTP no está soportado por este servidor", metodo_texto))
   if metodo.value().name() != metodo_texto
     return ServerRequestLine( none, target, version, server_invalid(HttpErrorKind::UnsupportedMethod, "el método HTTP debe escribirse en mayúsculas canónicas", metodo_texto))
-  if version != "HTTP/1.1"
-    return ServerRequestLine( none, target, version, server_invalid(HttpErrorKind::InvalidRequest, "el servidor solo habla HTTP/1.1", version))
+  if version != "HTTP/1.1" and version != "HTTP/1.0"
+    return ServerRequestLine( none, target, version, server_invalid(HttpErrorKind::InvalidRequest, "el servidor habla HTTP/1.1 y HTTP/1.0", version))
   if not target.starts_with("/")
     return ServerRequestLine( none, target, version, server_invalid(HttpErrorKind::InvalidRequest, "el target debe empezar por «/» en forma origen", target))
   if target.contains("#")
@@ -96,10 +165,10 @@ parse_server_request_line = (head: string) -> ServerRequestLine
 
 parse_server_headers = (head: string) -> Headers?
   fin_estado = head.find("\r\n")
-  if fin_estado.is_none()
-    return none
-  mut inicio = fin_estado.value() + 2
   mut salida = headers_new()
+  if fin_estado.is_none()
+    return salida
+  mut inicio = fin_estado.value() + 2
   while inicio < #head
     fin = head.find_from("\r\n", inicio)
     mut linea = ""
@@ -147,22 +216,100 @@ server_content_length = (cabeceras: Headers) -> int
       return -2
   largo
 
-server_transfer_encoding = (cabeceras: Headers) -> string
-  valores = cabeceras.get_all("transfer-encoding")
-  if #valores == 0
-    return ""
-  valores.join(",")
-
 server_header_host = (cabeceras: Headers) -> string
   cabeceras.get("host").value_or("").trim()
 
-read_server_request = (handle: int64_t, config: ServerConfig) -> ServerParseResult
-  timeout = config.timeout_ms()
+server_chunk_error = (fallo: HttpError) -> ServerChunkResult
+  ServerChunkResult(vector<uint8_t>[], vector<uint8_t>[], fallo, false)
+
+-- Lee un cuerpo chunked con el buffer ya recibido. Admite extensiones de
+-- chunk, exige el CRLF de cierre de cada trozo, consume trailers y conserva
+-- los bytes de la siguiente petición. El tamaño se comprueba antes de leer
+-- cada chunk, así que un tamaño declarado abusivo no reserva memoria.
+read_server_chunked_body = (handle: int64_t, config: ServerConfig, inicial: vector<uint8_t>, timeout_ms: int) -> ServerChunkResult
   max_header = int::try_from(config.max_header_bytes()).value_or(0)
   max_body = int::try_from(config.max_body_bytes()).value_or(0)
-  mut buffer: vector<uint8_t> = []
-  mut header_end = -1
-  mut primera = true
+  mut buffer = inicial
+  mut cuerpo = vector<uint8_t>[]
+  mut trozos = 0
+  while true
+    mut fin = server_find_crlf(buffer, 0)
+    while fin < 0
+      if int::try_from(#buffer).value_or(0) > SERVER_MAX_CHUNK_LINE
+        return server_chunk_error(server_invalid(HttpErrorKind::InvalidRequest, "la línea de tamaño de chunk supera el límite", ""))
+      trozo = read_server_stream(handle, SERVER_READ_CHUNK, timeout_ms)
+      if trozo.is_err()
+        return server_chunk_error(trozo.error())
+      if trozo.eof()
+        return server_chunk_error(server_invalid(HttpErrorKind::InvalidRequest, "el par cerró antes de terminar un chunk", ""))
+      buffer = server_append_bytes(buffer, trozo.value())
+      fin = server_find_crlf(buffer, 0)
+    if fin > SERVER_MAX_CHUNK_LINE
+      return server_chunk_error(server_invalid(HttpErrorKind::InvalidRequest, "la línea de tamaño de chunk supera el límite", "#{fin} bytes"))
+    linea = server_bytes_text(server_bytes_slice(buffer, 0, fin))
+    buffer = server_bytes_slice(buffer, fin + 2, int::try_from(#buffer).value_or(0) - fin - 2)
+    partes = linea.split(";")
+    tamano = server_parse_hex(partes[0].trim())
+    if tamano < 0
+      return server_chunk_error(server_invalid(HttpErrorKind::InvalidRequest, "el tamaño de chunk no es hexadecimal", linea))
+
+    if tamano == 0
+      mut trailers = 0
+      while true
+        mut fin_trailer = server_find_crlf(buffer, 0)
+        while fin_trailer < 0
+          if trailers + int::try_from(#buffer).value_or(0) > max_header
+            return server_chunk_error(server_invalid(HttpErrorKind::HeaderTooLarge, "los trailers del cuerpo chunked superan el límite", "#{trailers} bytes"))
+          trozo = read_server_stream(handle, SERVER_READ_CHUNK, timeout_ms)
+          if trozo.is_err()
+            return server_chunk_error(trozo.error())
+          if trozo.eof()
+            return server_chunk_error(server_invalid(HttpErrorKind::InvalidRequest, "el par cerró antes de terminar los trailers", ""))
+          buffer = server_append_bytes(buffer, trozo.value())
+          fin_trailer = server_find_crlf(buffer, 0)
+        linea_trailer = server_bytes_slice(buffer, 0, fin_trailer)
+        buffer = server_bytes_slice(buffer, fin_trailer + 2, int::try_from(#buffer).value_or(0) - fin_trailer - 2)
+        trailers += fin_trailer + 2
+        if trailers > max_header
+          return server_chunk_error(server_invalid(HttpErrorKind::HeaderTooLarge, "los trailers del cuerpo chunked superan el límite", "#{trailers} bytes"))
+        if int::try_from(#linea_trailer).value_or(0) == 0
+          break
+        texto_trailer = server_bytes_text(linea_trailer)
+        separador = texto_trailer.find(":")
+        if separador.is_none()
+          return server_chunk_error(server_invalid(HttpErrorKind::InvalidRequest, "un trailer no tiene «:»", texto_trailer))
+        nombre = texto_trailer.substr(0, separador.value())
+        valor = texto_trailer.substr(separador.value() + 1, #texto_trailer - separador.value() - 1).trim()
+        if not valid_header_name(nombre) or not valid_header_value(valor)
+          return server_chunk_error(server_invalid(HttpErrorKind::InvalidRequest, "un trailer tiene nombre o valor inválido", texto_trailer))
+      return ServerChunkResult(cuerpo, buffer, none, true)
+
+    if tamano > max_body - int::try_from(#cuerpo).value_or(0)
+      return server_chunk_error(server_invalid(HttpErrorKind::BodyTooLarge, "el cuerpo chunked supera el límite configurado", "#{tamano} bytes en un chunk"))
+    while int::try_from(#buffer).value_or(0) < tamano + 2
+      trozo = read_server_stream(handle, SERVER_READ_CHUNK, timeout_ms)
+      if trozo.is_err()
+        return server_chunk_error(trozo.error())
+      if trozo.eof()
+        return server_chunk_error(server_invalid(HttpErrorKind::InvalidRequest, "el par cerró antes de completar un chunk", ""))
+      buffer = server_append_bytes(buffer, trozo.value())
+    if server_bytes_at(buffer, tamano) != 13 or server_bytes_at(buffer, tamano + 1) != 10
+      return server_chunk_error(server_invalid(HttpErrorKind::InvalidRequest, "un chunk no termina en CRLF", ""))
+    cuerpo = server_append_bytes(cuerpo, server_bytes_slice(buffer, 0, tamano))
+    buffer = server_bytes_slice(buffer, tamano + 2, int::try_from(#buffer).value_or(0) - tamano - 2)
+    trozos += 1
+    if trozos > SERVER_MAX_CHUNKS
+      return server_chunk_error(server_invalid(HttpErrorKind::InvalidRequest, "el cuerpo chunked tiene demasiados trozos", "#{trozos} trozos"))
+  ServerChunkResult(cuerpo, buffer, none, true)
+
+read_server_request = (handle: int64_t, config: ServerConfig, inicial: vector<uint8_t>, timeout_ms: int) -> ServerParseResult
+  timeout = timeout_ms
+  max_header = int::try_from(config.max_header_bytes()).value_or(0)
+  max_body = int::try_from(config.max_body_bytes()).value_or(0)
+  mut buffer = inicial
+  if #buffer > 0 and server_bytes_at(buffer, 0) == SERVER_TLS_RECORD
+    return server_parse_error(server_invalid(HttpErrorKind::TlsUnsupported, "el servidor de tinta no ofrece TLS; un ClientHello TLS no se interpreta como HTTP/1.1", "bytes 0x16"))
+  mut header_end = server_find_header_end(buffer)
   while header_end < 0
     if int::try_from(#buffer).value_or(0) > max_header
       return server_parse_error(server_invalid(HttpErrorKind::HeaderTooLarge, "el bloque de cabeceras supera el límite configurado", "#{#buffer} bytes"))
@@ -170,11 +317,10 @@ read_server_request = (handle: int64_t, config: ServerConfig) -> ServerParseResu
     if trozo.is_err()
       return server_parse_error(trozo.error())
     if trozo.eof()
-      return server_parse_error(server_invalid(HttpErrorKind::InvalidRequest, "el par cerró antes de terminar las cabeceras", ""))
+      return server_parse_error(server_invalid(HttpErrorKind::Closed, "el par cerró antes de enviar una petición", ""))
     buffer = server_append_bytes(buffer, trozo.value())
-    if primera and #buffer > 0 and server_bytes_at(buffer, 0) == SERVER_TLS_RECORD
+    if server_bytes_at(buffer, 0) == SERVER_TLS_RECORD
       return server_parse_error(server_invalid(HttpErrorKind::TlsUnsupported, "el servidor de tinta no ofrece TLS; un ClientHello TLS no se interpreta como HTTP/1.1", "bytes 0x16"))
-    primera = false
     header_end = server_find_header_end(buffer)
   if header_end + 4 > max_header
     return server_parse_error(server_invalid(HttpErrorKind::HeaderTooLarge, "el bloque de cabeceras supera el límite configurado", "#{header_end + 4} bytes"))
@@ -183,48 +329,68 @@ read_server_request = (handle: int64_t, config: ServerConfig) -> ServerParseResu
   resto = server_bytes_slice(buffer, header_end + 4, int::try_from(#buffer).value_or(0) - header_end - 4)
   linea = parse_server_request_line(head)
   if linea.is_err()
-    return ServerParseResult( none, linea.error())
+    return server_parse_error(linea.error())
   cabeceras = parse_server_headers(head)
   if cabeceras.is_none()
     return server_parse_error(server_invalid(HttpErrorKind::InvalidRequest, "las cabeceras contienen una línea sin «:», un nombre/valor inválido o una continuación obsoleta", ""))
   cabeceras_validas = cabeceras.value()
 
-  if #cabeceras_validas.get_all("host") != 1
-    return server_parse_error(server_invalid(HttpErrorKind::InvalidRequest, "HTTP/1.1 exige exactamente una cabecera Host", ""))
-  servidor = server_header_host(cabeceras_validas)
-  if servidor.is_empty()
-    return server_parse_error(server_invalid(HttpErrorKind::InvalidRequest, "HTTP/1.1 exige la cabecera Host", ""))
+  hosts = cabeceras_validas.get_all("host")
+  mut servidor = ""
+  if linea.version() == "HTTP/1.1"
+    if #hosts != 1
+      return server_parse_error(server_invalid(HttpErrorKind::InvalidRequest, "HTTP/1.1 exige exactamente una cabecera Host", ""))
+    servidor = server_header_host(cabeceras_validas)
+    if servidor.is_empty()
+      return server_parse_error(server_invalid(HttpErrorKind::InvalidRequest, "HTTP/1.1 exige la cabecera Host", ""))
+  else
+    if #hosts > 1
+      return server_parse_error(server_invalid(HttpErrorKind::InvalidRequest, "HTTP/1.0 no admite varias cabeceras Host", ""))
+    servidor = server_header_host(cabeceras_validas)
+    if servidor.is_empty()
+      servidor = "localhost"
   url = parse_url("http://#{servidor}#{linea.target()}")
   if url.is_err()
     return server_parse_error(server_invalid(HttpErrorKind::InvalidRequest, "el target o el Host no forman una URL HTTP válida", url.error().to_string()))
 
-  transferencia = server_transfer_encoding(cabeceras_validas).to_lower()
-  if transferencia.contains("chunked")
-    return server_parse_error(server_invalid(HttpErrorKind::ChunkedUnsupported, "Transfer-Encoding: chunked no está implementado en este corte", transferencia))
-  if not transferencia.is_empty() and transferencia != "identity"
-    return server_parse_error(server_invalid(HttpErrorKind::InvalidRequest, "Transfer-Encoding no soportado", transferencia))
+  modo = server_transfer_mode(cabeceras_validas)
+  if modo == "invalid"
+    return server_parse_error(server_invalid(HttpErrorKind::InvalidRequest, "Transfer-Encoding no soportado", server_transfer_tokens(cabeceras_validas).join(",")))
+  if modo == "chunked" and linea.version() == "HTTP/1.0"
+    return server_parse_error(server_invalid(HttpErrorKind::ChunkedUnsupported, "chunked requiere HTTP/1.1; HTTP/1.0 no delimita cuerpos así", "Transfer-Encoding: chunked"))
 
   largo = server_content_length(cabeceras_validas)
   if largo == -2
     return server_parse_error(server_invalid(HttpErrorKind::InvalidRequest, "Content-Length no es un entero no negativo o hay valores contradictorios", ""))
-  if not transferencia.is_empty() and largo >= 0
+  if modo != "" and largo >= 0
     return server_parse_error(server_invalid(HttpErrorKind::InvalidRequest, "no se admite Transfer-Encoding junto con Content-Length", ""))
   if largo > max_body
     return server_parse_error(server_invalid(HttpErrorKind::BodyTooLarge, "el cuerpo declarado supera el límite configurado", "#{largo} bytes"))
-  mut cuerpo: vector<uint8_t> = resto
-  if largo > 0
-    while int::try_from(#cuerpo).value_or(0) < largo
+
+  mut cuerpo: vector<uint8_t> = []
+  mut sobrante: vector<uint8_t> = []
+  if modo == "chunked"
+    leido = read_server_chunked_body(handle, config, resto, timeout)
+    if leido.is_err()
+      return server_parse_error(leido.error())
+    cuerpo = leido.value()
+    sobrante = leido.leftover()
+  else if largo > 0
+    mut recibido = resto
+    while int::try_from(#recibido).value_or(0) < largo
       trozo = read_server_stream(handle, SERVER_READ_CHUNK, timeout)
       if trozo.is_err()
         return server_parse_error(trozo.error())
       if trozo.eof()
         return server_parse_error(server_invalid(HttpErrorKind::InvalidRequest, "el par cerró antes de completar Content-Length", ""))
-      cuerpo = server_append_bytes(cuerpo, trozo.value())
-    cuerpo = server_bytes_slice(cuerpo, 0, largo)
+      recibido = server_append_bytes(recibido, trozo.value())
+    cuerpo = server_bytes_slice(recibido, 0, largo)
+    sobrante = server_bytes_slice(recibido, largo, int::try_from(#recibido).value_or(0) - largo)
   else
     cuerpo = vector<uint8_t>[]
+    sobrante = resto
 
-  ServerParseResult(Request(linea.method(), url.value(), cabeceras_validas, Body::Bytes(cuerpo)), none)
+  ServerParseResult(Request(linea.method(), url.value(), cabeceras_validas, Body::Bytes(cuerpo), linea.version()), none, sobrante)
 
 write_server_all = (handle: int64_t, datos: vector<uint8_t>, timeout_ms: int) -> TcpWriteResult
   mut offset = 0
@@ -250,21 +416,52 @@ server_response_has_body = (status: int) -> bool
     return false
   true
 
-server_response_head = (respuesta: Response) -> string
+-- Convierte un cuerpo completo en el wire de `Transfer-Encoding: chunked`.
+-- Se divide en trozos de `SERVER_WRITE_CHUNK` bytes; un cuerpo vacío produce
+-- solo el chunk final. No hay streaming incremental: el cuerpo ya está en
+-- memoria.
+server_chunked_body = (cuerpo: Body) -> vector<uint8_t>
+  datos = body_as_bytes(cuerpo).value_or(vector<uint8_t>[])
+  mut salida = vector<uint8_t>[]
+  total = int::try_from(#datos).value_or(0)
+  mut offset = 0
+  while offset < total
+    mut cantidad = total - offset
+    if cantidad > SERVER_WRITE_CHUNK
+      cantidad = SERVER_WRITE_CHUNK
+    linea = server_hex_text(cantidad) + "\r\n"
+    salida = server_append_bytes(salida, body_as_bytes(Body::Text(linea)).value_or(vector<uint8_t>[]))
+    salida = server_append_bytes(salida, server_bytes_slice(datos, offset, cantidad))
+    salida = server_append_bytes(salida, body_as_bytes(Body::Text("\r\n")).value_or(vector<uint8_t>[]))
+    offset += cantidad
+  salida = server_append_bytes(salida, body_as_bytes(Body::Text("0\r\n\r\n")).value_or(vector<uint8_t>[]))
+  salida
+
+server_response_head = (respuesta: Response, version: string, keep_alive: bool, chunked: bool) -> string
   status = respuesta.status()
   mut razon = respuesta.reason()
   if razon.is_empty()
     razon = "Unknown"
   mut cabeceras = respuesta.headers()
-  cabeceras.set("connection", "close")
+  mut sin_te = cabeceras.remove("transfer-encoding")
   if server_response_has_body(status)
     largo = int::try_from(body_len(respuesta.body())).value_or(0)
-    cabeceras.set("content-length", "#{largo}")
+    if chunked
+      mut puesto_chunked = cabeceras.set("transfer-encoding", "chunked")
+      mut sin_largo = cabeceras.remove("content-length")
+    else
+      mut puesto_largo = cabeceras.set("content-length", "#{largo}")
     if largo > 0 and not cabeceras.has("content-type")
       tipo = body_content_type(respuesta.body())
       if not tipo.is_empty()
-        cabeceras.set("content-type", tipo)
-  mut cabeza = "HTTP/1.1 #{status} #{razon}\r\n"
+        mut puesto_tipo = cabeceras.set("content-type", tipo)
+  else
+    mut sin_largo_vacio = cabeceras.remove("content-length")
+  if keep_alive
+    mut conexion_viva = cabeceras.set("connection", "keep-alive")
+  else
+    mut conexion_cerrada = cabeceras.set("connection", "close")
+  mut cabeza = "#{version} #{status} #{razon}\r\n"
   for entrada in cabeceras.entries()
     cabeza += "#{entrada.name()}: #{entrada.value()}\r\n"
   cabeza += "\r\n"

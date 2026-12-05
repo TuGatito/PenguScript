@@ -8,12 +8,14 @@ HTTP en **PenguScript**. `tinta` es una sola librería con dos capas explícitas
 - **Transporte C++** (`src/cpp.pengu`): cliente bloqueante sobre shims TCP y
   TLS POSIX, y servidor HTTP/1.1 básico sobre un shim POSIX propio. Solo C++.
 
-Este corte es **F11.B.1.2c**. Implementa HTTP/1.1 en claro, TLS cliente y un
-servidor HTTP/1.1 con una conexión por vez, sin servidor TLS, HTTP/2, HTTP/3,
-redirects automáticos, cookies, proxy, pooling, keep-alive real, compresión ni
-chunked. El cliente JavaScript con `fetch`/`Promise`, el event loop del servidor
-y el pool de workers llegan en cortes posteriores; las APIs de servidor no
-existen en JavaScript.
+Este corte es **F11.B.1.2d**. Implementa HTTP/1.1 en claro, TLS cliente y un
+servidor HTTP/1.1 con una conexión por vez, keep-alive secuencial, HTTP/1.0
+mínimo, `Connection: close`, timeout idle, límite de peticiones por conexión y
+chunked de entrada/salida con extensiones y trailers. No hay servidor TLS,
+HTTP/2, HTTP/3, redirects automáticos, cookies, proxy, pooling, event loop,
+pool de workers ni streaming incremental. El cliente JavaScript con
+`fetch`/`Promise` llega en un corte posterior; las APIs de servidor no existen
+en JavaScript.
 
 ## Problema
 
@@ -21,8 +23,9 @@ Una aplicación necesita construir y validar URLs, cabeceras y mensajes HTTP y,
 cuando corre en C++, hacer peticiones reales con timeouts, límites explícitos y
 verificación TLS, o atender peticiones con un handler propio. `tinta` mantiene
 el núcleo de F11.A y añade un cliente mínimo y un servidor básico, verificables
-y sin magia: una conexión por petición/respuesta, `Connection: close` y errores
-estables. No hay ninguna opción para desactivar la verificación del certificado
+y sin magia: keep-alive secuencial con `Connection: close`, timeout idle y
+errores estables. No hay ninguna opción para desactivar la verificación del
+certificado
 ni del nombre, ni un callback C escondido en el servidor.
 
 ## Uso del núcleo
@@ -90,6 +93,8 @@ main = -> void
     resultado = servidor.accept_request(30000)
     if resultado.is_timed_out()
       break
+    if resultado.is_disconnected()
+      continue
     if resultado.is_err()
       servidor.send_response(tinta::server_error_response(resultado.error()))
       continue
@@ -103,12 +108,15 @@ main = -> void
 
 `bind()` liga el listener; con `port = 0` el sistema elige un puerto efímero y
 `local_port()` devuelve el real. `accept_request(timeout_ms)` acepta una
-conexión y lee una petición; `send_response` escribe la respuesta y cierra la
-conexión. Una petición malformada no lanza: el resultado trae un `HttpError` que
+conexión nueva o lee la siguiente petición de una conexión keep-alive;
+`send_response` escribe la respuesta y decide `Connection`, `Content-Length` o
+`Transfer-Encoding: chunked`. El bucle debe tratar `is_disconnected()` como un
+cierre ordenado del par y `is_timed_out()` como plazo vencido, sin fabricar una
+petición. Una petición malformada no lanza: el resultado trae un `HttpError` que
 el handler puede convertir con `server_error_response` (400, 413, 431, 501…) o
 ignorar con su propia respuesta. En este corte no hay TLS servidor ni pool: un
-ClientHello TLS devuelve `tls_unsupported` y `keep_alive` todavía no reutiliza
-la conexión.
+ClientHello TLS devuelve `tls_unsupported` con 400 y el keep-alive se limita a
+peticiones secuenciales, sin pipelining paralelo.
 
 En el monorepo, el ejemplo equivalente usa
 `invoke "../src/cpp"` desde `packages/tinta/examples/client.pengu` y
@@ -156,19 +164,22 @@ de F11.B en
   `body_type_name`, `body_is_blank`, `body_is_empty`, `body_len`,
   `body_as_text`, `body_as_bytes`, `body_bytes_text` y `body_content_type`.
 - `Request`: `request_new`, `request_with_header`, `with_headers`,
-  `with_body`, `method`, `url`, `headers` y `body`.
+  `with_body`, `method`, `url`, `headers`, `body` y `version`. La versión se
+  conserva al copiar con `with_headers`/`with_body`.
 - `Response`: `response_new`, `response_with_header`, `with_headers`,
   `with_body`, `status`, `headers`, `header`, `body`, `text`, `bytes`, `json`,
-  `is_ok`, `error` y `reason`. `json` devuelve texto sin parsear; no hay
-  dependencia de `bruma`.
+  `is_ok`, `error` y `reason`; `response_chunked` marca la respuesta para el
+  wire chunked. `json` devuelve texto sin parsear; no hay dependencia de
+  `bruma`.
 - `HttpErrorKind` / `HttpError`: además de los errores de F11.A, el cliente usa
   `invalid_response`, `invalid_timeout`, `invalid_limit`,
   `tls_handshake_failed`, `certificate_verification`, `hostname_mismatch`,
   `invalid_ca_file`, `invalid_alpn`, `alpn_mismatch`, `tls_backend_failure`,
   `connection_refused`, `dns_failure`, `connect_failed`, `timeout`, `closed`,
-  `io_failure`, `body_too_large`, `header_too_large` y `chunked_unsupported`.
-  `tls_unsupported` se conserva para la capa JavaScript, que no implementa TLS
-  en este corte.
+  `io_failure`, `body_too_large`, `header_too_large` y `chunked_unsupported`
+  (este último solo para una petición chunked HTTP/1.0 del servidor y para la
+  capa JavaScript). `tls_unsupported` se usa también cuando el servidor recibe
+  un ClientHello TLS.
 
 ### Cliente
 
@@ -192,40 +203,47 @@ de F11.B en
 
 ### Servidor
 
-- `server_config()` devuelve `127.0.0.1:8080`, backlog 128, timeout de 30 s,
-  64 KiB de cabeceras, 16 MiB de cuerpo y `keep_alive = false`.
-  `host_name()`, `port()`, `backlog()`, `timeout_ms()`, `max_header_bytes()`,
-  `max_body_bytes()` y `keep_alive()` consultan la configuración; `with_host`,
-  `with_port`, `with_backlog`, `with_timeout`, `with_max_header`,
-  `with_max_body` y `with_keep_alive` devuelven una copia. `port = 0` pide un
-  puerto efímero.
+- `server_config()` devuelve `127.0.0.1:8080`, backlog 128, timeout de E/S de
+  30 s, 64 KiB de cabeceras, 16 MiB de cuerpo, `keep_alive = true`, timeout idle
+  de 60 s y 100 peticiones por conexión. `host_name()`, `port()`, `backlog()`,
+  `timeout_ms()`, `max_header_bytes()`, `max_body_bytes()`, `keep_alive()`,
+  `idle_timeout_ms()` y `max_requests()` consultan la configuración;
+  `with_host`, `with_port`, `with_backlog`, `with_timeout`, `with_max_header`,
+  `with_max_body`, `with_keep_alive`, `with_idle_timeout` y `with_max_requests`
+  devuelven una copia. `port = 0` pide un puerto efímero.
 - `server(config) -> Server`; `bind() -> HttpError?`, `local_port() -> int`,
-  `is_bound()`, `is_closed()` y `last_error()`. El bind valida host, puerto,
-  backlog, timeout y límites antes de abrir el socket; un puerto ocupado
-  devuelve `address_in_use`.
+  `is_bound()`, `is_closed()`, `last_error()` y `requests_on_connection()`. El
+  bind valida host, puerto, backlog, timeout, timeout idle y límites antes de
+  abrir el socket; un puerto ocupado devuelve `address_in_use`.
 - `accept_request(timeout_ms) -> ServerAcceptResult` con `is_ok()`,
-  `is_timed_out()`, `is_err()`, `value() -> Request` y `error()`. Un error de
-  parseo deja la conexión pendiente para responder; un timeout no es un error
-  de transporte.
-- `send_response(response) -> HttpError?` añade `Connection: close` y
-  `Content-Length`, omite el cuerpo en `HEAD`, y cierra la conexión. No envía
-  `Transfer-Encoding`.
+  `is_timed_out()`, `is_disconnected()`, `is_err()`, `value() -> Request` y
+  `error()`. Un error de parseo deja la conexión pendiente para responder; un
+  timeout no es un error de transporte y un cierre ordenado del par se informa
+  con `is_disconnected()`.
+- `send_response(response) -> HttpError?` decide `Connection: keep-alive` o
+  `close` según la petición y la configuración, añade `Content-Length` o
+  `Transfer-Encoding: chunked` (si la respuesta se marcó con
+  `response_chunked`), omite el cuerpo en `HEAD` y cierra la conexión cuando no
+  aplica keep-alive. En una respuesta HTTP/1.0 el chunked se degrada a
+  `Content-Length` porque esa versión no delimita cuerpos así.
 - `Request` del servidor conserva `method()`, `path()`, `query()`,
   `version()`, `headers()` y `body()`. La URL se construye con `Host` y el
   target en forma origen.
 - `server_error_response(error)` usa `server_status_for_error`: 400 por
   defecto, 413 para `body_too_large`, 431 para `header_too_large`, 501 para
-  chunked o método desconocido y 408 para timeout.
+  chunked HTTP/1.0 o método desconocido y 408 para timeout.
 - `close_connection()` cierra solo la conexión pendiente; `close()` cierra
   también el listener y es idempotente.
 
 ## Semántica HTTP/1.1
 
-- Se envía `HTTP/1.1`, `Host`, `Connection: close` y `Content-Length`.
-- Se admite una respuesta con `Content-Length` o delimitada por cierre
-  ordenado. `HEAD`, `204` y `304` no tienen cuerpo.
-- `Transfer-Encoding: chunked` se rechaza con `chunked_unsupported`; no se
-  implementa en este corte.
+- El cliente envía `HTTP/1.1`, `Host`, `Connection: close` y
+  `Content-Length`; abre una conexión por petición.
+- Se admite una respuesta con `Content-Length`, `Transfer-Encoding: chunked` o
+  delimitada por cierre ordenado. `HEAD`, `204` y `304` no tienen cuerpo.
+- Las respuestas chunked aceptan extensiones de chunk y trailers, exigen CRLF
+  y aplican los límites de línea, cuerpo y cabeceras; un chunk malformado es
+  `invalid_response`.
 - Las líneas de estado deben ser `HTTP/1.1 <código>` con un código 200–599.
   Las cabeceras deben usar `CRLF`, tener `:` y pasar la validación de nombre y
   valor del núcleo.
@@ -237,18 +255,26 @@ de F11.B en
 
 En el servidor:
 
-- Solo se acepta `HTTP/1.1` con `METHOD SP /target SP HTTP/1.1` y `Host`
-  obligatorio. Las cabeceras exigen `CRLF`, nombre válido y valor sin CR/LF/NUL.
-- El cuerpo de la petición se delimita con `Content-Length`; no hay cuerpo
-  delimitado por cierre ni `Expect: 100-continue`.
-- `HEAD` devuelve las cabeceras y `Content-Length` de la respuesta, pero no el
-  cuerpo.
-- `Transfer-Encoding: chunked` se rechaza con `chunked_unsupported`; un método
-  desconocido es `unsupported_method`; una petición malformada es
-  `invalid_request`. El handler decide el estado con
-  `server_error_response(error)`.
+- Se acepta `HTTP/1.1` con `METHOD SP /target SP HTTP/1.1` y `Host`
+  obligatorio. También se acepta `HTTP/1.0`, donde `Host` es opcional y la
+  respuesta usa la misma versión. Las cabeceras exigen `CRLF`, nombre válido y
+  valor sin CR/LF/NUL.
+- El cuerpo de la petición se delimita con `Content-Length` o
+  `Transfer-Encoding: chunked`; este último admite extensiones y trailers. No
+  hay cuerpo delimitado por cierre ni `Expect: 100-continue`.
+- En HTTP/1.1 la conexión es keep-alive salvo `Connection: close`; en HTTP/1.0
+  solo si la petición pide `Connection: keep-alive`. El timeout idle y el límite
+  de peticiones por conexión fuerzan el cierre.
+- `HEAD` devuelve las cabeceras y `Content-Length` (o `Transfer-Encoding`) de
+  la respuesta, pero no el cuerpo.
+- Una respuesta marcada con `response_chunked` se serializa con
+  `Transfer-Encoding: chunked`; el cuerpo se codifica completo en memoria. No
+  hay streaming incremental.
+- Un chunk HTTP/1.0 es `chunked_unsupported`; un método desconocido es
+  `unsupported_method`; una petición malformada es `invalid_request`. El
+  handler decide el estado con `server_error_response(error)`.
 - El servidor no ofrece TLS: un ClientHello TLS se detecta y devuelve
-  `tls_unsupported` con estado 400. No hay keep-alive real, redirects, cookies,
+  `tls_unsupported` con estado 400. No hay servidor TLS, redirects, cookies,
   proxy, compresión ni streaming.
 
 ## Frontera nativa
@@ -263,13 +289,15 @@ vive en `server_support.pengu`. Los handles son opacos y se validan en una
 tabla con generación; un handle inventado devuelve `closed` y no se
 desreferencia.
 
-- La capa nativa es POSIX (Linux y macOS). Windows queda fuera de B.1.2c.
+- La capa nativa es POSIX (Linux y macOS). Windows queda fuera de B.1.2d.
 - El paquete declara `[binding.upstreams.openssl]` con OpenSSL 3.0.0 como
   referencia mínima, licencia Apache-2.0 y checksum declarativo; `pengu audit`
   no descarga el upstream. La versión realmente enlazada es la del sistema.
 - `NOTICE` y `licenses/openssl.txt` conservan la atribución de OpenSSL.
 - El servidor no añade upstream: usa sockets del sistema. No hay TLS servidor,
-  hilos, event loop ni pool; una instancia atiende una conexión por vez.
+  hilos, event loop ni pool; una instancia atiende una conexión por vez y
+  reutiliza esa conexión para peticiones secuenciales mientras el keep-alive
+  siga vigente.
 - La API pública no expone `raw<T>`, `unsafe` ni `extern`.
 
 ### Decisión de implementación
@@ -285,14 +313,21 @@ librería criptográfica o fingir que `sello-tls` aplica plazos que no tiene.
 
 ## Límites explícitos
 
-- Una conexión por petición/respuesta, sin keep-alive real ni pool.
+- Una conexión por vez, con keep-alive secuencial; sin pool ni pipelining
+  paralelo. El servidor cierra por `Connection: close`, timeout idle
+  (configurable, 60 s por defecto) o límite de peticiones (100 por defecto).
 - Timeout por operación, configurable con `with_timeout`; máximo 600000 ms.
-  El mismo plazo se aplica a conexión TCP, handshake TLS, lectura y escritura.
+  El mismo plazo se aplica a conexión TCP, handshake TLS, lectura, escritura y
+  aceptación.
 - Cuerpo de respuesta máximo de 16 MiB por defecto; límite configurable.
 - Cabeceras de respuesta máximas de 64 KiB por defecto; límite configurable.
 - En el servidor, 64 KiB de cabeceras y 16 MiB de cuerpo por defecto; ambos
   límites son configurables y se aplican antes de reservar el cuerpo completo.
   Superarlos devuelve `header_too_large`/`body_too_large`.
+- En chunked, la línea de tamaño se limita a 8 KiB, el número de trozos a
+  100000, el cuerpo a `max_body` y los trailers al límite de cabeceras. El
+  tamaño declarado se valida antes de reservar memoria; nunca se trunca en
+  silencio.
 - No hay streaming, backpressure, HTTP/2, HTTP/3, WebSocket, SSE, multipart,
   compresión, cookies, redirects, proxy, mTLS, TLS servidor ni pool de workers.
 - No se promete seguridad sobre el sistema operativo ni sobre OpenSSL.
@@ -320,19 +355,23 @@ pengu audit
 `tests/packages/tinta_client.test.ts` levanta un servidor HTTP/1.1 y dos
 servidores TLS locales (PKI vigente de `sello-tls` y fixture caducada) y cubre
 GET, POST con cuerpo, cabeceras repetidas, estados no 2xx, timeout, conexión
-rechazada, límites de cuerpo/cabeceras, respuesta malformada, chunked
-rechazado, `HEAD`, `OPTIONS`, cierre ordenado, redirect no seguido, SNI, ALPN,
-CA incorrecta, hostname incorrecto, certificado caducado, servidor en claro
-contra HTTPS, `http://` y la ausencia de `unsafe`/`raw` en la API pública.
+rechazada, límites de cuerpo/cabeceras, respuesta malformada, chunked válido
+con extensiones/trailers, chunk malformado y CRLF inválido, `HEAD`, `OPTIONS`,
+cierre ordenado, redirect no seguido, SNI, ALPN, CA incorrecta, hostname
+incorrecto, certificado caducado, servidor en claro contra HTTPS, `http://` y
+la ausencia de `unsafe`/`raw` en la API pública.
 
 `tests/packages/tinta_server.test.ts` compila `examples/server.pengu` y
 `tests/fixtures/server_client.pengu` como binarios separados, arranca el
 servidor en un puerto efímero y comprueba con el cliente nativo método, ruta,
 query, versión, cabeceras, cuerpo, `HEAD`, 404 y 405. Además envía peticiones
-crudas para 400, 413, 431, método desconocido, chunked, un ClientHello TLS, un
-puerto ocupado, el timeout de accept y `E0812` al pedir la capa C++ con
-`--target js`. `tests/server_offline.test.pengu` cubre configuración, bind
-efímero, puerto ocupado, cierre y mapeo de errores sin red.
+crudas para 400, 413, 431, método desconocido, chunked con extensión/trailer,
+chunk y trailer malformados, límites, chunked en HTTP/1.0, respuestas chunked,
+keep-alive, `Connection: close`, peticiones encadenadas, HTTP/1.0, timeout idle,
+límite de peticiones, ClientHello TLS, puerto ocupado, timeout de accept y
+`E0812` al pedir la capa C++ con `--target js`.
+`tests/server_offline.test.pengu` cubre configuración, bind efímero, puerto
+ocupado, cierre y mapeo de errores sin red.
 
 ## Licencia
 

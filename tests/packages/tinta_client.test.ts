@@ -184,7 +184,42 @@ function handle_http(socket: Socket | TLSSocket, sni: string, alpn: string): voi
         return;
       }
       if (target === "/chunked") {
-        socket.end("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n");
+        socket.end(
+          "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n" +
+            "4;ext=uno\r\nhola\r\n0\r\nX-Trailer: uno\r\n\r\n",
+        );
+        return;
+      }
+      if (target === "/chunked-cl") {
+        socket.end(
+          "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 4\r\nConnection: close\r\n\r\n" +
+            "4\r\nhola\r\n0\r\n\r\n",
+        );
+        return;
+      }
+      if (target === "/chunked-bad") {
+        socket.end("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\nZZ\r\n");
+        return;
+      }
+      if (target === "/chunked-bad-crlf") {
+        socket.end("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n4\r\nholaXX");
+        return;
+      }
+      if (target === "/chunked-large") {
+        socket.end("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n64\r\n");
+        return;
+      }
+      if (target === "/chunked-big") {
+        const pieces: string[] = [];
+        const total = 70000;
+        let offset = 0;
+        while (offset < total) {
+          const size = Math.min(16384, total - offset);
+          pieces.push(`${size.toString(16)}\r\n${"a".repeat(size)}\r\n`);
+          offset += size;
+        }
+        pieces.push("0\r\n\r\n");
+        socket.end("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n" + pieces.join(""));
         return;
       }
       if (target.startsWith("/base/items")) {

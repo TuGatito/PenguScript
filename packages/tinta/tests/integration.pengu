@@ -13,7 +13,8 @@ invoke "../src/cpp"
 --
 -- El servidor de fixture es `tests/packages/tinta_client.test.ts`; habla
 -- HTTP/1.1 en claro o TLS con la PKI de `sello-tls` y devuelve respuestas
--- controladas para cada ruta. No hay redirects automáticos ni chunked.
+-- controladas para cada ruta, incluidas respuestas chunked con extensión y
+-- trailer. No hay redirects automáticos.
 
 base_de = (puerto: int) -> string
   "http://127.0.0.1:#{puerto}"
@@ -133,10 +134,32 @@ main = ->
   test::is_true(malformada.is_err())
   test::equal<string>(malformada.error().kind().name(), "invalid_response")
 
-  -- Chunked rechazado explícitamente.
-  chunked = cliente.get("/chunked")
-  test::is_true(chunked.is_err())
-  test::equal<string>(chunked.error().kind().name(), "chunked_unsupported")
+  -- Chunked: extensiones y trailers se ignoran, el cuerpo se decodifica.
+  chunked = cliente.get("/chunked").value()
+  test::equal<int>(chunked.status(), 200)
+  test::equal<string>(chunked.text().value_or(""), "hola")
+  test::equal<string>(chunked.header("transfer-encoding").value_or(""), "chunked")
+
+  -- Si conviven Transfer-Encoding y Content-Length, se decodifica chunked y
+  -- la cabecera Content-Length se conserva visible.
+  chunked_cl = cliente.get("/chunked-cl").value()
+  test::equal<string>(chunked_cl.text().value_or(""), "hola")
+  test::equal<string>(chunked_cl.header("content-length").value_or(""), "4")
+
+  -- Chunk malformado y chunk declarado por encima del límite.
+  chunked_malo = cliente.get("/chunked-bad")
+  test::is_true(chunked_malo.is_err())
+  test::equal<string>(chunked_malo.error().kind().name(), "invalid_response")
+  chunked_crlf = cliente.get("/chunked-bad-crlf")
+  test::is_true(chunked_crlf.is_err())
+  test::equal<string>(chunked_crlf.error().kind().name(), "invalid_response")
+  chunked_limite = tinta::client().with_base_url(base).with_max_body(size_t::from(10)).get("/chunked-large")
+  test::is_true(chunked_limite.is_err())
+  test::equal<string>(chunked_limite.error().kind().name(), "body_too_large")
+
+  -- Cuerpo chunked grande, sin truncar.
+  chunked_grande = cliente.get("/chunked-big").value()
+  test::equal<int>(int::try_from(#chunked_grande.bytes()).value_or(-1), 70000)
 
   -- URL relativa sin base.
   relativa = tinta::client().get("/relativo")
@@ -154,8 +177,7 @@ main = ->
   test::equal<string>(tls.get("/alpn").value().text().value_or(""), "http/1.1")
   test::equal<string>(tls.get("/no-length").value().text().value_or(""), "sin longitud")
   test::equal<int>(tls.get("/status/404").value().status(), 404)
-  test::is_true(tls.get("/chunked").is_err())
-  test::equal<string>(tls.get("/chunked").error().kind().name(), "chunked_unsupported")
+  test::equal<string>(tls.get("/chunked").value().text().value_or(""), "hola")
 
   -- Sin `with_tls`, HTTPS usa el almacén del sistema y falla al verificar una
   -- CA privada; no hay opción para desactivar la verificación.

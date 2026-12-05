@@ -117,6 +117,33 @@ enchanting TcpCloseResult
       assert::fail("TcpCloseResult::error sobre un valor")
     @_error.value()
 
+rune ClientBodyResult
+  _data: vector<uint8_t>
+  _error: HttpError?
+  _ok: bool
+
+  constructor(data: vector<uint8_t>, error: HttpError?, ok: bool)
+    @_data = data
+    @_error = error
+    @_ok = ok
+
+enchanting ClientBodyResult
+  is_ok = -> bool
+    @_ok
+
+  is_err = -> bool
+    not @_ok
+
+  value = -> vector<uint8_t>
+    if not @_ok
+      assert::fail("ClientBodyResult::value sobre un error")
+    @_data
+
+  error = -> HttpError
+    if @_ok
+      assert::fail("ClientBodyResult::error sobre un valor")
+    @_error.value()
+
 rune ClientResult
   _response: Response?
   _error: HttpError?

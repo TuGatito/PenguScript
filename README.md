@@ -151,12 +151,16 @@ OpenSSL 3 con verificación de certificado y nombre siempre activa, SNI, CA del
 sistema o PEM, ALPN y los mismos timeouts y límites. F11.B.1.2c añade un
 servidor HTTP/1.1 básico en C++/POSIX con el shim `tinta_server.c`, modelo
 explícito `bind`/`accept_request`/`send_response`/`close`, una conexión por vez,
-límites 400/413/431, `HEAD` sin cuerpo y chunked rechazado; no hay servidor TLS,
-event loop, pool de workers, HTTP/2, HTTP/3, redirects, cookies, proxy ni
-compresión. `tinta` declara `[binding.upstreams.openssl]` para el TLS nativo.
-`umbral` queda reclasificado como híbrido y conserva su router portable. El
-detalle está en [packages/tinta/README.md](packages/tinta/README.md) y
-[docs/libraries.md](docs/libraries.md#101113-f11b12c--servidor-http11-básico).
+límites 400/413/431 y `HEAD` sin cuerpo. F11.B.1.2d añade keep-alive secuencial,
+HTTP/1.0 mínimo, `Connection: close`, timeout idle, límite de peticiones por
+conexión, chunked de entrada/salida con extensiones y trailers y decodificación
+chunked en el cliente. No hay servidor TLS, event loop, pool de workers,
+streaming incremental, HTTP/2, HTTP/3, redirects, cookies, proxy ni compresión.
+`tinta` declara `[binding.upstreams.openssl]` para el TLS nativo. `umbral` queda
+reclasificado como híbrido y conserva su router portable. El detalle está en
+[packages/tinta/README.md](packages/tinta/README.md),
+[docs/libraries.md](docs/libraries.md#101113-f11b12c--servidor-http11-básico) y
+[docs/libraries.md](docs/libraries.md#101114-f11b12d--keep-alive-y-chunked).
 
 ```sh
 scripts/bench_f10.sh              # los ocho paquetes

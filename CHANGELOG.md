@@ -4,6 +4,54 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 11.B.1.2d: keep-alive y chunked
+
+- **Keep-alive en el servidor**: `accept_request` reutiliza una conexión
+  HTTP/1.1 para la siguiente petición secuencial. `Connection: close` la
+  cierra; HTTP/1.0 solo la conserva con `Connection: keep-alive` explícito.
+  `ServerAcceptResult` añade `is_disconnected()` para distinguir un cierre
+  ordenado del par de un timeout o de un error de parseo. El estado pendiente
+  se conserva entre peticiones, incluido el resto ya leído del socket.
+- **Límites de conexión**: `ServerConfig` añade `idle_timeout_ms` (60 s por
+  defecto) y `max_requests` (100 por defecto), con `with_idle_timeout` y
+  `with_max_requests`. El timeout idle cierra una conexión ociosa sin
+  convertirlo en error de petición; el límite fuerza `Connection: close` en la
+  última respuesta permitida. La configuración por defecto pasa a
+  `keep_alive = true`.
+- **Chunked de entrada**: el parser del servidor acepta
+  `Transfer-Encoding: chunked`, extensiones de chunk y trailers, exige el CRLF
+  de cada trozo y aplica límites de línea, número de trozos, cuerpo y
+  cabeceras de trailer. Un tamaño no hexadecimal, un trailer sin `:`, un
+  cuerpo truncado o un chunk que supera `max_body` devuelve un error estable
+  (400/413/431) sin reservar memoria por el tamaño declarado. HTTP/1.0 con
+  chunked sigue respondiendo `chunked_unsupported` (501).
+- **Chunked de salida**: `response_chunked(response)` marca una respuesta para
+  que `send_response` emita `Transfer-Encoding: chunked`, elimine
+  `Content-Length` y codifique el cuerpo completo en memoria en trozos de
+  16 KiB. `HEAD` conserva las cabeceras chunked y no escribe cuerpo; en
+  HTTP/1.0 la respuesta se degrada a `Content-Length` porque esa versión no
+  delimita cuerpos con chunked. No hay streaming incremental.
+- **Cliente**: `read_response` decodifica respuestas chunked con extensiones,
+  trailers y límites, en lugar de devolver `chunked_unsupported`. Un chunk
+  malformado o truncado es `invalid_response` y un cuerpo por encima de
+  `max_body` es `body_too_large`.
+- **HTTP/1.0 y versiones**: el servidor acepta HTTP/1.0 sin `Host` obligatorio
+  (HTTP/1.1 sí lo exige), responde con la misma versión recibida y conserva
+  `Request.version()` a través de `with_headers`/`with_body`.
+- **Diagnóstico TLS**: un ClientHello TLS se detecta también después de la
+  primera lectura y recibe 400 con `tls_unsupported`; no se cierra la conexión
+  en silencio.
+- **Tests**: se añaden casos de chunked con extensión y trailer, chunk
+  malformado, trailer malformado, límite de cuerpo, chunked en HTTP/1.0,
+  respuesta chunked con `HEAD`, respuesta grande, dos peticiones secuenciales y
+  encadenadas, `Connection: close`, HTTP/1.0 con y sin keep-alive, timeout idle
+  y límite de peticiones por conexión. El cliente cubre chunked con
+  extensiones/trailers, chunk malformado, CRLF inválido y límite.
+- **Documentación**: se actualizan README de `tinta`, `docs/libraries.md`,
+  `docs/javascript.md`, `docs/bindings.md`, `README.md`, API generada, ejemplo
+  del servidor y benchmark. No se implementan B.2/B.3, TLS servidor, event
+  loop, pool de workers, streaming incremental ni HTTP/2/HTTP/3.
+
 ## Fase 11.B.1.2c: servidor HTTP/1.1
 
 - **Servidor nativo en `tinta`**: `packages/tinta` añade `ServerConfig`,

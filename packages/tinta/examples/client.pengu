@@ -3,7 +3,8 @@ invoke "std/os"
 invoke "../src/cpp"
 
 -- Ejemplo del cliente HTTP/1.1 nativo. El servidor debe hablar HTTP/1.1 en
--- claro o TLS; no hay redirects, cookies ni chunked.
+-- claro o TLS; el cliente decodifica respuestas chunked, pero no hay
+-- redirects, cookies ni generación de cuerpos chunked.
 --
 -- Uso:
 --   pengu run examples/client.pengu -- http://127.0.0.1:8080

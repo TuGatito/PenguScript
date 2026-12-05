@@ -1,12 +1,15 @@
 realm tinta
 
--- Servidor HTTP/1.1 básico de `tinta` (F11.B.1.2c).
+-- Servidor HTTP/1.1 de `tinta` (F11.B.1.2c/B.1.2d).
 --
 -- Modelo explícito `accept_request` / `send_response`: el handler vive en
 -- PenguScript, no hay callback C. Una conexión por vez, sin hilos, event loop
--- ni pool; cada respuesta cierra la conexión. `keep_alive` se acepta en la
--- configuración pero todavía no se reutiliza. No hay TLS servidor, HTTP/2,
--- HTTP/3, proxy, cookies, redirects ni compresión.
+-- ni pool. `accept_request` reutiliza una conexión keep-alive para la
+-- siguiente petición secuencial, sin pipelining paralelo, y respeta un timeout
+-- idle y un máximo de peticiones por conexión. `send_response` decide
+-- `Connection`, `Content-Length` o `Transfer-Encoding: chunked`. No hay TLS
+-- servidor, HTTP/2, HTTP/3, proxy, cookies, redirects, compresión ni streaming
+-- incremental.
 
 invoke "std/assert"
 invoke "std/int"
@@ -23,15 +26,23 @@ rune Server
   _local_port: int
   _connection: int64_t
   _pending_head: bool
+  _buffered: vector<uint8_t>
+  _request_version: string
+  _request_keep_alive: bool
+  _request_count: int
   _error: HttpError?
   _closed: bool
 
-  constructor(config: ServerConfig, handle: int64_t, local_port: int, connection: int64_t, pending_head: bool, error: HttpError?, closed: bool)
+  constructor(config: ServerConfig, handle: int64_t, local_port: int, connection: int64_t, pending_head: bool, buffered: vector<uint8_t>, request_version: string, request_keep_alive: bool, request_count: int, error: HttpError?, closed: bool)
     @_config = config
     @_handle = handle
     @_local_port = local_port
     @_connection = connection
     @_pending_head = pending_head
+    @_buffered = buffered
+    @_request_version = request_version
+    @_request_keep_alive = request_keep_alive
+    @_request_count = request_count
     @_error = error
     @_closed = closed
 
@@ -54,6 +65,9 @@ enchanting Server
   has_connection = -> bool
     @_connection != 0
 
+  requests_on_connection = -> int
+    @_request_count
+
   -- Liga el listener. `port == 0` elige un puerto efímero que se consulta con
   -- `local_port()`. Devuelve el error sin lanzar; es idempotente si ya está
   -- ligado.
@@ -75,66 +89,148 @@ enchanting Server
     @_error = none
     none
 
-  -- Espera una conexión y lee exactamente una petición. Un timeout de accept
-  -- devuelve `is_timed_out()` sin error. Un error de parseo (400/413/431,
-  -- chunked, método desconocido o TLS) deja la conexión pendiente para que el
-  -- handler pueda llamar a `send_response` con el estado adecuado.
+  -- Registra una petición ya parseada y decide si la conexión sigue viva.
+  -- HTTP/1.1 usa keep-alive salvo `Connection: close`; HTTP/1.0 solo lo usa
+  -- con `Connection: keep-alive`. El límite de peticiones por conexión fuerza
+  -- el cierre en la última respuesta permitida.
+  mut record_request = (pedido: Request, sobrante: vector<uint8_t>) -> ServerAcceptResult
+    @_pending_head = pedido.method() == Method::Head
+    @_request_version = pedido.version()
+    @_buffered = sobrante
+    @_request_count += 1
+    mut sigue = @_config.keep_alive()
+    if sigue
+      -- `close` gana siempre; en HTTP/1.0 además hace falta pedir keep-alive.
+      if server_header_has_token(pedido.headers(), "connection", "close")
+        sigue = false
+      else if pedido.version() == "HTTP/1.0"
+        sigue = server_header_has_token(pedido.headers(), "connection", "keep-alive")
+    if @_request_count >= @_config.max_requests()
+      sigue = false
+    @_request_keep_alive = sigue
+    ServerAcceptResult(pedido, none, false, false)
+
+  -- Espera una petición. Si hay una conexión keep-alive, lee la siguiente
+  -- petición de esa misma conexión con el timeout idle; si no, acepta una
+  -- conexión nueva. Un timeout devuelve `is_timed_out()`; un cierre ordenado
+  -- del par devuelve `is_disconnected()`. Un error de parseo deja la conexión
+  -- pendiente para que el handler llame a `send_response` con el estado
+  -- adecuado y esa respuesta cierra la conexión.
   mut accept_request = (timeout_ms: int) -> ServerAcceptResult
     if @_closed
-      return ServerAcceptResult( none, HttpError(HttpErrorKind::Closed, "el servidor ya está cerrado", ""), false)
+      return ServerAcceptResult( none, HttpError(HttpErrorKind::Closed, "el servidor ya está cerrado", ""), false, false)
     if @_error.is_some()
-      return ServerAcceptResult( none, @_error, false)
+      return ServerAcceptResult( none, @_error, false, false)
     if @_handle == 0
-      return ServerAcceptResult( none, HttpError(HttpErrorKind::Closed, "el servidor no está ligado", ""), false)
-    cierre = @.close_connection()
-    if cierre.is_some()
-      return ServerAcceptResult( none, cierre, false)
+      return ServerAcceptResult( none, HttpError(HttpErrorKind::Closed, "el servidor no está ligado", ""), false, false)
+    if @_connection != 0
+      @.accept_existing(timeout_ms)
+    else
+      @.accept_new(timeout_ms)
+
+  mut accept_existing = (timeout_ms: int) -> ServerAcceptResult
+    mut limite = @_config.idle_timeout_ms()
+    if timeout_ms < limite
+      limite = timeout_ms
+    if limite <= 0
+      limite = 1
+    parseado = read_server_request(@_connection, @_config, @_buffered, limite)
+    if parseado.is_err()
+      fallo = parseado.error()
+      if fallo.kind() == HttpErrorKind::Timeout
+        @.close_connection()
+        return ServerAcceptResult( none, none, true, false)
+      if fallo.kind() == HttpErrorKind::Closed
+        @.close_connection()
+        return ServerAcceptResult( none, none, false, true)
+      @_buffered = vector<uint8_t>[]
+      @_pending_head = false
+      @_request_keep_alive = false
+      @_request_version = "HTTP/1.1"
+      return ServerAcceptResult( none, fallo, false, false)
+    @.record_request(parseado.value(), parseado.leftover())
+
+  mut accept_new = (timeout_ms: int) -> ServerAcceptResult
     aceptado = accept_server_native(@_handle, timeout_ms)
     if aceptado.is_timed_out()
-      return ServerAcceptResult( none, none, true)
+      return ServerAcceptResult( none, none, true, false)
     if aceptado.is_err()
-      return ServerAcceptResult( none, aceptado.error(), false)
+      return ServerAcceptResult( none, aceptado.error(), false, false)
     @_connection = aceptado.handle()
+    @_buffered = vector<uint8_t>[]
+    @_request_version = "HTTP/1.1"
+    @_request_keep_alive = false
+    @_request_count = 0
     @_pending_head = false
-    parseado = read_server_request(@_connection, @_config)
+    parseado = read_server_request(@_connection, @_config, vector<uint8_t>[], @_config.timeout_ms())
     if parseado.is_err()
-      return ServerAcceptResult( none, parseado.error(), false)
-    pedido = parseado.value()
-    @_pending_head = pedido.method() == Method::Head
-    ServerAcceptResult(pedido, none, false)
+      fallo = parseado.error()
+      if fallo.kind() == HttpErrorKind::Timeout
+        @.close_connection()
+        return ServerAcceptResult( none, none, true, false)
+      if fallo.kind() == HttpErrorKind::Closed
+        @.close_connection()
+        return ServerAcceptResult( none, none, false, true)
+      @_request_keep_alive = false
+      return ServerAcceptResult( none, fallo, false, false)
+    @.record_request(parseado.value(), parseado.leftover())
 
-  -- Serializa y envía una respuesta. Añade `Connection: close` y
-  -- `Content-Length`; en respuestas a `HEAD` no escribe el cuerpo. Cierra la
-  -- conexión después de escribir, haya o no keep-alive configurado.
+  -- Serializa y envía una respuesta. Decide `Connection` según la petición y
+  -- la configuración, añade `Content-Length` o `Transfer-Encoding: chunked`
+  -- según `response_chunked`, omite el cuerpo en `HEAD` y cierra la conexión
+  -- cuando el keep-alive no aplica. El cuerpo chunked se codifica completo en
+  -- memoria; no hay streaming incremental.
   mut send_response = (respuesta: Response) -> HttpError?
     if @_connection == 0
       return HttpError(HttpErrorKind::Closed, "no hay una conexión aceptada pendiente", "")
-    if respuesta.headers().has("transfer-encoding")
+    modo = server_transfer_mode(respuesta.headers())
+    if modo == "invalid"
       @.close_connection()
-      return HttpError(HttpErrorKind::InvalidResponse, "el servidor no envía Transfer-Encoding", "usa Content-Length")
+      return HttpError(HttpErrorKind::InvalidResponse, "Transfer-Encoding no soportado en una respuesta", "solo se admite chunked o identity")
+    mut chunked = modo == "chunked" and server_response_has_body(respuesta.status())
+    if chunked and @_request_version == "HTTP/1.0"
+      -- HTTP/1.0 no delimita cuerpos con chunked. El cuerpo ya está completo
+      -- en memoria, así que se degrada a `Content-Length` en vez de dejar al
+      -- handler sin respuesta.
+      chunked = false
+    keep_alive = @_request_keep_alive
     timeout = @_config.timeout_ms()
-    cabeza = server_response_head(respuesta)
+    cabeza = server_response_head(respuesta, @_request_version, keep_alive, chunked)
     escrito = write_server_text(@_connection, cabeza, timeout)
     if escrito.is_err()
       @.close_connection()
       return escrito.error()
     if server_response_has_body(respuesta.status()) and not @_pending_head
-      datos = body_as_bytes(respuesta.body()).value_or(vector<uint8_t>[])
-      if #datos > 0
+      if chunked
+        datos = server_chunked_body(respuesta.body())
         cuerpo = write_server_all(@_connection, datos, timeout)
         if cuerpo.is_err()
           @.close_connection()
           return cuerpo.error()
+      else
+        datos = body_as_bytes(respuesta.body()).value_or(vector<uint8_t>[])
+        if #datos > 0
+          cuerpo = write_server_all(@_connection, datos, timeout)
+          if cuerpo.is_err()
+            @.close_connection()
+            return cuerpo.error()
+    @_pending_head = false
+    if keep_alive
+      return none
     @.close_connection()
     none
 
-  -- Cierra la conexión pendiente, si existe.
+  -- Cierra la conexión pendiente, si existe, y descarta su estado keep-alive.
   mut close_connection = -> HttpError?
     if @_connection == 0
       return none
     cerrado = close_server_stream(@_connection)
     @_connection = 0
     @_pending_head = false
+    @_buffered = vector<uint8_t>[]
+    @_request_version = "HTTP/1.1"
+    @_request_keep_alive = false
+    @_request_count = 0
     if cerrado.is_err()
       return cerrado.error()
     none
@@ -148,7 +244,7 @@ enchanting Server
     @_closed = true
 
 server = (config: ServerConfig) -> Server
-  Server(config, 0, 0, 0, false, none, false)
+  Server(config, 0, 0, 0, false, vector<uint8_t>[], "HTTP/1.1", false, 0, none, false)
 
 server_default = -> Server
   server(server_config())

@@ -1,10 +1,11 @@
 realm tinta
 
--- Tipos del servidor HTTP/1.1 de `tinta` (F11.B.1.2c).
+-- Tipos del servidor HTTP/1.1 de `tinta` (F11.B.1.2c/B.1.2d).
 --
 -- `ServerConfig` es configuración explícita; `Server` vive en `server.pengu`.
--- Los resultados no lanzan excepciones: un timeout de `accept`, un error de
--- parseo o un fallo de transporte se distinguen sin inventar un `Request`.
+-- Los resultados no lanzan excepciones: un timeout de `accept`, una conexión
+-- que se cierra, un error de parseo o un fallo de transporte se distinguen sin
+-- inventar un `Request`.
 
 invoke "std/assert"
 invoke "std/int"
@@ -16,6 +17,8 @@ const SERVER_DEFAULT_BACKLOG = 128
 const SERVER_DEFAULT_TIMEOUT_MS = 30000
 const SERVER_DEFAULT_MAX_HEADER = 65536
 const SERVER_DEFAULT_MAX_BODY = 16777216
+const SERVER_DEFAULT_IDLE_TIMEOUT_MS = 60000
+const SERVER_DEFAULT_MAX_REQUESTS = 100
 
 rune ServerConfig
   _host: string
@@ -25,8 +28,10 @@ rune ServerConfig
   _max_header: size_t
   _max_body: size_t
   _keep_alive: bool
+  _idle_timeout_ms: int
+  _max_requests: int
 
-  constructor(servidor: string = "127.0.0.1", port: int = 8080, backlog: int = 128, timeout_ms: int = 30000, max_header: size_t = size_t::from(65536), max_body: size_t = size_t::from(16777216), keep_alive: bool = false)
+  constructor(servidor: string = "127.0.0.1", port: int = 8080, backlog: int = 128, timeout_ms: int = 30000, max_header: size_t = size_t::from(65536), max_body: size_t = size_t::from(16777216), keep_alive: bool = true, idle_timeout_ms: int = 60000, max_requests: int = 100)
     @_host = servidor
     @_port = port
     @_backlog = backlog
@@ -34,6 +39,8 @@ rune ServerConfig
     @_max_header = max_header
     @_max_body = max_body
     @_keep_alive = keep_alive
+    @_idle_timeout_ms = idle_timeout_ms
+    @_max_requests = max_requests
 
 enchanting ServerConfig
   host_name = -> string
@@ -54,36 +61,49 @@ enchanting ServerConfig
   max_body_bytes = -> size_t
     @_max_body
 
-  -- Se acepta en la configuración, pero B.1.2c cierra la conexión después de
-  -- cada respuesta. La reutilización queda para B.1.2d/B.3.
+  -- Keep-alive HTTP/1.1 activo por defecto. Una petición HTTP/1.0 solo
+  -- reutiliza la conexión si pide `Connection: keep-alive`.
   keep_alive = -> bool
     @_keep_alive
 
+  idle_timeout_ms = -> int
+    @_idle_timeout_ms
+
+  max_requests = -> int
+    @_max_requests
+
   with_host = (servidor: string) -> ServerConfig
-    ServerConfig(servidor, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive)
+    ServerConfig(servidor, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests)
 
   with_port = (port: int) -> ServerConfig
-    ServerConfig(@_host, port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive)
+    ServerConfig(@_host, port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests)
 
   with_backlog = (backlog: int) -> ServerConfig
-    ServerConfig(@_host, @_port, backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive)
+    ServerConfig(@_host, @_port, backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests)
 
   with_timeout = (timeout_ms: int) -> ServerConfig
-    ServerConfig(@_host, @_port, @_backlog, timeout_ms, @_max_header, @_max_body, @_keep_alive)
+    ServerConfig(@_host, @_port, @_backlog, timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests)
 
   with_max_header = (bytes: size_t) -> ServerConfig
-    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, bytes, @_max_body, @_keep_alive)
+    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, bytes, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests)
 
   with_max_body = (bytes: size_t) -> ServerConfig
-    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, bytes, @_keep_alive)
+    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, bytes, @_keep_alive, @_idle_timeout_ms, @_max_requests)
 
   with_keep_alive = (activo: bool) -> ServerConfig
-    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, activo)
+    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, activo, @_idle_timeout_ms, @_max_requests)
 
--- Configuración por defecto: 127.0.0.1:8080, backlog 128, 30 s, 64 KiB de
--- cabeceras, 16 MiB de cuerpo y sin keep-alive real.
+  with_idle_timeout = (timeout_ms: int) -> ServerConfig
+    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, timeout_ms, @_max_requests)
+
+  with_max_requests = (peticiones: int) -> ServerConfig
+    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, peticiones)
+
+-- Configuración por defecto: 127.0.0.1:8080, backlog 128, 30 s de E/S,
+-- 64 KiB de cabeceras, 16 MiB de cuerpo, keep-alive HTTP/1.1, 60 s de idle y
+-- 100 peticiones por conexión.
 server_config = -> ServerConfig
-  ServerConfig(SERVER_DEFAULT_HOST, SERVER_DEFAULT_PORT, SERVER_DEFAULT_BACKLOG, SERVER_DEFAULT_TIMEOUT_MS, size_t::from(SERVER_DEFAULT_MAX_HEADER), size_t::from(SERVER_DEFAULT_MAX_BODY), false)
+  ServerConfig(SERVER_DEFAULT_HOST, SERVER_DEFAULT_PORT, SERVER_DEFAULT_BACKLOG, SERVER_DEFAULT_TIMEOUT_MS, size_t::from(SERVER_DEFAULT_MAX_HEADER), size_t::from(SERVER_DEFAULT_MAX_BODY), true, SERVER_DEFAULT_IDLE_TIMEOUT_MS, SERVER_DEFAULT_MAX_REQUESTS)
 
 validate_server_config = (config: ServerConfig) -> HttpError?
   if config.host_name().is_empty()
@@ -94,6 +114,10 @@ validate_server_config = (config: ServerConfig) -> HttpError?
     return HttpError(HttpErrorKind::InvalidLimit, "el backlog del servidor debe estar entre 1 y 1024", "#{config.backlog()}")
   if config.timeout_ms() <= 0 or config.timeout_ms() > 600000
     return HttpError(HttpErrorKind::InvalidTimeout, "el timeout del servidor debe estar entre 1 y 600000 ms", "#{config.timeout_ms()}")
+  if config.idle_timeout_ms() <= 0 or config.idle_timeout_ms() > 600000
+    return HttpError(HttpErrorKind::InvalidTimeout, "el timeout idle del servidor debe estar entre 1 y 600000 ms", "#{config.idle_timeout_ms()}")
+  if config.max_requests() <= 0 or config.max_requests() > 1000000
+    return HttpError(HttpErrorKind::InvalidLimit, "el límite de peticiones por conexión debe estar entre 1 y 1000000", "#{config.max_requests()}")
   if config.max_header_bytes() == size_t::from(0)
     return HttpError(HttpErrorKind::InvalidLimit, "el límite de cabeceras debe ser mayor que cero", "0")
   if config.max_body_bytes() == size_t::from(0)
@@ -170,11 +194,13 @@ rune ServerAcceptResult
   _request: Request?
   _error: HttpError?
   _timed_out: bool
+  _disconnected: bool
 
-  constructor(request: Request?, error: HttpError?, timed_out: bool)
+  constructor(request: Request?, error: HttpError?, timed_out: bool, disconnected: bool = false)
     @_request = request
     @_error = error
     @_timed_out = timed_out
+    @_disconnected = disconnected
 
 enchanting ServerAcceptResult
   is_ok = -> bool
@@ -185,6 +211,11 @@ enchanting ServerAcceptResult
 
   is_timed_out = -> bool
     @_timed_out
+
+  -- Una conexión keep-alive se cerró por el par antes de la siguiente
+  -- petición. No es un timeout ni un error: el handler puede volver a aceptar.
+  is_disconnected = -> bool
+    @_disconnected
 
   value = -> Request
     if @_request.is_none()
@@ -237,10 +268,12 @@ enchanting ServerRequestLine
 rune ServerParseResult
   _request: Request?
   _error: HttpError?
+  _leftover: vector<uint8_t>
 
-  constructor(request: Request?, error: HttpError?)
+  constructor(request: Request?, error: HttpError?, leftover: vector<uint8_t> = vector<uint8_t>[])
     @_request = request
     @_error = error
+    @_leftover = leftover
 
 enchanting ServerParseResult
   is_ok = -> bool
@@ -257,9 +290,47 @@ enchanting ServerParseResult
   request = -> Request?
     @_request
 
+  -- Bytes ya leídos del socket que pertenecen a la siguiente petición. El
+  -- servidor los conserva para soportar peticiones encadenadas sin perder
+  -- datos; no se procesan en paralelo.
+  leftover = -> vector<uint8_t>
+    @_leftover
+
   error = -> HttpError
     if @_error.is_none()
       assert::fail("ServerParseResult::error sin error")
+    @_error.value()
+
+rune ServerChunkResult
+  _body: vector<uint8_t>
+  _leftover: vector<uint8_t>
+  _error: HttpError?
+  _ok: bool
+
+  constructor(body: vector<uint8_t>, leftover: vector<uint8_t>, error: HttpError?, ok: bool)
+    @_body = body
+    @_leftover = leftover
+    @_error = error
+    @_ok = ok
+
+enchanting ServerChunkResult
+  is_ok = -> bool
+    @_ok
+
+  is_err = -> bool
+    not @_ok
+
+  value = -> vector<uint8_t>
+    if not @_ok
+      assert::fail("ServerChunkResult::value sobre un error")
+    @_body
+
+  leftover = -> vector<uint8_t>
+    @_leftover
+
+  error = -> HttpError
+    if @_ok
+      assert::fail("ServerChunkResult::error sobre un valor")
     @_error.value()
 
 -- Estado HTTP recomendado para un error de parseo/transporte del servidor.

@@ -16,12 +16,12 @@ rune Request
   _body: Body
   _version: string
 
-  constructor(method: Method, url: Url, headers: Headers, body: Body)
+  constructor(method: Method, url: Url, headers: Headers, body: Body, version: string = "HTTP/1.1")
     @_method = method
     @_url = url
     @_headers = headers
     @_body = body
-    @_version = "HTTP/1.1"
+    @_version = version
 
 rune RequestResult
   _request: Request?
@@ -50,10 +50,10 @@ enchanting RequestResult
 
 enchanting Request
   with_headers = (cabeceras: Headers) -> Request
-    Request(@_method, @_url, cabeceras, @_body)
+    Request(@_method, @_url, cabeceras, @_body, @_version)
 
   with_body = (cuerpo: Body) -> Request
-    Request(@_method, @_url, @_headers, cuerpo)
+    Request(@_method, @_url, @_headers, cuerpo, @_version)
 
   method = -> Method
     @_method
@@ -226,14 +226,14 @@ enchanting Response
     ""
 
 request_new = (method: Method, url: Url) -> Request
-  Request(method, url, headers_new(), Body::Empty)
+  Request(method, url, headers_new(), Body::Empty, "HTTP/1.1")
 
 request_with_header = (base: Request, nombre: string, valor: string) -> RequestResult
   mut cabeceras = base.headers()
   resultado = cabeceras.set(nombre, valor)
   if resultado.is_err()
     return RequestResult( none, resultado.error())
-  RequestResult(Request(base.method(), base.url(), cabeceras, base.body()), none)
+  RequestResult(Request(base.method(), base.url(), cabeceras, base.body(), base.version()), none)
 
 response_new = (status: int) -> ResponseResult
   if status < 100 or status > 599
@@ -246,3 +246,9 @@ response_with_header = (base: Response, nombre: string, valor: string) -> Respon
   if resultado.is_err()
     return ResponseResult( none, resultado.error())
   ResponseResult(Response(base.status(), cabeceras, base.body(), base.error()), none)
+
+-- Marca una respuesta para que el servidor la serialice con
+-- `Transfer-Encoding: chunked`. El cuerpo se mantiene completo en memoria; no
+-- hay streaming incremental. `Content-Length` se elimina en `send_response`.
+response_chunked = (base: Response) -> ResponseResult
+  response_with_header(base, "Transfer-Encoding", "chunked")

@@ -246,9 +246,11 @@ HTTP/1.1 nativo es exclusivo de C++ y se pide con `invoke "tinta/cpp"`. En
 **F11.B.1.2b** ese cliente añade TLS sobre OpenSSL 3, también solo C++. En
 **F11.B.1.2c** la capa C++ añade un servidor HTTP/1.1 básico con el shim POSIX
 `tinta_server.c`; sigue siendo exclusivo de C++ y no tiene callback C ni
-equivalente JavaScript. La capa JS conserva el error `tls_unsupported` del
-núcleo y el cliente JavaScript con `fetch`/`Promise` llegará en un corte
-posterior.
+equivalente JavaScript. **F11.B.1.2d** añade keep-alive secuencial,
+HTTP/1.0 mínimo, timeout idle, límite de peticiones y chunked de entrada/salida
+con extensiones y trailers, todo en la capa C++. La capa JS conserva el error
+`tls_unsupported` del núcleo y el cliente JavaScript con `fetch`/`Promise`
+llegará en un corte posterior.
 
 El servidor HTTP no existe en JavaScript. Las APIs de servidor (`server`,
 `ServerConfig`, `Server` y `accept_request`) responderán `E0812` con una nota
@@ -257,11 +259,14 @@ que indica que el servidor es exclusivo de C++. Cualquier programa que pida
 hay stubs que acepten peticiones falsas ni una emulación de sockets en el
 navegador.
 
-El cliente C++ es bloqueante y el servidor atiende una conexión por vez; cada
-respuesta cierra la conexión. No se añade `async/await` a C++. Las capacidades
-del cliente JS dependerán del host (Node, Bun o navegador) y se documentarán
-como divergencia, no como paridad total. El contrato de F11.B, la matriz de
-paridad y los límites están en
+El cliente C++ es bloqueante y el servidor atiende una conexión por vez, con
+keep-alive secuencial y cierre por `Connection: close`, timeout idle o límite
+de peticiones. No se añade `async/await` a C++. El cliente y el servidor C++
+decodifican y emiten respuestas chunked con extensión y trailer; en JavaScript
+no existe servidor y el cliente `fetch`/`Promise` llegará en un corte
+posterior. Las capacidades del cliente JS dependerán del host (Node, Bun o
+navegador) y se documentarán como divergencia, no como paridad total. El
+contrato de F11.B, la matriz de paridad y los límites están en
 [`docs/libraries.md`](libraries.md#1011-fase-11b--contrato-de-tinta-completa).
 
 ## Opciones

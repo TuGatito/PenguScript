@@ -5,11 +5,12 @@ invoke "std/string"
 invoke "std/time"
 invoke "../src/cpp"
 
--- Benchmark del servidor HTTP/1.1 de `tinta` (F11.B.1.2c).
+-- Benchmark del servidor HTTP/1.1 de `tinta` (F11.B.1.2d).
 --
--- Mide el ciclo accept → parseo → respuesta → cierre para un número fijo de
--- peticiones. El benchmark imprime el puerto y se queda esperando; hay que
--- lanzar un cliente contra ese puerto. No publica cifras universales.
+-- Mide el ciclo accept → parseo → respuesta para un número fijo de peticiones,
+-- con keep-alive HTTP/1.1 y cierre por `Connection: close`, timeout idle o
+-- límite de peticiones. El benchmark imprime el puerto y se queda esperando;
+-- hay que lanzar un cliente contra ese puerto. No publica cifras universales.
 --
 -- Uso:
 --   pengu run benchmarks/server_bench.pengu -- [puerto] [peticiones]
@@ -46,6 +47,8 @@ main = -> void
     resultado = servidor.accept_request(config.timeout_ms())
     if resultado.is_timed_out()
       break
+    if resultado.is_disconnected()
+      continue
     if resultado.is_err()
       servidor.send_response(tinta::server_error_response(resultado.error()))
       atendidas += 1

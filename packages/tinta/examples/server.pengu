@@ -5,14 +5,15 @@ invoke "std/string"
 invoke "std/vector"
 invoke "../src/cpp"
 
--- Ejemplo mínimo del servidor HTTP/1.1 de `tinta` (F11.B.1.2c).
+-- Ejemplo mínimo del servidor HTTP/1.1 de `tinta` (F11.B.1.2c/B.1.2d).
 --
 -- Modelo explícito: `bind`, `accept_request`, `send_response` y `close`. Una
 -- conexión por vez, sin hilos ni pool. El handler vive aquí, en PenguScript;
--- no hay callback C.
+-- no hay callback C. Keep-alive HTTP/1.1, `Connection: close`, HTTP/1.0,
+-- timeout idle, límite de peticiones y respuestas chunked son explícitos.
 --
 -- Uso:
---   pengu run examples/server.pengu -- [puerto] [max_peticiones] [max_header] [max_body] [timeout_ms]
+--   pengu run examples/server.pengu -- [puerto] [max_peticiones] [max_header] [max_body] [timeout_ms] [idle_timeout_ms] [max_requests_por_conexion]
 --
 -- `puerto = 0` pide un puerto efímero. El ejemplo imprime `puerto=<n>` y
 -- hace flush antes de aceptar conexiones, para que un proceso padre pueda
@@ -35,6 +36,17 @@ respuesta_texto = (texto: string) -> tinta::Response
   base = tinta::response_new(200).value()
   con_tipo = tinta::response_with_header(base, "Content-Type", "text/plain; charset=utf-8").value()
   con_tipo.with_body(tinta::text_body(texto))
+
+respuesta_chunked = (texto: string) -> tinta::Response
+  tinta::response_chunked(respuesta_texto(texto)).value()
+
+respuesta_chunked_grande = -> tinta::Response
+  mut texto = ""
+  mut i = 0
+  while i < 4000
+    texto += "0123456789"
+    i += 1
+  respuesta_chunked(texto)
 
 cabeceras_repetidas = -> tinta::Response
   mut cabeceras = tinta::headers_new()
@@ -85,6 +97,14 @@ atender = (pedido: tinta::Request) -> tinta::Response
     if pedido.method() == tinta::Method::Get or pedido.method() == tinta::Method::Head
       return respuesta_texto("hola")
     return metodo_no_permitido("GET, HEAD")
+  if ruta == "/chunked"
+    if pedido.method() == tinta::Method::Get or pedido.method() == tinta::Method::Head
+      return respuesta_chunked("hola chunked")
+    return metodo_no_permitido("GET, HEAD")
+  if ruta == "/chunked-big"
+    if pedido.method() == tinta::Method::Get or pedido.method() == tinta::Method::Head
+      return respuesta_chunked_grande()
+    return metodo_no_permitido("GET, HEAD")
   if ruta == "/status/404"
     return no_encontrado()
   no_encontrado()
@@ -96,6 +116,8 @@ main = -> void
   mut max_header = 65536
   mut max_body = 16777216
   mut timeout_ms = 5000
+  mut idle_timeout_ms = 60000
+  mut max_requests = 100
   if argumentos.size() >= 2
     puerto = argumentos[1].to_int().value_or(8080)
   if argumentos.size() >= 3
@@ -106,11 +128,17 @@ main = -> void
     max_body = argumentos[4].to_int().value_or(16777216)
   if argumentos.size() >= 6
     timeout_ms = argumentos[5].to_int().value_or(5000)
+  if argumentos.size() >= 7
+    idle_timeout_ms = argumentos[6].to_int().value_or(60000)
+  if argumentos.size() >= 8
+    max_requests = argumentos[7].to_int().value_or(100)
 
   mut config = tinta::server_config().with_port(puerto)
   config = config.with_max_header(size_t::from(max_header))
   config = config.with_max_body(size_t::from(max_body))
   config = config.with_timeout(timeout_ms)
+  config = config.with_idle_timeout(idle_timeout_ms)
+  config = config.with_max_requests(max_requests)
   mut servidor = tinta::server(config)
   fallo = servidor.bind()
   if fallo.is_some()
@@ -128,6 +156,8 @@ main = -> void
     if resultado.is_timed_out()
       io::println("accept_timeout")
       break
+    if resultado.is_disconnected()
+      continue
     if resultado.is_err()
       error = resultado.error()
       io::println("request_error=#{error.kind().name()}")

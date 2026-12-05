@@ -3,9 +3,11 @@ realm tinta
 -- Parser y serialización HTTP/1.1 del cliente nativo.
 --
 -- Este módulo no posee sockets: recibe `TcpStream`, construye la petición,
--- lee bytes y valida estado, cabeceras, Content-Length y cuerpo. No implementa
--- chunked, redirects, cookies, proxy ni TLS. Los errores son `HttpError`.
+-- lee bytes y valida estado, cabeceras, Content-Length, Transfer-Encoding
+-- chunked y cuerpo. No implementa redirects, cookies, proxy ni TLS. Los
+-- errores son `HttpError`.
 
+invoke "std/char"
 invoke "std/encoding"
 invoke "std/int"
 invoke "std/string"
@@ -19,6 +21,8 @@ invoke "./tls_native"
 invoke "./stream"
 
 const READ_CHUNK = 8192
+const CHUNK_LINE_LIMIT = 8192
+const MAX_CHUNKS = 100000
 
 client_error = (kind: HttpErrorKind, message: string, detail: string) -> ClientResult
   ClientResult( none, HttpError(kind, message, detail))
@@ -143,6 +147,130 @@ body_expected = (metodo: Method, status: int) -> bool
     return false
   true
 
+find_crlf = (datos: vector<uint8_t>, desde: int) -> int
+  mut i: int = desde
+  mut total: int = int::try_from(#datos).value_or(0)
+  mut limite: int = total - 1
+  mut encontrado: int = -1
+  while i < limite and encontrado < 0
+    if bytes_at(datos, i) == 13 and bytes_at(datos, i + 1) == 10
+      encontrado = i
+    else
+      i += 1
+  encontrado
+
+parse_hex = (texto: string) -> int
+  if texto.is_empty()
+    return -1
+  mut valor = 0
+  for caracter in texto.chars()
+    digito = caracter.hex_value()
+    if digito < 0
+      return -1
+    if valor > 134217727
+      return -1
+    valor = valor * 16 + digito
+  valor
+
+-- Transfer-Encoding admitido en una respuesta: "", "identity", "chunked" o
+-- "invalid". No se acepta gzip/deflate ni chunked seguido de otro coding.
+transfer_mode = (cabeceras: Headers) -> string
+  mut tokens = vector<string>[]
+  for valor in cabeceras.get_all("transfer-encoding")
+    for parte in valor.split(",")
+      token = parte.trim().to_lower()
+      if not token.is_empty()
+        tokens.push(token)
+  if #tokens == 0
+    return ""
+  if #tokens == 1
+    if tokens[0] == "identity"
+      return "identity"
+    if tokens[0] == "chunked"
+      return "chunked"
+  "invalid"
+
+chunked_body_error = (fallo: HttpError) -> ClientBodyResult
+  ClientBodyResult(vector<uint8_t>[], fallo, false)
+
+-- Decodifica un cuerpo chunked completo. Consume extensiones y trailers,
+-- comprueba cada CRLF y aplica el límite antes de reservar cada trozo. El
+-- buffer inicial puede contener ya parte del cuerpo.
+read_chunked_body = (stream: HttpStream, inicial: vector<uint8_t>, max_header: size_t, max_body: size_t, timeout_ms: int) -> ClientBodyResult
+  limite = int::try_from(max_body).value_or(0)
+  limite_cabecera = int::try_from(max_header).value_or(0)
+  mut buffer = inicial
+  mut cuerpo = vector<uint8_t>[]
+  mut trozos = 0
+  while true
+    mut fin = find_crlf(buffer, 0)
+    while fin < 0
+      if int::try_from(#buffer).value_or(0) > CHUNK_LINE_LIMIT
+        return chunked_body_error(HttpError(HttpErrorKind::InvalidResponse, "la línea de tamaño de chunk es demasiado larga", "respuesta chunked"))
+      trozo = stream.read(READ_CHUNK, timeout_ms)
+      if trozo.is_err()
+        return ClientBodyResult(vector<uint8_t>[], trozo.error(), false)
+      if trozo.eof()
+        return chunked_body_error(HttpError(HttpErrorKind::InvalidResponse, "el par cerró antes de terminar un chunk", "respuesta chunked"))
+      buffer = append_bytes(buffer, trozo.value())
+      fin = find_crlf(buffer, 0)
+    if fin > CHUNK_LINE_LIMIT
+      return chunked_body_error(HttpError(HttpErrorKind::InvalidResponse, "la línea de tamaño de chunk es demasiado larga", "#{fin} bytes"))
+    linea = bytes_text_lossless(bytes_slice(buffer, 0, fin))
+    buffer = bytes_slice(buffer, fin + 2, int::try_from(#buffer).value_or(0) - fin - 2)
+    partes = linea.split(";")
+    tamano = parse_hex(partes[0].trim())
+    if tamano < 0
+      return chunked_body_error(HttpError(HttpErrorKind::InvalidResponse, "el tamaño de chunk no es hexadecimal", linea))
+
+    if tamano == 0
+      mut trailers = 0
+      while true
+        mut fin_trailer = find_crlf(buffer, 0)
+        while fin_trailer < 0
+          if trailers + int::try_from(#buffer).value_or(0) > limite_cabecera
+            return chunked_body_error(HttpError(HttpErrorKind::HeaderTooLarge, "los trailers del cuerpo chunked superan el límite", "#{trailers} bytes"))
+          trozo = stream.read(READ_CHUNK, timeout_ms)
+          if trozo.is_err()
+            return ClientBodyResult(vector<uint8_t>[], trozo.error(), false)
+          if trozo.eof()
+            return chunked_body_error(HttpError(HttpErrorKind::InvalidResponse, "el par cerró antes de terminar los trailers", "respuesta chunked"))
+          buffer = append_bytes(buffer, trozo.value())
+          fin_trailer = find_crlf(buffer, 0)
+        linea_trailer = bytes_text_lossless(bytes_slice(buffer, 0, fin_trailer))
+        buffer = bytes_slice(buffer, fin_trailer + 2, int::try_from(#buffer).value_or(0) - fin_trailer - 2)
+        trailers += fin_trailer + 2
+        if trailers > limite_cabecera
+          return chunked_body_error(HttpError(HttpErrorKind::HeaderTooLarge, "los trailers del cuerpo chunked superan el límite", "#{trailers} bytes"))
+        if #linea_trailer == 0
+          break
+        separador = linea_trailer.find(":")
+        if separador.is_none()
+          return chunked_body_error(HttpError(HttpErrorKind::InvalidResponse, "un trailer no tiene «:»", linea_trailer))
+        nombre = linea_trailer.substr(0, separador.value())
+        valor = linea_trailer.substr(separador.value() + 1, #linea_trailer - separador.value() - 1).trim()
+        if not valid_header_name(nombre) or not valid_header_value(valor)
+          return chunked_body_error(HttpError(HttpErrorKind::InvalidResponse, "un trailer tiene nombre o valor inválido", linea_trailer))
+      return ClientBodyResult(cuerpo, none, true)
+
+    if tamano > limite - int::try_from(#cuerpo).value_or(0)
+      return chunked_body_error(HttpError(HttpErrorKind::BodyTooLarge, "el cuerpo chunked supera el límite configurado", "#{tamano} bytes en un chunk"))
+    while int::try_from(#buffer).value_or(0) < tamano + 2
+      trozo = stream.read(READ_CHUNK, timeout_ms)
+      if trozo.is_err()
+        return ClientBodyResult(vector<uint8_t>[], trozo.error(), false)
+      if trozo.eof()
+        return chunked_body_error(HttpError(HttpErrorKind::InvalidResponse, "el par cerró antes de completar un chunk", "respuesta chunked"))
+      buffer = append_bytes(buffer, trozo.value())
+    if bytes_at(buffer, tamano) != 13 or bytes_at(buffer, tamano + 1) != 10
+      return chunked_body_error(HttpError(HttpErrorKind::InvalidResponse, "un chunk no termina en CRLF", "respuesta chunked"))
+    cuerpo = append_bytes(cuerpo, bytes_slice(buffer, 0, tamano))
+    buffer = bytes_slice(buffer, tamano + 2, int::try_from(#buffer).value_or(0) - tamano - 2)
+    trozos += 1
+    if trozos > MAX_CHUNKS
+      return chunked_body_error(HttpError(HttpErrorKind::InvalidResponse, "el cuerpo chunked tiene demasiados trozos", "#{trozos} trozos"))
+  ClientBodyResult(cuerpo, none, true)
+
 host_header = (url: Url) -> string
   mut servidor = url.host_name()
   if url.explicit_port().is_some() and url.port() != default_port(url.scheme())
@@ -210,14 +338,18 @@ read_response = (stream: HttpStream, metodo: Method, max_header: size_t, max_bod
   if cabeceras.is_none()
     return invalid_response("las cabeceras contienen una línea sin «:» o un nombre/valor inválido")
 
-  transferencia = cabeceras.value().get("transfer-encoding").value_or("").to_lower()
-  if transferencia.contains("chunked")
-    return client_error(HttpErrorKind::ChunkedUnsupported, "Transfer-Encoding: chunked no está implementado en este corte", transferencia)
-  if not transferencia.is_empty() and transferencia != "identity"
-    return invalid_response("Transfer-Encoding no soportado: #{transferencia}")
+  modo = transfer_mode(cabeceras.value())
+  if modo == "invalid"
+    return invalid_response("Transfer-Encoding no soportado: #{cabeceras.value().get("transfer-encoding").value_or("")}")
 
   if not body_expected(metodo, status.value())
     return ClientResult(Response(status.value(), cabeceras.value(), Body::Bytes(vector<uint8_t>[]), none), none)
+
+  if modo == "chunked"
+    leido = read_chunked_body(stream, resto, max_header, max_body, timeout_ms)
+    if leido.is_err()
+      return ClientResult( none, leido.error())
+    return ClientResult(Response(status.value(), cabeceras.value(), Body::Bytes(leido.value()), none), none)
 
   largo = content_length_of(cabeceras.value())
   if largo.is_some() and largo.value() < 0

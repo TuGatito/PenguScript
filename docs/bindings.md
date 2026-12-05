@@ -2,8 +2,9 @@
 
 Estado: **F11.B.1.1, metadata multi-upstream implementada en el manifiesto y
 en `pengu audit`; F11.B.1.2a usa sockets del sistema, F11.B.1.2b fija OpenSSL 3
-en `[binding.upstreams.openssl]` para el TLS cliente de `tinta` y F11.B.1.2c
-añade el shim POSIX `tinta_server.c` sin upstream nuevo.**
+en `[binding.upstreams.openssl]` para el TLS cliente de `tinta`, F11.B.1.2c
+añade el shim POSIX `tinta_server.c` y F11.B.1.2d completa el parser HTTP/1.1
+(keep-alive y chunked) sin upstream nuevo.**
 Este documento define qué debe demostrar un binding de PenguScript antes de
 considerarse confiable. No sustituye a `docs/ffi.md`, que explica la mecánica
 de `.d.pengu`, `pengu bindgen` y el codegen; aquí se fija qué se puede
@@ -250,10 +251,13 @@ checksum declarativo que `sello-tls`; no hay árbol vendorizado. F11.B.1.2c
 añade el shim de servidor `tinta_server.c` sobre sockets POSIX: solo liga,
 acepta y transporta bytes, con handles opacos y timeouts. Los `.d.pengu` de los
 tres shims viven en `bindings/tinta/`, se verifican con `pengu bindgen --check`
-y se fijan en `[binding.generated]`. El servidor no añade ningún upstream
-externo: no hay TLS servidor, event loop ni pool. No se publica un checksum
-agregado ni se presenta la capa nativa como código puro. `NOTICE` y
-`licenses/openssl.txt` conservan la atribución de OpenSSL.
+y se fijan en `[binding.generated]`. F11.B.1.2d añade keep-alive secuencial,
+HTTP/1.0 mínimo, timeout idle, límite de peticiones y chunked con extensiones y
+trailers; el parser sigue en PenguScript y el shim C solo transporta bytes. El
+servidor no añade ningún upstream externo: no hay TLS servidor, event loop ni
+pool. No se publica un checksum agregado ni se presenta la capa nativa como
+código puro. `NOTICE` y `licenses/openssl.txt` conservan la atribución de
+OpenSSL.
 
 ## 3. `.d.pengu` reproducible y `bindgen --check`
 
