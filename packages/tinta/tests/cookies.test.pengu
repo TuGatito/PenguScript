@@ -1,0 +1,163 @@
+invoke "std/int"
+invoke "std/string"
+invoke "std/test"
+invoke "std/vector"
+invoke "../src/tinta"
+
+-- Pruebas portables de cookies (F11.B.2c). No abren red: construyen cabeceras
+-- `Set-Cookie` y comprueban parser, matching, expiración y aislamiento de dos
+-- jars. La sesión HTTP real se prueba en `tests/integration.pengu`.
+
+cabecera_de = (valor: string) -> tinta::Headers
+  mut cabeceras = tinta::headers_new()
+  cabeceras.add("Set-Cookie", valor)
+  cabeceras
+
+main = ->
+  ahora = int64_t::from(1000)
+  origen = tinta::url_parse("https://example.com/a/b").value()
+
+  -- Host-only, atributos y valor por defecto del path.
+  cabeceras = cabecera_de("session=abc; Path=/; HttpOnly; SameSite=Lax")
+  mut jar = tinta::cookie_jar_new()
+  test::equal<int>(jar.store_from_response_at(origen, cabeceras, ahora), 1)
+  test::equal<string>(jar.header_for_at(origen, ahora), "session=abc")
+  cookie = jar.get_at("session", ahora).value()
+  test::equal<string>(cookie.name(), "session")
+  test::equal<string>(cookie.value(), "abc")
+  test::equal<string>(cookie.domain(), "example.com")
+  test::equal<string>(cookie.path(), "/")
+  test::is_true(cookie.host_only())
+  test::is_true(cookie.http_only())
+  test::is_false(cookie.secure())
+  test::is_true(cookie.is_session())
+  test::equal<string>(cookie.same_site().name(), "lax")
+  test::equal<size_t>(jar.len_at(ahora), size_t::from(1))
+  test::equal<size_t>(#jar.cookies_at(ahora), size_t::from(1))
+
+  -- Expiración por Max-Age y borrado con Max-Age=0.
+  mut caduca = tinta::cookie_jar_new()
+  test::equal<int>(caduca.store_from_response_at(origen, cabecera_de("a=1; Max-Age=60; Path=/"), ahora), 1)
+  test::equal<string>(caduca.header_for_at(origen, int64_t::from(1059)), "a=1")
+  test::equal<string>(caduca.header_for_at(origen, int64_t::from(1060)), "")
+  test::is_none(caduca.get_at("a", int64_t::from(1060)))
+
+  -- El reloj real también funciona en C++ y JavaScript (now_seconds).
+  mut reloj = tinta::cookie_jar_new()
+  test::equal<int>(reloj.store_from_response(origen, cabecera_de("live=1; Max-Age=60; Path=/")), 1)
+  test::is_true(reloj.header_for(origen).contains("live=1"))
+
+  mut borrado = tinta::cookie_jar_new()
+  borrado.store_from_response_at(origen, cabecera_de("gone=1; Path=/"), ahora)
+  test::equal<string>(borrado.header_for_at(origen, ahora), "gone=1")
+  test::equal<int>(borrado.store_from_response_at(origen, cabecera_de("gone=; Max-Age=0; Path=/"), int64_t::from(1001)), 1)
+  test::equal<string>(borrado.header_for_at(origen, int64_t::from(1001)), "")
+
+  -- Expires RFC 1123 y precedencia de Max-Age.
+  mut fechas = tinta::cookie_jar_new()
+  fechas.store_from_response_at(origen, cabecera_de("e=1; Expires=Wed, 21 Oct 2015 07:28:00 GMT; Path=/"), ahora)
+  test::equal<int64_t>(fechas.get_at("e", ahora).value().expires_at().value(), int64_t::from(1445412480))
+  test::equal<string>(fechas.header_for_at(origen, int64_t::from(1445412479)), "e=1")
+  test::equal<string>(fechas.header_for_at(origen, int64_t::from(1445412480)), "")
+
+  mut precedencia = tinta::cookie_jar_new()
+  precedencia.store_from_response_at(origen, cabecera_de("p=1; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=100; Path=/"), ahora)
+  test::equal<string>(precedencia.header_for_at(origen, int64_t::from(1099)), "p=1")
+  test::equal<string>(precedencia.header_for_at(origen, int64_t::from(1100)), "")
+
+  mut expirada = tinta::cookie_jar_new()
+  expirada.store_from_response_at(origen, cabecera_de("old=1; Path=/"), ahora)
+  expirada.store_from_response_at(origen, cabecera_de("old=; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/"), int64_t::from(1001))
+  test::equal<string>(expirada.header_for_at(origen, int64_t::from(1001)), "")
+
+  -- Dominio: subdominio, host-only, TLD suelto y dominio no relacionado.
+  sub = tinta::url_parse("https://sub.example.com/x").value()
+  otro = tinta::url_parse("https://other.com/x").value()
+  mut dominios = tinta::cookie_jar_new()
+  test::equal<int>(dominios.store_from_response_at(sub, cabecera_de("d=1; Domain=.example.com; Path=/"), ahora), 1)
+  test::equal<string>(dominios.header_for_at(sub, ahora), "d=1")
+  test::equal<string>(dominios.header_for_at(origen, ahora), "d=1")
+  test::equal<string>(dominios.header_for_at(otro, ahora), "")
+  test::is_false(dominios.get_at("d", ahora).value().host_only())
+
+  mut host_only = tinta::cookie_jar_new()
+  host_only.store_from_response_at(origen, cabecera_de("h=1; Path=/"), ahora)
+  test::equal<string>(host_only.header_for_at(sub, ahora), "")
+  test::equal<string>(host_only.header_for_at(origen, ahora), "h=1")
+
+  mut tld = tinta::cookie_jar_new()
+  test::equal<int>(tld.store_from_response_at(origen, cabecera_de("t=1; Domain=com; Path=/"), ahora), 0)
+  test::equal<string>(tld.header_for_at(origen, ahora), "")
+  test::equal<int>(tld.store_from_response_at(origen, cabecera_de("u=1; Domain=other.com; Path=/"), ahora), 0)
+
+  ip = tinta::url_parse("http://127.0.0.1/a").value()
+  mut literal = tinta::cookie_jar_new()
+  test::equal<int>(literal.store_from_response_at(ip, cabecera_de("ip=1; Domain=127.0.0.1; Path=/"), ahora), 1)
+  test::equal<string>(literal.header_for_at(ip, ahora), "ip=1")
+  test::equal<int>(literal.store_from_response_at(ip, cabecera_de("nope=1; Domain=10.0.0.1; Path=/"), ahora), 0)
+
+  -- Path por segmento y path por defecto del directorio.
+  profundo = tinta::url_parse("https://example.com/a/b/c").value()
+  mut paths = tinta::cookie_jar_new()
+  test::equal<int>(paths.store_from_response_at(profundo, cabecera_de("def=1"), ahora), 1)
+  test::equal<string>(paths.get_at("def", ahora).value().path(), "/a/b")
+  test::equal<string>(paths.header_for_at(profundo, ahora), "def=1")
+  test::equal<string>(paths.header_for_at(tinta::url_parse("https://example.com/a/b").value(), ahora), "def=1")
+  test::equal<string>(paths.header_for_at(tinta::url_parse("https://example.com/a").value(), ahora), "")
+  test::equal<string>(paths.header_for_at(tinta::url_parse("https://example.com/a/bc").value(), ahora), "")
+  test::equal<int>(paths.store_from_response_at(profundo, cabecera_de("seg=1; Path=/a"), ahora), 1)
+  test::equal<string>(paths.header_for_at(tinta::url_parse("https://example.com/ab").value(), ahora), "")
+  test::equal<string>(paths.header_for_at(tinta::url_parse("https://example.com/a/b/c").value(), ahora), "def=1; seg=1")
+
+  -- Secure solo se envía por https y no se acepta desde http.
+  http = tinta::url_parse("http://example.com/").value()
+  mut secure = tinta::cookie_jar_new()
+  test::equal<int>(secure.store_from_response_at(origen, cabecera_de("s=1; Secure; Path=/"), ahora), 1)
+  test::equal<string>(secure.header_for_at(origen, ahora), "s=1")
+  test::equal<string>(secure.header_for_at(http, ahora), "")
+  test::equal<int>(secure.store_from_response_at(http, cabecera_de("mal=1; Secure; Path=/"), ahora), 0)
+
+  -- SameSite se conserva tal cual, incluido None explícito.
+  mut sitios = tinta::cookie_jar_new()
+  sitios.store_from_response_at(origen, cabecera_de("lax=1; SameSite=lax; Path=/"), ahora)
+  sitios.store_from_response_at(origen, cabecera_de("strict=1; SameSite=Strict; Path=/"), ahora)
+  sitios.store_from_response_at(origen, cabecera_de("none=1; SameSite=None; Path=/"), ahora)
+  sitios.store_from_response_at(origen, cabecera_de("raro=1; SameSite=otro; Path=/"), ahora)
+  test::equal<string>(sitios.get_at("lax", ahora).value().same_site().name(), "lax")
+  test::equal<string>(sitios.get_at("strict", ahora).value().same_site().name(), "strict")
+  test::equal<string>(sitios.get_at("none", ahora).value().same_site().name(), "none")
+  test::equal<string>(sitios.get_at("raro", ahora).value().same_site().name(), "unspecified")
+
+  -- Varias Set-Cookie, cabeceras malformadas y valores inválidos.
+  mut mezcla = tinta::headers_new()
+  mezcla.add("Set-Cookie", "sin_igual")
+  mezcla.add("Set-Cookie", "bad name=1; Path=/")
+  mezcla.add("Set-Cookie", "=vacio; Path=/")
+  mezcla.add("Set-Cookie", "coma=a,b; Path=/")
+  mezcla.add("Set-Cookie", "ok=1; Path=/")
+  mezcla.add("Set-Cookie", "dos=2; Path=/")
+  mut malformadas = tinta::cookie_jar_new()
+  test::equal<int>(malformadas.store_from_response_at(origen, mezcla, ahora), 2)
+  test::equal<string>(malformadas.header_for_at(origen, ahora), "ok=1; dos=2")
+
+  -- Max-Age inválido se ignora; Expires decide.
+  mut edad_mala = tinta::cookie_jar_new()
+  edad_mala.store_from_response_at(origen, cabecera_de("m=1; Max-Age=abc; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/"), ahora)
+  test::equal<string>(edad_mala.header_for_at(origen, ahora), "")
+
+  -- add, remove, clear y orden por path más largo.
+  mut manual = tinta::cookie_jar_new()
+  manual.add(tinta::Cookie("a", "1", "example.com", "/", none, false, false, tinta::SameSite::Unspecified, true))
+  manual.add(tinta::Cookie("b", "2", "example.com", "/x", none, false, false, tinta::SameSite::Unspecified, true))
+  test::equal<string>(manual.header_for_at(tinta::url_parse("https://example.com/x/y").value(), ahora), "b=2; a=1")
+  test::is_true(manual.remove("a"))
+  test::is_false(manual.remove("a"))
+  manual.clear()
+  test::equal<size_t>(manual.len_at(ahora), size_t::from(0))
+
+  -- Dos jars son valores independientes; no hay estado global.
+  mut uno = tinta::cookie_jar_new()
+  mut dos = tinta::cookie_jar_new()
+  uno.store_from_response_at(origen, cabecera_de("uno=1; Path=/"), ahora)
+  test::equal<string>(uno.header_for_at(origen, ahora), "uno=1")
+  test::equal<string>(dos.header_for_at(origen, ahora), "")

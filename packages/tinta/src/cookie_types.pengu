@@ -1,0 +1,114 @@
+realm tinta
+
+-- Tipos portables de cookies de `tinta` (F11.B.2c).
+--
+-- `SameSite` y `Cookie` no dependen de sockets ni de `extern`. La lógica de
+-- parser, matching de dominio/path y expiración vive en `cookie_support.pengu`;
+-- `CookieJar` vive en `cookies.pengu`. La separación mantiene el codegen C++
+-- ordenado: los métodos de un `rune` solo llaman funciones de módulos
+-- anteriores.
+
+invoke "std/assert"
+invoke "std/int"
+invoke "std/string"
+invoke "./url"
+
+-- `SameSite` de una cookie. `Unspecified` es ausencia del atributo; `None` es
+-- el valor explícito `SameSite=None` (no el opcional del lenguaje).
+omen SameSite
+  Unspecified
+  Lax
+  Strict
+  None
+
+enchanting SameSite
+  name = -> string
+    match @
+      when Unspecified then "unspecified"
+      when Lax then "lax"
+      when Strict then "strict"
+      when None then "none"
+
+rune Cookie
+  _name: string
+  _value: string
+  _domain: string
+  _path: string
+  _expires_at: int64_t?
+  _secure: bool
+  _http_only: bool
+  _same_site: SameSite
+  _host_only: bool
+
+  constructor(name: string, value: string, domain: string, path: string = "/", expires_at: int64_t? = none, secure: bool = false, http_only: bool = false, same_site: SameSite = SameSite::Unspecified, host_only: bool = true)
+    @_name = name
+    @_value = value
+    @_domain = domain
+    @_path = path
+    @_expires_at = expires_at
+    @_secure = secure
+    @_http_only = http_only
+    @_same_site = same_site
+    @_host_only = host_only
+
+enchanting Cookie
+  name = -> string
+    @_name
+
+  value = -> string
+    @_value
+
+  domain = -> string
+    @_domain
+
+  path = -> string
+    @_path
+
+  -- Epoch en segundos. `none` significa cookie de sesión.
+  expires_at = -> int64_t?
+    @_expires_at
+
+  secure = -> bool
+    @_secure
+
+  http_only = -> bool
+    @_http_only
+
+  same_site = -> SameSite
+    @_same_site
+
+  host_only = -> bool
+    @_host_only
+
+  is_session = -> bool
+    @_expires_at.is_none()
+
+  is_expired = (ahora: int64_t) -> bool
+    if @_expires_at.is_none()
+      return false
+    @_expires_at.value() <= int64_t::from(ahora)
+
+  header = -> string
+    @_name + "=" + @_value
+
+  -- Una cookie coincide con una URL si no expiró, el dominio y el path
+  -- encajan y `Secure` solo se envía por https. El matching se implementa aquí
+  -- para no llamar funciones libres del mismo módulo desde un método.
+  matches = (url: Url, ahora: int64_t) -> bool
+    if @.is_expired(ahora)
+      return false
+    if @_secure and url.scheme() != "https"
+      return false
+    if @_host_only
+      if url.host_name() != @_domain
+        return false
+    else if url.host_name() != @_domain and not url.host_name().ends_with("." + @_domain)
+      return false
+    ruta = url.path()
+    if ruta == @_path
+      return true
+    if not ruta.starts_with(@_path)
+      return false
+    if @_path.ends_with("/")
+      return true
+    ruta.substr(#@_path, 1) == "/"

@@ -6,7 +6,8 @@ upstream; F11.B.1.2a completado: cliente HTTP/1.1 nativo sin TLS; F11.B.1.2b
 completado: TLS cliente con OpenSSL; F11.B.1.2c completado: servidor HTTP/1.1
 básico en C++/POSIX; F11.B.1.2d completado: keep-alive y chunked; F11.B.2a
 completado: redirects del cliente; F11.B.2b completado: gzip y deflate en el
-cliente; HTTP/2 y HTTP/3 quedan para
+cliente; F11.B.2c completado: cookies de cliente con `CookieJar` portable y
+`ClientSession`; HTTP/2 y HTTP/3 quedan para
 F11.B.4–F11.B.6**.
 F8 fijó la constitución
 del ecosistema: qué es una librería pura, un binding y una capa híbrida. F10.0
@@ -1260,7 +1261,8 @@ F11.B deberá fijar versión/checksum si introduce un binding.
 ### 10.11 Fase 11.B — contrato de `tinta` completa
 
 Estado: **F11.B.0 completado; F11.B.1.2a, F11.B.1.2b, F11.B.1.2c,
-F11.B.1.2d, F11.B.2a y F11.B.2b implementados**. B.0 fija el contrato, la
+F11.B.1.2d, F11.B.2a, F11.B.2b y F11.B.2c implementados**. B.0 fija el
+contrato, la
 arquitectura,
 la paridad funcional, las licencias y la metadata de `tinta` completa. B.1.2a
 convierte
@@ -1278,11 +1280,13 @@ según 301/302/303/307/308, detección de bucles y límite de saltos. B.2b añad
 compresión de respuesta con zlib: `Accept-Encoding: gzip, deflate` por
 defecto, decodificación gzip y deflate (zlib o crudo), `max_body` aplicado al
 cuerpo descomprimido, verificación CRC/tamaño de gzip y error
-`unsupported_encoding` para codificaciones no soportadas. **No implementa
-cookies, proxy, pooling, streaming incremental, HTTP/2, HTTP/3, WebSocket,
-SSE, servidor TLS, event loop, pool de workers ni compresión de servidor.** El
-núcleo portable de F11.A sigue compilando en C++ y JavaScript; cliente y
-servidor nativos son solo C++.
+`unsupported_encoding` para codificaciones no soportadas. B.2c añade cookies
+de cliente: `Cookie`, `CookieJar` y `SameSite` portables, parser `Set-Cookie`,
+matching de dominio/path/secure, expiración y `ClientSession` nativa con jar
+explícito. **No implementa proxy, pooling, streaming incremental, HTTP/2,
+HTTP/3, WebSocket, SSE, servidor TLS, event loop, pool de workers ni compresión
+de servidor.** El núcleo portable de F11.A sigue compilando en C++ y
+JavaScript; cliente y servidor nativos son solo C++.
 
 #### 10.11.1 Una sola `tinta`, ahora híbrida
 
@@ -1325,7 +1329,7 @@ ecosistema habitual (stdlib más la librería madura de facto), no una única AP
 | SSE | `EventSource`/lectura manual | `sseclient`, lectura manual | Lectura manual de `text/event-stream` | Parser de cliente y helper de servidor | B.5 |
 | Streaming | `Readable`/`Writable` y `fetch` streams | `io`/async iterables | `io.Reader`/`io.Writer` | Cuerpos de petición y respuesta por bloques | B.2/B.3 |
 | Backpressure | Streams con `highWaterMark` | `asyncio` y `io` | `io.Reader`/`Writer`; el bloqueo es explícito | Agua alta/baja, `WouldBlock`, sin colas ilimitadas | B.2–B.5 |
-| Cookies | `undici`/`tough-cookie` | `http.cookiejar`, `httpx` | `net/http/cookiejar` | `Cookie`, `CookieJar` y política explícita | B.2 |
+| Cookies | `undici`/`tough-cookie` | `http.cookiejar`, `httpx` | `net/http/cookiejar` | `Cookie`, `CookieJar` y política explícita | B.2c |
 | Redirects | `undici`/`fetch` con `redirect` | `urllib` y `httpx` | `Client.CheckRedirect` | Política configurable, límite y método preservado según 301/302/303/307/308 | B.2a |
 | Proxy | `ProxyAgent` de undici | `httpx`/`urllib` | `http.Transport.Proxy` | Proxy HTTP y túnel `CONNECT`; `NO_PROXY` explícito, sin magia | B.2 |
 | Compresión | gzip/deflate; Brotli y Zstd por ecosistema | gzip/deflate; Brotli y Zstd por ecosistema | gzip; Brotli/Zstd por ecosistema | gzip y deflate obligatorios; Brotli y Zstd opcionales | B.2b/B.6 |
@@ -1370,7 +1374,7 @@ el cliente JS en un navegador—, `tinta` documenta la divergencia en
 | --- | --- | --- |
 | B.0 | Este contrato, la matriz, la política de licencias, el diseño multi-upstream y los tests documentales | Sin transporte, sin código nativo, sin cambio de manifiesto y sin diagnósticos nuevos |
 | B.1 | Esqueleto híbrido de `tinta` y primer cliente HTTP/1.1: `kind = "hybrid"`, `[targets.cpp]`/`[targets.js]`, shim TCP POSIX, metadata multi-upstream cuando haya upstream | B.1.1 cierra la metadata; B.1.2a entrega cliente HTTP/1.1 en claro con tests locales; B.1.2b añade TLS cliente con OpenSSL 3, timeouts, SNI y verificación obligatoria; B.1.2c entrega un servidor HTTP/1.1 básico, una conexión por vez, sin TLS servidor ni pool; B.1.2d añade keep-alive secuencial, HTTP/1.0, timeout idle, límite de peticiones y chunked con extensiones y trailers. El núcleo F11.A sigue pasando en C++ y JS |
-| B.2 | Cliente HTTP/1.1 real: DNS, TCP, TLS, llhttp, redirects, cookies, proxy, pool, gzip/deflate y streaming de respuesta. B.2a entrega redirects; B.2b entrega gzip/deflate; cookies, proxy, pool y streaming quedan fuera de este corte | Pruebas locales de cliente, backpressure, timeouts, certificados, proxy y límites; paridad JS documentada |
+| B.2 | Cliente HTTP/1.1 real: DNS, TCP, TLS, llhttp, redirects, cookies, proxy, pool, gzip/deflate y streaming de respuesta. B.2a entrega redirects; B.2b entrega gzip/deflate; B.2c entrega cookies; proxy, pool y streaming quedan fuera de este corte | Pruebas locales de cliente, backpressure, timeouts, certificados, proxy y límites; paridad JS documentada |
 | B.3 | Servidor HTTP/1.1: event loop, pool de workers, routing con `umbral`, cuerpo por bloques, límites y graceful shutdown | Servidor local bajo carga, 404/405, drenaje, cancelación y ausencia de fugas; el keep-alive secuencial ya está en B.1.2d; E0812 en JS |
 | B.4 | HTTP/2 cliente y servidor con nghttp2: ALPN, multiplexación, flow control, trailers y h2c explícito | Interoperabilidad con un servidor/cliente de referencia, límites de streams y pruebas de flujo |
 | B.5 | WebSocket, SSE, multipart y streaming bidireccional con backpressure | Handshake, frames, fragmentación, cierre, reconexión SSE, multipart adversarial y límites |
@@ -1397,7 +1401,7 @@ F11.A. Ninguna firma de esta sección se anuncia como disponible hasta su corte.
 | `ServerConfig` | `rune` con bind, TLS, protocolos, workers y límites | `default()`, `bind(string, int)`, `with_tls(ServerTlsOptions)`, `with_workers(int)`, `with_limits(Limits)`, `with_protocols(Protocols)`, `with_graceful(ShutdownOptions)` |
 | `ConnectionInfo` | `rune` con par, TLS, protocolo y SNI | `peer_addr()`, `local_addr()`, `protocol()`, `tls_version()`, `sni()`, `alpn()`, `is_secure()` |
 | `TlsOptions` / `ServerTlsOptions` | `rune` con CA, certificado, clave y mTLS | `system_roots()`, `with_ca_file(string)`, `with_client_identity(string, string)`, `with_min_version(TlsVersion)`; el servidor añade `with_certificate(string, string)`, `with_client_auth(ClientAuth)` |
-| `Cookie` / `CookieJar` | `rune` con pares y política | `cookie_parse(string) -> Cookie?`, `CookieJar::new()`, `add(Cookie)`, `get(string)`, `remove(string)`, `clear()`, `cookies()` |
+| `Cookie` / `CookieJar` | `rune` con pares y política | `cookie_jar_new()`, `CookieJar::add(Cookie)`, `get(string)`, `remove(string)`, `clear()`, `cookies()`, `header_for(url)`, `store_from_response(url, headers)`; `ClientSession` añade `add_cookie`, `remove_cookie`, `clear_cookies` y `cookie_header` |
 | `Proxy` | `omen` con `None`, `Http(Url)`, `Https(Url)`, `NoProxy(vector<string>)` | `proxy_from_env()` solo si el usuario lo pide; no hay lectura implícita |
 | `RedirectPolicy` | `omen` con `None`, `Manual`, `Follow(int)` | `follow(int)` acota el número de saltos entre 1 y 20; el valor por defecto es 10. Implementado en B.2a para el cliente C++ |
 | `Compression` | `omen` con `Identity`, `Gzip`, `Deflate`, `Brotli`, `Zstd` | `name()`, `is_required()`, `is_optional()` |
@@ -1853,6 +1857,76 @@ servidor ni cambios de protocolo.
   204 sin cuerpo, cabecera manual y todos los errores estables. El shim compila
   con `-Wall -Wextra -Werror`, se mide su ABI y `pengu audit`/`pengu bindgen
   --check` cierran la puerta.
+
+#### 10.11.17 F11.B.2c — cookies del cliente
+
+B.2c entrega cookies HTTP de cliente. No añade proxy, `CONNECT`, pooling,
+streaming, compresión de servidor ni cambios de protocolo, y no crea un jar
+global.
+
+- **API portable:** `SameSite` es un `omen` con `Unspecified`, `Lax`, `Strict`
+  y `None`. `Cookie` contiene nombre, valor, dominio, path, `expires_at`
+  (epoch en segundos o `none` para cookie de sesión), `Secure`, `HttpOnly`,
+  `SameSite` y el flag interno `host_only`. `CookieJar` es un valor con
+  `add`, `get`, `remove`, `clear`, `cookies`, `header_for(url)`,
+  `store_from_response(url, headers)` y variantes `*_at(..., ahora)` para
+  pruebas deterministas. `cookie_jar_new()` construye un jar vacío. Los tipos
+  y el jar compilan en C++ y JavaScript; no usan `extern`, `raw<T>` ni
+  `unsafe`.
+- **Parser `Set-Cookie`:** acepta `Domain`, `Path`, `Expires` (RFC 1123),
+  `Max-Age`, `Secure`, `HttpOnly` y `SameSite`. `Max-Age` prevalece sobre
+  `Expires`; un `Max-Age` no positivo o un `Expires` pasado elimina la cookie
+  existente con la misma identidad (nombre, dominio, path). Un nombre, valor o
+  dominio inválido, una cabecera sin `=` o un `Secure` emitido por http se
+  ignoran sin romper la respuesta ni las demás `Set-Cookie`.
+- **Dominio:** sin `Domain` la cookie es host-only y solo se envía al host que
+  la emitió. Con `Domain` se acepta el host exacto o un subdominio; se
+  rechazan dominios de una sola etiqueta, TLD sueltos, dominios no relacionados
+  y dominios sobre un host IP que no coincidan exactamente. El punto inicial
+  se normaliza. **No se implementa una lista de sufijos públicos**: la regla
+  conservadora de dos etiquetas no sustituye a la PSL.
+- **Path y `Secure`:** sin `Path` se usa el directorio de la URL que emitió la
+  cookie; un `Path` que no empieza por `/` también cae en ese valor por
+  defecto. El matching es por segmento (`/a` cubre `/a/b`, no `/ab`). Una
+  cookie `Secure` solo se envía por https y no se almacena si llega por http.
+  `HttpOnly` y `SameSite` se conservan como metadatos; `tinta` no ejecuta
+  JavaScript, así que `HttpOnly` no cambia el envío HTTP.
+- **`ClientSession`:** `client_session(client)` y
+  `client_session_with(client, jar)` construyen una sesión con jar propio.
+  `Client` sigue siendo el cliente sin estado. `ClientSession` expone
+  `client()`, `jar()`, `cookies()`, `cookie_header(target)`, `with_client`,
+  `with_jar`, `add_cookie`, `remove_cookie`, `clear_cookies`, `close` y las
+  mismas peticiones (`request`, `send`, `get`, `post`, `put`, `patch`,
+  `delete`, `head`, `options`) que `Client`, pero como métodos `mut` porque
+  actualizan el jar. Dos sesiones no comparten cookies.
+- **Envío y redirects:** cada petición construye `Cookie` con las cookies del
+  jar que casan con la URL, ordenadas por path más largo. Se guardan las
+  `Set-Cookie` de todos los saltos, no solo del final. Al cambiar de origen se
+  descarta la cookie manual del usuario, pero el jar vuelve a decidir por
+  dominio: una cookie host-only no viaja a otro host y una cookie de dominio
+  solo viaja a su dominio o subdominios. Las cookies no se separan por puerto,
+  igual que en HTTP.
+- **Cookie manual:** una cabecera `Cookie` puesta por el usuario se conserva si
+  no hay jar. Con jar se combina con la del jar sin repetir nombres; si hay
+  conflicto, gana la manual. El valor se elimina solo en un redirect
+  cross-origin.
+- **Errores:** no se añade ningún `HttpErrorKind`. Una cookie malformada no es
+  un error de transporte; el parser la ignora. No hay excepciones ni estado
+  global.
+- **Fuera de B.2c:** proxy, `CONNECT`, pooling, streaming, cookies de
+  servidor, PSL, partición por sitio (`SameSite` no se aplica porque no hay
+  navegador), `Partitioned`, `Priority`, prefijos `__Host-`/`__Secure-`,
+  persistencia en disco, HTTP/2, HTTP/3 y B.2d/B.3–B.6. No se implementa
+  compresión de servidor ni de peticiones.
+- **Cierre:** `packages/tinta/tests/cookies.test.pengu` cubre host-only, dominio,
+  subdominio, path, `Secure`, `HttpOnly`, `SameSite`, `Expires`, `Max-Age`,
+  borrado, valores malformados, múltiples `Set-Cookie`, orden por path y dos
+  jars independientes en C++ y JavaScript. `tests/integration.pengu` y
+  `tests/packages/tinta_client.test.ts` levantan servidores HTTP y TLS locales
+  y comprueban que la siguiente petición envía la cookie, que dos sesiones no
+  la comparten, la cookie manual, path, expiración, borrado, dominio no
+  relacionado, redirect con `Set-Cookie`, cross-origin sin filtrado y
+  `Secure` solo por https.
 
 ## 11. Roadmap
 

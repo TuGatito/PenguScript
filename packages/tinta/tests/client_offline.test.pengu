@@ -88,3 +88,18 @@ main = ->
   cliente.close()
   test::is_true(cliente.is_closed())
   test::equal<string>(cliente.get("http://127.0.0.1/").error().kind().name(), "closed")
+
+  -- La sesión posee su jar: añadir, consultar, borrar y cerrar.
+  mut sesion = tinta::client_session(base)
+  test::is_false(sesion.is_closed())
+  test::equal<size_t>(#sesion.cookies(), size_t::from(0))
+  sesion.add_cookie(tinta::Cookie("a", "1", "example.com", "/", none, false, false, tinta::SameSite::Unspecified, true))
+  test::equal<size_t>(#sesion.cookies(), size_t::from(1))
+  test::equal<string>(sesion.cookie_header("http://example.com/x"), "a=1")
+  test::is_true(sesion.remove_cookie("a"))
+  test::is_false(sesion.remove_cookie("a"))
+  sesion.clear_cookies()
+  test::equal<size_t>(#sesion.cookies(), size_t::from(0))
+  sesion.close()
+  test::is_true(sesion.is_closed())
+  test::equal<string>(sesion.get("http://127.0.0.1/").error().kind().name(), "closed")

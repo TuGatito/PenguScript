@@ -1,0 +1,302 @@
+realm tinta
+
+-- Parser y matching de cookies de `tinta` (F11.B.2c).
+--
+-- Este módulo no posee estado: recibe una cabecera `Set-Cookie` y una URL, y
+-- devuelve una `Cookie` o `none`. `cookies.pengu` usa estas funciones desde
+-- `CookieJar`. No hay lista de sufijos públicos: se rechaza un dominio de una
+-- sola etiqueta, un TLD suelto o un dominio no relacionado con el origen.
+
+invoke "std/char"
+invoke "std/int"
+invoke "std/string"
+invoke "std/vector"
+invoke "./base"
+invoke "./headers"
+invoke "./url"
+invoke "./cookie_types"
+
+same_site_from_text = (texto: string) -> SameSite
+  normal = texto.trim().to_lower()
+  if normal == "lax"
+    return SameSite::Lax
+  if normal == "strict"
+    return SameSite::Strict
+  if normal == "none"
+    return SameSite::None
+  SameSite::Unspecified
+
+-- Valor de cookie RFC 6265: visible ASCII, sin `;`, `,`, comillas ni barra
+-- invertida. Se aceptan comillas envolventes y se eliminan antes de validar.
+cookie_value_text = (texto: string) -> string?
+  mut valor = texto.trim()
+  if #valor >= 2 and valor.starts_with("\"") and valor.ends_with("\"")
+    valor = valor.substr(1, #valor - 2)
+  for caracter in valor.chars()
+    codigo = caracter.code()
+    if codigo < 32 or codigo > 126
+      return none
+    if caracter == ';' or caracter == ',' or caracter == '"' or caracter == '\\'
+      return none
+  valor
+
+-- Path por defecto de RFC 6265: el directorio de la ruta de la petición.
+default_cookie_path = (ruta: string) -> string
+  if ruta.is_empty() or not ruta.starts_with("/")
+    return "/"
+  posicion = ruta.rfind("/")
+  if posicion.is_none() or posicion.value() == 0
+    return "/"
+  ruta.substr(0, posicion.value())
+
+-- Dominio de cookie: el host exacto o un subdominio suyo. El path se resuelve
+-- en `Cookie.matches` (`cookie_types.pengu`) para no llamar funciones libres
+-- desde un método del mismo módulo.
+
+domain_matches_host = (servidor: string, dominio: string) -> bool
+  if servidor == dominio
+    return true
+  servidor.ends_with("." + dominio)
+
+is_ipv4_literal = (texto: string) -> bool
+  partes = texto.split(".")
+  if #partes != 4
+    return false
+  for parte in partes
+    valor = parte.to_int()
+    if valor.is_none()
+      return false
+    if valor.value() < 0 or valor.value() > 255
+      return false
+  true
+
+is_ip_literal = (texto: string) -> bool
+  texto.contains(":") or is_ipv4_literal(texto)
+
+valid_cookie_domain = (dominio: string) -> bool
+  if dominio.is_empty()
+    return false
+  if dominio.contains("..")
+    return false
+  -- Sin lista de sufijos públicos: al menos dos etiquetas. Un TLD suelto no
+  -- puede ser el dominio de una cookie.
+  if not dominio.contains(".")
+    return false
+  for etiqueta in dominio.split(".")
+    if etiqueta.is_empty()
+      return false
+    if etiqueta.starts_with("-") or etiqueta.ends_with("-")
+      return false
+    for caracter in etiqueta.chars()
+      if not caracter.is_alphanumeric() and caracter != '-'
+        return false
+  true
+
+normalize_cookie_domain = (texto: string) -> string
+  mut dominio = texto.trim().to_lower()
+  while dominio.starts_with(".")
+    dominio = dominio.substr(1, #dominio - 1)
+  while dominio.ends_with(".")
+    dominio = dominio.substr(0, #dominio - 1)
+  dominio
+
+domain_allowed_for_origin = (origen: Url, dominio: string) -> bool
+  if not valid_cookie_domain(dominio)
+    return false
+  servidor = origen.host_name()
+  if is_ip_literal(servidor)
+    return dominio == servidor
+  domain_matches_host(servidor, dominio)
+
+-- Meses de RFC 1123. No se aceptan nombres localizados.
+month_from_name = (texto: string) -> int?
+  normal = texto.trim().to_lower()
+  if normal == "jan"
+    return 1
+  if normal == "feb"
+    return 2
+  if normal == "mar"
+    return 3
+  if normal == "apr"
+    return 4
+  if normal == "may"
+    return 5
+  if normal == "jun"
+    return 6
+  if normal == "jul"
+    return 7
+  if normal == "aug"
+    return 8
+  if normal == "sep"
+    return 9
+  if normal == "oct"
+    return 10
+  if normal == "nov"
+    return 11
+  if normal == "dec"
+    return 12
+  none
+
+is_leap_year = (anio: int) -> bool
+  (anio % 4 == 0 and anio % 100 != 0) or anio % 400 == 0
+
+days_in_month = (anio: int, mes: int) -> int
+  if mes == 2
+    if is_leap_year(anio)
+      return 29
+    return 28
+  if mes == 4 or mes == 6 or mes == 9 or mes == 11
+    return 30
+  31
+
+valid_http_date = (anio: int, mes: int, dia: int, hora: int, minuto: int, segundo: int) -> bool
+  if anio < 1601 or anio > 9999
+    return false
+  if mes < 1 or mes > 12
+    return false
+  if dia < 1 or dia > days_in_month(anio, mes)
+    return false
+  if hora < 0 or hora > 23
+    return false
+  if minuto < 0 or minuto > 59
+    return false
+  if segundo < 0 or segundo > 59
+    return false
+  true
+
+-- Días desde 1970-01-01 con el algoritmo civil de Hinnant. Los años de una
+-- cookie son positivos, así que la división truncada hacia cero coincide con
+-- la división entera de fecha.
+days_from_civil = (anio: int, mes: int, dia: int) -> int64_t
+  mut y = anio
+  if mes <= 2
+    y -= 1
+  era = y / 400
+  yoe = y - era * 400
+  mp = (mes + 9) % 12
+  doy = (153 * mp + 2) / 5 + dia - 1
+  doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+  int64_t::from(era * 146097 + doe - 719468)
+
+parse_http_date = (texto: string) -> int64_t?
+  partes = texto.trim().split_whitespace()
+  mut inicio = 0
+  if #partes >= 5 and partes[0].ends_with(",")
+    inicio = 1
+  if #partes - inicio < 4
+    return none
+  if #partes - inicio > 5
+    return none
+  dia = partes[inicio].to_int()
+  mes = month_from_name(partes[inicio + 1])
+  anio = partes[inicio + 2].to_int()
+  if dia.is_none() or mes.is_none() or anio.is_none()
+    return none
+  if #partes - inicio == 5
+    zona = partes[inicio + 4].to_lower()
+    if zona != "gmt" and zona != "utc"
+      return none
+  reloj = partes[inicio + 3].split(":")
+  if #reloj != 3
+    return none
+  hora = reloj[0].to_int()
+  minuto = reloj[1].to_int()
+  segundo = reloj[2].to_int()
+  if hora.is_none() or minuto.is_none() or segundo.is_none()
+    return none
+  if not valid_http_date(anio.value(), mes.value(), dia.value(), hora.value(), minuto.value(), segundo.value())
+    return none
+  dias = days_from_civil(anio.value(), mes.value(), dia.value())
+  dias * int64_t::from(86400) + int64_t::from(hora.value() * 3600 + minuto.value() * 60 + segundo.value())
+
+-- Parser de `Set-Cookie`. Devuelve `none` si el nombre, el valor, el dominio o
+-- el origen no son válidos. Una cookie `Secure` emitida por http se rechaza.
+-- Un `Expires` malformado se ignora y la cookie queda de sesión; un
+-- `Max-Age` no positivo produce una cookie ya expirada para que el jar la
+-- elimine. Los atributos desconocidos se ignoran.
+parse_set_cookie = (texto: string, origen: Url, ahora: int64_t) -> Cookie?
+  partes = texto.split(";")
+  if #partes == 0
+    return none
+  par = partes[0].trim()
+  separador_inicial = par.find("=")
+  if separador_inicial.is_none()
+    return none
+  nombre = par.substr(0, separador_inicial.value()).trim()
+  valor_bruto = par.substr(separador_inicial.value() + 1, #par - separador_inicial.value() - 1).trim()
+  if not valid_header_name(nombre)
+    return none
+  valor = cookie_value_text(valor_bruto)
+  if valor.is_none()
+    return none
+  valor_limpio = valor.value()
+  mut dominio = ""
+  mut tiene_dominio = false
+  mut camino = ""
+  mut tiene_camino = false
+  mut expira: int64_t? = none
+  mut max_age: int? = none
+  mut secure = false
+  mut http_only = false
+  mut same_site = SameSite::Unspecified
+  mut i = 1
+  while i < #partes
+    atributo = partes[i].trim()
+    if not atributo.is_empty()
+      separador = atributo.find("=")
+      mut nombre_atributo = atributo
+      mut valor_atributo = ""
+      if separador.is_some()
+        nombre_atributo = atributo.substr(0, separador.value()).trim()
+        valor_atributo = atributo.substr(separador.value() + 1, #atributo - separador.value() - 1).trim()
+      normal = nombre_atributo.to_lower()
+      if normal == "domain"
+        dominio = normalize_cookie_domain(valor_atributo)
+        tiene_dominio = true
+      else if normal == "path"
+        camino = valor_atributo
+        tiene_camino = true
+      else if normal == "expires"
+        fecha = parse_http_date(valor_atributo)
+        if fecha.is_some()
+          expira = fecha
+      else if normal == "max-age"
+        segundos = valor_atributo.to_int()
+        if segundos.is_some()
+          max_age = segundos
+      else if normal == "secure"
+        secure = true
+      else if normal == "httponly"
+        http_only = true
+      else if normal == "samesite"
+        same_site = same_site_from_text(valor_atributo)
+    i += 1
+  if secure and origen.scheme() != "https"
+    return none
+  mut host_only = true
+  mut dominio_final = origen.host_name()
+  if tiene_dominio
+    if not domain_allowed_for_origin(origen, dominio)
+      return none
+    host_only = false
+    dominio_final = dominio
+  mut path_final = default_cookie_path(origen.path())
+  if tiene_camino and camino.starts_with("/")
+    path_final = camino
+  mut expira_final = expira
+  if max_age.is_some()
+    if max_age.value() <= 0
+      expira_final = int64_t::from(0)
+    else
+      expira_final = int64_t::from(ahora) + int64_t::from(max_age.value())
+  Cookie(nombre, valor_limpio, dominio_final, path_final, expira_final, secure, http_only, same_site, host_only)
+
+cookie_path_order = (izquierda: Cookie, derecha: Cookie) -> int
+  if #izquierda.path() > #derecha.path()
+    return -1
+  if #izquierda.path() < #derecha.path()
+    return 1
+  0
+
+same_cookie_identity = (izquierda: Cookie, derecha: Cookie) -> bool
+  izquierda.name() == derecha.name() and izquierda.domain() == derecha.domain() and izquierda.path() == derecha.path()

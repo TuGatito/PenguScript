@@ -186,6 +186,69 @@ main = ->
   enviada = cliente.send(pedido).value()
   test::equal<string>(enviada.text().value_or(""), "send")
 
+  -- Cookies de sesión: `ClientSession` guarda Set-Cookie y la envía después.
+  mut sesion = tinta::client_session(tinta::client().with_base_url(base))
+  test::equal<int>(sesion.get("/cookie/set").value().status(), 200, "cookie: estado de /cookie/set")
+  test::equal<string>(sesion.get("/cookie/echo/session").value().text().value_or(""), "session=abc", "cookie: la sesión envía session=abc")
+
+  -- Dos sesiones no comparten cookies; `Client` sigue siendo sin estado.
+  mut aislada = tinta::client_session(tinta::client().with_base_url(base))
+  test::equal<string>(aislada.get("/cookie/echo/isolation").value().text().value_or(""), "", "cookie: dos sesiones no comparten cookies")
+  test::equal<string>(tinta::client().with_base_url(base).get("/cookie/echo/no-jar").value().text().value_or(""), "", "cookie: Client sin jar no guarda cookies")
+
+  -- Cookie manual: se conserva sin jar y se combina con el jar sin duplicar.
+  test::equal<string>(tinta::client().with_base_url(base).with_header("Cookie", "manual=1").get("/cookie/echo/manual-client").value().text().value_or(""), "manual=1", "cookie: Cookie manual sin jar")
+  mut manual_sesion = tinta::client_session(tinta::client().with_base_url(base).with_header("Cookie", "manual=1"))
+  manual_sesion.get("/cookie/set")
+  test::equal<string>(manual_sesion.get("/cookie/echo/manual").value().text().value_or(""), "manual=1; session=abc", "cookie: Cookie manual combinada con el jar")
+  mut prefiere_manual = tinta::client_session(tinta::client().with_base_url(base).with_header("Cookie", "session=manual"))
+  prefiere_manual.get("/cookie/set")
+  test::equal<string>(prefiere_manual.get("/cookie/echo/manual-dup").value().text().value_or(""), "session=manual", "cookie: la manual gana al duplicar nombre")
+
+  -- Path: la cookie de /cookie no sale a una ruta hermana ni a la raíz.
+  mut path_sesion = tinta::client_session(tinta::client().with_base_url(base))
+  path_sesion.get("/cookie/set-path")
+  test::equal<string>(path_sesion.get("/cookie/echo/path").value().text().value_or(""), "scoped=1", "cookie: path /cookie envía a /cookie/echo")
+  test::equal<string>(path_sesion.get("/cookie-check").value().text().value_or(""), "", "cookie: path /cookie no envía a la raíz")
+
+  -- Varias Set-Cookie válidas y cabecera malformada ignorada sin romper.
+  mut multiples = tinta::client_session(tinta::client().with_base_url(base))
+  multiples.get("/cookie/set-multiple")
+  test::equal<string>(multiples.get("/cookie/echo/multiple").value().text().value_or(""), "uno=1; dos=2", "cookie: varias Set-Cookie")
+  mut cookie_malformada = tinta::client_session(tinta::client().with_base_url(base))
+  cookie_malformada.get("/cookie/set-malformed")
+  test::equal<string>(cookie_malformada.get("/cookie/echo/malformed").value().text().value_or(""), "ok=1", "cookie: Set-Cookie malformada ignorada")
+
+  -- Expiración, borrado y dominio no relacionado.
+  mut caducada = tinta::client_session(tinta::client().with_base_url(base))
+  caducada.get("/cookie/set-expired")
+  test::equal<string>(caducada.get("/cookie/echo/expired").value().text().value_or(""), "", "cookie: Expires pasado no se envía")
+  caducada.get("/cookie/set")
+  caducada.get("/cookie/delete")
+  test::equal<string>(caducada.get("/cookie/echo/deleted").value().text().value_or(""), "", "cookie: Max-Age=0 borra la cookie")
+
+  mut dominio = tinta::client_session(tinta::client().with_base_url(base))
+  dominio.get("/cookie/set-domain")
+  test::equal<string>(dominio.get("/cookie/echo/domain").value().text().value_or(""), "domain=1", "cookie: Domain exacto aceptado")
+  dominio.get("/cookie/set-unrelated")
+  test::equal<string>(dominio.get("/cookie/echo/unrelated").value().text().value_or(""), "domain=1", "cookie: Domain no relacionado ignorado")
+
+  -- Un redirect guarda el Set-Cookie de cada salto.
+  mut redirigida = tinta::client_session(tinta::client().with_base_url(base))
+  test::equal<string>(redirigida.get("/cookie/redirect").value().text().value_or(""), "redirected=1", "cookie: redirect guarda Set-Cookie")
+
+  -- Cross-origin: el jar no filtra la cookie del origen original.
+  mut cruzada_cookies = tinta::client_session(tinta::client().with_base_url(base))
+  test::equal<string>(cruzada_cookies.get("/cookie/cross").value().text().value_or(""), "", "cookie: cross-origin no filtra cookies")
+
+  -- Secure: no se acepta desde http y solo se envía por https.
+  mut segura_http = tinta::client_session(tinta::client().with_base_url(base))
+  segura_http.get("/cookie/set-secure")
+  test::equal<string>(segura_http.get("/cookie/echo/secure-http").value().text().value_or(""), "", "cookie: Secure no se acepta por http")
+  mut segura_https = tinta::client_session(tinta::client().with_base_url(https_de(puerto_tls)).with_tls(tinta::tls_options(ca, "http/1.1")))
+  segura_https.get("/cookie/set-secure")
+  test::equal<string>(segura_https.get("/cookie/echo/secure-https").value().text().value_or(""), "secure=1", "cookie: Secure se envía por https")
+
   -- Timeout de lectura.
   limitado = tinta::client().with_base_url(base).with_timeout(100)
   vencido = limitado.get("/slow")

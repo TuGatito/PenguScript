@@ -1,0 +1,147 @@
+realm tinta
+
+-- Cookie jar portátil de `tinta` (F11.B.2c).
+--
+-- `CookieJar` es un valor explícito: no hay jar global ni `static mut`. El
+-- parser y el matching viven en `cookie_support.pengu`; los tipos, en
+-- `cookie_types.pengu`. La sesión que envía y guarda cookies es
+-- `ClientSession` en `client.pengu` y solo existe en C++.
+--
+-- El matching respeta host-only, dominio, path por segmento, `Secure` sobre
+-- https y expiración. No se implementa una lista de sufijos públicos: se
+-- rechazan dominios de una sola etiqueta y dominios no relacionados con el
+-- origen que emite la cookie.
+
+invoke "std/int"
+invoke "std/time"
+invoke "std/vector"
+invoke "./headers"
+invoke "./url"
+invoke "./cookie_types"
+invoke "./cookie_support"
+
+cookie_jar_new = -> CookieJar
+  CookieJar(vector<Cookie>[])
+
+rune CookieJar
+  _cookies: vector<Cookie>
+
+  constructor(cookies: vector<Cookie> = vector<Cookie>[])
+    @_cookies = cookies
+
+enchanting CookieJar
+  -- Cookies activas en `ahora`. Las expiradas no se devuelven.
+  cookies_at = (ahora: int64_t) -> vector<Cookie>
+    mut salida = vector<Cookie>[]
+    for cookie in @_cookies
+      if not cookie.is_expired(ahora)
+        salida.push(cookie)
+    salida
+
+  cookies = -> vector<Cookie>
+    @.cookies_at(time::now_seconds())
+
+  len_at = (ahora: int64_t) -> size_t
+    activas = @.cookies_at(ahora)
+    size_t::from(#activas)
+
+  len = -> size_t
+    @.len_at(time::now_seconds())
+
+  get_at = (nombre: string, ahora: int64_t) -> Cookie?
+    for cookie in @_cookies
+      if cookie.name() == nombre and not cookie.is_expired(ahora)
+        return cookie
+    none
+
+  get = (nombre: string) -> Cookie?
+    @.get_at(nombre, time::now_seconds())
+
+  -- Cabecera `Cookie` para una URL, con el path más largo primero. No incluye
+  -- cookies expiradas, de otro dominio, de otro path o `Secure` sobre http.
+  header_for_at = (url: Url, ahora: int64_t) -> string
+    mut candidatas = vector<Cookie>[]
+    for cookie in @_cookies
+      if cookie.matches(url, ahora)
+        candidatas.push(cookie)
+    ordenadas = candidatas.sorted_by(cookie_path_order)
+    mut partes = vector<string>[]
+    for cookie in ordenadas
+      partes.push(cookie.header())
+    partes.join("; ")
+
+  header_for = (url: Url) -> string
+    @.header_for_at(url, time::now_seconds())
+
+  -- Añade o reemplaza por (nombre, dominio, path). Una cookie expirada se
+  -- puede añadir, pero no se envía ni se devuelve como activa.
+  mut add = (cookie: Cookie) -> void
+    mut salida = vector<Cookie>[]
+    mut reemplazada = false
+    for existente in @_cookies
+      if same_cookie_identity(existente, cookie)
+        if not reemplazada
+          salida.push(cookie)
+          reemplazada = true
+      else
+        salida.push(existente)
+    if not reemplazada
+      salida.push(cookie)
+    @_cookies = salida
+
+  -- Elimina todas las cookies con ese nombre. Devuelve si borró alguna.
+  mut remove = (nombre: string) -> bool
+    mut salida = vector<Cookie>[]
+    mut borrada = false
+    for cookie in @_cookies
+      if cookie.name() == nombre
+        borrada = true
+      else
+        salida.push(cookie)
+    @_cookies = salida
+    borrada
+
+  mut clear = -> void
+    @_cookies = vector<Cookie>[]
+
+  mut prune = (ahora: int64_t) -> size_t
+    mut salida = vector<Cookie>[]
+    mut borradas = 0
+    for cookie in @_cookies
+      if cookie.is_expired(ahora)
+        borradas += 1
+      else
+        salida.push(cookie)
+    @_cookies = salida
+    size_t::from(borradas)
+
+  -- Elimina una cookie por identidad exacta (nombre, dominio, path). Se usa
+  -- para `Max-Age<=0` y `Expires` pasado.
+  mut remove_identity = (cookie: Cookie) -> void
+    mut salida = vector<Cookie>[]
+    for existente in @_cookies
+      if not same_cookie_identity(existente, cookie)
+        salida.push(existente)
+    @_cookies = salida
+
+  -- Guarda cada `Set-Cookie` válido de la respuesta. Las cabeceras malformadas
+  -- se ignoran sin romper la respuesta; `Max-Age` prevalece sobre `Expires` y
+  -- un valor no positivo elimina la cookie existente. Devuelve cuántas
+  -- cabeceras se aceptaron (incluidas las de borrado).
+  mut store_from_response_at = (url: Url, cabeceras: Headers, ahora: int64_t) -> int
+    mut aceptadas = 0
+    for texto in cabeceras.get_all("set-cookie")
+      parseada = parse_set_cookie(texto, url, ahora)
+      if parseada.is_none()
+        continue
+      cookie = parseada.value()
+      if cookie.is_expired(ahora)
+        @.remove_identity(cookie)
+      else
+        @.add(cookie)
+      aceptadas += 1
+    @.prune(ahora)
+    aceptadas
+
+  mut store_from_response = (url: Url, cabeceras: Headers) -> int
+    @.store_from_response_at(url, cabeceras, time::now_seconds())

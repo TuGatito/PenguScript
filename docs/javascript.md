@@ -252,9 +252,14 @@ con extensiones y trailers, todo en la capa C++. **F11.B.2a** añade
 `RedirectPolicy` al núcleo portable (el tipo y sus helpers compilan en ambos
 backends), pero el cliente que los aplica sigue siendo exclusivo de C++.
 **F11.B.2b** añade gzip/deflate al cliente C++ con el shim zlib; el núcleo
-portable solo añade el nombre de error `unsupported_encoding`. La capa JS
-conserva el error `tls_unsupported` del núcleo y el cliente JavaScript con
-`fetch`/`Promise` llegará en un corte posterior.
+portable solo añade el nombre de error `unsupported_encoding`. **F11.B.2c**
+añade `SameSite`, `Cookie` y `CookieJar` al núcleo portable con paridad
+C++/JavaScript: el parser `Set-Cookie`, el matching de dominio/path/secure y la
+expiración no dependen de sockets. La sesión que envía y guarda cookies
+(`ClientSession`) es exclusiva de C++ porque usa el cliente HTTP nativo; no hay
+un `ClientSession` JavaScript ni un jar global. La capa JS conserva el error
+`tls_unsupported` del núcleo y el cliente JavaScript con `fetch`/`Promise`
+llegará en un corte posterior.
 
 El servidor HTTP no existe en JavaScript. Las APIs de servidor (`server`,
 `ServerConfig`, `Server` y `accept_request`) responderán `E0812` con una nota

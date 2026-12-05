@@ -15,6 +15,7 @@ invoke "std/int"
 invoke "std/string"
 invoke "std/vector"
 invoke "./tinta"
+invoke "./cookies"
 invoke "./client_types"
 invoke "./transport"
 invoke "./native_ops"
@@ -542,11 +543,63 @@ redirected_body = (metodo: Method, status: int, cuerpo: Body) -> Body
     return empty_body()
   cuerpo
 
+-- Cabeceras `Cookie` manuales del cliente y de la petición. Se combinan en una
+-- sola cadena para que la sesión pueda añadir las del jar sin duplicar nombres.
+manual_cookie_header = (base: Headers, extra: Headers) -> string
+  mut partes = vector<string>[]
+  for valor in base.get_all("cookie")
+    limpio = valor.trim()
+    if not limpio.is_empty()
+      partes.push(limpio)
+  for valor in extra.get_all("cookie")
+    limpio = valor.trim()
+    if not limpio.is_empty()
+      partes.push(limpio)
+  partes.join("; ")
+
+cookie_names_in = (valor: string) -> vector<string>
+  mut nombres = vector<string>[]
+  for par in valor.split(";")
+    limpio = par.trim()
+    if limpio.is_empty()
+      continue
+    separador = limpio.find("=")
+    mut nombre = limpio
+    if separador.is_some()
+      nombre = limpio.substr(0, separador.value()).trim()
+    if not nombre.is_empty()
+      nombres.push(nombre)
+  nombres
+
+-- La cookie manual del usuario gana si repite un nombre del jar. El resultado
+-- no repite nombres y conserva el orden manual.
+combine_cookie_header = (manual: string, jar: string) -> string
+  if manual.is_empty()
+    return jar
+  if jar.is_empty()
+    return manual
+  nombres = cookie_names_in(manual)
+  mut partes = vector<string>[manual]
+  for par in jar.split(";")
+    limpio = par.trim()
+    if limpio.is_empty()
+      continue
+    separador = limpio.find("=")
+    mut nombre = limpio
+    if separador.is_some()
+      nombre = limpio.substr(0, separador.value()).trim()
+    if not nombres.contains(nombre)
+      partes.push(limpio)
+  partes.join("; ")
+
 -- Ejecuta una petición y sigue redirects según la política. `HEAD` nunca
 -- conserva cuerpo en un salto. Un `Location` ausente o inválido, un bucle por
 -- URL visitada o agotar el límite devuelven un error estable. Solo el salto
--- final decodifica `Content-Encoding`.
-http_follow = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, redirects: RedirectPolicy, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: bool) -> ClientResult
+-- final decodifica `Content-Encoding`. Si `usar_jar` es verdadero, cada salto
+-- envía las cookies del jar que correspondan y guarda sus `Set-Cookie`; un
+-- cambio de origen descarta la cookie manual pero no las cookies del jar que
+-- sigan siendo válidas para el nuevo dominio.
+http_follow_with_jar = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, redirects: RedirectPolicy, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: bool, mut jar: CookieJar, usar_jar: bool) -> ClientResult
   limite = redirect_limit(redirects)
   fallo = validate_redirect_policy(redirects)
   if fallo.is_some()
@@ -556,13 +609,28 @@ http_follow = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: 
   mut cuerpo_actual = cuerpo
   mut base_actual = base
   mut extra_actual = extra
+  mut manual_cookie = ""
+  if usar_jar
+    manual_cookie = manual_cookie_header(base, extra)
   mut visitadas = vector<string>[url.to_string()]
   mut saltos = 0
   while true
-    resultado = http_exchange(metodo_actual, actual, base_actual, extra_actual, cuerpo_actual, timeout_ms, max_body, max_header, tls, compresion)
+    mut base_salto = base_actual
+    mut extra_salto = extra_actual
+    if usar_jar
+      base_salto = without_headers(base_actual, vector<string>["cookie"])
+      extra_salto = without_headers(extra_actual, vector<string>["cookie"])
+      combinada = combine_cookie_header(manual_cookie, jar.header_for(actual))
+      if not combinada.is_empty()
+        agregada = extra_salto.set("cookie", combinada)
+        if agregada.is_err()
+          return ClientResult( none, agregada.error())
+    resultado = http_exchange(metodo_actual, actual, base_salto, extra_salto, cuerpo_actual, timeout_ms, max_body, max_header, tls, compresion)
     if resultado.is_err()
       return resultado
     respuesta = resultado.value()
+    if usar_jar
+      jar.store_from_response(actual, respuesta.headers())
     if not is_redirect_status(respuesta.status())
       return decode_response_body(respuesta, compresion, max_body)
     if limite < 0
@@ -581,6 +649,7 @@ http_follow = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: 
     mut siguiente_base = base_actual
     mut siguiente_extra = extra_actual
     if not same_origin(actual, siguiente)
+      manual_cookie = ""
       siguiente_base = strip_cross_origin_headers(base_actual)
       siguiente_extra = strip_cross_origin_headers(extra_actual)
     if body_is_empty(siguiente_cuerpo) and not body_is_empty(cuerpo_actual)
@@ -594,3 +663,8 @@ http_follow = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: 
     base_actual = siguiente_base
     extra_actual = siguiente_extra
   ClientResult( none, HttpError(HttpErrorKind::InvalidResponse, "el bucle de redirects no produjo una respuesta final", ""))
+
+-- Cliente sin jar: se conserva el comportamiento de B.2b.
+http_follow = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, redirects: RedirectPolicy, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: bool) -> ClientResult
+  mut jar = cookie_jar_new()
+  http_follow_with_jar(metodo, url, base, extra, cuerpo, redirects, timeout_ms, max_body, max_header, tls, compresion, mut jar, false)

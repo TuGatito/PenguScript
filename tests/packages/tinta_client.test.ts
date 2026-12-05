@@ -1,7 +1,8 @@
-// F11.B.1.2a / F11.B.1.2b: `tinta` es híbrida y su capa C++ ofrece un cliente
-// HTTP/1.1 nativo con TLS cliente. La prueba ejecuta las suites sin red, la
-// integración contra servidores HTTP y HTTPS locales, la auditoría, el bindgen
-// y la compilación de los shims.
+// F11.B.1.2a / F11.B.1.2b / F11.B.2a / F11.B.2b / F11.B.2c: `tinta` es
+// híbrida y su capa C++ ofrece un cliente HTTP/1.1 nativo con TLS, redirects,
+// compresión y sesiones con cookie jar. La prueba ejecuta las suites sin red,
+// la integración contra servidores HTTP y HTTPS locales, la auditoría, el
+// bindgen y la compilación de los shims.
 
 import { describe, expect, test } from "bun:test";
 import { spawn, spawnSync } from "node:child_process";
@@ -120,6 +121,14 @@ function chunked_response(headers: readonly string[], body: Buffer): Buffer {
   return Buffer.concat([Buffer.from(block, "latin1"), ...pieces]);
 }
 
+function cookie_header(lines: readonly string[]): string {
+  return lines
+    .slice(1)
+    .filter((line) => line.toLowerCase().startsWith("cookie:"))
+    .map((line) => line.slice(line.indexOf(":") + 1).trim())
+    .join("; ");
+}
+
 function handle_http(socket: Socket | TLSSocket, sni: string, alpn: string, state?: FixtureState): void {
   socket.on("error", () => {});
   let data = Buffer.alloc(0);
@@ -180,6 +189,90 @@ function handle_http(socket: Socket | TLSSocket, sni: string, alpn: string, stat
           .map((line) => line.toLowerCase())
           .join("\n");
         socket.end(response("200 OK", ["Content-Type: text/plain"], echoed));
+        return;
+      }
+      if (target === "/cookie/set") {
+        socket.end(
+          response("200 OK", ["Set-Cookie: session=abc; Path=/; HttpOnly; SameSite=Lax"], ""),
+        );
+        return;
+      }
+      if (target === "/cookie/set-path") {
+        socket.end(response("200 OK", ["Set-Cookie: scoped=1; Path=/cookie"], ""));
+        return;
+      }
+      if (target === "/cookie/set-secure") {
+        socket.end(response("200 OK", ["Set-Cookie: secure=1; Secure; Path=/"], ""));
+        return;
+      }
+      if (target === "/cookie/set-domain") {
+        socket.end(response("200 OK", ["Set-Cookie: domain=1; Domain=127.0.0.1; Path=/"], ""));
+        return;
+      }
+      if (target === "/cookie/set-unrelated") {
+        socket.end(response("200 OK", ["Set-Cookie: evil=1; Domain=example.com; Path=/"], ""));
+        return;
+      }
+      if (target === "/cookie/set-multiple") {
+        socket.end(
+          response(
+            "200 OK",
+            ["Set-Cookie: uno=1; Path=/", "Set-Cookie: dos=2; Path=/"],
+            "",
+          ),
+        );
+        return;
+      }
+      if (target === "/cookie/set-malformed") {
+        socket.end(
+          response(
+            "200 OK",
+            ["Set-Cookie: sin_igual", "Set-Cookie: bad name=1; Path=/", "Set-Cookie: ok=1; Path=/"],
+            "",
+          ),
+        );
+        return;
+      }
+      if (target === "/cookie/set-expired") {
+        socket.end(
+          response(
+            "200 OK",
+            ["Set-Cookie: gone=1; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/"],
+            "",
+          ),
+        );
+        return;
+      }
+      if (target === "/cookie/delete") {
+        socket.end(response("200 OK", ["Set-Cookie: session=; Max-Age=0; Path=/"], ""));
+        return;
+      }
+      if (target === "/cookie/redirect") {
+        socket.end(
+          response("302 Found", ["Location: /cookie/echo/redirect", "Set-Cookie: redirected=1; Path=/"], ""),
+        );
+        return;
+      }
+      if (target === "/cookie/cross") {
+        const port = state?.redirect_port ?? 0;
+        if (port === 0) {
+          socket.end(response("500 Internal Server Error", ["Content-Type: text/plain"], "sin puerto cruzado"));
+          return;
+        }
+        socket.end(
+          response(
+            "302 Found",
+            [
+              `Location: http://localhost:${port}/cookie/echo/cross`,
+              "Set-Cookie: local=1; Path=/",
+            ],
+            "",
+          ),
+        );
+        return;
+      }
+      if (target === "/cookie-check" || target.startsWith("/cookie/echo")) {
+        socket.end(response("200 OK", ["Content-Type: text/plain"], cookie_header(lines)));
         return;
       }
       if (target === "/status/404") {
@@ -540,11 +633,11 @@ function header_value(entry: SeenRequest, name: string): string | undefined {
   return line?.slice(prefix.length).trim();
 }
 
-describe("tinta cliente HTTP/1.1 (F11.B.1.2a/B.1.2b)", () => {
+describe("tinta cliente HTTP/1.1 (F11.B.1.2a/B.1.2b/B.2a/B.2b/B.2c)", () => {
   test("la suite PenguScript sin red pasa con el cliente nativo y TLS", () => {
     const result = run(["test", "."], package_root);
     expect(result.stderr).toBe("");
-    expect(result.stdout).toContain("3 pass / 0 fail");
+    expect(result.stdout).toContain("4 pass / 0 fail");
     expect(result.status).toBe(0);
   }, 300000);
 
@@ -611,6 +704,27 @@ describe("tinta cliente HTTP/1.1 (F11.B.1.2a/B.1.2b)", () => {
       expect(header_value(cruzada, "proxy-authorization")).toBeUndefined();
       expect(header_value(cruzada, "cookie")).toBeUndefined();
       expect(header_value(cruzada, "host")).toBe(`127.0.0.1:${cross.port}`);
+
+      // Cookies de sesión: el jar envía y guarda sin filtrar entre orígenes.
+      const primer_set_cookie = requests_to(fixture.seen, "/cookie/set")[0];
+      expect(primer_set_cookie).toBeDefined();
+      expect(header_value(primer_set_cookie!, "cookie")).toBeUndefined();
+      expect(header_value(request_to(fixture.seen, "/cookie/echo/session"), "cookie")).toBe("session=abc");
+      expect(header_value(request_to(fixture.seen, "/cookie/echo/isolation"), "cookie")).toBeUndefined();
+      expect(header_value(request_to(fixture.seen, "/cookie/echo/no-jar"), "cookie")).toBeUndefined();
+      expect(header_value(request_to(fixture.seen, "/cookie/echo/manual-client"), "cookie")).toBe("manual=1");
+      expect(header_value(request_to(fixture.seen, "/cookie/echo/manual"), "cookie")).toBe("manual=1; session=abc");
+      expect(header_value(request_to(fixture.seen, "/cookie/echo/manual-dup"), "cookie")).toBe("session=manual");
+      expect(header_value(request_to(fixture.seen, "/cookie/echo/path"), "cookie")).toBe("scoped=1");
+      expect(header_value(request_to(fixture.seen, "/cookie-check"), "cookie")).toBeUndefined();
+      expect(header_value(request_to(fixture.seen, "/cookie/echo/multiple"), "cookie")).toBe("uno=1; dos=2");
+      expect(header_value(request_to(fixture.seen, "/cookie/echo/malformed"), "cookie")).toBe("ok=1");
+      expect(header_value(request_to(fixture.seen, "/cookie/echo/expired"), "cookie")).toBeUndefined();
+      expect(header_value(request_to(fixture.seen, "/cookie/echo/deleted"), "cookie")).toBeUndefined();
+      expect(header_value(request_to(fixture.seen, "/cookie/echo/domain"), "cookie")).toBe("domain=1");
+      expect(header_value(request_to(fixture.seen, "/cookie/echo/unrelated"), "cookie")).toBe("domain=1");
+      expect(header_value(request_to(fixture.seen, "/cookie/echo/redirect"), "cookie")).toBe("redirected=1");
+      expect(header_value(request_to(cross.seen, "/cookie/echo/cross"), "cookie")).toBeUndefined();
 
       // Límite y bucle se detectan sin enviar la petición repetida.
       expect(requests_to(fixture.seen, "/redirect/target/two").length).toBe(0);
@@ -693,7 +807,7 @@ describe("tinta cliente HTTP/1.1 (F11.B.1.2a/B.1.2b)", () => {
         expect(line).not.toContain(forbidden);
       }
     }
-    for (const name of ["client", "client_support", "client_types", "transport", "native_ops", "tls_types", "tls_native", "stream", "zlib_native", "server", "server_support", "server_types", "server_native"]) {
+    for (const name of ["client", "client_support", "client_types", "cookies", "cookie_types", "cookie_support", "transport", "native_ops", "tls_types", "tls_native", "stream", "zlib_native", "server", "server_support", "server_types", "server_native"]) {
       const source = readFileSync(join(package_root, "src", `${name}.pengu`), "utf8");
       for (const line of source.split("\n")) {
         if (line.trimStart().startsWith("--")) continue;

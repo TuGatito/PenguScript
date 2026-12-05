@@ -1,4 +1,4 @@
-// F11.A.1 / F11.B.1.2a: `tinta` compila, ejecuta su suite en C++ y
+// F11.A.1 / F11.B.1.2a / F11.B.2c: `tinta` compila, ejecuta su suite en C++ y
 // JavaScript, mantiene la paridad del ejemplo, pasa la auditoría y declara una
 // capa nativa mínima sin inventar upstreams.
 
@@ -26,12 +26,16 @@ describe("tinta (F11.A.1 / F11.B.1.2a)", () => {
   test("ejecuta la suite PenguScript del paquete en C++ y JavaScript", () => {
     const cpp = run(["test", "."], package_root);
     expect(cpp.stderr).toBe("");
-    expect(cpp.stdout).toContain("3 pass / 0 fail");
+    expect(cpp.stdout).toContain("4 pass / 0 fail");
     expect(cpp.status).toBe(0);
 
     const js = run(["run", "--target", "js", "tests/tinta.test.pengu"], package_root);
     expect(js.stderr).toBe("");
     expect(js.status).toBe(0);
+
+    const js_cookies = run(["run", "--target", "js", "tests/cookies.test.pengu"], package_root);
+    expect(js_cookies.stderr).toBe("");
+    expect(js_cookies.status).toBe(0);
   }, 300000);
 
   test("ejemplo con paridad C++ y JavaScript", () => {
@@ -44,6 +48,19 @@ describe("tinta (F11.A.1 / F11.B.1.2a)", () => {
     expect(cpp.stdout).toContain("response=201 Created 11");
 
     const js = run(["run", "--target", "js", "examples/demo.pengu"], package_root);
+    expect(js.stderr).toBe("");
+    expect(js.status).toBe(0);
+    expect(js.stdout).toBe(cpp.stdout);
+  }, 240000);
+
+  test("ejemplo de cookies con paridad C++ y JavaScript", () => {
+    const cpp = run(["run", "examples/cookies.pengu"], package_root);
+    expect(cpp.stderr).toBe("");
+    expect(cpp.status).toBe(0);
+    expect(cpp.stdout).toContain("guardadas=2");
+    expect(cpp.stdout).toContain("cookie=theme=dark; session=abc");
+
+    const js = run(["run", "--target", "js", "examples/cookies.pengu"], package_root);
     expect(js.stderr).toBe("");
     expect(js.status).toBe(0);
     expect(js.stdout).toBe(cpp.stdout);
@@ -63,7 +80,7 @@ describe("tinta (F11.A.1 / F11.B.1.2a)", () => {
     expect(manifest).toContain('license = "Apache-2.0"');
     expect(manifest).toContain('license = "Zlib"');
 
-    const sources = ["base", "types", "headers", "url_support", "url", "body", "message", "redirect", "tinta"];
+    const sources = ["base", "types", "headers", "url_support", "url", "body", "message", "redirect", "cookies", "cookie_types", "cookie_support", "tinta"];
     for (const name of sources) {
       const source = readFileSync(join(package_root, "src", `${name}.pengu`), "utf8");
       for (const line of source.split("\n")) {

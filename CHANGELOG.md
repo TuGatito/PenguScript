@@ -4,6 +4,45 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 11.B.2c: cookies del cliente
+
+- **API portable:** `packages/tinta` añade `SameSite`, `Cookie` y `CookieJar`
+  al núcleo portable. `Cookie` guarda nombre, valor, dominio, path,
+  `expires_at` (epoch o `none` para sesión), `Secure`, `HttpOnly`, `SameSite` y
+  `host_only`. `CookieJar` ofrece `add`, `get`, `remove`, `clear`, `cookies`,
+  `header_for(url)` y `store_from_response(url, headers)`, con variantes
+  `*_at(..., ahora)` para pruebas deterministas. Los tipos y el jar compilan en
+  C++ y JavaScript sin `extern`, `raw<T>` ni `unsafe`.
+- **Parser `Set-Cookie`:** acepta `Domain`, `Path`, `Expires` (RFC 1123),
+  `Max-Age`, `Secure`, `HttpOnly` y `SameSite`. `Max-Age` prevalece sobre
+  `Expires`; `Max-Age=0` o un `Expires` pasado elimina la cookie. Un nombre,
+  valor, dominio o cabecera malformada se ignora sin romper la respuesta ni las
+  demás `Set-Cookie`. Un `Secure` emitido por http no se almacena.
+- **Matching:** cookies host-only y de dominio, subdominios, path por segmento,
+  `Secure` solo por https, expiración y orden por path más largo. No se
+  implementa una lista de sufijos públicos: se rechazan dominios de una sola
+  etiqueta, TLD sueltos y dominios no relacionados con el origen.
+- **Sesión nativa:** `ClientSession` (`client_session`,
+  `client_session_with`) posee un `CookieJar` explícito; `Client` sigue siendo
+  el cliente sin estado. Sus peticiones son `mut`, envían el `Cookie` de la URL
+  y guardan las `Set-Cookie` de todos los saltos de redirect. Dos sesiones no
+  comparten cookies y no hay jar global.
+- **Cookie manual y cross-origin:** una cabecera `Cookie` del usuario se
+  conserva sin jar y se combina con el jar sin duplicar nombres (gana la
+  manual). En un redirect cross-origin se descarta la cookie manual; las
+  cookies del jar solo viajan si su dominio y path siguen casando.
+- **Tests:** `tests/cookies.test.pengu` cubre el parser y el matching portable
+  en C++ y JavaScript; `tests/integration.pengu` y
+  `tests/packages/tinta_client.test.ts` usan servidores HTTP y TLS locales para
+  comprobar envío, aislamiento de sesiones, path, expiración, borrado, dominio,
+  redirect, cross-origin y `Secure`. El test de sesión sin red cubre `add`,
+  `remove`, `clear`, `cookie_header` y cierre.
+- **Documentación:** se actualizan `docs/libraries.md` (B.2c y límites),
+  `docs/bindings.md`, `docs/javascript.md`, `README.md`, el README de `tinta`,
+  la API generada y este changelog. No se implementan proxy, `CONNECT`,
+  pooling, streaming, PSL, cookies de servidor, persistencia, B.2d, B.3–B.6 ni
+  compresión de servidor o de peticiones.
+
 ## Fase 11.B.2b: gzip y deflate en el cliente
 
 - **Shim zlib nativo**: `packages/tinta` añade

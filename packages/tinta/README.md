@@ -9,15 +9,16 @@ HTTP en **PenguScript**. `tinta` es una sola librería con dos capas explícitas
   TLS y zlib POSIX, y servidor HTTP/1.1 básico sobre un shim POSIX propio. Solo
   C++.
 
-Este corte es **F11.B.2b**. Implementa HTTP/1.1 en claro, TLS cliente, un
+Este corte es **F11.B.2c**. Implementa HTTP/1.1 en claro, TLS cliente, un
 servidor HTTP/1.1 con una conexión por vez, keep-alive secuencial, HTTP/1.0
 mínimo, `Connection: close`, timeout idle, límite de peticiones por conexión,
 chunked de entrada/salida con extensiones y trailers, redirects configurables
-en el cliente (`RedirectPolicy`) y compresión de respuesta gzip/deflate con
-zlib. No hay servidor TLS, HTTP/2, HTTP/3, cookies, proxy, pooling, streaming
-incremental, compresión de servidor ni compresión de peticiones. El cliente
-JavaScript con `fetch`/`Promise` llega en un corte posterior; las APIs de
-servidor no existen en JavaScript.
+en el cliente (`RedirectPolicy`), compresión de respuesta gzip/deflate con
+zlib y cookies de cliente con `Cookie`, `CookieJar`, `SameSite` y
+`ClientSession`. No hay servidor TLS, HTTP/2, HTTP/3, proxy, pooling, streaming
+incremental, cookies globales, compresión de servidor ni compresión de
+peticiones. El cliente JavaScript con `fetch`/`Promise` llega en un corte
+posterior; las APIs de servidor no existen en JavaScript.
 
 ## Problema
 
@@ -92,6 +93,42 @@ acota el cuerpo descomprimido y una bomba de compresión devuelve
 y rechaza una respuesta comprimida con `unsupported_encoding`; una
 codificación desconocida o una cadena de codificaciones también devuelve
 `unsupported_encoding`.
+
+## Cookies de cliente
+
+`Cookie` y `CookieJar` son portables y se pueden usar sin red para construir,
+parsear y consultar cookies. `ClientSession` es la variante nativa de C++ que
+posee un jar explícito; `Client` sigue siendo el cliente sin estado.
+
+```pengu
+invoke "std/io"
+invoke "tinta/cpp"
+
+main = ->
+  mut sesion = tinta::client_session(tinta::client().with_base_url("https://localhost:8443").with_tls(tinta::tls_options("ruta/a/ca.pem", "http/1.1")))
+
+  primera = sesion.get("/login")
+  if primera.is_err()
+    io::println("error=#{primera.error().kind().name()}")
+    return
+
+  -- El jar guarda Set-Cookie de la respuesta y la siguiente petición la envía.
+  segunda = sesion.get("/perfil")
+  if segunda.is_ok()
+    io::println("body=#{segunda.value().text().value_or("")}")
+
+  for cookie in sesion.cookies()
+    io::println("#{cookie.name()}=#{cookie.value()} domain=#{cookie.domain()} path=#{cookie.path()}")
+```
+
+Sin `ClientSession`, un `Client` no guarda cookies. Una cabecera `Cookie`
+manual se conserva y, dentro de una sesión, se combina con el jar sin repetir
+nombres. El parser acepta `Domain`, `Path`, `Expires` (RFC 1123), `Max-Age`,
+`Secure`, `HttpOnly` y `SameSite`; `Max-Age` prevalece sobre `Expires` y un
+valor no positivo borra la cookie. Una cookie sin `Domain` es host-only; una
+cookie `Secure` solo se envía por https. No se implementa una lista de sufijos
+públicos: se rechazan dominios de una sola etiqueta y dominios no relacionados
+con el origen.
 
 ## Uso del servidor nativo
 
@@ -180,6 +217,12 @@ de F11.B en
 - `Body`: `Empty`, `Text`, `Bytes` y `Json`. Los accesos son funciones libres
   `body_type_name`, `body_is_blank`, `body_is_empty`, `body_len`,
   `body_as_text`, `body_as_bytes`, `body_bytes_text` y `body_content_type`.
+- `Cookie` / `CookieJar` / `SameSite`: portables. `Cookie` guarda nombre,
+  valor, dominio, path, `expires_at` (epoch o `none`), `Secure`, `HttpOnly`,
+  `SameSite` y `host_only`. `CookieJar` ofrece `add`, `get`, `remove`, `clear`,
+  `cookies`, `header_for(url)` y `store_from_response(url, headers)`, con
+  variantes `*_at` para un reloj explícito. `cookie_jar_new()` crea un jar
+  vacío.
 - `Request`: `request_new`, `request_with_header`, `with_headers`,
   `with_body`, `method`, `url`, `headers`, `body` y `version`. La versión se
   conserva al copiar con `with_headers`/`with_body`.
@@ -228,7 +271,11 @@ de F11.B en
   303 elimina el cuerpo de los demás métodos; 307/308 conservan método y
   cuerpo; `HEAD` nunca lleva cuerpo. Al cambiar de origen se eliminan
   `Authorization`, `Proxy-Authorization` y `Cookie` de la petición siguiente.
-  No hay cookies como API todavía.
+- `ClientSession`: `client_session(client)` o `client_session_with(client,
+  jar)` crean una sesión con un `CookieJar` propio. Sus peticiones son `mut`
+  porque guardan `Set-Cookie`; expone `cookies()`, `cookie_header(target)`,
+  `with_client`, `with_jar`, `add_cookie`, `remove_cookie`, `clear_cookies` y
+  `close`. Dos sesiones no comparten cookies. No hay jar global.
 
 ### Servidor
 
@@ -280,8 +327,14 @@ de F11.B en
   `None` y `Manual` devuelven la respuesta 3xx. `Location` relativo se resuelve
   contra la URL actual; un `Location` ausente o inválido es un error estable.
   Un bucle o agotar el límite es `too_many_redirects`. Al cambiar de origen se
-  eliminan las credenciales y la cookie de la petición siguiente. No hay
-  cookies, proxy, autenticación ni reintentos.
+  eliminan las credenciales y la cookie manual de la petición siguiente; con
+  `ClientSession`, el jar decide qué cookies siguen siendo válidas por dominio
+  y path. No hay proxy, autenticación ni reintentos.
+- Las cookies de cada salto se guardan en el jar de la sesión. Una cookie
+  host-only no se envía a otro host; una de dominio solo a su dominio o
+  subdominios; `Secure` solo por https. `Max-Age` prevalece sobre `Expires` y
+  un valor no positivo borra la cookie. Una `Set-Cookie` malformada se ignora
+  sin romper la respuesta.
 - `Content-Encoding: gzip` y `deflate` se decodifican tras resolver el cuerpo
   del wire. `identity` pasa sin cambios; una codificación desconocida o una
   cadena de codificaciones es `unsupported_encoding`. `max_body` acota el
@@ -313,8 +366,8 @@ En el servidor:
   `unsupported_method`; una petición malformada es `invalid_request`. El
   handler decide el estado con `server_error_response(error)`.
 - El servidor no ofrece TLS: un ClientHello TLS se detecta y devuelve
-  `tls_unsupported` con estado 400. No hay servidor TLS, redirects, cookies,
-  proxy, compresión ni streaming.
+  `tls_unsupported` con estado 400. No hay servidor TLS, redirects de servidor,
+  cookies de servidor, proxy, compresión ni streaming.
 
 ## Frontera nativa
 
@@ -330,7 +383,7 @@ solo transporta bytes; el parser HTTP/1.1 vive en `server_support.pengu`. Los
 handles son opacos y se validan en una tabla con generación; un handle
 inventado devuelve `closed` y no se desreferencia.
 
-- La capa nativa es POSIX (Linux y macOS). Windows queda fuera de B.2b.
+- La capa nativa es POSIX (Linux y macOS). Windows queda fuera de B.2c.
 - El paquete declara `[binding.upstreams.openssl]` con OpenSSL 3.0.0 como
   referencia mínima, licencia Apache-2.0 y checksum declarativo; `pengu audit`
   no descarga el upstream. La versión realmente enlazada es la del sistema.
@@ -382,8 +435,10 @@ librería criptográfica o fingir que `sello-tls` aplica plazos que no tiene.
   10). Una política fuera de 1..20 es `invalid_limit`; un bucle o el límite
   agotado es `too_many_redirects`. Cada salto abre una conexión nueva.
 - No hay streaming, backpressure, HTTP/2, HTTP/3, WebSocket, SSE, multipart,
-  cookies, proxy, mTLS, TLS servidor, compresión de servidor, compresión de
-  peticiones ni pool de workers.
+  proxy, mTLS, TLS servidor, compresión de servidor, compresión de peticiones
+  ni pool de workers. Las cookies solo existen en `CookieJar`/`ClientSession`;
+  no hay jar global ni persistencia en disco. No se implementa una lista de
+  sufijos públicos ni se aplica `SameSite` como política de navegador.
 - No se promete seguridad sobre el sistema operativo, OpenSSL ni zlib.
 
 ## Tests y benchmarks
@@ -395,6 +450,8 @@ pengu run --target js tests/tinta.test.pengu
 pengu run tests/integration.pengu -- <puerto_http> <puerto_rechazado> <puerto_tls> <ca> <wrong_ca> <puerto_caducado> <ca_caducada>
 pengu run examples/demo.pengu
 pengu run --target js examples/demo.pengu
+pengu run examples/cookies.pengu
+pengu run --target js examples/cookies.pengu
 pengu run examples/client.pengu -- http://127.0.0.1:8080
 pengu run examples/client.pengu -- https://localhost:8443 ruta/a/ca.pem
 pengu run examples/server.pengu -- 8080 8
@@ -422,7 +479,13 @@ servidor. Para compresión sirve gzip, deflate zlib, deflate crudo, gzip
 chunked, gzip con redirect, gzip grande, gzip truncado, gzip corrupto, CRC
 incorrecto, codificación desconocida, doble codificación y una bomba que supera
 `max_body`; la integración comprueba `Accept-Encoding` por defecto y
-desactivado, `HEAD`/204 sin cuerpo y la cabecera manual.
+desactivado, `HEAD`/204 sin cuerpo y la cabecera manual. Para cookies,
+`tests/cookies.test.pengu` cubre el parser portable, dominio, host-only, path,
+`Secure`, `SameSite`, `Expires`, `Max-Age`, borrado, cabeceras malformadas y
+dos jars independientes; la integración y el test de TypeScript comprueban
+envío en la siguiente petición, aislamiento entre sesiones, cookie manual,
+path, expiración, borrado, dominio no relacionado, redirect con `Set-Cookie`,
+cross-origin sin filtrado y `Secure` solo por https.
 
 `tests/packages/tinta_server.test.ts` compila `examples/server.pengu` y
 `tests/fixtures/server_client.pengu` como binarios separados, arranca el

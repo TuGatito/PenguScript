@@ -4,8 +4,9 @@ Estado: **F11.B.1.1, metadata multi-upstream implementada en el manifiesto y
 en `pengu audit`; F11.B.1.2a usa sockets del sistema, F11.B.1.2b fija OpenSSL 3
 en `[binding.upstreams.openssl]` para el TLS cliente de `tinta`, F11.B.1.2c
 añade el shim POSIX `tinta_server.c`, F11.B.1.2d completa el parser HTTP/1.1
-(keep-alive y chunked) y F11.B.2a añade redirects del cliente; ninguno introduce
-un upstream nuevo.**
+(keep-alive y chunked), F11.B.2a añade redirects del cliente, F11.B.2b añade
+gzip/deflate y F11.B.2c añade cookies portables con sesión nativa; ninguno
+introduce un upstream nuevo.**
 Este documento define qué debe demostrar un binding de PenguScript antes de
 considerarse confiable. No sustituye a `docs/ffi.md`, que explica la mecánica
 de `.d.pengu`, `pengu bindgen` y el codegen; aquí se fija qué se puede
@@ -262,7 +263,10 @@ verifica CRC/tamaño de gzip y aplica `max_body` al cuerpo descomprimido. El
 cuarto `.d.pengu`, `bindings/tinta/tinta_zlib.d.pengu`, también se verifica y se
 fija en `[binding.generated]`. `[binding.upstreams.zlib]` declara zlib 1.4,
 licencia `Zlib`, URL oficial y el SHA-256 real del tarball; se enlaza la zlib
-del sistema con `links = ["z"]` y no hay árbol vendorizado. El servidor no añade
+del sistema con `links = ["z"]` y no hay árbol vendorizado. F11.B.2c añade
+cookies portables (`Cookie`, `CookieJar`, `SameSite`, parser `Set-Cookie`) y
+`ClientSession` sobre el cliente C++; no introduce código nativo, upstream ni
+`.d.pengu` nuevos. El servidor no añade
 ningún upstream externo: no hay TLS servidor, event loop ni pool. No se publica
 un checksum agregado ni se presenta la capa nativa como código puro. `NOTICE`,
 `licenses/openssl.txt` y `licenses/zlib.txt` conservan la atribución de cada

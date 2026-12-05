@@ -159,8 +159,11 @@ chunked en el cliente. F11.B.2a añade redirects configurables en el cliente
 detección de bucles). F11.B.2b añade compresión de respuesta en el cliente:
 `Accept-Encoding: gzip, deflate` por defecto, decodificación gzip/deflate con
 zlib, `max_body` aplicado al cuerpo descomprimido y `unsupported_encoding` para
-codificaciones desconocidas. No hay servidor TLS, event loop, pool de workers,
-streaming incremental, HTTP/2, HTTP/3, cookies ni proxy. `tinta` declara
+codificaciones desconocidas. F11.B.2c añade cookies de cliente: `Cookie`,
+`CookieJar` y `SameSite` portables, parser `Set-Cookie`, matching de
+dominio/path/secure, expiración y `ClientSession` nativa con un jar explícito;
+no hay jar global. No hay servidor TLS, event loop, pool de workers,
+streaming incremental, HTTP/2, HTTP/3 ni proxy. `tinta` declara
 `[binding.upstreams.openssl]` para el TLS nativo y
 `[binding.upstreams.zlib]` para la compresión. `umbral` queda
 reclasificado como híbrido y conserva su router portable. El detalle está en

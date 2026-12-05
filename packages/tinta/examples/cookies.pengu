@@ -1,0 +1,22 @@
+invoke "std/io"
+invoke "../src/tinta"
+
+-- Ejemplo portable de cookies (F11.B.2c). No abre red: construye un
+-- `CookieJar`, guarda dos `Set-Cookie` y muestra la cabecera que se enviaría a
+-- la URL. `ClientSession` añade el envío real en la capa C++.
+--
+-- Uso:
+--   pengu run examples/cookies.pengu
+--   pengu run --target js examples/cookies.pengu
+
+main = ->
+  url = tinta::url_parse("https://example.com/app").value()
+  mut cabeceras = tinta::headers_new()
+  cabeceras.add("Set-Cookie", "session=abc; Path=/; HttpOnly; SameSite=Lax")
+  cabeceras.add("Set-Cookie", "theme=dark; Path=/app; Max-Age=3600")
+  mut jar = tinta::cookie_jar_new()
+  guardadas = jar.store_from_response(url, cabeceras)
+  io::println("guardadas=#{guardadas}")
+  io::println("cookie=#{jar.header_for(url)}")
+  for cookie in jar.cookies()
+    io::println("#{cookie.name()}=#{cookie.value()} path=#{cookie.path()} samesite=#{cookie.same_site().name()}")

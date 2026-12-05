@@ -2,7 +2,7 @@
 
 # API de `tinta`
 
-HTTP de PenguScript: núcleo portable, cliente HTTP/1.1 con TLS y compresión, y servidor HTTP/1.1 básico
+HTTP de PenguScript: núcleo portable, cliente HTTP/1.1 con TLS, compresión y cookies, y servidor HTTP/1.1 básico
 
 - **Versión:** `0.2.0`
 - **Tipo:** `lib`
@@ -102,6 +102,12 @@ Realm: `tinta_native`.
 
 - main() -> void
 
+## `examples/cookies.pengu`
+
+### Funciones
+
+- main() -> void
+
 ## `examples/demo.pengu`
 
 ### Funciones
@@ -188,15 +194,19 @@ Realm: `tinta`.
 
 ### Funciones
 
+- client_session(cliente: Client) -> ClientSession
+- client_session_with(cliente: Client, jar: CookieJar) -> ClientSession
 - client() -> Client
 
 ### Runes
 
 - `rune Client` — campos: `_base: Url?`, `_headers: Headers`, `_timeout_ms: int`, `_max_body: size_t`, `_max_header: size_t`, `_tls: TlsOptions`, `_error: HttpError?`, `_closed: bool`, `_redirects: RedirectPolicy`, `_compression: bool`; constructor `Client(base: Url?, headers: Headers, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, error: HttpError?, closed: bool, redirects: RedirectPolicy = …, compression: bool = true)`
+- `rune ClientSession` — campos: `_client: Client?`, `_jar: CookieJar`; constructor `ClientSession(client: Client, jar: CookieJar)`
 
 ### Métodos (enchantings)
 
-- `enchanting Client` — `base_url() -> string`, `timeout_ms() -> int`, `max_body() -> size_t`, `max_header() -> size_t`, `tls() -> TlsOptions`, `redirects() -> RedirectPolicy`, `compression() -> bool`, `is_closed() -> bool`, `with_base_url(texto: string) -> Client`, `with_header(nombre: string, valor: string) -> Client`, `with_headers(cabeceras: Headers) -> Client`, `with_tls(opciones: TlsOptions) -> Client`, `with_redirects(politica: RedirectPolicy) -> Client`, `with_compression(activa: bool) -> Client`, `with_timeout(milisegundos: int) -> Client`, `with_max_body(bytes: size_t) -> Client`, `with_max_header(bytes: size_t) -> Client`, `mut close() -> void`, `resolve_target(target: string) -> UrlResult`, `request(metodo: Method, target: string, cuerpo: Body) -> ClientResult`, `send(pedido: Request) -> ClientResult`, `get(target: string) -> ClientResult`, `post(target: string, cuerpo: Body) -> ClientResult`, `put(target: string, cuerpo: Body) -> ClientResult`, `patch(target: string, cuerpo: Body) -> ClientResult`, `delete(target: string) -> ClientResult`, `head(target: string) -> ClientResult`, `options(target: string) -> ClientResult`
+- `enchanting Client` — `base_url() -> string`, `timeout_ms() -> int`, `max_body() -> size_t`, `max_header() -> size_t`, `tls() -> TlsOptions`, `headers() -> Headers`, `last_error() -> HttpError?`, `redirects() -> RedirectPolicy`, `compression() -> bool`, `is_closed() -> bool`, `with_base_url(texto: string) -> Client`, `with_header(nombre: string, valor: string) -> Client`, `with_headers(cabeceras: Headers) -> Client`, `with_tls(opciones: TlsOptions) -> Client`, `with_redirects(politica: RedirectPolicy) -> Client`, `with_compression(activa: bool) -> Client`, `with_timeout(milisegundos: int) -> Client`, `with_max_body(bytes: size_t) -> Client`, `with_max_header(bytes: size_t) -> Client`, `mut close() -> void`, `resolve_target(target: string) -> UrlResult`, `request(metodo: Method, target: string, cuerpo: Body) -> ClientResult`, `send(pedido: Request) -> ClientResult`, `get(target: string) -> ClientResult`, `post(target: string, cuerpo: Body) -> ClientResult`, `put(target: string, cuerpo: Body) -> ClientResult`, `patch(target: string, cuerpo: Body) -> ClientResult`, `delete(target: string) -> ClientResult`, `head(target: string) -> ClientResult`, `options(target: string) -> ClientResult`
+- `enchanting ClientSession` — `client() -> Client`, `jar() -> CookieJar`, `is_closed() -> bool`, `cookies() -> vector<Cookie>`, `cookie_header(target: string) -> string`, `with_client(cliente: Client) -> ClientSession`, `with_jar(jar: CookieJar) -> ClientSession`, `mut add_cookie(cookie: Cookie) -> void`, `mut remove_cookie(nombre: string) -> bool`, `mut clear_cookies() -> void`, `mut close() -> void`, `mut request(metodo: Method, target: string, cuerpo: Body) -> ClientResult`, `mut send(pedido: Request) -> ClientResult`, `mut get(target: string) -> ClientResult`, `mut post(target: string, cuerpo: Body) -> ClientResult`, `mut put(target: string, cuerpo: Body) -> ClientResult`, `mut patch(target: string, cuerpo: Body) -> ClientResult`, `mut delete(target: string) -> ClientResult`, `mut head(target: string) -> ClientResult`, `mut options(target: string) -> ClientResult`
 
 ## `src/client_support.pengu`
 
@@ -246,6 +256,10 @@ Realm: `tinta`.
 - strip_entity_headers(cabeceras: Headers) -> Headers
 - redirected_method(metodo: Method, status: int) -> Method
 - redirected_body(metodo: Method, status: int, cuerpo: Body) -> Body
+- manual_cookie_header(base: Headers, extra: Headers) -> string
+- cookie_names_in(valor: string) -> vector<string>
+- combine_cookie_header(manual: string, jar: string) -> string
+- http_follow_with_jar(metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, redirects: RedirectPolicy, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: bool, mut jar: CookieJar, usar_jar: bool) -> ClientResult
 - http_follow(metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, redirects: RedirectPolicy, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: bool) -> ClientResult
 
 ## `src/client_types.pengu`
@@ -269,6 +283,64 @@ Realm: `tinta`.
 - `enchanting TcpCloseResult` — `is_ok() -> bool`, `is_err() -> bool`, `error() -> HttpError`
 - `enchanting ClientBodyResult` — `is_ok() -> bool`, `is_err() -> bool`, `value() -> vector<uint8_t>`, `error() -> HttpError`
 - `enchanting ClientResult` — `is_ok() -> bool`, `is_err() -> bool`, `value() -> Response`, `error() -> HttpError`
+
+## `src/cookie_support.pengu`
+
+Realm: `tinta`.
+
+### Funciones
+
+- same_site_from_text(texto: string) -> SameSite
+- cookie_value_text(texto: string) -> string?
+- default_cookie_path(ruta: string) -> string
+- domain_matches_host(servidor: string, dominio: string) -> bool
+- is_ipv4_literal(texto: string) -> bool
+- is_ip_literal(texto: string) -> bool
+- valid_cookie_domain(dominio: string) -> bool
+- normalize_cookie_domain(texto: string) -> string
+- domain_allowed_for_origin(origen: Url, dominio: string) -> bool
+- month_from_name(texto: string) -> int?
+- is_leap_year(anio: int) -> bool
+- days_in_month(anio: int, mes: int) -> int
+- valid_http_date(anio: int, mes: int, dia: int, hora: int, minuto: int, segundo: int) -> bool
+- days_from_civil(anio: int, mes: int, dia: int) -> int64_t
+- parse_http_date(texto: string) -> int64_t?
+- parse_set_cookie(texto: string, origen: Url, ahora: int64_t) -> Cookie?
+- cookie_path_order(izquierda: Cookie, derecha: Cookie) -> int
+- same_cookie_identity(izquierda: Cookie, derecha: Cookie) -> bool
+
+## `src/cookie_types.pengu`
+
+Realm: `tinta`.
+
+### Runes
+
+- `rune Cookie` — campos: `_name: string`, `_value: string`, `_domain: string`, `_path: string`, `_expires_at: int64_t?`, `_secure: bool`, `_http_only: bool`, `_same_site: SameSite`, `_host_only: bool`; constructor `Cookie(name: string, value: string, domain: string, path: string = "/", expires_at: int64_t? = …, secure: bool = false, http_only: bool = false, same_site: SameSite = …, host_only: bool = true)`
+
+### Omens
+
+- `omen SameSite` — Unspecified; Lax; Strict; None
+
+### Métodos (enchantings)
+
+- `enchanting SameSite` — `name() -> string`
+- `enchanting Cookie` — `name() -> string`, `value() -> string`, `domain() -> string`, `path() -> string`, `expires_at() -> int64_t?`, `secure() -> bool`, `http_only() -> bool`, `same_site() -> SameSite`, `host_only() -> bool`, `is_session() -> bool`, `is_expired(ahora: int64_t) -> bool`, `header() -> string`, `matches(url: Url, ahora: int64_t) -> bool`
+
+## `src/cookies.pengu`
+
+Realm: `tinta`.
+
+### Funciones
+
+- cookie_jar_new() -> CookieJar
+
+### Runes
+
+- `rune CookieJar` — campos: `_cookies: vector<Cookie>`; constructor `CookieJar(cookies: vector<Cookie> = …)`
+
+### Métodos (enchantings)
+
+- `enchanting CookieJar` — `cookies_at(ahora: int64_t) -> vector<Cookie>`, `cookies() -> vector<Cookie>`, `len_at(ahora: int64_t) -> size_t`, `len() -> size_t`, `get_at(nombre: string, ahora: int64_t) -> Cookie?`, `get(nombre: string) -> Cookie?`, `header_for_at(url: Url, ahora: int64_t) -> string`, `header_for(url: Url) -> string`, `mut add(cookie: Cookie) -> void`, `mut remove(nombre: string) -> bool`, `mut clear() -> void`, `mut prune(ahora: int64_t) -> size_t`, `mut remove_identity(cookie: Cookie) -> void`, `mut store_from_response_at(url: Url, cabeceras: Headers, ahora: int64_t) -> int`, `mut store_from_response(url: Url, cabeceras: Headers) -> int`
 
 ## `src/cpp.pengu`
 

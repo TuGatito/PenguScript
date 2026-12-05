@@ -1,18 +1,19 @@
 realm tinta
 
--- Cliente HTTP/1.1 nativo de `tinta` (B.1.2a/B.1.2b/B.1.2d/B.2a/B.2b).
+-- Cliente HTTP/1.1 nativo de `tinta` (B.1.2a/B.1.2b/B.1.2d/B.2a/B.2b/B.2c).
 --
 -- Es bloqueante y solo C++: sigue redirects según `RedirectPolicy`, decodifica
--- gzip y deflate, pero no hay cookies, proxy, pooling ni servidor, y el cliente
--- no genera cuerpos chunked (sí decodifica respuestas chunked). Cada petición
--- abre una conexión TCP o TLS, envía `Connection: close`, lee la respuesta
--- completa y la cierra. TLS usa OpenSSL 3 con verificación de certificado y
--- nombre siempre activa. La API pública no expone `unsafe`, `raw<T>` ni
--- `extern`.
+-- gzip y deflate y, con `ClientSession`, mantiene una cookie jar explícita. No
+-- hay proxy, pooling, streaming, servidor TLS ni cookies globales. Cada
+-- petición abre una conexión TCP o TLS, envía `Connection: close`, lee la
+-- respuesta completa y la cierra. TLS usa OpenSSL 3 con verificación de
+-- certificado y nombre siempre activa. La API pública no expone `unsafe`,
+-- `raw<T>` ni `extern`.
 
 invoke "std/assert"
 invoke "std/string"
 invoke "./tinta"
+invoke "./cookies"
 invoke "./client_types"
 invoke "./client_support"
 invoke "./tls_types"
@@ -62,6 +63,15 @@ enchanting Client
 
   tls = -> TlsOptions
     @_tls
+
+  -- Cabeceras base del cliente, sin las de una petición concreta.
+  headers = -> Headers
+    @_headers
+
+  -- Error de configuración pendiente, si lo hay. No es un error de transporte
+  -- de la última petición.
+  last_error = -> HttpError?
+    @_error
 
   -- Política de redirects activa. Por defecto `Follow(10)`.
   redirects = -> RedirectPolicy
@@ -185,6 +195,109 @@ enchanting Client
 
   options = (target: string) -> ClientResult
     @.request(Method::Options, target, empty_body())
+
+-- Sesión de cliente con una cookie jar explícita. `Client` sigue siendo el
+-- cliente sin estado; una `ClientSession` posee el jar y por eso sus métodos de
+-- petición son `mut`. No hay estado global: dos sesiones no comparten cookies.
+rune ClientSession
+  _client: Client?
+  _jar: CookieJar
+
+  constructor(client: Client, jar: CookieJar)
+    @_client = client
+    @_jar = jar
+
+enchanting ClientSession
+  client = -> Client
+    @_client.value()
+
+  jar = -> CookieJar
+    @_jar
+
+  is_closed = -> bool
+    @_client.value().is_closed()
+
+  cookies = -> vector<Cookie>
+    @_jar.cookies()
+
+  cookie_header = (target: string) -> string
+    resuelta = @_client.value().resolve_target(target)
+    if resuelta.is_err()
+      return ""
+    @_jar.header_for(resuelta.value())
+
+  with_client = (cliente: Client) -> ClientSession
+    ClientSession(cliente, @_jar)
+
+  with_jar = (jar: CookieJar) -> ClientSession
+    ClientSession(@_client.value(), jar)
+
+  mut add_cookie = (cookie: Cookie) -> void
+    @_jar.add(cookie)
+
+  mut remove_cookie = (nombre: string) -> bool
+    @_jar.remove(nombre)
+
+  mut clear_cookies = -> void
+    @_jar.clear()
+
+  mut close = -> void
+    mut cliente = @_client.value()
+    cliente.close()
+    @_client = cliente
+
+  mut request = (metodo: Method, target: string, cuerpo: Body) -> ClientResult
+    if @_client.value().is_closed()
+      return client_error(HttpErrorKind::Closed, "el cliente ya está cerrado", "")
+    if @_client.value().last_error().is_some()
+      return ClientResult( none, @_client.value().last_error().value())
+    resuelta = @_client.value().resolve_target(target)
+    if resuelta.is_err()
+      return ClientResult( none, resuelta.error())
+    mut jar = @_jar
+    resultado = http_follow_with_jar(metodo, resuelta.value(), @_client.value().headers(), headers_new(), cuerpo, @_client.value().redirects(), @_client.value().timeout_ms(), @_client.value().max_body(), @_client.value().max_header(), @_client.value().tls(), @_client.value().compression(), mut jar, true)
+    @_jar = jar
+    resultado
+
+  mut send = (pedido: Request) -> ClientResult
+    if @_client.value().is_closed()
+      return client_error(HttpErrorKind::Closed, "el cliente ya está cerrado", "")
+    if @_client.value().last_error().is_some()
+      return ClientResult( none, @_client.value().last_error().value())
+    mut jar = @_jar
+    resultado = http_follow_with_jar(pedido.method(), pedido.url(), @_client.value().headers(), pedido.headers(), pedido.body(), @_client.value().redirects(), @_client.value().timeout_ms(), @_client.value().max_body(), @_client.value().max_header(), @_client.value().tls(), @_client.value().compression(), mut jar, true)
+    @_jar = jar
+    resultado
+
+  mut get = (target: string) -> ClientResult
+    @.request(Method::Get, target, empty_body())
+
+  mut post = (target: string, cuerpo: Body) -> ClientResult
+    @.request(Method::Post, target, cuerpo)
+
+  mut put = (target: string, cuerpo: Body) -> ClientResult
+    @.request(Method::Put, target, cuerpo)
+
+  mut patch = (target: string, cuerpo: Body) -> ClientResult
+    @.request(Method::Patch, target, cuerpo)
+
+  mut delete = (target: string) -> ClientResult
+    @.request(Method::Delete, target, empty_body())
+
+  mut head = (target: string) -> ClientResult
+    @.request(Method::Head, target, empty_body())
+
+  mut options = (target: string) -> ClientResult
+    @.request(Method::Options, target, empty_body())
+
+-- Construye una sesión con un jar vacío.
+client_session = (cliente: Client) -> ClientSession
+  ClientSession(cliente, cookie_jar_new())
+
+-- Construye una sesión con un jar ya poblado. El jar se copia; no se comparte
+-- estado mutable entre sesiones.
+client_session_with = (cliente: Client, jar: CookieJar) -> ClientSession
+  ClientSession(cliente, jar)
 
 client = -> Client
   Client( none, headers_new(), DEFAULT_TIMEOUT_MS, size_t::from(DEFAULT_MAX_BODY), size_t::from(DEFAULT_MAX_HEADER), tls_system_roots(), none, false, RedirectPolicy::Follow(DEFAULT_REDIRECT_LIMIT), true)
