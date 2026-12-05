@@ -128,9 +128,22 @@ F11.A está completada: `tinta` es el núcleo HTTP puro sin sockets ni TLS,
 `umbral` el router puro que depende de `tinta`, y `faro` la observabilidad
 pura sin depender de `tinta`. `examples/f11_integration` compone los tres sin
 red con paridad C++/JavaScript, y `scripts/bench_f11.sh` ejecuta sus
-benchmarks. La división con F11.B (transporte, bindings y servidores), las
-firmas, los errores, los límites y los criterios de aceptación están en
-[docs/libraries.md](docs/libraries.md#10-fase-11--red-y-observabilidad).
+benchmarks.
+
+F11.B.0 fija el contrato de `tinta` completa sin implementar todavía el
+transporte. `tinta` sigue siendo una sola librería y pasa a `kind = "hybrid"`
+en F11.B: cliente C++ bloqueante con event loop interno, servidor C++ con
+event loop y pool de workers, y cliente JavaScript con `fetch`/`Promise`. El
+servidor JavaScript no existe y responde `E0812`; `async/await` en C++ queda
+fuera. La matriz de paridad frente a Node/Python/Go, los no objetivos, las
+fases B.0–B.6, los upstreams con sus licencias y los límites están en
+[docs/libraries.md](docs/libraries.md#10-fase-11--red-y-observabilidad), con
+el detalle de este corte en
+[docs/libraries.md](docs/libraries.md#1011-fase-11b--contrato-de-tinta-completa);
+la metadata multi-upstream y la auditoría propuesta, en
+[docs/bindings.md](docs/bindings.md#21-bindings-agregados-varios-upstreams).
+`umbral` pasa a híbrido en F11.B porque depende de `tinta`; `faro` sigue puro.
+B.0 no toca código nativo ni cambia aún el manifiesto de `packages/tinta`.
 
 ```sh
 scripts/bench_f10.sh              # los ocho paquetes

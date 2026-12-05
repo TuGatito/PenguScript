@@ -236,6 +236,22 @@ estructurados, campos, sinks y logger explícito) sí mantienen paridad
 C++/JavaScript. `eco` no usa `shared<T>`: el sink de memoria conserva los
 registros en el propio `Logger` y sus métodos de registro son `mut`.
 
+## F11.B: `tinta` híbrida en JavaScript
+
+En F11.B `tinta` pasa a `kind = "hybrid"` y separa el transporte por backend.
+El target JavaScript solo ofrece el **cliente** con `fetch`/`Promise`: no hay
+servidor HTTP, sockets, TLS crudo, HTTP/2 de bajo nivel, HTTP/3, proxy ni mTLS
+en el navegador. Las APIs de servidor (`server`, `serve`, `shutdown`,
+`ServerConfig`, `ConnectionInfo` de servidor y `ServerTlsOptions`) responden
+`E0812` con una nota que indica que el servidor es exclusivo de C++.
+
+El cliente C++ es bloqueante con event loop interno y el servidor C++ usa event
+loop y pool de workers; no se añade `async/await` a C++. Las capacidades del
+cliente JS dependen del host (Node, Bun o navegador) y se documentan como
+divergencia, no como paridad total. El contrato de F11.B.0, la matriz de
+paridad y los límites están en
+[`docs/libraries.md`](libraries.md#1011-fase-11b--contrato-de-tinta-completa).
+
 ## Opciones
 
 | Opción | Efecto |

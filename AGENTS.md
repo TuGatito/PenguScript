@@ -174,12 +174,31 @@ La regla completa está en `docs/libraries.md`. Resumen operativo:
 
 - Puras de F10: `bruma` (JSON/TOML/CSV), `sello` (criptografía), `eco` (logs),
   `vela` (configuración).
-- Puras de F11: `tinta` (HTTP), `umbral` (routing), `faro` (observabilidad).
+- Puras de F11.A: `tinta` (HTTP), `umbral` (routing), `faro` (observabilidad).
+- Desde F11.B, `tinta` y `umbral` son híbridos: conservan la API pura, pero
+  `tinta` aporta el transporte nativo y `umbral` la capa de servidor que depende
+  de él. `faro` sigue puro y no depende de `tinta` ni de `umbral`.
 - Bindings: nombre upstream. Las capacidades oficiales usan el sufijo
   documentado `familia-capacidad` (`bruma-yaml`, `sello-tls`, `sello-aes`,
   `sello-sign`) y nunca se presentan como puras.
 - Híbridos: nombre mágico si la API pública es pura; nombre upstream si la API
   pública expone el binding. La documentación debe decirlo sin ambigüedad.
+
+### Fase 11.B.0 — contrato de `tinta` completa
+
+- `tinta` es una sola librería: no se crea `tinta-core` ni paquetes paralelos
+  para tipos o transporte.
+- El cliente C++ es bloqueante con event loop interno; el servidor C++ usa
+  event loop y pool de workers. No se añade `async/await` a C++.
+- El servidor HTTP es solo C++. El backend JavaScript ofrece cliente con
+  `fetch`/`Promise`; las APIs de servidor responden `E0812`.
+- La capa nativa usa upstreams fijados y auditados. La metadata
+  `[binding.upstreams.<id>]` declara versión, licencia y checksum por upstream;
+  no se acepta un checksum agregado que oculte varios.
+- `Zlib` es una licencia permitida desde F11.B.0. GPL/AGPL/LGPL/MPL/SSPL siguen
+  rechazadas; Zstandard se usa solo como `BSD-3-Clause`.
+- B.0 es documental: no implementa sockets, TLS, wire HTTP, servidores ni
+  código nativo. B.1 abre la implementación.
 
 ## 8. Investigar y reparar errores
 

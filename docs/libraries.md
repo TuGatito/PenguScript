@@ -1,7 +1,7 @@
 # Librerías y bindings de PenguScript
 
-Estado: **F10.7 completado y F11.A.0 en curso: contrato de red y
-observabilidad; el servidor TLS sigue pendiente**.
+Estado: **F10.7 completado; F11.A completada; F11.B.0 completado: contrato de
+`tinta` completa; el transporte real queda para F11.B.1–F11.B.6**.
 F8 fijó la constitución
 del ecosistema: qué es una librería pura, un binding y una capa híbrida. F10.0
 clasifica las familias oficiales de la fase 10, su inclusión condicional y el
@@ -168,9 +168,9 @@ y una revisión humana, no una validación lingüística automática.
 | `sello` | Criptografía / entropía / UUID | Aprobado para F10 |
 | `eco` | Logs / eventos | Aprobado para F10 |
 | `vela` | Configuración | Aprobado para F10 |
-| `tinta` | HTTP / cliente y servidor | Aprobado para F11.A (núcleo puro) |
-| `umbral` | Routing / middleware | Aprobado para F11.A |
-| `faro` | Observabilidad / métricas | Aprobado para F11.A |
+| `tinta` | HTTP / cliente y servidor | Aprobado para F11.A (núcleo puro); `kind = "hybrid"` desde F11.B |
+| `umbral` | Routing / middleware | Aprobado para F11.A (puro); `kind = "hybrid"` desde F11.B |
+| `faro` | Observabilidad / métricas | Aprobado para F11.A; puro también en F11.B |
 
 Los nombres se reservan solo cuando hay un mantenedor, un alcance y un plan de
 tests. Una propuesta de nombre no es una librería.
@@ -294,11 +294,17 @@ Solo se aceptan estas licencias, tanto en paquetes puros como en bindings:
 | BSD de 3 cláusulas | `BSD-3-Clause` | Permitida |
 | Apache 2.0 | `Apache-2.0` | Permitida |
 | ISC | `ISC` | Permitida |
+| zlib | `Zlib` | Permitida desde F11.B.0 |
 
 Se rechazan GPL, AGPL, LGPL, MPL, SSPL, Commons Clause, licencias ausentes y
 cualquier copyleft fuerte o cláusula de campo de uso. La lista anterior es
 cerrada: una licencia que no aparezca en ella no se admite sin una decisión
 explícita que modifique este documento.
+
+`Zlib` se añade porque la licencia de zlib es permisiva, compatible con MIT y
+Apache-2.0, exige conservar el aviso y no impone copyleft. No se acepta la
+opción GPL de una dependencia dual: Zstandard se usa únicamente bajo
+`BSD-3-Clause`, nunca bajo su alternativa GPL-2.0.
 
 Todo binding debe incluir:
 
@@ -1240,6 +1246,291 @@ la regresión. No cambia la sintaxis ni el contrato de las librerías.
 Límites de la puerta F11.A: los benchmarks no publican cifras universales; la
 paridad es funcional, no de rendimiento; no se prueba red porque no existe; y
 F11.B deberá fijar versión/checksum si introduce un binding.
+
+### 10.11 Fase 11.B — contrato de `tinta` completa
+
+Estado: **F11.B.0 completado**. Este corte fija el contrato, la arquitectura,
+la paridad funcional, las licencias y la metadata de `tinta` completa. **No
+implementa transporte, sockets, TLS, HTTP/1.1 de wire, HTTP/2, HTTP/3,
+WebSocket, SSE, servidor ni cliente real.** Tampoco cambia todavía el manifiesto
+de `packages/tinta`: durante B.0 sigue siendo `kind = "pengu"` y no declara
+`[native]`, `[binding]` ni `c_sources`. El cambio a `kind = "hybrid"` ocurre en
+B.1, cuando exista una capa nativa que auditar.
+
+#### 10.11.1 Una sola `tinta`, ahora híbrida
+
+`tinta` sigue siendo **una sola librería**. No se crea `tinta-core`,
+`tinta-http`, `tinta-client` ni un paquete separado para los tipos. En F11.B el
+paquete pasa a `kind = "hybrid"`, conserva la API pura de F11.A y añade dos
+capas explícitas:
+
+| Capa | Contenido | Backend | Estado |
+| --- | --- | --- | --- |
+| Núcleo portable | `Method`, `Url`, `Headers`, `Body`, `Request`, `Response`, errores, cookies, opciones, políticas de redirect y límites | C++ y JS | Conserva la API de F11.A; se amplía sin romperla |
+| Transporte C++ | Cliente bloqueante con event loop interno, servidor con event loop y pool de workers, TLS, HTTP/1.1, HTTP/2, HTTP/3, WebSocket y SSE | Solo C++ | Nativo y auditado; no se presenta como código puro |
+| Cliente JS | Cliente HTTP con `fetch`/`Promise` y las capacidades que el host permita | Solo JS | Sin servidor; las APIs de servidor responden `E0812` |
+
+La frontera se documenta en el README de `tinta`, en `docs/bindings.md` y en
+`docs/javascript.md`. El núcleo portable no expone `unsafe`, `raw<T>` ni
+`extern`; las APIs que solo existen en C++ sí deben decirlo y responder con un
+error claro en el backend JavaScript. No se promete seguridad sobre OpenSSL,
+libuv, llhttp, nghttp2, nghttp3, ngtcp2, zlib, Brotli, Zstandard ni c-ares.
+
+`umbral` también pasa a `kind = "hybrid"` en F11.B porque su capa C++ sirve
+handlers al servidor de `tinta` y su capa JS acompaña al cliente `fetch`. Su
+API de routing sigue siendo la misma; el código nativo vive en `tinta`.
+`faro` sigue siendo `kind = "pengu"` y no depende de `tinta` ni de `umbral`.
+
+#### 10.11.2 Matriz de paridad funcional
+
+La referencia no es una promesa de copiar APIs, sino de cubrir el mismo
+problema de ingeniería. Las columnas de Node.js, Python y Go describen el
+ecosistema habitual (stdlib más la librería madura de facto), no una única API.
+
+| Capacidad | Node.js / undici | Python (stdlib / httpx) | Go (`net/http`) | Objetivo de `tinta` F11.B | Corte |
+| --- | --- | --- | --- | --- | --- |
+| HTTP/1.1 | `http`, `undici`: cliente y servidor | `http.client`/`http.server`; `httpx` para cliente moderno | Cliente y servidor | Cliente y servidor; `CONNECT` para proxy | B.2/B.3 |
+| HTTP/2 | `http2`: cliente y servidor, incluido h2c | `httpx[http2]`/`h2`; la stdlib no lo trae | `net/http` con TLS/ALPN; h2c con `x/net/http2` | Cliente y servidor sobre TLS con ALPN; h2c solo con opción explícita | B.4 |
+| HTTP/3 | Fuera de la stdlib; ecosistema QUIC | `aioquic`/`httpx` experimental | Fuera de la stdlib; `quic-go` | Cliente y servidor QUIC con ngtcp2 + nghttp3 | B.6 |
+| TLS 1.2/1.3 | `tls` | `ssl` | `crypto/tls` | OpenSSL 3, verificación de cadena y nombre siempre activa | B.2/B.3 |
+| mTLS | `tls` con `requestCert`/`pfx` | `ssl` con `verify_mode` y cadena de cliente | `tls.Config.ClientAuth` | Certificado de cliente y CA de confianza explícitos | B.2/B.3 |
+| WebSocket | `ws`, `undici` | `websockets` | `gorilla/websocket`, `coder/websocket` | Cliente y servidor RFC 6455 | B.5 |
+| SSE | `EventSource`/lectura manual | `sseclient`, lectura manual | Lectura manual de `text/event-stream` | Parser de cliente y helper de servidor | B.5 |
+| Streaming | `Readable`/`Writable` y `fetch` streams | `io`/async iterables | `io.Reader`/`io.Writer` | Cuerpos de petición y respuesta por bloques | B.2/B.3 |
+| Backpressure | Streams con `highWaterMark` | `asyncio` y `io` | `io.Reader`/`Writer`; el bloqueo es explícito | Agua alta/baja, `WouldBlock`, sin colas ilimitadas | B.2–B.5 |
+| Cookies | `undici`/`tough-cookie` | `http.cookiejar`, `httpx` | `net/http/cookiejar` | `Cookie`, `CookieJar` y política explícita | B.2 |
+| Redirects | `undici`/`fetch` con `redirect` | `urllib` y `httpx` | `Client.CheckRedirect` | Política configurable, límite y método preservado según 301/302/303/307/308 | B.2 |
+| Proxy | `ProxyAgent` de undici | `httpx`/`urllib` | `http.Transport.Proxy` | Proxy HTTP y túnel `CONNECT`; `NO_PROXY` explícito, sin magia | B.2 |
+| Compresión | gzip/deflate; Brotli y Zstd por ecosistema | gzip/deflate; Brotli y Zstd por ecosistema | gzip; Brotli/Zstd por ecosistema | gzip y deflate obligatorios; Brotli y Zstd opcionales | B.2/B.6 |
+| Multipart | `FormData`/`undici` | `email`/`requests`/`httpx` | `mime/multipart` | Parser y constructor `multipart/form-data` con límites | B.5 |
+| Pooling | `undici` | `httpx` | `http.Transport` | Keep-alive por origen, límite de idle y cierre ordenado | B.2 |
+| Límites | Configurables por cliente/servidor | Configurables | Configurables | Límites explícitos por mensaje, conexión y pool; nunca truncar en silencio | B.1–B.3 |
+| Graceful shutdown | `server.close`/`closeAllConnections` | `shutdown` del servidor | `Server.Shutdown` | Deja de aceptar, drena, vence el plazo y cierra de forma idempotente | B.3 |
+| Observabilidad | `diagnostics_channel`, hooks | `logging`, instrumentación | `httptrace`, `ConnState` | Hooks de conexión, petición, respuesta y error; sin Prometheus en F11.B | B.6 |
+
+La paridad es funcional, no de API ni de rendimiento. `tinta` no copia los
+nombres de Node, Python o Go. Donde una capacidad depende del host —por ejemplo
+el cliente JS en un navegador—, `tinta` documenta la divergencia en
+`docs/javascript.md` y devuelve un error explícito en lugar de fingir soporte.
+
+#### 10.11.3 No objetivos de F11.B
+
+- **HTTP/2 push**: no se implementa. Los servidores modernos lo ignoran y los
+  navegadores lo retiraron; añadirlo sería superficie sin demanda real.
+- **FTP, SMTP, WebDAV, IMAP, POP3**: fuera del alcance. `tinta` es HTTP, no una
+  biblioteca de protocolos de Internet.
+- **Servidor HTTP en JavaScript**: no existe. El backend JS solo ofrece
+  cliente; cualquier API de servidor responde `E0812` con una nota que indica
+  que el servidor es exclusivo de C++.
+- **`async/await` en C++**: no se añade `async/await` a C++ ni sintaxis
+  asíncrona al lenguaje. El cliente C++ es bloqueante y el servidor usa event
+  loop con pool de workers.
+- **Proxy inverso completo, caché HTTP, terminación ACME, MITM, balanceador o
+  gateway**: no forman parte de `tinta`; una aplicación los compone encima.
+- **HTTP/1.0, extensiones propietarias y negociación automática de todo**: no
+  se prometen. HTTP/1.1 es la base; lo demás se decide con tests.
+- **Reimplementar HPACK, QPACK, TLS, QUIC o compresión**: se usan los
+  upstreams fijados; no se escribe criptografía ni protocolos de transporte a
+  mano.
+- **Prometheus/OTLP en `faro`**: siguen fuera de F11.B; la observabilidad de
+  `tinta` son hooks que el usuario conecta a `faro` o a su sistema.
+
+#### 10.11.4 Fases B.0–B.6 y puertas de salida
+
+| Corte | Entrega | Puerta de salida |
+| --- | --- | --- |
+| B.0 | Este contrato, la matriz, la política de licencias, el diseño multi-upstream y los tests documentales | Sin transporte, sin código nativo, sin cambio de manifiesto y sin diagnósticos nuevos |
+| B.1 | Esqueleto híbrido de `tinta`: `kind = "hybrid"`, `[targets.cpp]`/`[targets.js]`, metadata multi-upstream, auditoría y plan de compilación nativo | `pengu audit` entiende varios upstreams; el núcleo F11.A sigue pasando en C++ y JS; sin wire todavía |
+| B.2 | Cliente HTTP/1.1 real: DNS, TCP, TLS, llhttp, redirects, cookies, proxy, pool, gzip/deflate y streaming de respuesta | Pruebas locales de cliente, backpressure, timeouts, certificados, proxy y límites; paridad JS documentada |
+| B.3 | Servidor HTTP/1.1: event loop, pool de workers, routing con `umbral`, cuerpo por bloques, límites y graceful shutdown | Servidor local bajo carga, 404/405, keep-alive, drenaje, cancelación y ausencia de fugas; E0812 en JS |
+| B.4 | HTTP/2 cliente y servidor con nghttp2: ALPN, multiplexación, flow control, trailers y h2c explícito | Interoperabilidad con un servidor/cliente de referencia, límites de streams y pruebas de flujo |
+| B.5 | WebSocket, SSE, multipart y streaming bidireccional con backpressure | Handshake, frames, fragmentación, cierre, reconexión SSE, multipart adversarial y límites |
+| B.6 | HTTP/3 con ngtcp2 + nghttp3, Brotli/Zstd opcionales, c-ares opcional, hooks de observabilidad y puerta final | Interoperabilidad QUIC, compresión opcional, auditoría multi-upstream, benchmarks, docs y CI |
+
+No se empieza un corte si el anterior no ha cerrado su puerta. Una fase no se
+considera completa porque compile: necesita tests de runtime, pruebas
+adversariales, auditoría, documentación y, cuando prometa rendimiento,
+benchmark reproducible.
+
+#### 10.11.5 API pública de alto nivel
+
+Las firmas siguientes fijan tipos y semántica; la implementación puede exponer
+constructores como funciones libres si el codegen lo exige, como ya ocurre en
+F11.A. Ninguna firma de esta sección se anuncia como disponible hasta su corte.
+
+| Tipo | Forma | Métodos y constructores |
+| --- | --- | --- |
+| `Client` | `rune` con configuración, event loop y pool | `client(ClientConfig) -> Result<Client, TransportError>`, `request(Request, RequestOptions = ...) -> Result<Response, TransportError>`, `open_stream(Request, RequestOptions) -> Result<ResponseStream, TransportError>`, `websocket(Request, WebSocketOptions) -> Result<WebSocket, TransportError>`, `mut close() -> void`, `is_closed() -> bool` |
+| `ClientConfig` | `rune` con TLS, DNS, proxy, límites y pool | `default()`, `with_tls(TlsOptions)`, `with_proxy(Proxy)`, `with_limits(Limits)`, `with_pool(PoolOptions)`, `with_dns(DnsOptions)` |
+| `RequestOptions` | `rune` con timeouts, redirects, cookies, compresión y cuerpo | `default()`, `with_timeout(Duration)`, `with_redirects(RedirectPolicy)`, `with_cookie_jar(ref<CookieJar>)`, `with_compression(Compression)`, `with_max_body(size_t)` |
+| `ResponseStream` | `rune` con estado, cabeceras y lector | `status()`, `headers()`, `mut read(mut buffer: vector<uint8_t>) -> Result<int, TransportError>`, `mut close() -> void`; `0` significa fin de cuerpo |
+| `Server` | `rune` con configuración, event loop y workers | `server(ServerConfig) -> Result<Server, TransportError>`, `mut serve(Handler) -> Result<void, TransportError>`, `mut shutdown(ShutdownOptions = ...) -> void`, `local_addr() -> SocketAddr?`, `is_running() -> bool` |
+| `ServerConfig` | `rune` con bind, TLS, protocolos, workers y límites | `default()`, `bind(string, int)`, `with_tls(ServerTlsOptions)`, `with_workers(int)`, `with_limits(Limits)`, `with_protocols(Protocols)`, `with_graceful(ShutdownOptions)` |
+| `ConnectionInfo` | `rune` con par, TLS, protocolo y SNI | `peer_addr()`, `local_addr()`, `protocol()`, `tls_version()`, `sni()`, `alpn()`, `is_secure()` |
+| `TlsOptions` / `ServerTlsOptions` | `rune` con CA, certificado, clave y mTLS | `system_roots()`, `with_ca_file(string)`, `with_client_identity(string, string)`, `with_min_version(TlsVersion)`; el servidor añade `with_certificate(string, string)`, `with_client_auth(ClientAuth)` |
+| `Cookie` / `CookieJar` | `rune` con pares y política | `cookie_parse(string) -> Cookie?`, `CookieJar::new()`, `add(Cookie)`, `get(string)`, `remove(string)`, `clear()`, `cookies()` |
+| `Proxy` | `omen` con `None`, `Http(Url)`, `Https(Url)`, `NoProxy(vector<string>)` | `proxy_from_env()` solo si el usuario lo pide; no hay lectura implícita |
+| `RedirectPolicy` | `omen` con `None`, `Manual`, `Follow(int)` | `follow(int)` acota el número de saltos; el límite por defecto es 10 |
+| `Compression` | `omen` con `Identity`, `Gzip`, `Deflate`, `Brotli`, `Zstd` | `name()`, `is_required()`, `is_optional()` |
+| `Multipart` | `rune` con partes y límites | `multipart_new()`, `add_field(string, string)`, `add_file(string, string, Body)`, `finish() -> Body`; el parser devuelve `MultipartForm` |
+| `WebSocket` | `rune` con estado y transporte | `send_text(string)`, `send_binary(vector<uint8_t>)`, `receive() -> Result<WebSocketMessage, TransportError>`, `mut close(int, string)` |
+| `SseEvent` / `SseReader` | `rune` con evento y lector | `SseReader::next() -> Result<SseEvent?, TransportError>`, `retry()`, `last_event_id()` |
+| `Limits` | `rune` con cotas explícitas | `default()`, `with_max_header_bytes(size_t)`, `with_max_body_bytes(size_t)`, `with_max_connections(size_t)`, `with_timeouts(Timeouts)` |
+| `TransportErrorKind` | `omen` con `Dns`, `Connect`, `Tls`, `Timeout`, `Protocol`, `Limit`, `Closed`, `Io`, `Proxy`, `Upgrade`, `Unsupported` | `name()` |
+| `TransportError` | `rune` con tipo, mensaje, detalle y origen | `kind()`, `message()`, `detail()`, `source()`, `to_string()` |
+
+Reglas de forma:
+
+- La API conserva los tipos de F11.A; `Request` y `Response` no se duplican.
+- `Client` y `Server` son valores explícitos: no hay cliente, servidor, pool ni
+  cookie jar globales.
+- Los errores de transporte son valores; no hay excepciones del lenguaje.
+- Ninguna operación bloqueante se disfraza de asíncrona. En C++ el cliente
+  bloquea el hilo que llama; el event loop interno sigue atendiendo E/S.
+- Las APIs de servidor son solo C++. En JS, `server`, `serve`, `shutdown` y
+  `ServerConfig` responden `E0812`.
+- `TlsOptions` no tiene un flag “inseguro”: si no se puede verificar la cadena
+  o el nombre, la conexión falla.
+
+#### 10.11.6 Concurrencia, backpressure y límites
+
+La concurrencia no se resuelve con `async/await` en C++ ni con hilos por
+conexión. Se usa un event loop basado en libuv:
+
+- **Cliente C++**: una llamada bloqueante ejecuta el event loop hasta completar
+  la petición o agotar el plazo. El usuario puede usar un `Client` desde varios
+  hilos solo si cada hilo tiene su propio cliente o si serializa el acceso; no
+  hay estado compartido implícito.
+- **Servidor C++**: un acceptor alimenta un pool de workers. Cada conexión se
+  fija a un worker; el handler se ejecuta en ese worker. No se comparte estado
+  mutable entre workers sin sincronización explícita del usuario.
+- **JS**: `fetch`/`Promise`; no hay servidor ni pool controlable. Las
+  capacidades que el host no ofrece se documentan como divergencia.
+
+Límites por defecto del contrato (todos configurables; superarlos devuelve
+`Limit`, nunca trunca en silencio):
+
+| Límite | Valor por defecto | Nota |
+| --- | --- | --- |
+| Línea de petición | 8 KiB | Incluye método, target y versión |
+| Bloque de cabeceras | 64 KiB | Suma de nombres y valores |
+| Número de cabeceras | 100 | Evita amplificación |
+| Cuerpo bufferizado | 16 MiB | El streaming no bufferiza el cuerpo completo |
+| Conexiones concurrentes | 1024 | Por servidor |
+| Backlog de accept | 128 | Configurable por plataforma |
+| Workers del servidor | `min(8, max(2, CPUs))` | Nunca se crean hilos por conexión |
+| Timeout de conexión/TLS | 10 s cada uno | El handshake no queda abierto |
+| Timeout de petición | 30 s | Incluye cabeceras y cuerpo |
+| Timeout idle | 60 s | Keep-alive y HTTP/2 |
+| Pool por origen | 16 idle | Total 128; idle 90 s |
+| Redirecciones | 10 | `Follow(n)` puede reducirlo |
+| Streams HTTP/2 concurrentes | 100 | Ventana inicial 1 MiB |
+| Mensaje WebSocket | 16 MiB | 1 MiB por defecto en memoria |
+| Drenaje de shutdown | 10 s | Luego se fuerza el cierre |
+
+Backpressure:
+
+- `ResponseStream::read` y el escritor de cuerpos devuelven `WouldBlock` cuando
+  el consumidor no puede avanzar; no se acumulan bytes sin cota.
+- El servidor aplica agua alta y baja por conexión; si el cliente no lee, la
+  conexión se pausa o se cierra por timeout, no se consume memoria sin límite.
+- HTTP/2 y HTTP/3 respetan el flow control del protocolo; el pool no reutiliza
+  una conexión con streams a medias.
+- `shutdown` pasa por `Running → Draining → Stopped`: deja de aceptar, termina
+  las peticiones en curso, vence el plazo y cierra. Es idempotente.
+
+#### 10.11.7 Stack nativo, licencias y fijación
+
+La capa nativa de `tinta` es un binding agregado: varios upstreams, cada uno
+con su versión, licencia y checksum. La metadata multi-upstream se diseña en
+[`docs/bindings.md`](bindings.md#21-bindings-agregados-varios-upstreams); no se
+oculta un upstream dentro de un único checksum.
+
+| Upstream | Rol | Licencia | Decisión | Versión de referencia verificada |
+| --- | --- | --- | --- | --- |
+| OpenSSL 3 | TLS, X.509, ALPN, mTLS | `Apache-2.0` | Obligatorio | 3.6.5 (última 3.x verificada; los paquetes existentes siguen fijando 3.0.0 como mínimo) |
+| libuv | Event loop, TCP, DNS base, timers | `MIT` | Obligatorio | 1.53.0 |
+| llhttp | Parser HTTP/1.1 | `MIT` | Obligatorio | 9.5.0 |
+| nghttp2 | HTTP/2 y HPACK | `MIT` | Obligatorio para H2 | 1.71.0 |
+| nghttp3 | HTTP/3 y QPACK | `MIT` | Obligatorio para H3 | 1.19.0 |
+| ngtcp2 | QUIC y transporte H3 | `MIT` | Obligatorio para H3 | 1.26.0 |
+| zlib | gzip/deflate | `Zlib` | Obligatorio | 1.4 |
+| Brotli | `br` | `MIT` | Opcional | 1.2.1 |
+| Zstandard | `zstd` | `BSD-3-Clause` | Opcional; solo la opción BSD, nunca GPL-2.0 | 1.6.0 |
+| c-ares | DNS asíncrono | `MIT` | Opcional | 1.34.9 |
+| IDNA/punycode | Nombres internacionales | Implementación pura de PenguScript | Parte del núcleo portable | Sin upstream |
+
+Las versiones de la tabla se verificaron el **2026-12-04** con la documentación
+resuelta en Context7 y con las releases y los archivos `LICENSE` oficiales de
+cada upstream. Son referencias, no un pin de B.0: **B.1 debe fijar el tag/commit
+exacto y el checksum real de cada upstream**; este documento no inventa
+checksums. OpenSSL 4.x existe, pero B.0 mantiene la línea 3.x que ya usan
+`sello-tls`, `sello-aes` y `sello-sign`; migrar de major es una decisión
+separada con su propia auditoría. Las licencias se aceptan solo si están en la lista cerrada de §9.3.
+Zstandard es dual (`BSD-3-Clause` o `GPL-2.0`); se elige la primera y la segunda
+se rechaza. OpenSSL exige `NOTICE`; los demás conservan su `LICENSE`.
+
+No se ejecutan scripts de instalación. La compilación nativa se declara en
+`[native]` (incluye `include_dirs`, `links`, `c_sources` y, si aplica,
+`static_libs`) y se documenta por plataforma. Linux es la plataforma con suite
+nativa completa; macOS y Windows se prueban en CI con los límites que se
+declaren. Si un upstream no compila en una plataforma, la capacidad se marca
+como no disponible allí, no se finge paridad.
+
+#### 10.11.8 `umbral` híbrido y `faro` puro
+
+`umbral` conserva su contrato de routing y middleware, pero en F11.B su
+manifiesto pasa a `kind = "hybrid"`:
+
+- La capa C++ conecta `umbral::Router::dispatch` con el servidor de `tinta`, sin
+  añadir hilos ni E/S al router.
+- La capa JS mantiene el router puro para aplicaciones de cliente o pruebas sin
+  servidor.
+- `umbral` no declara upstreams propios: el código nativo y los upstreams
+  pertenecen a `tinta`. Si en el futuro necesita un binding propio, se documenta
+  como un paquete separado, nunca dentro del núcleo puro.
+- El middleware sigue siendo un guardián síncrono en F11.B; cualquier
+  middleware “onion” con `next` exigiría una decisión explícita y tests de
+  captura de estado.
+
+`faro` sigue siendo `kind = "pengu"`, sin `[native]`, sin `[binding]` y sin
+dependencia de `tinta` o `umbral`. Prometheus, OTLP, StatsD y exportación
+remota quedan para después de F11.B. `tinta` solo ofrece hooks; la aplicación
+decide si los conecta a `faro`.
+
+#### 10.11.9 Paridad JavaScript y `E0812`
+
+El backend JavaScript de `tinta` es un **cliente**:
+
+- Usa `fetch` y `Promise`; no implementa sockets, TLS crudo, HTTP/2 de bajo
+  nivel, HTTP/3, proxy ni mTLS en el navegador.
+- En Node/Bun puede apoyarse en las capacidades del host, pero no se promete
+  más de lo que el host expone; la matriz de `docs/javascript.md` lo detalla.
+- Las APIs de servidor (`server`, `serve`, `shutdown`, `ServerConfig`,
+  `ConnectionInfo` de servidor y `ServerTlsOptions`) responden `E0812` con una
+  nota que indica que el servidor HTTP es solo C++.
+- No hay `async/await` nuevo en el lenguaje: el cliente JS usa las promesas del
+  host; el cliente C++ sigue siendo bloqueante.
+
+#### 10.11.10 Criterios de aceptación de F11.B.0
+
+F11.B.0 se acepta cuando:
+
+- [x] `docs/libraries.md` contiene la matriz de paridad, los no objetivos, las
+  fases B.0–B.6, la API de alto nivel, la concurrencia y los límites.
+- [x] `docs/bindings.md` contiene el diseño multi-upstream compatible con
+  `pengu audit`, sin un checksum agregado que oculte upstreams.
+- [x] La política de licencias incluye `Zlib` y mantiene el rechazo de
+  GPL/AGPL/LGPL/MPL/SSPL.
+- [x] `tinta` y `umbral` se documentan como híbridos de F11.B; `faro` sigue
+  puro.
+- [x] El servidor JS y `async/await` en C++ quedan explícitamente fuera.
+- [x] No se añaden códigos de diagnóstico nuevos; se reutilizan `E0310` para el
+  manifiesto y `E0326` para la integridad del binding.
+- [x] `README.md`, `AGENTS.md` y `CHANGELOG.md` reflejan el corte.
+- [x] `bun run typecheck`, `bun run test:docs` y `git diff --check` pasan.
+- [ ] B.1 no se implementa en este corte; el manifiesto de `packages/tinta`
+  sigue siendo `kind = "pengu"`.
 
 ## 11. Roadmap
 

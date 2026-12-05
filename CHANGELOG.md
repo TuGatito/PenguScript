@@ -4,6 +4,36 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 11.B.0: contrato de tinta completa
+
+- **F11.B.0 — contrato y arquitectura**: `docs/libraries.md` fija la decisión
+  de una sola `tinta` que pasa a `kind = "hybrid"` en F11.B, conserva la API
+  pura de F11.A y añade cliente C++ bloqueante con event loop, servidor C++ con
+  event loop y pool de workers, y cliente JavaScript con `fetch`/`Promise`.
+  Incluye la matriz de paridad frente a Node/Python/Go para HTTP/1.1, H2, H3,
+  TLS, mTLS, WebSocket, SSE, streaming, backpressure, cookies, redirects,
+  proxy, compresión, multipart, pooling, límites, graceful shutdown y
+  observabilidad; los no objetivos (HTTP/2 push, FTP/SMTP/WebDAV, servidor JS,
+  `async/await` en C++); las fases B.0–B.6 con sus puertas; la API pública de
+  alto nivel; la concurrencia y los límites por defecto; y la tabla de
+  upstreams con licencias y versiones de referencia verificadas el 2026-12-04.
+- `docs/bindings.md` diseña la metadata multi-upstream
+  `[binding.upstreams.<id>]`, con versión, `license` y `checksum` por upstream,
+  compatible con el parser TOML actual y con `pengu audit`. Prohíbe mezclar la
+  forma simple y la agregada, no admite un checksum único que oculte varios
+  upstreams y reutiliza `E0310`/`E0326` sin inventar códigos.
+- La política de licencias añade `Zlib` a la lista permitida y mantiene el
+  rechazo de GPL, AGPL, LGPL, MPL y SSPL. Zstandard se acepta solo como
+  `BSD-3-Clause`, nunca bajo su alternativa GPL-2.0. OpenSSL exige `NOTICE`.
+- `README.md` y `AGENTS.md` reflejan que `tinta` y `umbral` serán híbridos en
+  F11.B, que `faro` sigue puro y que el servidor JS y `async/await` en C++
+  quedan fuera. Se añade `tests/docs/f11b_contract.test.ts`, que verifica la
+  paridad, las licencias, el multi-upstream, la condición híbrida y los no
+  objetivos.
+- **No implementa ninguna API en este corte**: no hay sockets, TLS, HTTP/1.1 de
+  wire, HTTP/2, HTTP/3, WebSocket, SSE, servidor, cliente real, código nativo ni
+  cambio de manifiesto en `packages/tinta`. B.1 abre la implementación.
+
 ## Fase 11.A.4: integración y puerta F11.A
 
 - **F11.A.4 — integración pura**: añadido `examples/f11_integration/main.pengu`,
