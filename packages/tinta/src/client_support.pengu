@@ -34,10 +34,43 @@ invoke "./zlib_native"
 invoke "./pool_types"
 invoke "./pool"
 invoke "./proxy"
+invoke "./http_native"
 
 const READ_CHUNK = 8192
 const CHUNK_LINE_LIMIT = 8192
 const MAX_CHUNKS = 100000
+
+-- Cabecera de respuesta ya resuelta por llhttp o, si llhttp rechaza una forma
+-- que `tinta` aceptaba históricamente, por el parser de compatibilidad.
+rune ClientHeadResult
+  _status: int
+  _headers: Headers
+  _error: HttpError?
+  _ok: bool
+
+  constructor(status: int, headers: Headers, error: HttpError?, ok: bool)
+    @_status = status
+    @_headers = headers
+    @_error = error
+    @_ok = ok
+
+enchanting ClientHeadResult
+  is_ok = -> bool
+    @_ok
+
+  is_err = -> bool
+    not @_ok
+
+  status = -> int
+    @_status
+
+  headers = -> Headers
+    @_headers
+
+  error = -> HttpError
+    if @_ok
+      assert::fail("ClientHeadResult::error sobre un valor")
+    @_error.value()
 
 client_error = (kind: HttpErrorKind, message: string, detail: string) -> ClientResult
   ClientResult( none, HttpError(kind, message, detail))
@@ -135,6 +168,22 @@ parse_headers = (head: string) -> Headers?
     if agregado.is_err()
       return none
   salida
+
+-- Intenta llhttp primero. Si llhttp rechaza el bloque, recurre al parser
+-- histórico; así una forma que `tinta` aceptaba antes (por ejemplo, un
+-- Content-Length duplicado con el mismo valor) no cambia de comportamiento.
+-- El fallback solo se usa cuando el parser histórico acepta el bloque.
+parse_client_response_head = (head: string, max_header: size_t) -> ClientHeadResult
+  nativo = native_response_head(head, max_header, false, false)
+  if nativo.is_ok()
+    return ClientHeadResult(nativo.status(), nativo.headers(), none, true)
+  if nativo.error().kind() == HttpErrorKind::HeaderTooLarge
+    return ClientHeadResult(0, headers_new(), nativo.error(), false)
+  status = parse_status_line(head)
+  cabeceras = parse_headers(head)
+  if status.is_some() and cabeceras.is_some()
+    return ClientHeadResult(status.value(), cabeceras.value(), none, true)
+  ClientHeadResult(0, headers_new(), HttpError(HttpErrorKind::InvalidResponse, "la respuesta HTTP/1.1 no es válida", "llhttp y el parser histórico la rechazaron"), false)
 
 content_length_of = (cabeceras: Headers) -> int?
   valores = cabeceras.get_all("content-length")
@@ -392,27 +441,26 @@ read_response = (stream: HttpStream, metodo: Method, max_header: size_t, max_bod
 
   head = bytes_text_lossless(bytes_slice(buffer, 0, header_end))
   resto = bytes_slice(buffer, header_end + 4, int::try_from(#buffer).value_or(0) - header_end - 4)
-  status = parse_status_line(head)
-  if status.is_none()
-    return invalid_response("la línea de estado no es HTTP/1.1 con un código 2xx-5xx")
-  cabeceras = parse_headers(head)
-  if cabeceras.is_none()
-    return invalid_response("las cabeceras contienen una línea sin «:» o un nombre/valor inválido")
+  cabecera = parse_client_response_head(head, max_header)
+  if cabecera.is_err()
+    return ClientResult( none, cabecera.error())
+  status = cabecera.status()
+  cabeceras = cabecera.headers()
 
-  modo = transfer_mode(cabeceras.value())
+  modo = transfer_mode(cabeceras)
   if modo == "invalid"
-    return invalid_response("Transfer-Encoding no soportado: #{cabeceras.value().get("transfer-encoding").value_or("")}")
+    return invalid_response("Transfer-Encoding no soportado: #{cabeceras.get("transfer-encoding").value_or("")}")
 
-  if not body_expected(metodo, status.value())
-    return ClientResult(Response(status.value(), cabeceras.value(), Body::Bytes(vector<uint8_t>[]), none), none)
+  if not body_expected(metodo, status)
+    return ClientResult(Response(status, cabeceras, Body::Bytes(vector<uint8_t>[]), none), none)
 
   if modo == "chunked"
     leido = read_chunked_body(stream, resto, max_header, max_body, timeout_ms)
     if leido.is_err()
       return ClientResult( none, leido.error())
-    return ClientResult(Response(status.value(), cabeceras.value(), Body::Bytes(leido.value()), none), none)
+    return ClientResult(Response(status, cabeceras, Body::Bytes(leido.value()), none), none)
 
-  largo = content_length_of(cabeceras.value())
+  largo = content_length_of(cabeceras)
   if largo.is_some() and largo.value() < 0
     return invalid_response("Content-Length no es un entero no negativo o hay valores contradictorios")
 
@@ -442,7 +490,7 @@ read_response = (stream: HttpStream, metodo: Method, max_header: size_t, max_bod
       if #cuerpo > max_body
         return client_error(HttpErrorKind::BodyTooLarge, "el cuerpo de la respuesta supera el límite configurado", "#{#cuerpo} bytes")
 
-  ClientResult(Response(status.value(), cabeceras.value(), Body::Bytes(cuerpo), none), none)
+  ClientResult(Response(status, cabeceras, Body::Bytes(cuerpo), none), none)
 
 exchange_connected = (stream: HttpStream, metodo: Method, target: string, cabeceras: Headers, cuerpo: Body, max_header: size_t, max_body: size_t, timeout_ms: int) -> ClientResult
   head = request_head(metodo, target, cabeceras)
@@ -514,7 +562,12 @@ read_connect_response = (stream: TcpStream, max_header: size_t, timeout_ms: int)
   mut linea_estado = head
   if fin.is_some()
     linea_estado = head.substr(0, fin.value())
-  status = parse_connect_status(linea_estado)
+  nativo = native_response_head(head, max_header, true, false)
+  mut status = -1
+  if nativo.is_ok()
+    status = nativo.status()
+  else
+    status = parse_connect_status(linea_estado)
   if status < 0
     return HttpError(HttpErrorKind::InvalidResponse, "la línea de estado del CONNECT no es HTTP/1.0 o HTTP/1.1 válida", "")
   if status < 200 or status >= 300

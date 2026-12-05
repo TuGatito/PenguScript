@@ -172,11 +172,15 @@ HTTP para peticiones `http://`: `Proxy` portable (`None`, `Http`, `Https`,
 a extremo para `https://` sobre un proxy HTTP: la respuesta del túnel se lee con
 límite y se exige 2xx, el handshake usa el hostname del destino y verifica
 cadena y nombre, el pool reutiliza el túnel y `open_stream` lo comparte.
-`Https(proxy)` (TLS contra el proxy) devuelve `proxy_tls_unsupported`. No hay
-autenticación de proxy, servidor TLS, event loop, pool de workers, HTTP/2 ni
-HTTP/3. `tinta` declara
-`[binding.upstreams.openssl]` para el TLS nativo y
-`[binding.upstreams.zlib]` para la compresión. `umbral` queda
+`Https(proxy)` (TLS contra el proxy) devuelve `proxy_tls_unsupported`. F11.B.2h
+vendoriza llhttp 9.5.0 (MIT) y lo usa para parsear la línea inicial y las
+cabeceras de cliente y servidor; el parser histórico queda solo como
+compatibilidad para formas que llhttp rechaza y `tinta` aceptaba, y el cuerpo,
+chunked y framing conservan sus decodificadores probados. No hay autenticación
+de proxy, servidor TLS, event loop, pool de workers, HTTP/2 ni HTTP/3. `tinta`
+declara `[binding.upstreams.openssl]` para el TLS nativo,
+`[binding.upstreams.zlib]` para la compresión y `[binding.upstreams.llhttp]`
+para el parser HTTP/1.1 vendorizado. `umbral` queda
 reclasificado como híbrido y conserva su router portable. El detalle está en
 [packages/tinta/README.md](packages/tinta/README.md),
 [docs/libraries.md](docs/libraries.md#101113-f11b12c--servidor-http11-básico),

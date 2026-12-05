@@ -11,7 +11,8 @@ cliente; F11.B.2c completado: cookies de cliente con `CookieJar` portable y
 `ClientSession`; F11.B.2e completado: streaming de respuesta en el cliente
 nativo; F11.B.2f completado: proxy HTTP para peticiones `http://`; F11.B.2g
 completado: túnel `CONNECT` y TLS de extremo a extremo para `https://` sobre
-un proxy HTTP; HTTP/2 y HTTP/3 quedan para
+un proxy HTTP; F11.B.2h completado: llhttp 9.5.0 vendorizado como parser de
+línea inicial y cabeceras en cliente y servidor; HTTP/2 y HTTP/3 quedan para
 F11.B.4–F11.B.6**.
 F8 fijó la constitución
 del ecosistema: qué es una librería pura, un binding y una capa híbrida. F10.0
@@ -1265,8 +1266,8 @@ F11.B deberá fijar versión/checksum si introduce un binding.
 ### 10.11 Fase 11.B — contrato de `tinta` completa
 
 Estado: **F11.B.0 completado; F11.B.1.2a, F11.B.1.2b, F11.B.1.2c,
-F11.B.1.2d, F11.B.2a, F11.B.2b, F11.B.2c, F11.B.2d, F11.B.2e, F11.B.2f y
-F11.B.2g implementados**. B.0 fija el
+F11.B.1.2d, F11.B.2a, F11.B.2b, F11.B.2c, F11.B.2d, F11.B.2e, F11.B.2f,
+F11.B.2g y F11.B.2h implementados**. B.0 fija el
 contrato, la
 arquitectura,
 la paridad funcional, las licencias y la metadata de `tinta` completa. B.1.2a
@@ -1294,7 +1295,10 @@ configuración TLS relevante, solo si la respuesta no pide `Connection: close`
 y el cuerpo se leyó completo; aplica límites de idle por origen y total, plazo
 idle y cierre ordenado. **No implementa proxy, `CONNECT`, streaming
 incremental, HTTP/2, HTTP/3, WebSocket, SSE, servidor TLS, event loop, pool de
-workers ni compresión de servidor.** El núcleo portable de F11.A sigue
+workers ni compresión de servidor.** B.2h vendoriza llhttp 9.5.0 y lo usa para
+parsear la línea inicial y las cabeceras de cliente y servidor; conserva el
+parser histórico solo como compatibilidad para formas que llhttp rechaza y
+`tinta` aceptaba. El núcleo portable de F11.A sigue
 compilando en C++ y JavaScript; cliente y servidor nativos son solo C++.
 
 #### 10.11.1 Una sola `tinta`, ahora híbrida
@@ -1383,7 +1387,7 @@ el cliente JS en un navegador—, `tinta` documenta la divergencia en
 | --- | --- | --- |
 | B.0 | Este contrato, la matriz, la política de licencias, el diseño multi-upstream y los tests documentales | Sin transporte, sin código nativo, sin cambio de manifiesto y sin diagnósticos nuevos |
 | B.1 | Esqueleto híbrido de `tinta` y primer cliente HTTP/1.1: `kind = "hybrid"`, `[targets.cpp]`/`[targets.js]`, shim TCP POSIX, metadata multi-upstream cuando haya upstream | B.1.1 cierra la metadata; B.1.2a entrega cliente HTTP/1.1 en claro con tests locales; B.1.2b añade TLS cliente con OpenSSL 3, timeouts, SNI y verificación obligatoria; B.1.2c entrega un servidor HTTP/1.1 básico, una conexión por vez, sin TLS servidor ni pool; B.1.2d añade keep-alive secuencial, HTTP/1.0, timeout idle, límite de peticiones y chunked con extensiones y trailers. El núcleo F11.A sigue pasando en C++ y JS |
-| B.2 | Cliente HTTP/1.1 real: DNS, TCP, TLS, llhttp, redirects, cookies, proxy, pool, gzip/deflate y streaming de respuesta. B.2a entrega redirects; B.2b entrega gzip/deflate; B.2c entrega cookies; B.2d entrega el pool keep-alive de `ClientSession`; B.2e entrega streaming de respuesta; B.2f entrega proxy HTTP para `http://`; B.2g entrega `CONNECT` y TLS sobre el túnel para `https://`; llhttp y streaming de petición quedan fuera de este corte | Pruebas locales de cliente, timeouts, certificados, proxy y límites; streaming de respuesta bloqueante; paridad JS documentada |
+| B.2 | Cliente HTTP/1.1 real: DNS, TCP, TLS, llhttp, redirects, cookies, proxy, pool, gzip/deflate y streaming de respuesta. B.2a entrega redirects; B.2b entrega gzip/deflate; B.2c entrega cookies; B.2d entrega el pool keep-alive de `ClientSession`; B.2e entrega streaming de respuesta; B.2f entrega proxy HTTP para `http://`; B.2g entrega `CONNECT` y TLS sobre el túnel para `https://`; B.2h adopta llhttp 9.5.0 para la línea inicial y las cabeceras de cliente y servidor; streaming de petición queda fuera de este corte | Pruebas locales de cliente, timeouts, certificados, proxy y límites; streaming de respuesta bloqueante; paridad JS documentada |
 | B.3 | Servidor HTTP/1.1: event loop, pool de workers, routing con `umbral`, cuerpo por bloques, límites y graceful shutdown | Servidor local bajo carga, 404/405, drenaje, cancelación y ausencia de fugas; el keep-alive secuencial ya está en B.1.2d; E0812 en JS |
 | B.4 | HTTP/2 cliente y servidor con nghttp2: ALPN, multiplexación, flow control, trailers y h2c explícito | Interoperabilidad con un servidor/cliente de referencia, límites de streams y pruebas de flujo |
 | B.5 | WebSocket, SSE, multipart y streaming bidireccional con backpressure | Handshake, frames, fragmentación, cierre, reconexión SSE, multipart adversarial y límites |
@@ -1496,7 +1500,7 @@ oculta un upstream dentro de un único checksum.
 | --- | --- | --- | --- | --- |
 | OpenSSL 3 | TLS, X.509, ALPN, mTLS | `Apache-2.0` | Obligatorio | 3.6.5 (última 3.x verificada; los paquetes existentes siguen fijando 3.0.0 como mínimo) |
 | libuv | Event loop, TCP, DNS base, timers | `MIT` | Obligatorio | 1.53.0 |
-| llhttp | Parser HTTP/1.1 | `MIT` | Obligatorio | 9.5.0 |
+| llhttp | Parser HTTP/1.1 | `MIT` | Obligatorio; vendorizado desde B.2h | 9.5.0 |
 | nghttp2 | HTTP/2 y HPACK | `MIT` | Obligatorio para H2 | 1.71.0 |
 | nghttp3 | HTTP/3 y QPACK | `MIT` | Obligatorio para H3 | 1.19.0 |
 | ngtcp2 | QUIC y transporte H3 | `MIT` | Obligatorio para H3 | 1.26.0 |
@@ -2181,6 +2185,71 @@ autenticación de proxy, llhttp, HTTP/2, HTTP/3 ni B.3.
   cierre sin sockets y streaming. Se añade
   `examples/client_proxy_connect.pengu` y
   `benchmarks/proxy_connect_bench.pengu`.
+
+#### 10.11.22 F11.B.2h — llhttp 9.5.0 en el parser HTTP/1.1
+
+B.2h adopta llhttp 9.5.0 (MIT) como parser de la línea inicial y las
+cabeceras de cliente y servidor. No implementa B.3, HTTP/2, HTTP/3,
+WebSocket, SSE, multipart, autenticación de proxy, TLS contra el proxy,
+streaming de petición ni un event loop de servidor.
+
+- **Decisión de empaquetado:** llhttp se **vendoriza** en
+  `packages/tinta/third_party/llhttp` con `include/llhttp.h` y los tres
+  fuentes que produce la release (`src/llhttp.c`, `src/api.c`, `src/http.c`).
+  Se elige árbol vendorizado, no enlace del sistema, porque el parser forma
+  parte de la garantía de protocolo: la versión compilada debe ser siempre
+  9.5.0, no la que tenga el host. `[binding.upstreams.llhttp]` declara
+  versión, URL, licencia `MIT`, `vendored` y el SHA-256 del árbol;
+  `pengu audit` lo reporta como **árbol vendorizado íntegro**, no como
+  checksum declarativo. `LICENSE`, `LICENSE-MIT`, `README.md`,
+  `licenses/llhttp.txt` y `NOTICE` conservan la atribución.
+- **Frontera nativa:** `native/include/tinta_http.h` y
+  `native/src/tinta_http.c` envuelven llhttp con una API C de resultado y un
+  formato textual de solo hexadecimal. No se devuelven punteros a llhttp ni
+  se expone `raw<T>`, `unsafe` o `extern` en la API pública de `tinta`. El
+  shim compila con `-Wall -Wextra -Werror`; llhttp se compila como upstream
+  vendorizado.
+- **Cobertura:** `tinta_http_parse_request_head` y
+  `tinta_http_parse_response_head` parsean línea inicial, cabeceras, orden y
+  duplicados, `Content-Length`, `Transfer-Encoding: chunked` y flags de
+  conexión. `llhttp_set_lenient_chunked_length` conserva el comportamiento
+  histórico de aceptar `Transfer-Encoding` junto con `Content-Length` (gana
+  chunked y la cabecera sigue visible). Se exige HTTP/1.1 en respuestas
+  normales, HTTP/1.0/1.1 donde el contrato ya lo permitía (`CONNECT` y
+  peticiones del servidor) y un rango de estado explícito. Un método
+  desconocido conserva `unsupported_method`; una petición malformada
+  conserva `invalid_request`.
+- **Compatibilidad:** llhttp es el parser principal, pero se conserva el
+  parser histórico como **fallback** cuando llhttp rechaza una forma que
+  `tinta` aceptaba antes y el parser histórico sí acepta. El caso documentado
+  es `Content-Length` duplicado con el mismo valor: llhttp lo rechaza con
+  `HPE_UNEXPECTED_CONTENT_LENGTH` y `tinta` sigue aceptándolo; si los valores
+  difieren, sigue siendo un error. Este fallback no cambia la API pública ni
+  oculta el uso de llhttp: los binarios enlazan `llhttp_execute` y el shim, y
+  una prueba lo verifica por símbolos, no por texto de log.
+- **Cuerpo y framing:** el cuerpo, el chunked incremental, las extensiones,
+  los trailers, `HEAD`/204/304, los límites `max_header`/`max_body` y los
+  cuerpos delimitados por cierre siguen en los decodificadores PenguScript ya
+  probados. B.2h no reescribe el streaming ni cambia el pool, redirects,
+  cookies, compresión o proxy. La migración del decodificador de cuerpo a
+  llhttp queda como trabajo posterior, si se justifica.
+- **Límites declarados:** el shim recibe un bloque de cabeceras ya delimitado
+  por el llamador; no parsea el cuerpo ni decide por sí mismo cuándo termina
+  un mensaje con cuerpo. `max_header` se comprueba en el llamador y en el
+  shim. Windows sigue fuera de la capa nativa. El parser histórico se
+  conserva solo por compatibilidad y no se anuncia como parser principal.
+- **Fuera de B.2h:** B.3 (event loop, pool de workers, routing con `umbral`,
+  graceful shutdown), HTTP/2, HTTP/3, WebSocket, SSE, multipart, streaming de
+  petición, autenticación de proxy y TLS contra el proxy.
+- **Cierre:** `tests/packages/tinta_http.test.ts` compila el shim contra la
+  copia vendorizada, comprueba llhttp 9.5.0, flags de framing, `CONNECT`
+  1.0/1.1, duplicados, límites y errores estables, y exige que los binarios de
+  cliente y servidor enlacen `llhttp_execute` y el shim. `tinta_client.test.ts`
+  añade lecturas byte a byte, cabeceras divididas, cabeceras duplicadas,
+  bytes sobrantes y streaming fragmentado; `tinta_server.test.ts` añade
+  peticiones byte a byte, cabeceras divididas y `Content-Length` duplicado.
+  `pengu audit`, `pengu bindgen --check`, `pengu test .`, `-Wall -Wextra
+  -Werror` y la suite completa cierran la puerta.
 
 ## 11. Roadmap
 

@@ -4,6 +4,39 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 11.B.2h: llhttp 9.5.0 en el parser HTTP/1.1
+
+- **Parser nativo:** `native/src/tinta_http.c` y `native/include/tinta_http.h`
+  envuelven llhttp 9.5.0 para parsear la línea inicial y las cabeceras de
+  peticiones y respuestas. Cliente bufferizado, `ResponseStream`, respuestas
+  `CONNECT` y servidor usan el mismo parseo; el cuerpo, el chunked, los
+  trailers y los límites siguen en los decodificadores PenguScript ya probados.
+- **Metadata:** `[binding.upstreams.llhttp]` fija llhttp 9.5.0, licencia `MIT`,
+  URL de release y `vendored = "third_party/llhttp"` con el SHA-256 del árbol.
+  `pengu audit` lo verifica como árbol vendorizado íntegro. Se añade
+  `bindings/tinta/tinta_http.d.pengu`, `licenses/llhttp.txt` y la atribución en
+  `NOTICE`.
+- **Compatibilidad:** llhttp es el parser principal. El parser histórico queda
+  como fallback cuando llhttp rechaza una forma que `tinta` aceptaba y el
+  parser histórico sí acepta; el caso documentado es `Content-Length`
+  duplicado con el mismo valor. Un `Content-Length` contradictorio sigue
+  fallando. Se conservan `unsupported_method`, `invalid_request`,
+  `invalid_response`, `header_too_large`, `body_too_large`, `chunked` y
+  `CONNECT` con HTTP/1.0/1.1.
+- **Sin cambios de API:** no se añade `raw<T>`, `unsafe` ni `extern` a la API
+  pública. El núcleo F11.A y el backend JavaScript no cambian; las APIs de
+  servidor y streaming siguen respondiendo `E0812` en JS.
+- **Tests:** nueva `tests/packages/tinta_http.test.ts` que compila el shim
+  contra llhttp vendorizado y comprueba versión, framing, `CONNECT`, duplicados
+  y límites, además de exigir que los binarios de cliente y servidor enlacen
+  `llhttp_execute` y el shim mediante símbolos. `tinta_client.test.ts` añade
+  respuesta byte a byte, cabeceras divididas, cabeceras duplicadas, bytes
+  sobrantes y streaming fragmentado; `tinta_server.test.ts` añade petición byte
+  a byte, cabeceras divididas y `Content-Length` duplicado.
+- **Fuera:** B.3 (event loop, pool de workers, routing, graceful shutdown),
+  HTTP/2, HTTP/3, WebSocket, SSE, multipart, streaming de petición,
+  autenticación de proxy y TLS contra el proxy.
+
 ## Fase 11.B.2g: CONNECT y TLS sobre proxy
 
 - **Túnel `CONNECT`:** `Http(proxy)` sirve `https://` abriendo un túnel con

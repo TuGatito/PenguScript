@@ -302,6 +302,22 @@ main = ->
   test::is_true(malformada.is_err())
   test::equal<string>(malformada.error().kind().name(), "invalid_response")
 
+  -- F11.B.2h: llhttp parsea la línea inicial y las cabeceras; el fixture
+  -- escribe byte a byte, divide las cabeceras y envía duplicados. El cuerpo
+  -- y el framing siguen su curso normal.
+  fragmentada = cliente.get("/fragmented").value()
+  test::equal<int>(fragmentada.status(), 200)
+  test::equal<string>(fragmentada.text().value_or(""), "fragmentado")
+  test::equal<string>(fragmentada.header("x-fragment").value_or(""), "uno")
+  dividida = cliente.get("/split-headers").value()
+  test::equal<string>(dividida.text().value_or(""), "dividido")
+  duplicada = cliente.get("/duplicate-headers").value()
+  test::equal<string>(duplicada.text().value_or(""), "ok")
+  test::equal<int>(int::try_from(#duplicada.headers().get_all("x-dup")).value_or(-1), 2)
+  test::equal<string>(duplicada.header("x-dup").value_or(""), "uno")
+  extra = cliente.get("/extra-bytes").value()
+  test::equal<string>(extra.text().value_or(""), "ok")
+
   -- Chunked: extensiones y trailers se ignoran, el cuerpo se decodifica.
   chunked = cliente.get("/chunked").value()
   test::equal<int>(chunked.status(), 200)
@@ -565,6 +581,13 @@ main = ->
   test::is_true(tras_eof.eof(), "stream: read tras EOF")
   stream_cl.close()
   test::is_true(stream_cl.is_closed(), "stream: close idempotente")
+
+  -- Cabeceras fragmentadas byte a byte antes de abrir el stream.
+  abierto_fragmentado = cliente.open_stream(tinta::Method::Get, "/fragmented", tinta::empty_body())
+  test::is_true(abierto_fragmentado.is_ok(), "stream: abrir respuesta fragmentada")
+  mut stream_fragmentado = abierto_fragmentado.value()
+  test::equal<string>(stream_text( mut stream_fragmentado, 3), "fragmentado", "stream: cabeceras y cuerpo fragmentados")
+  stream_fragmentado.close()
 
   -- Chunked con extensión y trailer.
   abierto_chunked = cliente.open_stream(tinta::Method::Get, "/stream/chunked", tinta::empty_body())

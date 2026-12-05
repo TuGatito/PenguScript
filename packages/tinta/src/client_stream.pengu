@@ -129,13 +129,10 @@ read_stream_head = (stream: HttpStream, max_header: size_t, timeout_ms: int) -> 
     return StreamHeadResult(0, headers_new(), buffer, HttpError(HttpErrorKind::HeaderTooLarge, "el bloque de cabeceras supera el límite configurado", "#{header_end + 4} bytes"), false)
   head = bytes_text_lossless(bytes_slice(buffer, 0, header_end))
   resto = bytes_slice(buffer, header_end + 4, int::try_from(#buffer).value_or(0) - header_end - 4)
-  status = parse_status_line(head)
-  if status.is_none()
-    return StreamHeadResult(0, headers_new(), resto, HttpError(HttpErrorKind::InvalidResponse, "la línea de estado no es HTTP/1.1 con un código 2xx-5xx", ""), false)
-  cabeceras = parse_headers(head)
-  if cabeceras.is_none()
-    return StreamHeadResult(0, headers_new(), resto, HttpError(HttpErrorKind::InvalidResponse, "las cabeceras contienen una línea sin «:» o un nombre/valor inválido", ""), false)
-  StreamHeadResult(status.value(), cabeceras.value(), resto, none, true)
+  cabecera = parse_client_response_head(head, max_header)
+  if cabecera.is_err()
+    return StreamHeadResult(0, headers_new(), resto, cabecera.error(), false)
+  StreamHeadResult(cabecera.status(), cabecera.headers(), resto, none, true)
 
 -- Stream de respuesta. La instancia es un valor explícito: hay que consumirla
 -- o llamar a `close()`. No hay destructor implícito, igual que en

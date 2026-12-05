@@ -1,0 +1,197 @@
+realm tinta
+
+-- Puente interno entre el parser HTTP/1.1 nativo de llhttp y PenguScript.
+--
+-- F11.B.2h: `native/src/tinta_http.c` parsea la línea inicial y las cabeceras
+-- con llhttp 9.5.0 y devuelve un texto hexadecimal. Este módulo no decide
+-- framing ni cuerpo: entrega método, target, versión, estado y cabeceras en
+-- orden, y conserva el indicador `fallback` para que el llamador pueda usar
+-- el parser histórico cuando llhttp rechaza una forma que `tinta` aceptaba
+-- (por ejemplo, Content-Length duplicado con el mismo valor).
+--
+-- No expone punteros, `raw<T>`, `unsafe` ni `extern` en la API pública.
+
+invoke "std/encoding"
+invoke "std/ffi"
+invoke "std/int"
+invoke "std/string"
+invoke "std/vector"
+invoke "../bindings/tinta/tinta_http"
+invoke "./types"
+
+const HTTP_NATIVE_OK = 0
+const HTTP_NATIVE_INVALID_REQUEST = 1
+const HTTP_NATIVE_INVALID_RESPONSE = 2
+const HTTP_NATIVE_HEADER_TOO_LARGE = 3
+const HTTP_NATIVE_UNSUPPORTED_METHOD = 4
+const HTTP_NATIVE_UNSUPPORTED_VERSION = 5
+const HTTP_NATIVE_DUPLICATE_CONTENT_LENGTH = 6
+const HTTP_NATIVE_INVALID_ARGUMENT = 7
+const HTTP_NATIVE_BUFFER_TOO_SMALL = 8
+const HTTP_NATIVE_BACKEND_FAILURE = 9
+
+rune HttpNativeHead
+  _status: int
+  _method: string
+  _target: string
+  _version_major: int
+  _version_minor: int
+  _headers: Headers
+  _error: HttpError?
+  _fallback: bool
+  _ok: bool
+
+  constructor(status: int, method: string, target: string, version_major: int, version_minor: int, headers: Headers, error: HttpError?, fallback: bool, ok: bool)
+    @_status = status
+    @_method = method
+    @_target = target
+    @_version_major = version_major
+    @_version_minor = version_minor
+    @_headers = headers
+    @_error = error
+    @_fallback = fallback
+    @_ok = ok
+
+enchanting HttpNativeHead
+  is_ok = -> bool
+    @_ok
+
+  is_err = -> bool
+    not @_ok
+
+  status = -> int
+    @_status
+
+  method_text = -> string
+    @_method
+
+  target = -> string
+    @_target
+
+  version_major = -> int
+    @_version_major
+
+  version_minor = -> int
+    @_version_minor
+
+  version = -> string
+    "HTTP/#{@_version_major}.#{@_version_minor}"
+
+  headers = -> Headers
+    @_headers
+
+  error = -> HttpError
+    @_error.value_or(HttpError(HttpErrorKind::InvalidRequest, "el parser HTTP nativo falló", ""))
+
+  -- Verdadero cuando llhttp no pudo parsear pero el parser histórico podría
+  -- aceptar el mensaje sin cambiar el contrato anterior.
+  fallback = -> bool
+    @_fallback
+
+native_hex_text = (texto: string) -> string
+  decodificado = encoding::hex_to_bytes(texto)
+  if decodificado.is_none()
+    return ""
+  encoding::bytes_text_raw(decodificado.value())
+
+native_error_kind = (kind: int, request: bool) -> HttpErrorKind
+  if kind == HTTP_NATIVE_HEADER_TOO_LARGE
+    HttpErrorKind::HeaderTooLarge
+  else if kind == HTTP_NATIVE_UNSUPPORTED_METHOD
+    HttpErrorKind::UnsupportedMethod
+  else if request
+    HttpErrorKind::InvalidRequest
+  else
+    HttpErrorKind::InvalidResponse
+
+native_error_message = (kind: int, request: bool) -> string
+  if kind == HTTP_NATIVE_HEADER_TOO_LARGE
+    "el bloque de cabeceras supera el límite configurado"
+  else if kind == HTTP_NATIVE_UNSUPPORTED_METHOD
+    "el método HTTP no está soportado"
+  else if kind == HTTP_NATIVE_UNSUPPORTED_VERSION
+    "la versión HTTP no es HTTP/1.1 (o HTTP/1.0 donde se admite)"
+  else if kind == HTTP_NATIVE_BACKEND_FAILURE
+    "el parser HTTP nativo falló internamente"
+  else if request
+    "la petición HTTP/1.1 no es válida"
+  else
+    "la respuesta HTTP/1.1 no es válida"
+
+native_decode_headers = (texto: string) -> Headers?
+  lineas = texto.split("\n")
+  mut salida = headers_new()
+  mut indice = 2
+  while indice < #lineas
+    linea = lineas[indice]
+    indice += 1
+    if linea.is_empty()
+      continue
+    separador = linea.find(" ")
+    if separador.is_none()
+      return none
+    nombre = native_hex_text(linea.substr(0, separador.value())).trim()
+    valor = native_hex_text(linea.substr(separador.value() + 1, #linea - separador.value() - 1)).trim()
+    if not valid_header_name(nombre)
+      return none
+    if not valid_header_value(valor)
+      return none
+    agregado = salida.add(nombre, valor)
+    if agregado.is_err()
+      return none
+  salida
+
+native_decode_head = (resultado: tinta_native::tinta_http_result, texto: string, request: bool) -> HttpNativeHead
+  if resultado.ok == 0
+    if resultado.kind == HTTP_NATIVE_DUPLICATE_CONTENT_LENGTH
+      return HttpNativeHead(0, "", "", 0, 0, headers_new(), HttpError(HttpErrorKind::InvalidResponse, "Content-Length duplicado; se usará el parser histórico", ""), true, false)
+    if resultado.kind == HTTP_NATIVE_BUFFER_TOO_SMALL
+      return HttpNativeHead(0, "", "", 0, 0, headers_new(), HttpError(native_error_kind(HTTP_NATIVE_BACKEND_FAILURE, request), "el buffer del parser nativo es insuficiente", "#{resultado.needed} bytes"), false, false)
+    return HttpNativeHead(0, "", "", 0, 0, headers_new(), HttpError(native_error_kind(resultado.kind, request), native_error_message(resultado.kind, request), "llhttp_parser_error=#{resultado.parser_error}"), false, false)
+  lineas = texto.split("\n")
+  mut metodo = ""
+  mut target = ""
+  if #lineas >= 1
+    metodo = native_hex_text(lineas[0])
+  if #lineas >= 2
+    target = native_hex_text(lineas[1])
+  cabeceras = native_decode_headers(texto)
+  if cabeceras.is_none()
+    return HttpNativeHead(0, "", "", 0, 0, headers_new(), HttpError(native_error_kind(HTTP_NATIVE_BACKEND_FAILURE, request), "el parser nativo entregó cabeceras inválidas", ""), false, false)
+  HttpNativeHead(resultado.status, metodo, target, resultado.version_major, resultado.version_minor, cabeceras.value(), none, false, true)
+
+native_request_head = (head: string, max_header: size_t) -> HttpNativeHead
+  mut capacidad = size_t::from(#head * 2 + 512)
+  mut buffer = ffi::cstring("", capacidad)
+  mut resultado = tinta_native::tinta_http_parse_request_head(head, size_t::from(#head), max_header, mut ref(buffer), capacidad)
+  if resultado.ok == 0 and resultado.kind == HTTP_NATIVE_BUFFER_TOO_SMALL
+    capacidad = resultado.needed
+    mut reintento = ffi::cstring("", capacidad)
+    resultado = tinta_native::tinta_http_parse_request_head(head, size_t::from(#head), max_header, mut ref(reintento), capacidad)
+    return native_decode_head(resultado, reintento.text(), true)
+  native_decode_head(resultado, buffer.text(), true)
+
+native_response_head = (head: string, max_header: size_t, allow_http_10: bool, skip_body: bool) -> HttpNativeHead
+  mut capacidad = size_t::from(#head * 2 + 512)
+  mut buffer = ffi::cstring("", capacidad)
+  mut minimo = 200
+  maximo = 599
+  mut permitir = 0
+  if allow_http_10
+    minimo = 100
+    permitir = 1
+  mut omitir = 0
+  if skip_body
+    omitir = 1
+  mut resultado = tinta_native::tinta_http_parse_response_head(head, size_t::from(#head), max_header, permitir, omitir, minimo, maximo, mut ref(buffer), capacidad)
+  if resultado.ok == 0 and resultado.kind == HTTP_NATIVE_BUFFER_TOO_SMALL
+    capacidad = resultado.needed
+    mut reintento = ffi::cstring("", capacidad)
+    resultado = tinta_native::tinta_http_parse_response_head(head, size_t::from(#head), max_header, permitir, omitir, minimo, maximo, mut ref(reintento), capacidad)
+    return native_decode_head(resultado, reintento.text(), false)
+  native_decode_head(resultado, buffer.text(), false)
+
+-- Identidad del backend para pruebas internas; no forma parte de la API
+-- pública de `tinta`.
+native_backend = -> tinta_native::tinta_http_backend_info
+  tinta_native::tinta_http_backend()

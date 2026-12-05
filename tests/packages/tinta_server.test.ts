@@ -241,6 +241,16 @@ class HttpSession {
     this.socket.write(text);
   }
 
+  // Escribe el mensaje byte a byte para forzar lecturas parciales y cabeceras
+  // divididas en el parser del servidor.
+  async send_fragmented(text: string | Buffer, delay_ms = 1): Promise<void> {
+    const data = typeof text === "string" ? Buffer.from(text, "latin1") : text;
+    for (let index = 0; index < data.length; index += 1) {
+      this.socket.write(data.subarray(index, index + 1));
+      await new Promise((resolve) => setTimeout(resolve, delay_ms));
+    }
+  }
+
   async read_response(timeout_ms = 10000): Promise<RawResponse> {
     const deadline = Date.now() + timeout_ms;
     while (true) {
@@ -336,6 +346,55 @@ describe("servidor HTTP/1.1 de tinta (F11.B.1.2c)", () => {
     expect(status_of(response)).toBe(400);
     expect(await captured.exit).toBe(0);
     expect(captured.stdout()).toContain("request_error=invalid_request");
+  }, 120000);
+
+  test("byte a byte, cabeceras divididas y cabeceras duplicadas se parsean con llhttp", async () => {
+    const { captured, port } = await start_server(["0", "3"]);
+    const session = await HttpSession.connect(port);
+    try {
+      await session.send_fragmented(
+        "GET /get HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Dup: uno\r\nX-Dup: dos\r\nConnection: close\r\n\r\n",
+      );
+      const first = await session.read_response();
+      expect(first.status).toBe(200);
+      expect(first.body.toString("latin1")).toBe("hola");
+      await session.wait_closed();
+    } finally {
+      session.destroy();
+    }
+
+    const duplicated = await HttpSession.connect(port);
+    try {
+      // Dos Content-Length iguales: llhttp los rechaza y el parser histórico
+      // los acepta; el resultado debe seguir siendo 200.
+      await duplicated.send_fragmented(
+        "GET /get HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+      );
+      const response = await duplicated.read_response();
+      expect(response.status).toBe(200);
+      expect(response.body.toString("latin1")).toBe("hola");
+      await duplicated.wait_closed();
+    } finally {
+      duplicated.destroy();
+    }
+
+    const split = await HttpSession.connect(port);
+    try {
+      split.send("GET /get HTTP/1.1\r\n");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      split.send("Host: 127.0.0.1\r\nX-Split: uno\r\n");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      split.send("Connection: close\r\n\r\n");
+      const response = await split.read_response();
+      expect(response.status).toBe(200);
+      expect(response.body.toString("latin1")).toBe("hola");
+      await split.wait_closed();
+    } finally {
+      split.destroy();
+    }
+
+    expect(await captured.exit).toBe(0);
+    expect(captured.stdout()).toContain("atendidas=3");
   }, 120000);
 
   test("cabeceras grandes reciben 431", async () => {

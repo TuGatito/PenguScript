@@ -1,0 +1,36 @@
+-- Enlaces generados por «pengu bindgen» desde tinta_http.h.
+-- Plataforma: linux x64 (LP64).
+-- No edites este archivo a mano: vuelve a ejecutar bindgen.
+
+realm tinta_native
+
+invoke "std/ffi"
+
+rune tinta_http_result
+  ok: int
+  kind: int
+  needed: size_t
+  message_type: int
+  status: int
+  method: int
+  version_major: int
+  version_minor: int
+  header_count: int
+  has_content_length: int
+  content_length: uint64_t
+  chunked: int
+  transfer_encoding: int
+  connection_close: int
+  connection_keep_alive: int
+  parser_error: int
+
+rune tinta_http_backend_info
+  major: int
+  minor: int
+  patch: int
+  vendored: int
+
+extern "C"
+  tinta_http_parse_request_head = (data: string, len: size_t, max_header: size_t, mut out: ref<ffi::CString>, cap: size_t) -> tinta_http_result
+  tinta_http_parse_response_head = (data: string, len: size_t, max_header: size_t, allow_http_10: int, skip_body: int, min_status: int, max_status: int, mut out: ref<ffi::CString>, cap: size_t) -> tinta_http_result
+  tinta_http_backend = () -> tinta_http_backend_info

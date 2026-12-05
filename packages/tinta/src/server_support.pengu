@@ -16,6 +16,7 @@ invoke "std/vector"
 invoke "./tinta"
 invoke "./server_types"
 invoke "./server_native"
+invoke "./http_native"
 
 const SERVER_READ_CHUNK = 8192
 const SERVER_WRITE_CHUNK = 16384
@@ -196,6 +197,61 @@ parse_server_headers = (head: string) -> Headers?
       return none
   salida
 
+-- Línea de petición y cabeceras resueltas por llhttp o, si llhttp rechaza el
+-- bloque, por el parser histórico. El fallback preserva la clasificación de
+-- errores y las formas que `tinta` aceptaba antes (por ejemplo,
+-- Content-Length duplicado con el mismo valor).
+rune ServerHeadResult
+  _method: Method?
+  _target: string
+  _version: string
+  _headers: Headers
+  _error: HttpError?
+
+  constructor(method: Method?, target: string, version: string, headers: Headers, error: HttpError?)
+    @_method = method
+    @_target = target
+    @_version = version
+    @_headers = headers
+    @_error = error
+
+enchanting ServerHeadResult
+  line = -> ServerRequestLine
+    ServerRequestLine(@_method, @_target, @_version, @_error)
+
+  headers = -> Headers
+    @_headers
+
+parse_server_head = (head: string, max_header: size_t) -> ServerHeadResult
+  nativo = native_request_head(head, max_header)
+  if nativo.is_ok()
+    metodo_texto = nativo.method_text()
+    target = nativo.target()
+    version = nativo.version()
+    metodo = method_from_text(metodo_texto)
+    if metodo.is_none()
+      return ServerHeadResult( none, target, version, nativo.headers(), server_invalid(HttpErrorKind::UnsupportedMethod, "el método HTTP no está soportado por este servidor", metodo_texto))
+    if metodo.value().name() != metodo_texto
+      return ServerHeadResult( none, target, version, nativo.headers(), server_invalid(HttpErrorKind::UnsupportedMethod, "el método HTTP debe escribirse en mayúsculas canónicas", metodo_texto))
+    if target.is_empty()
+      return ServerHeadResult( none, target, version, nativo.headers(), server_invalid(HttpErrorKind::InvalidRequest, "la línea de petición tiene un campo vacío", target))
+    if target.contains(" ") or version.contains(" ")
+      return ServerHeadResult( none, target, version, nativo.headers(), server_invalid(HttpErrorKind::InvalidRequest, "la línea de petición tiene espacios extra", target))
+    if version != "HTTP/1.1" and version != "HTTP/1.0"
+      return ServerHeadResult( none, target, version, nativo.headers(), server_invalid(HttpErrorKind::InvalidRequest, "el servidor habla HTTP/1.1 y HTTP/1.0", version))
+    if not target.starts_with("/")
+      return ServerHeadResult( none, target, version, nativo.headers(), server_invalid(HttpErrorKind::InvalidRequest, "el target debe empezar por «/» en forma origen", target))
+    if target.contains("#")
+      return ServerHeadResult( none, target, version, nativo.headers(), server_invalid(HttpErrorKind::InvalidRequest, "el target no puede contener un fragmento", target))
+    return ServerHeadResult(metodo, target, version, nativo.headers(), none)
+  linea = parse_server_request_line(head)
+  cabeceras = parse_server_headers(head)
+  if cabeceras.is_none()
+    return ServerHeadResult( none, linea.target(), linea.version(), headers_new(), server_invalid(HttpErrorKind::InvalidRequest, "las cabeceras contienen una línea sin «:», un nombre/valor inválido o una continuación obsoleta", ""))
+  if linea.is_err()
+    return ServerHeadResult( none, linea.target(), linea.version(), cabeceras.value(), linea.error())
+  ServerHeadResult(linea.method(), linea.target(), linea.version(), cabeceras.value(), none)
+
 -- Devuelve el Content-Length: -1 si no existe, -2 si es inválido.
 server_content_length = (cabeceras: Headers) -> int
   valores = cabeceras.get_all("content-length")
@@ -327,13 +383,11 @@ read_server_request = (handle: int64_t, config: ServerConfig, inicial: vector<ui
 
   head = server_bytes_text(server_bytes_slice(buffer, 0, header_end))
   resto = server_bytes_slice(buffer, header_end + 4, int::try_from(#buffer).value_or(0) - header_end - 4)
-  linea = parse_server_request_line(head)
+  cabecera = parse_server_head(head, size_t::try_from(max_header).value_or(0))
+  linea = cabecera.line()
   if linea.is_err()
     return server_parse_error(linea.error())
-  cabeceras = parse_server_headers(head)
-  if cabeceras.is_none()
-    return server_parse_error(server_invalid(HttpErrorKind::InvalidRequest, "las cabeceras contienen una línea sin «:», un nombre/valor inválido o una continuación obsoleta", ""))
-  cabeceras_validas = cabeceras.value()
+  cabeceras_validas = cabecera.headers()
 
   hosts = cabeceras_validas.get_all("host")
   mut servidor = ""

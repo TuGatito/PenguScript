@@ -62,6 +62,17 @@ convención.
 
 - main() -> void
 
+## `bindings/tinta/tinta_http.d.pengu`
+
+Enlaces generados por «pengu bindgen» desde tinta_http.h. Plataforma: linux x64 (LP64). No edites este archivo a mano: vuelve a ejecutar bindgen.
+
+Realm: `tinta_native`.
+
+### Runes
+
+- `rune tinta_http_result` — campos: `ok: int`, `kind: int`, `needed: size_t`, `message_type: int`, `status: int`, `method: int`, `version_major: int`, `version_minor: int`, `header_count: int`, `has_content_length: int`, `content_length: uint64_t`, `chunked: int`, `transfer_encoding: int`, `connection_close: int`, `connection_keep_alive: int`, `parser_error: int`
+- `rune tinta_http_backend_info` — campos: `major: int`, `minor: int`, `patch: int`, `vendored: int`
+
 ## `bindings/tinta/tinta_server.d.pengu`
 
 Enlaces generados por «pengu bindgen» desde tinta_server.h. Plataforma: linux x64 (LP64). No edites este archivo a mano: vuelve a ejecutar bindgen.
@@ -295,6 +306,7 @@ Realm: `tinta`.
 - find_header_end(datos: vector<uint8_t>) -> int
 - parse_status_line(head: string) -> int?
 - parse_headers(head: string) -> Headers?
+- parse_client_response_head(head: string, max_header: size_t) -> ClientHeadResult
 - content_length_of(cabeceras: Headers) -> int?
 - body_expected(metodo: Method, status: int) -> bool
 - find_crlf(datos: vector<uint8_t>, desde: int) -> int
@@ -339,6 +351,14 @@ Realm: `tinta`.
 - http_follow_with_jar(metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, redirects: RedirectPolicy, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: bool, mut jar: CookieJar, usar_jar: bool, proxy: Proxy) -> ClientResult
 - http_follow_with_jar_pooled(metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, redirects: RedirectPolicy, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: bool, mut jar: CookieJar, usar_jar: bool, mut pool: ClientPool, usar_pool: bool, proxy: Proxy) -> ClientResult
 - http_follow(metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, redirects: RedirectPolicy, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: bool, proxy: Proxy) -> ClientResult
+
+### Runes
+
+- `rune ClientHeadResult` — campos: `_status: int`, `_headers: Headers`, `_error: HttpError?`, `_ok: bool`; constructor `ClientHeadResult(status: int, headers: Headers, error: HttpError?, ok: bool)`
+
+### Métodos (enchantings)
+
+- `enchanting ClientHeadResult` — `is_ok() -> bool`, `is_err() -> bool`, `status() -> int`, `headers() -> Headers`, `error() -> HttpError`
 
 ## `src/client_types.pengu`
 
@@ -445,6 +465,42 @@ Realm: `tinta`.
 
 - `enchanting HeaderResult` — `is_ok() -> bool`, `is_err() -> bool`, `error() -> HttpError`
 - `enchanting Headers` — `get(nombre: string) -> string?`, `get_all(nombre: string) -> vector<string>`, `has(nombre: string) -> bool`, `mut remove(nombre: string) -> bool`, `mut set(nombre: string, valor: string) -> HeaderResult`, `mut add(nombre: string, valor: string) -> HeaderResult`, `keys() -> vector<string>`, `len() -> size_t`, `entries() -> vector<Header>`
+
+## `src/http_native.pengu`
+
+Realm: `tinta`.
+
+### Constantes y estado
+
+- const HTTP_NATIVE_OK
+- const HTTP_NATIVE_INVALID_REQUEST
+- const HTTP_NATIVE_INVALID_RESPONSE
+- const HTTP_NATIVE_HEADER_TOO_LARGE
+- const HTTP_NATIVE_UNSUPPORTED_METHOD
+- const HTTP_NATIVE_UNSUPPORTED_VERSION
+- const HTTP_NATIVE_DUPLICATE_CONTENT_LENGTH
+- const HTTP_NATIVE_INVALID_ARGUMENT
+- const HTTP_NATIVE_BUFFER_TOO_SMALL
+- const HTTP_NATIVE_BACKEND_FAILURE
+
+### Funciones
+
+- native_hex_text(texto: string) -> string
+- native_error_kind(kind: int, request: bool) -> HttpErrorKind
+- native_error_message(kind: int, request: bool) -> string
+- native_decode_headers(texto: string) -> Headers?
+- native_decode_head(resultado: tinta_native::tinta_http_result, texto: string, request: bool) -> HttpNativeHead
+- native_request_head(head: string, max_header: size_t) -> HttpNativeHead
+- native_response_head(head: string, max_header: size_t, allow_http_10: bool, skip_body: bool) -> HttpNativeHead
+- native_backend() -> tinta_native::tinta_http_backend_info
+
+### Runes
+
+- `rune HttpNativeHead` — campos: `_status: int`, `_method: string`, `_target: string`, `_version_major: int`, `_version_minor: int`, `_headers: Headers`, `_error: HttpError?`, `_fallback: bool`, `_ok: bool`; constructor `HttpNativeHead(status: int, method: string, target: string, version_major: int, version_minor: int, headers: Headers, error: HttpError?, fallback: bool, ok: bool)`
+
+### Métodos (enchantings)
+
+- `enchanting HttpNativeHead` — `is_ok() -> bool`, `is_err() -> bool`, `status() -> int`, `method_text() -> string`, `target() -> string`, `version_major() -> int`, `version_minor() -> int`, `version() -> string`, `headers() -> Headers`, `error() -> HttpError`, `fallback() -> bool`
 
 ## `src/js.pengu`
 
@@ -697,6 +753,7 @@ Realm: `tinta`.
 - server_header_has_token(cabeceras: Headers, nombre: string, buscado: string) -> bool
 - parse_server_request_line(head: string) -> ServerRequestLine
 - parse_server_headers(head: string) -> Headers?
+- parse_server_head(head: string, max_header: size_t) -> ServerHeadResult
 - server_content_length(cabeceras: Headers) -> int
 - server_header_host(cabeceras: Headers) -> string
 - server_chunk_error(fallo: HttpError) -> ServerChunkResult
@@ -707,6 +764,14 @@ Realm: `tinta`.
 - server_response_has_body(status: int) -> bool
 - server_chunked_body(cuerpo: Body) -> vector<uint8_t>
 - server_response_head(respuesta: Response, version: string, keep_alive: bool, chunked: bool) -> string
+
+### Runes
+
+- `rune ServerHeadResult` — campos: `_method: Method?`, `_target: string`, `_version: string`, `_headers: Headers`, `_error: HttpError?`; constructor `ServerHeadResult(method: Method?, target: string, version: string, headers: Headers, error: HttpError?)`
+
+### Métodos (enchantings)
+
+- `enchanting ServerHeadResult` — `line() -> ServerRequestLine`, `headers() -> Headers`
 
 ## `src/server_types.pengu`
 

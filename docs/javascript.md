@@ -282,7 +282,9 @@ que use `Client`/`ClientSession` con proxy y `--target js` responde `E0812`.
 un proxy HTTP, pero solo en el transporte C++; el tipo `Proxy` y su matching
 siguen compilando en JavaScript. Un programa que use el cliente C++ con proxy
 sigue respondiendo `E0812` con `--target js`; no hay un `CONNECT` JavaScript ni
-se simula TLS en el navegador.
+se simula TLS en el navegador. **F11.B.2h** añade llhttp 9.5.0 solo al
+transporte C++; el núcleo portable y el backend JavaScript no cambian y siguen
+sin socket, TLS crudo, HTTP/2 ni HTTP/3.
 
 El servidor HTTP no existe en JavaScript. Las APIs de servidor (`server`,
 `ServerConfig`, `Server` y `accept_request`) responderán `E0812` con una nota

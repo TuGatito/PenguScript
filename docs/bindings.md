@@ -11,8 +11,9 @@ existentes y F11.B.2e añade streaming de respuesta con esos mismos handles.
 F11.B.2f añade proxy HTTP con la misma capa TCP, sin upstream ni shim nuevos.
 F11.B.2g añade `CONNECT` y TLS sobre el descriptor ya conectado: amplía el
 shim TLS con `tinta_tls_connect_adopted` y una transferencia interna de
-propiedad desde `tinta_tcp.c`, sin upstream nuevo.
-Ninguno introduce un upstream nuevo.**
+propiedad desde `tinta_tcp.c`, sin upstream nuevo. F11.B.2h añade llhttp 9.5.0
+vendorizado y el shim `tinta_http.c` para la línea inicial y las cabeceras de
+cliente y servidor.**
 Este documento define qué debe demostrar un binding de PenguScript antes de
 considerarse confiable. No sustituye a `docs/ffi.md`, que explica la mecánica
 de `.d.pengu`, `pengu bindgen` y el codegen; aquí se fija qué se puede
@@ -295,7 +296,14 @@ desreferenciar. TLS contra el proxy (`Https`) devuelve `proxy_tls_unsupported`;
 ningún upstream externo: no hay TLS servidor, event loop ni pool. No se publica
 un checksum agregado ni se presenta la capa nativa como código puro. `NOTICE`,
 `licenses/openssl.txt` y `licenses/zlib.txt` conservan la atribución de cada
-upstream.
+upstream. F11.B.2h añade `[binding.upstreams.llhttp]` con llhttp 9.5.0, licencia
+`MIT` y `vendored = "third_party/llhttp"`; es el primer upstream de `tinta`
+que se audita como árbol vendorizado íntegro, no como checksum declarativo. El
+shim `native/src/tinta_http.c` parsea la línea inicial y las cabeceras de
+cliente y servidor con llhttp y se fija en
+`bindings/tinta/tinta_http.d.pengu`; el cuerpo y el chunked siguen en
+PenguScript en este corte. `licenses/llhttp.txt` y `NOTICE` conservan la
+atribución.
 
 ## 3. `.d.pengu` reproducible y `bindgen --check`
 
@@ -528,8 +536,9 @@ Además:
   árboles `vendored` y los `.d.pengu` declarados; no inspecciona cabeceras
   nativas, ABI ni símbolos.
 - La metadata `[binding.upstreams.<id>]` está implementada en F11.B.1.1 y
-  `tinta` la usa desde F11.B.1.2b para OpenSSL 3 y desde F11.B.2b para zlib; el
-  checksum de ambos es declarativo porque no hay árbol vendorizado.
+  `tinta` la usa desde F11.B.1.2b para OpenSSL 3, desde F11.B.2b para zlib y
+  desde F11.B.2h para llhttp; el checksum de OpenSSL y zlib es declarativo
+  porque no hay árbol vendorizado, y el de llhttp es el árbol vendorizado real.
 - Sin `vendored`, el checksum del upstream es declarativo: no se descarga ni se
   verifica contra el artefacto remoto.
 - El checksum del árbol usa el mismo recorrido que `pengu.lock`: excluye

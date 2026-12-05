@@ -155,6 +155,21 @@ function cookie_header(lines: readonly string[]): string {
     .join("; ");
 }
 
+function write_fragmented(socket: Socket | TLSSocket, payload: Buffer, step: number, delay_ms: number): void {
+  let offset = 0;
+  const pump = (): void => {
+    if (offset >= payload.length) {
+      socket.end();
+      return;
+    }
+    const end = Math.min(offset + step, payload.length);
+    socket.write(payload.subarray(offset, end));
+    offset = end;
+    setTimeout(pump, delay_ms);
+  };
+  pump();
+}
+
 function handle_http(socket: Socket | TLSSocket, sni: string, alpn: string, state?: FixtureState): void {
   socket.on("error", () => {});
   let data = Buffer.alloc(0);
@@ -443,6 +458,38 @@ function handle_http(socket: Socket | TLSSocket, sni: string, alpn: string, stat
       }
       if (target === "/malformed") {
         socket.end("HTTP/1.1 nope\r\nContent-Length: 0\r\n\r\n");
+        return;
+      }
+      if (target === "/fragmented") {
+        // Un byte por escritura: la línea de estado, las cabeceras y el cuerpo
+        // llegan en lecturas separadas.
+        write_fragmented(
+          socket,
+          response("200 OK", ["Content-Type: text/plain", "X-Fragment: uno"], "fragmentado"),
+          1,
+          0,
+        );
+        return;
+      }
+      if (target === "/split-headers") {
+        socket.write("HTTP/1.1 200 OK\r\n");
+        setTimeout(() => {
+          socket.write("Content-Type: text/plain\r\n");
+          setTimeout(() => {
+            socket.write("Content-Length: 8\r\nConnection: close\r\n\r\n");
+            setTimeout(() => socket.end("dividido"), 10);
+          }, 10);
+        }, 10);
+        return;
+      }
+      if (target === "/duplicate-headers") {
+        socket.end(
+          "HTTP/1.1 200 OK\r\nX-Dup: uno\r\nX-Dup: dos\r\nContent-Length: 2\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+        );
+        return;
+      }
+      if (target === "/extra-bytes") {
+        socket.end("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nokSOBRANTE");
         return;
       }
       if (target === "/chunked") {
@@ -1437,7 +1484,7 @@ describe("tinta cliente HTTP/1.1 (F11.B.1.2a/B.1.2b/B.2a/B.2b/B.2c/B.2d/B.2e/B.2
     }
   }, 240000);
 
-  test("el manifiesto es híbrido, fija OpenSSL y declara los .d.pengu", () => {
+  test("el manifiesto es híbrido, fija OpenSSL, zlib y llhttp y declara los .d.pengu", () => {
     const manifest = readFileSync(join(package_root, "pengu.toml"), "utf8");
     expect(manifest).toContain('kind = "hybrid"');
     expect(manifest).toContain("[targets.cpp]");
@@ -1447,16 +1494,21 @@ describe("tinta cliente HTTP/1.1 (F11.B.1.2a/B.1.2b/B.2a/B.2b/B.2c/B.2d/B.2e/B.2
     expect(manifest).toContain("native/src/tinta_tls.c");
     expect(manifest).toContain("native/src/tinta_server.c");
     expect(manifest).toContain("native/src/tinta_zlib.c");
+    expect(manifest).toContain("native/src/tinta_http.c");
+    expect(manifest).toContain("third_party/llhttp/src/llhttp.c");
     expect(manifest).toContain("[binding]");
     expect(manifest).toContain("[binding.upstreams.openssl]");
     expect(manifest).toContain("[binding.upstreams.zlib]");
+    expect(manifest).toContain("[binding.upstreams.llhttp]");
     expect(manifest).toContain('license = "Apache-2.0"');
     expect(manifest).toContain('license = "Zlib"');
+    expect(manifest).toContain('license = "MIT"');
     expect(manifest).toContain("checksum = \"sha256:");
     expect(manifest).toContain("bindings/tinta/tinta_tls.d.pengu");
     expect(manifest).toContain("bindings/tinta/tinta_tcp.d.pengu");
     expect(manifest).toContain("bindings/tinta/tinta_server.d.pengu");
     expect(manifest).toContain("bindings/tinta/tinta_zlib.d.pengu");
+    expect(manifest).toContain("bindings/tinta/tinta_http.d.pengu");
 
     const core = readFileSync(join(package_root, "src", "tinta.pengu"), "utf8");
     for (const line of core.split("\n")) {
@@ -1493,12 +1545,14 @@ describe("tinta cliente HTTP/1.1 (F11.B.1.2a/B.1.2b/B.2a/B.2b/B.2c/B.2d/B.2e/B.2
     expect(audit.stdout).toContain("lock íntegro");
     expect(audit.stdout).toContain("binding multi-upstream: openssl 3.0.0");
     expect(audit.stdout).toContain("zlib 1.4");
+    expect(audit.stdout).toContain("llhttp 9.5.0 (árbol vendorizado íntegro)");
 
     for (const [header_file, output, realm] of [
       ["native/include/tinta_tcp.h", "bindings/tinta/tinta_tcp.d.pengu", "tinta_native"],
       ["native/include/tinta_tls.h", "bindings/tinta/tinta_tls.d.pengu", "tinta_native"],
       ["native/include/tinta_server.h", "bindings/tinta/tinta_server.d.pengu", "tinta_native"],
       ["native/include/tinta_zlib.h", "bindings/tinta/tinta_zlib.d.pengu", "tinta_native"],
+      ["native/include/tinta_http.h", "bindings/tinta/tinta_http.d.pengu", "tinta_native"],
     ] as const) {
       const bindgen = run(["bindgen", header_file, "--out", output, "--realm", realm, "--check"], package_root);
       expect(bindgen.stderr).toBe("");
@@ -1521,7 +1575,7 @@ describe("tinta cliente HTTP/1.1 (F11.B.1.2a/B.1.2b/B.2a/B.2b/B.2c/B.2d/B.2e/B.2
     if (compiler === undefined) return;
     const dir = mkdtempSync(join(tmpdir(), "pengu-tinta-cc-"));
     try {
-      for (const name of ["tinta_tcp", "tinta_tls", "tinta_server", "tinta_zlib"]) {
+      for (const name of ["tinta_tcp", "tinta_tls", "tinta_server", "tinta_zlib", "tinta_http"]) {
         const object = join(dir, `${name}.o`);
         const built = spawnSync(
           compiler,
@@ -1534,6 +1588,8 @@ describe("tinta cliente HTTP/1.1 (F11.B.1.2a/B.1.2b/B.2a/B.2b/B.2c/B.2d/B.2e/B.2
             "-fPIC",
             "-I",
             join(package_root, "native", "include"),
+            "-I",
+            join(package_root, "third_party", "llhttp", "include"),
             "-c",
             join(package_root, "native", "src", `${name}.c`),
             "-o",

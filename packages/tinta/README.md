@@ -6,10 +6,10 @@ HTTP en **PenguScript**. `tinta` es una sola librería con dos capas explícitas
   `Url`, `Headers`, `Body`, `Request`, `Response` y errores. Compila en C++ y
   JavaScript, no importa `extern`, `link`, `meld` ni `std/js/*`.
 - **Transporte C++** (`src/cpp.pengu`): cliente bloqueante sobre shims TCP,
-  TLS y zlib POSIX, y servidor HTTP/1.1 básico sobre un shim POSIX propio. Solo
-  C++.
+  TLS, zlib y llhttp POSIX, y servidor HTTP/1.1 básico sobre un shim POSIX
+  propio. Solo C++.
 
-Este corte es **F11.B.2g**. Implementa HTTP/1.1 en claro, TLS cliente, un
+Este corte es **F11.B.2h**. Implementa HTTP/1.1 en claro, TLS cliente, un
 servidor HTTP/1.1 con una conexión por vez, keep-alive secuencial, HTTP/1.0
 mínimo, `Connection: close`, timeout idle, límite de peticiones por conexión,
 chunked de entrada/salida con extensiones y trailers, redirects configurables
@@ -18,11 +18,16 @@ zlib, cookies de cliente con `Cookie`, `CookieJar`, `SameSite` y
 `ClientSession`, un pool de conexiones keep-alive propio de cada sesión
 (`PoolOptions`), streaming de respuesta con `ResponseStream`, proxy HTTP para
 peticiones `http://` y túneles `CONNECT` con TLS de extremo a extremo para
-`https://` (`Proxy`). No hay TLS contra el proxy (`Https`), autenticación de
-proxy, servidor TLS, HTTP/2, HTTP/3, streaming de petición, cookies
-globales, pool global, compresión de servidor ni compresión de peticiones. El
-cliente JavaScript con `fetch`/`Promise` llega en un corte posterior; las APIs
-de servidor y `open_stream` nativo no existen en JavaScript (`E0812`).
+`https://` (`Proxy`). La línea inicial y las cabeceras de cliente y servidor
+se parsean con **llhttp 9.5.0** (MIT), vendorizado en `third_party/llhttp`; el
+parser histórico queda solo como compatibilidad para formas que llhttp rechaza
+y `tinta` aceptaba (por ejemplo, `Content-Length` duplicado con el mismo
+valor), y el cuerpo/chunked conserva el decodificador probado. No hay TLS
+contra el proxy (`Https`), autenticación de proxy, servidor TLS, HTTP/2,
+HTTP/3, streaming de petición, cookies globales, pool global, compresión de
+servidor ni compresión de peticiones. El cliente JavaScript con
+`fetch`/`Promise` llega en un corte posterior; las APIs de servidor y
+`open_stream` nativo no existen en JavaScript (`E0812`).
 
 ## Problema
 
@@ -543,27 +548,33 @@ libssl de OpenSSL 3 sobre un socket no bloqueante y aplica el mismo plazo con
 `poll` al connect TCP, al handshake, a cada lectura y a cada escritura. El shim
 `native/src/tinta_zlib.c` usa la API de zlib (`inflateInit2`, `inflate`,
 `inflateEnd`) y posee el búfer descomprimido; solo expone handles opacos y
-buffers hexadecimales. El shim `native/src/tinta_server.c` usa
-`getaddrinfo`/`bind`/`listen`/`accept`, con `poll` para el timeout de accept, y
-solo transporta bytes; el parser HTTP/1.1 vive en `server_support.pengu`. Los
-handles son opacos y se validan en una tabla con generación; un handle
-inventado devuelve `closed` y no se desreferencia.
+buffers hexadecimales. El shim `native/src/tinta_http.c` envuelve llhttp 9.5.0
+para parsear la línea inicial y las cabeceras de peticiones y respuestas; el
+cuerpo, el chunked y el framing siguen en PenguScript en este corte. El shim
+`native/src/tinta_server.c` usa `getaddrinfo`/`bind`/`listen`/`accept`, con
+`poll` para el timeout de accept, y solo transporta bytes. Los handles son
+opacos y se validan en una tabla con generación; un handle inventado devuelve
+`closed` y no se desreferencia.
 
-- La capa nativa es POSIX (Linux y macOS). Windows queda fuera de B.2e.
+- La capa nativa es POSIX (Linux y macOS). Windows queda fuera de B.2h.
 - El paquete declara `[binding.upstreams.openssl]` con OpenSSL 3.0.0 como
   referencia mínima, licencia Apache-2.0 y checksum declarativo; `pengu audit`
   no descarga el upstream. La versión realmente enlazada es la del sistema.
 - Declara `[binding.upstreams.zlib]` con zlib 1.4, licencia `Zlib`, URL oficial
   y el SHA-256 real del tarball. No hay árbol vendorizado: se enlaza la zlib
   del sistema con `links = ["z"]` y el checksum es declarativo.
-- `NOTICE`, `licenses/openssl.txt` y `licenses/zlib.txt` conservan la
-  atribución de cada upstream.
-- El servidor no añade upstream: usa sockets del sistema. No hay TLS servidor,
-  hilos, event loop ni pool; una instancia atiende una conexión por vez y
-  reutiliza esa conexión para peticiones secuenciales mientras el keep-alive
-  siga vigente.
+- Declara `[binding.upstreams.llhttp]` con llhttp 9.5.0, licencia `MIT`,
+  `vendored = "third_party/llhttp"` y el checksum del árbol vendorizado. El
+  parser no se enlaza del sistema: la fuente fijada se compila con el paquete,
+  así que el parser es reproducible y `pengu audit` verifica cada archivo.
+- `NOTICE`, `licenses/openssl.txt`, `licenses/zlib.txt` y
+  `licenses/llhttp.txt` conservan la atribución de cada upstream.
+- El servidor usa llhttp para la línea de petición y las cabeceras, pero no
+  añade TLS servidor, hilos, event loop ni pool; una instancia atiende una
+  conexión por vez y reutiliza esa conexión para peticiones secuenciales
+  mientras el keep-alive siga vigente.
 - `ResponseStream` reutiliza `tinta_tcp.c` y `tinta_tls.c`; no añade shims,
-  upstreams ni `.d.pengu`. La lectura incremental y el framing viven en
+  upstreams ni `.d.pengu` nuevos. La lectura incremental y el framing viven en
   `client_stream.pengu`; el shim solo transporta bytes.
 - La API pública no expone `raw<T>`, `unsafe` ni `extern`.
 

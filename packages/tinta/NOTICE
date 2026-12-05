@@ -19,12 +19,20 @@ Fuente:   https://zlib.net/zlib-1.4.tar.gz
 Tarball:  sha256:02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584
 Autores:  Jean-loup Gailly y Mark Adler
 
+Upstream: llhttp
+Versión:  9.5.0 (árbol vendorizado en third_party/llhttp)
+Licencia: MIT (texto en licenses/llhttp.txt y third_party/llhttp/LICENSE)
+Fuente:   https://github.com/nodejs/llhttp/releases/tag/release/v9.5.0
+Autor:    Fedor Indutny y colaboradores de Node.js
+
 El paquete no vendoriza los árboles de OpenSSL ni de zlib: enlaza las
 bibliotecas del sistema con `links = ["ssl", "crypto", "pthread", "z"]` en
 Linux y `links = ["ssl", "crypto", "z"]` en macOS. La versión y el checksum de
 `[binding.upstreams.openssl]` y `[binding.upstreams.zlib]` fijan la referencia
 mínima de cada API; `pengu audit` los reporta como declarativos porque no hay
-árbol vendorizado.
+árbol vendorizado. llhttp sí se vendoriza para que el parser HTTP/1.1 sea
+reproducible y auditables sus fuentes; `[binding.upstreams.llhttp]` fija el
+checksum del árbol completo.
 
 Los fixtures de `tests/fixtures/tls-expired/` y la PKI de
 `packages/sello-tls/tests/fixtures/tls/` son certificados de prueba, no
@@ -35,3 +43,9 @@ the OpenSSL Toolkit (https://www.openssl.org/).
 
 This product includes zlib software (https://zlib.net/), Copyright (C)
 1995-2026 Jean-loup Gailly and Mark Adler, distributed under the zlib license.
+
+This product includes llhttp 9.5.0 (https://github.com/nodejs/llhttp),
+Copyright Fedor Indutny, distributed under the MIT license. The vendored
+sources live in third_party/llhttp and their license texts in
+third_party/llhttp/LICENSE, third_party/llhttp/LICENSE-MIT and
+licenses/llhttp.txt.
