@@ -1,8 +1,9 @@
-// F11.B.1.2a / F11.B.1.2b / F11.B.2a / F11.B.2b / F11.B.2c / F11.B.2d:
+// F11.B.1.2a / F11.B.1.2b / F11.B.2a / F11.B.2b / F11.B.2c / F11.B.2d / F11.B.2e:
 // `tinta` es híbrida y su capa C++ ofrece un cliente HTTP/1.1 nativo con TLS,
-// redirects, compresión, sesiones con cookie jar y pool de conexiones. La
-// prueba ejecuta las suites sin red, la integración contra servidores HTTP y
-// HTTPS locales, la auditoría, el bindgen y la compilación de los shims.
+// redirects, compresión, sesiones con cookie jar, pool de conexiones y
+// streaming de respuesta. La prueba ejecuta las suites sin red, la integración
+// contra servidores HTTP y HTTPS locales, la auditoría, el bindgen y la
+// compilación de los shims.
 
 import { describe, expect, test } from "bun:test";
 import { spawn, spawnSync } from "node:child_process";
@@ -545,6 +546,55 @@ function handle_http(socket: Socket | TLSSocket, sni: string, alpn: string, stat
         socket.end("HTTP/1.1 204 No Content\r\nContent-Encoding: gzip\r\nConnection: close\r\n\r\n");
         return;
       }
+      if (target === "/stream/get") {
+        socket.end(
+          "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nX-Stream: uno\r\nContent-Length: 14\r\nConnection: close\r\n\r\nhola streaming",
+        );
+        return;
+      }
+      if (target === "/stream/chunked") {
+        socket.end(
+          "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n" +
+            "6;ext=uno\r\nhola, \r\n7\r\nmundo!!\r\n0\r\nX-Trailer: uno\r\n\r\n",
+        );
+        return;
+      }
+      if (target === "/stream/no-length") {
+        socket.end("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nsin longitud stream");
+        return;
+      }
+      if (target === "/stream/large") {
+        socket.end(
+          Buffer.concat([
+            Buffer.from("HTTP/1.1 200 OK\r\nContent-Length: 100000\r\nConnection: close\r\n\r\n", "latin1"),
+            Buffer.alloc(100000, 0x61),
+          ]),
+        );
+        return;
+      }
+      if (target === "/stream/set-cookie") {
+        socket.end(
+          "HTTP/1.1 200 OK\r\nSet-Cookie: streamed=1; Path=/\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+        );
+        return;
+      }
+      if (target === "/stream/redirect") {
+        socket.end(response("302 Found", ["Location: /stream/get"], ""));
+        return;
+      }
+      if (target === "/stream/error") {
+        socket.end("HTTP/1.1 200 OK\r\nContent-Length: 20\r\nConnection: close\r\n\r\nparcial");
+        return;
+      }
+      if (target === "/stream/reset") {
+        socket.write("HTTP/1.1 200 OK\r\nContent-Length: 20\r\nConnection: close\r\n\r\nparcial");
+        socket.destroy();
+        return;
+      }
+      if (target === "/stream/304") {
+        socket.end("HTTP/1.1 304 Not Modified\r\nConnection: close\r\n\r\n");
+        return;
+      }
       if (target.startsWith("/base/items")) {
         socket.end(response("200 OK", ["Content-Type: text/plain"], target));
         return;
@@ -662,6 +712,38 @@ function handle_pool_http(socket: Socket, state: PoolFixtureState): void {
         socket.write(pool_response("200 OK", ["Content-Type: text/plain"], cookie_header(lines), true));
         continue;
       }
+      if (target === "/pool/stream") {
+        socket.write(pool_response("200 OK", ["Content-Type: text/plain", "X-Stream: pool"], "stream-body", true));
+        continue;
+      }
+      if (target === "/pool/stream-large") {
+        socket.write(
+          pool_response("200 OK", ["Content-Type: application/octet-stream"], Buffer.alloc(100000, 0x62), true),
+        );
+        continue;
+      }
+      if (target === "/pool/stream-chunked") {
+        socket.write(
+          "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: keep-alive\r\n\r\n" +
+            "5;ext=uno\r\nhola,\r\n7\r\n mundo!\r\n0\r\nX-Trailer: uno\r\n\r\n",
+        );
+        continue;
+      }
+      if (target === "/pool/stream-close") {
+        socket.end(pool_response("200 OK", ["Content-Type: text/plain"], "close-stream", false));
+        return;
+      }
+      if (target === "/pool/stream-error") {
+        socket.write("HTTP/1.1 200 OK\r\nContent-Length: 50\r\nConnection: keep-alive\r\n\r\nparcial");
+        socket.destroy();
+        return;
+      }
+      if (target === "/pool/stream-set-cookie") {
+        socket.write(
+          pool_response("200 OK", ["Set-Cookie: streamed=1; Path=/", "Content-Type: text/plain"], "ok", true),
+        );
+        continue;
+      }
       socket.write(pool_response("404 Not Found", ["Content-Type: text/plain"], "desconocido", true));
     }
   });
@@ -773,7 +855,7 @@ function header_value(entry: SeenRequest, name: string): string | undefined {
   return line?.slice(prefix.length).trim();
 }
 
-describe("tinta cliente HTTP/1.1 (F11.B.1.2a/B.1.2b/B.2a/B.2b/B.2c/B.2d)", () => {
+describe("tinta cliente HTTP/1.1 (F11.B.1.2a/B.1.2b/B.2a/B.2b/B.2c/B.2d/B.2e)", () => {
   test("la suite PenguScript sin red pasa con el cliente nativo y TLS", () => {
     const result = run(["test", "."], package_root);
     expect(result.stderr).toBe("");
@@ -899,6 +981,13 @@ describe("tinta cliente HTTP/1.1 (F11.B.1.2a/B.1.2b/B.2a/B.2b/B.2c/B.2d)", () =>
       expect(pool.connections.get("isolation-a")).toBe(1);
       expect(pool.connections.get("isolation-b")).toBe(1);
       expect(pool.connections.get("shutdown")).toBe(1);
+      expect(pool.connections.get("stream-reuse")).toBe(1);
+      expect(pool.connections.get("stream-chunked")).toBe(1);
+      expect(pool.connections.get("stream-early")).toBe(2);
+      expect(pool.connections.get("stream-close")).toBe(2);
+      expect(pool.connections.get("stream-error")).toBe(2);
+      expect(pool.connections.get("stream-exact")).toBe(1);
+      expect(pool.connections.get("stream-closed-pool")).toBe(1);
 
       const cookie_echo = requests_to(pool.seen, "/pool/cookie-echo")[0];
       expect(cookie_echo).toBeDefined();
@@ -929,6 +1018,15 @@ describe("tinta cliente HTTP/1.1 (F11.B.1.2a/B.1.2b/B.2a/B.2b/B.2c/B.2d)", () =>
       expect(plain.status).toBe(0);
       expect(plain.stdout).toContain("status=200");
       expect(plain.stdout).toContain("body=hola");
+
+      const streamed = await run_async(
+        ["run", "examples/client_stream.pengu", "--", `http://127.0.0.1:${fixture.port}`],
+        package_root,
+      );
+      expect(streamed.stderr).toBe("");
+      expect(streamed.status).toBe(0);
+      expect(streamed.stdout).toContain("status=200");
+      expect(streamed.stdout).toContain("body=hola");
 
       const pooled = await run_async(
         ["run", "examples/client_pool.pengu", "--", `http://127.0.0.1:${pool.port}`],
@@ -989,7 +1087,7 @@ describe("tinta cliente HTTP/1.1 (F11.B.1.2a/B.1.2b/B.2a/B.2b/B.2c/B.2d)", () =>
         expect(line).not.toContain(forbidden);
       }
     }
-    for (const name of ["client", "client_support", "client_types", "cookies", "cookie_types", "cookie_support", "transport", "native_ops", "tls_types", "tls_native", "stream", "zlib_native", "server", "server_support", "server_types", "server_native"]) {
+    for (const name of ["client", "client_stream", "client_support", "client_types", "cookies", "cookie_types", "cookie_support", "transport", "native_ops", "tls_types", "tls_native", "stream", "zlib_native", "server", "server_support", "server_types", "server_native"]) {
       const source = readFileSync(join(package_root, "src", `${name}.pengu`), "utf8");
       for (const line of source.split("\n")) {
         if (line.trimStart().startsWith("--")) continue;
@@ -1035,6 +1133,9 @@ describe("tinta cliente HTTP/1.1 (F11.B.1.2a/B.1.2b/B.2a/B.2b/B.2c/B.2d)", () =>
     const result = run(["check", "--target", "js", "examples/client.pengu"], package_root);
     expect(result.status).toBe(1);
     expect(result.stdout + result.stderr).toContain("E0812");
+    const streamed = run(["check", "--target", "js", "examples/client_stream.pengu"], package_root);
+    expect(streamed.status).toBe(1);
+    expect(streamed.stdout + streamed.stderr).toContain("E0812");
   }, 120000);
 
   test("los shims compilan sin warnings con -Wall -Wextra -Werror", () => {

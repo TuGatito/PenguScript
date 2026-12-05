@@ -1,0 +1,558 @@
+realm tinta
+
+-- Streaming de respuesta HTTP/1.1 del cliente nativo (F11.B.2e).
+--
+-- `ResponseStream` devuelve el control en cuanto llegan las cabeceras y
+-- entrega el cuerpo por bloques con `read(max_bytes)`. Soporta
+-- `Content-Length`, `chunked` (extensiones y trailers) y cuerpos delimitados
+-- por el cierre del par. `max_body` se aplica al total acumulado y devuelve
+-- `body_too_large`; `HEAD`, 204 y 304 terminan en el primer `read`.
+--
+-- No expone handles, `raw<T>`, `unsafe` ni `extern`. La conexión vuelve al
+-- pool de la sesión al llegar al EOF si el framing permite reutilizarla; un
+-- error o un `close` anticipado la cierran. `open_stream` no sigue redirects:
+-- un 3xx se entrega como respuesta normal. La compresión de respuesta no se
+-- decodifica de forma incremental; la petición anuncia `identity` salvo que
+-- el usuario fije `Accept-Encoding` a mano.
+
+invoke "std/assert"
+invoke "std/int"
+invoke "std/string"
+invoke "std/time"
+invoke "std/vector"
+invoke "./tinta"
+invoke "./client_types"
+invoke "./client_support"
+invoke "./transport"
+invoke "./stream"
+invoke "./pool"
+invoke "./pool_types"
+invoke "./tls_types"
+
+-- Resultado de una lectura incremental. En EOF puede venir sin bytes; un
+-- error nunca se mezcla con datos parciales.
+rune StreamReadResult
+  _data: vector<uint8_t>
+  _eof: bool
+  _error: HttpError?
+  _ok: bool
+
+  constructor(data: vector<uint8_t>, eof: bool, error: HttpError?, ok: bool)
+    @_data = data
+    @_eof = eof
+    @_error = error
+    @_ok = ok
+
+enchanting StreamReadResult
+  is_ok = -> bool
+    @_ok
+
+  is_err = -> bool
+    not @_ok
+
+  value = -> vector<uint8_t>
+    if not @_ok
+      assert::fail("StreamReadResult::value sobre un error")
+    @_data
+
+  bytes = -> vector<uint8_t>
+    @.value()
+
+  eof = -> bool
+    if not @_ok
+      assert::fail("StreamReadResult::eof sobre un error")
+    @_eof
+
+  error = -> HttpError
+    if @_ok
+      assert::fail("StreamReadResult::error sobre un valor")
+    @_error.value()
+
+-- Cabeceras ya parseadas y bytes sobrantes del mismo paquete. Es un tipo
+-- interno: no se devuelve desde la API pública.
+rune StreamHeadResult
+  _status: int
+  _headers: Headers
+  _buffer: vector<uint8_t>
+  _error: HttpError?
+  _ok: bool
+
+  constructor(status: int, headers: Headers, buffer: vector<uint8_t>, error: HttpError?, ok: bool)
+    @_status = status
+    @_headers = headers
+    @_buffer = buffer
+    @_error = error
+    @_ok = ok
+
+enchanting StreamHeadResult
+  is_ok = -> bool
+    @_ok
+
+  is_err = -> bool
+    not @_ok
+
+  status = -> int
+    if not @_ok
+      assert::fail("StreamHeadResult::status sobre un error")
+    @_status
+
+  headers = -> Headers
+    if not @_ok
+      assert::fail("StreamHeadResult::headers sobre un error")
+    @_headers
+
+  buffer = -> vector<uint8_t>
+    if not @_ok
+      assert::fail("StreamHeadResult::buffer sobre un error")
+    @_buffer
+
+  error = -> HttpError
+    if @_ok
+      assert::fail("StreamHeadResult::error sobre un valor")
+    @_error.value()
+
+read_stream_head = (stream: HttpStream, max_header: size_t, timeout_ms: int) -> StreamHeadResult
+  mut buffer: vector<uint8_t> = []
+  mut header_end = -1
+  while header_end < 0
+    if int::try_from(#buffer).value_or(0) > int::try_from(max_header).value_or(0)
+      return StreamHeadResult(0, headers_new(), buffer, HttpError(HttpErrorKind::HeaderTooLarge, "el bloque de cabeceras supera el límite configurado", "#{#buffer} bytes"), false)
+    trozo = stream.read(READ_CHUNK, timeout_ms)
+    if trozo.is_err()
+      return StreamHeadResult(0, headers_new(), buffer, trozo.error(), false)
+    if trozo.eof()
+      return StreamHeadResult(0, headers_new(), buffer, HttpError(HttpErrorKind::InvalidResponse, "el par cerró antes de terminar las cabeceras", ""), false)
+    buffer = append_bytes(buffer, trozo.value())
+    header_end = find_header_end(buffer)
+  if header_end + 4 > int::try_from(max_header).value_or(0)
+    return StreamHeadResult(0, headers_new(), buffer, HttpError(HttpErrorKind::HeaderTooLarge, "el bloque de cabeceras supera el límite configurado", "#{header_end + 4} bytes"), false)
+  head = bytes_text_lossless(bytes_slice(buffer, 0, header_end))
+  resto = bytes_slice(buffer, header_end + 4, int::try_from(#buffer).value_or(0) - header_end - 4)
+  status = parse_status_line(head)
+  if status.is_none()
+    return StreamHeadResult(0, headers_new(), resto, HttpError(HttpErrorKind::InvalidResponse, "la línea de estado no es HTTP/1.1 con un código 2xx-5xx", ""), false)
+  cabeceras = parse_headers(head)
+  if cabeceras.is_none()
+    return StreamHeadResult(0, headers_new(), resto, HttpError(HttpErrorKind::InvalidResponse, "las cabeceras contienen una línea sin «:» o un nombre/valor inválido", ""), false)
+  StreamHeadResult(status.value(), cabeceras.value(), resto, none, true)
+
+-- Stream de respuesta. La instancia es un valor explícito: hay que consumirla
+-- o llamar a `close()`. No hay destructor implícito, igual que en
+-- `HttpStream`.
+rune ResponseStream
+  _status: int
+  _headers: Headers
+  _stream: HttpStream
+  _handle: int64_t
+  _pool: shared<ClientPool>
+  _pooled: bool
+  _pool_key: string
+  _mode: string
+  _remaining: int
+  _chunk_remaining: int
+  _chunk_state: int
+  _chunks: int
+  _trailer_bytes: int
+  _buffer: vector<uint8_t>
+  _total: size_t
+  _max_body: size_t
+  _max_header: size_t
+  _timeout_ms: int
+  _body_complete: bool
+  _reusable: bool
+  _finalized: bool
+  _error: HttpError?
+  _closed: bool
+
+  constructor(status: int, headers: Headers, stream: HttpStream, handle: int64_t, pool: shared<ClientPool>, pooled: bool, pool_key: string, mode: string, remaining: int, chunk_remaining: int, chunk_state: int, chunks: int, trailer_bytes: int, buffer: vector<uint8_t>, total: size_t, max_body: size_t, max_header: size_t, timeout_ms: int, body_complete: bool, reusable: bool, finalized: bool, error: HttpError?, closed: bool)
+    @_status = status
+    @_headers = headers
+    @_stream = stream
+    @_handle = handle
+    @_pool = pool
+    @_pooled = pooled
+    @_pool_key = pool_key
+    @_mode = mode
+    @_remaining = remaining
+    @_chunk_remaining = chunk_remaining
+    @_chunk_state = chunk_state
+    @_chunks = chunks
+    @_trailer_bytes = trailer_bytes
+    @_buffer = buffer
+    @_total = total
+    @_max_body = max_body
+    @_max_header = max_header
+    @_timeout_ms = timeout_ms
+    @_body_complete = body_complete
+    @_reusable = reusable
+    @_finalized = finalized
+    @_error = error
+    @_closed = closed
+
+enchanting ResponseStream
+  status = -> int
+    @_status
+
+  headers = -> Headers
+    @_headers
+
+  is_closed = -> bool
+    @_closed
+
+  -- Verdadero cuando ya no quedan bytes de cuerpo por entregar.
+  is_eof = -> bool
+    @_body_complete or @_closed
+
+  last_error = -> HttpError?
+    @_error
+
+  -- Devuelve como máximo `max_bytes` bytes del cuerpo. En EOF devuelve un
+  -- resultado válido sin datos y `eof() == true`. Un error de red, framing o
+  -- límite devuelve `is_err()` y cierra la conexión. El tamaño por llamada se
+  -- limita a 16 MiB, igual que el shim TCP/TLS.
+  mut read = (max_bytes: int) -> StreamReadResult
+    if @_error.is_some()
+      return StreamReadResult(vector<uint8_t>[], true, @_error, false)
+    if @_closed
+      return StreamReadResult(vector<uint8_t>[], true, none, true)
+    if max_bytes <= 0
+      return StreamReadResult(vector<uint8_t>[], false, HttpError(HttpErrorKind::InvalidLimit, "read necesita un tamaño mayor que cero", "#{max_bytes}"), false)
+    if max_bytes > 16777216
+      return StreamReadResult(vector<uint8_t>[], false, HttpError(HttpErrorKind::InvalidLimit, "read admite como máximo 16 MiB por llamada", "#{max_bytes}"), false)
+    if @_body_complete
+      return @._finish_read()
+    if @_mode == "length"
+      return @._read_content_length(max_bytes)
+    if @_mode == "chunked"
+      return @._read_chunked(max_bytes)
+    if @_mode == "close"
+      return @._read_until_close(max_bytes)
+    @_body_complete = true
+    @._finish_read()
+
+  -- Cierra el stream. Si el cuerpo ya terminó, devuelve la conexión al pool
+  -- cuando es reutilizable; si no, cierra el socket. Es idempotente. Un fallo
+  -- de cierre queda en `last_error()`.
+  mut close = -> void
+    if @_closed
+      return
+    if @_body_complete
+      @._finalize()
+      return
+    @_closed = true
+    @_finalized = true
+    cerrado = @_stream.close()
+    if cerrado.is_err() and cerrado.error().kind() != HttpErrorKind::Closed
+      @_error = cerrado.error()
+
+  mut _finalize = -> HttpError?
+    if @_finalized
+      return none
+    @_finalized = true
+    @_closed = true
+    mut fallo: HttpError? = none
+    if @_pooled and @_reusable and int::try_from(#@_buffer).value_or(0) == 0
+      fallo = shared_pool_release(@_pool, @_pool_key, @_stream.is_tls(), @_handle, time::monotonic_millis())
+      if fallo.is_none()
+        @_stream.detach()
+      else
+        mut cerrado = @_stream.close()
+    else
+      cerrado = @_stream.close()
+      if cerrado.is_err() and cerrado.error().kind() != HttpErrorKind::Closed
+        fallo = cerrado.error()
+    if fallo.is_some()
+      @_error = fallo
+    fallo
+
+  mut _finish_read = -> StreamReadResult
+    fallo = @._finalize()
+    if fallo.is_some()
+      return StreamReadResult(vector<uint8_t>[], true, fallo, false)
+    StreamReadResult(vector<uint8_t>[], true, none, true)
+
+  mut _fail = (fallo: HttpError) -> StreamReadResult
+    if not @_finalized
+      @_finalized = true
+      @_closed = true
+      mut cerrado = @_stream.close()
+    @_error = fallo
+    StreamReadResult(vector<uint8_t>[], true, fallo, false)
+
+  mut _read_content_length = (max_bytes: int) -> StreamReadResult
+    if @_remaining <= 0
+      @_body_complete = true
+      return @._finish_read()
+    mut deseo = max_bytes
+    if deseo > @_remaining
+      deseo = @_remaining
+    mut salida = vector<uint8_t>[]
+    disponible = int::try_from(#@_buffer).value_or(0)
+    if disponible > 0
+      mut cantidad = deseo
+      if cantidad > disponible
+        cantidad = disponible
+      salida = bytes_slice(@_buffer, 0, cantidad)
+      @_buffer = bytes_slice(@_buffer, cantidad, disponible - cantidad)
+    faltan = deseo - int::try_from(#salida).value_or(0)
+    if faltan > 0
+      trozo = @_stream.read(faltan, @_timeout_ms)
+      if trozo.is_err()
+        return @._fail(trozo.error())
+      if trozo.eof()
+        return @._fail(HttpError(HttpErrorKind::InvalidResponse, "el par cerró antes de completar Content-Length", "#{@_remaining} bytes pendientes"))
+      salida = append_bytes(salida, trozo.value())
+    entregados = int::try_from(#salida).value_or(0)
+    @_remaining -= entregados
+    @_total += size_t::from(entregados)
+    if @_remaining <= 0
+      @_body_complete = true
+    StreamReadResult(salida, false, none, true)
+
+  mut _read_until_close = (max_bytes: int) -> StreamReadResult
+    disponible = int::try_from(#@_buffer).value_or(0)
+    if disponible > 0
+      mut cantidad = max_bytes
+      if cantidad > disponible
+        cantidad = disponible
+      if @_total + size_t::from(cantidad) > @_max_body
+        return @._fail(HttpError(HttpErrorKind::BodyTooLarge, "el cuerpo de la respuesta supera el límite configurado", "#{@_total + size_t::from(cantidad)} bytes"))
+      salida = bytes_slice(@_buffer, 0, cantidad)
+      @_buffer = bytes_slice(@_buffer, cantidad, disponible - cantidad)
+      @_total += size_t::from(cantidad)
+      return StreamReadResult(salida, false, none, true)
+    trozo = @_stream.read(max_bytes, @_timeout_ms)
+    if trozo.is_err()
+      return @._fail(trozo.error())
+    if trozo.eof()
+      @_body_complete = true
+      return @._finish_read()
+    entregados = int::try_from(#trozo.value()).value_or(0)
+    if @_total + size_t::from(entregados) > @_max_body
+      return @._fail(HttpError(HttpErrorKind::BodyTooLarge, "el cuerpo de la respuesta supera el límite configurado", "#{@_total + size_t::from(entregados)} bytes"))
+    @_total += size_t::from(entregados)
+    StreamReadResult(trozo.value(), false, none, true)
+
+  mut _read_chunked = (max_bytes: int) -> StreamReadResult
+    mut salida = vector<uint8_t>[]
+    while int::try_from(#salida).value_or(0) < max_bytes and not @_body_complete
+      if @_chunk_state == 0
+        mut fin = find_crlf(@_buffer, 0)
+        while fin < 0
+          if int::try_from(#@_buffer).value_or(0) > CHUNK_LINE_LIMIT
+            return @._fail(HttpError(HttpErrorKind::InvalidResponse, "la línea de tamaño de chunk es demasiado larga", "respuesta chunked"))
+          trozo = @_stream.read(READ_CHUNK, @_timeout_ms)
+          if trozo.is_err()
+            return @._fail(trozo.error())
+          if trozo.eof()
+            return @._fail(HttpError(HttpErrorKind::InvalidResponse, "el par cerró antes de terminar un chunk", "respuesta chunked"))
+          @_buffer = append_bytes(@_buffer, trozo.value())
+          fin = find_crlf(@_buffer, 0)
+        if fin > CHUNK_LINE_LIMIT
+          return @._fail(HttpError(HttpErrorKind::InvalidResponse, "la línea de tamaño de chunk es demasiado larga", "#{fin} bytes"))
+        linea = bytes_text_lossless(bytes_slice(@_buffer, 0, fin))
+        disponible = int::try_from(#@_buffer).value_or(0)
+        @_buffer = bytes_slice(@_buffer, fin + 2, disponible - fin - 2)
+        partes = linea.split(";")
+        tamano = parse_hex(partes[0].trim())
+        if tamano < 0
+          return @._fail(HttpError(HttpErrorKind::InvalidResponse, "el tamaño de chunk no es hexadecimal", linea))
+        if tamano == 0
+          @_chunk_state = 3
+        else
+          @_chunks += 1
+          if @_chunks > MAX_CHUNKS
+            return @._fail(HttpError(HttpErrorKind::InvalidResponse, "el cuerpo chunked tiene demasiados trozos", "#{@_chunks} trozos"))
+          if size_t::from(tamano) > @_max_body - @_total
+            return @._fail(HttpError(HttpErrorKind::BodyTooLarge, "el cuerpo chunked supera el límite configurado", "#{tamano} bytes en un chunk"))
+          @_chunk_remaining = tamano
+          @_chunk_state = 1
+      else if @_chunk_state == 1
+        if @_chunk_remaining <= 0
+          @_chunk_state = 2
+        else
+          disponible = int::try_from(#@_buffer).value_or(0)
+          if disponible == 0
+            trozo = @_stream.read(READ_CHUNK, @_timeout_ms)
+            if trozo.is_err()
+              return @._fail(trozo.error())
+            if trozo.eof()
+              return @._fail(HttpError(HttpErrorKind::InvalidResponse, "el par cerró antes de completar un chunk", "respuesta chunked"))
+            @_buffer = append_bytes(@_buffer, trozo.value())
+          else
+            libre = max_bytes - int::try_from(#salida).value_or(0)
+            mut cantidad = disponible
+            if cantidad > @_chunk_remaining
+              cantidad = @_chunk_remaining
+            if cantidad > libre
+              cantidad = libre
+            if cantidad > 0
+              salida = append_bytes(salida, bytes_slice(@_buffer, 0, cantidad))
+              @_buffer = bytes_slice(@_buffer, cantidad, disponible - cantidad)
+              @_chunk_remaining -= cantidad
+              @_total += size_t::from(cantidad)
+              if @_chunk_remaining <= 0
+                @_chunk_state = 2
+      else if @_chunk_state == 2
+        while int::try_from(#@_buffer).value_or(0) < 2
+          trozo = @_stream.read(READ_CHUNK, @_timeout_ms)
+          if trozo.is_err()
+            return @._fail(trozo.error())
+          if trozo.eof()
+            return @._fail(HttpError(HttpErrorKind::InvalidResponse, "el par cerró antes de terminar un chunk", "respuesta chunked"))
+          @_buffer = append_bytes(@_buffer, trozo.value())
+        if bytes_at(@_buffer, 0) != 13 or bytes_at(@_buffer, 1) != 10
+          return @._fail(HttpError(HttpErrorKind::InvalidResponse, "un chunk no termina en CRLF", "respuesta chunked"))
+        @_buffer = bytes_slice(@_buffer, 2, int::try_from(#@_buffer).value_or(0) - 2)
+        @_chunk_state = 0
+      else
+        mut fin_trailer = find_crlf(@_buffer, 0)
+        while fin_trailer < 0
+          if @_trailer_bytes + int::try_from(#@_buffer).value_or(0) > int::try_from(@_max_header).value_or(0)
+            return @._fail(HttpError(HttpErrorKind::HeaderTooLarge, "los trailers del cuerpo chunked superan el límite", "#{@_trailer_bytes} bytes"))
+          trozo = @_stream.read(READ_CHUNK, @_timeout_ms)
+          if trozo.is_err()
+            return @._fail(trozo.error())
+          if trozo.eof()
+            return @._fail(HttpError(HttpErrorKind::InvalidResponse, "el par cerró antes de terminar los trailers", "respuesta chunked"))
+          @_buffer = append_bytes(@_buffer, trozo.value())
+          fin_trailer = find_crlf(@_buffer, 0)
+        linea_trailer = bytes_text_lossless(bytes_slice(@_buffer, 0, fin_trailer))
+        disponible = int::try_from(#@_buffer).value_or(0)
+        @_buffer = bytes_slice(@_buffer, fin_trailer + 2, disponible - fin_trailer - 2)
+        @_trailer_bytes += fin_trailer + 2
+        if @_trailer_bytes > int::try_from(@_max_header).value_or(0)
+          return @._fail(HttpError(HttpErrorKind::HeaderTooLarge, "los trailers del cuerpo chunked superan el límite", "#{@_trailer_bytes} bytes"))
+        if int::try_from(#linea_trailer).value_or(0) == 0
+          @_body_complete = true
+        else
+          separador = linea_trailer.find(":")
+          if separador.is_none()
+            return @._fail(HttpError(HttpErrorKind::InvalidResponse, "un trailer no tiene «:»", linea_trailer))
+          nombre = linea_trailer.substr(0, separador.value())
+          valor = linea_trailer.substr(separador.value() + 1, int::try_from(#linea_trailer).value_or(0) - separador.value() - 1).trim()
+          if not valid_header_name(nombre) or not valid_header_value(valor)
+            return @._fail(HttpError(HttpErrorKind::InvalidResponse, "un trailer tiene nombre o valor inválido", linea_trailer))
+    if int::try_from(#salida).value_or(0) > 0
+      return StreamReadResult(salida, false, none, true)
+    if @_body_complete
+      return @._finish_read()
+    @._fail(HttpError(HttpErrorKind::InvalidResponse, "el cuerpo chunked no avanzó", "respuesta chunked"))
+
+-- Resultado de abrir un stream. El error se devuelve como valor estable, no
+-- se lanza.
+rune StreamOpenResult
+  _stream: ResponseStream?
+  _error: HttpError?
+
+  constructor(stream: ResponseStream?, error: HttpError?)
+    @_stream = stream
+    @_error = error
+
+enchanting StreamOpenResult
+  is_ok = -> bool
+    @_error.is_none()
+
+  is_err = -> bool
+    @_error.is_some()
+
+  value = -> ResponseStream
+    if @_error.is_some()
+      assert::fail("StreamOpenResult::value sobre un error")
+    @_stream.value()
+
+  error = -> HttpError
+    if @_stream.is_some()
+      assert::fail("StreamOpenResult::error sobre un valor")
+    @_error.value()
+
+stream_open_error = (kind: HttpErrorKind, message: string, detail: string) -> StreamOpenResult
+  StreamOpenResult( none, HttpError(kind, message, detail))
+
+-- Abre la petición y devuelve el stream tras las cabeceras. Si algo falla, la
+-- conexión se cierra antes de devolver el error. `pool` se comparte con la
+-- sesión para que la liberación al EOF sea visible en `idle_connections`.
+client_open_stream_pooled = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, pool: shared<ClientPool>, usar_pool: bool) -> StreamOpenResult
+  if url.scheme() != "http" and url.scheme() != "https"
+    return stream_open_error(HttpErrorKind::UnsupportedScheme, "el cliente solo habla HTTP/1.1 sobre http o https", url.scheme())
+  -- El streaming no decodifica gzip/deflate de forma incremental: se negocia
+  -- identidad salvo que el usuario haya fijado `Accept-Encoding` a mano.
+  preparadas = prepare_headers(base, extra, url, cuerpo, false, usar_pool)
+  if preparadas.has("transfer-encoding")
+    return stream_open_error(HttpErrorKind::InvalidRequest, "el cliente no genera cuerpos chunked", "quita Transfer-Encoding")
+  if preparadas.has("expect")
+    return stream_open_error(HttpErrorKind::InvalidRequest, "Expect: 100-continue no está implementado", "quita la cabecera Expect")
+  mut tls_activo = url.scheme() == "https"
+  mut clave = ""
+  mut handle: int64_t = 0
+  if usar_pool
+    clave = pool_key(url, tls)
+    arrendada = shared_pool_acquire(pool, clave, tls_activo, time::monotonic_millis())
+    if arrendada.is_err()
+      return StreamOpenResult( none, arrendada.error())
+    if arrendada.from_pool()
+      handle = arrendada.handle()
+      tls_activo = arrendada.is_tls()
+  if handle == 0
+    mut conectado: TcpConnectResult? = none
+    if url.scheme() == "https"
+      conectado = connect_tls_stream(connect_host(url), url.port(), tls.ca_file(), tls.alpn(), timeout_ms)
+    else
+      conectado = connect_stream(connect_host(url), url.port(), timeout_ms)
+    if conectado.is_none()
+      return stream_open_error(HttpErrorKind::ConnectFailed, "no se intentó conectar", url.scheme())
+    if conectado.value().is_err()
+      return StreamOpenResult( none, conectado.value().error())
+    handle = conectado.value().handle()
+  mut stream = HttpStream(tls_activo, handle, false)
+  head_text = request_head(metodo, url, preparadas)
+  escrito = stream.write_text(head_text, timeout_ms)
+  if escrito.is_err()
+    mut cerrado = stream.close()
+    return StreamOpenResult( none, escrito.error())
+  datos = body_as_bytes(cuerpo)
+  if datos.is_some() and #datos.value() > 0
+    escrito_cuerpo = stream.write(datos.value(), timeout_ms)
+    if escrito_cuerpo.is_err()
+      mut cerrado = stream.close()
+      return StreamOpenResult( none, escrito_cuerpo.error())
+  cabeza = read_stream_head(stream, max_header, timeout_ms)
+  if cabeza.is_err()
+    mut cerrado = stream.close()
+    return StreamOpenResult( none, cabeza.error())
+  status = cabeza.status()
+  cabeceras = cabeza.headers()
+  resto = cabeza.buffer()
+  modo_transfer = transfer_mode(cabeceras)
+  if modo_transfer == "invalid"
+    mut cerrado = stream.close()
+    return stream_open_error(HttpErrorKind::InvalidResponse, "Transfer-Encoding no soportado", cabeceras.get("transfer-encoding").value_or(""))
+  mut modo = "none"
+  mut remaining = 0
+  mut body_complete = false
+  if not body_expected(metodo, status)
+    body_complete = true
+  else if modo_transfer == "chunked"
+    modo = "chunked"
+  else
+    largo = content_length_of(cabeceras)
+    if largo.is_some() and largo.value() < 0
+      mut cerrado = stream.close()
+      return stream_open_error(HttpErrorKind::InvalidResponse, "Content-Length no es un entero no negativo o hay valores contradictorios", "")
+    if largo.is_some()
+      objetivo = largo.value()
+      if size_t::try_from(objetivo).value_or(0) > max_body
+        mut cerrado = stream.close()
+        return stream_open_error(HttpErrorKind::BodyTooLarge, "el cuerpo declarado supera el límite configurado", "#{objetivo} bytes")
+      modo = "length"
+      remaining = objetivo
+      if objetivo == 0
+        body_complete = true
+    else
+      modo = "close"
+  cerrar_peticion = client_header_has_token(preparadas, "connection", "close")
+  mut reutilizable = false
+  if usar_pool and not cerrar_peticion
+    reutilizable = response_reusable(metodo, Response(status, cabeceras, Body::Bytes(vector<uint8_t>[]), none))
+  mut cuerpo_stream = ResponseStream(status, cabeceras, stream, handle, pool, usar_pool, clave, modo, remaining, 0, 0, 0, 0, resto, size_t::from(0), max_body, max_header, timeout_ms, body_complete, reutilizable, false, none, false)
+  StreamOpenResult(cuerpo_stream, none)

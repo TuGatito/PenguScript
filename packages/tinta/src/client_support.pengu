@@ -7,9 +7,10 @@ realm tinta
 -- chunked y cuerpo. F11.B.2a añade el bucle de redirects con política
 -- explícita; F11.B.2b decodifica gzip y deflate con zlib y aplica `max_body`
 -- al cuerpo descomprimido; F11.B.2d toma conexiones de un `ClientPool` de la
--- sesión y las devuelve solo si la respuesta es reutilizable. No implementa
--- cookies, proxy ni TLS fuera del stream que recibe. Los errores son
--- `HttpError`.
+-- sesión y las devuelve solo si la respuesta es reutilizable. F11.B.2e añade
+-- `client_stream.pengu`, que reutiliza estos parsers para entregar el cuerpo
+-- por bloques sin leerlo completo. No implementa cookies, proxy ni TLS fuera
+-- del stream que recibe. Los errores son `HttpError`.
 
 invoke "std/char"
 invoke "std/encoding"

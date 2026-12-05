@@ -18,13 +18,30 @@ invoke "../src/cpp"
 -- controladas para cada ruta, incluidas respuestas chunked con extensión,
 -- trailer y redirects relativos, absolutos y cross-origin. Los dos últimos
 -- puertos son servidores keep-alive que cuentan conexiones por etiqueta para
--- las pruebas del pool.
+-- las pruebas del pool. F11.B.2e añade streams de respuesta con y sin longitud,
+-- chunked, cuerpos grandes, cierre anticipado y errores a mitad.
 
 base_de = (puerto: int) -> string
   "http://127.0.0.1:#{puerto}"
 
 https_de = (puerto: int) -> string
   "https://localhost:#{puerto}"
+
+-- Consume un `ResponseStream` en trozos de `maximo` bytes y devuelve el cuerpo
+-- como texto. Un error se representa con su código estable para que la prueba
+-- lo compare sin ocultarlo.
+stream_text = ( mut stream: tinta::ResponseStream, maximo: int) -> string
+  mut acumulado = vector<uint8_t>[]
+  mut fin = false
+  while not fin
+    trozo = stream.read(maximo)
+    if trozo.is_err()
+      return "error:#{trozo.error().kind().name()}"
+    datos = trozo.value()
+    for valor in datos
+      acumulado.push(valor)
+    fin = trozo.eof()
+  tinta::body_bytes_text(acumulado).value_or("")
 
 main = ->
   argumentos = os::args()
@@ -534,6 +551,262 @@ main = ->
   test::is_true(pool_cierre.is_closed())
   test::equal<int>(int::try_from(pool_cierre.idle_connections()).value_or(-1), 0, "pool: close de sesión")
   test::equal<string>(pool_cierre.get("/pool/get").error().kind().name(), "closed")
+
+  -- Streaming de respuesta (F11.B.2e): Content-Length leído en trozos.
+  abierto_cl = cliente.open_stream(tinta::Method::Get, "/stream/get", tinta::empty_body())
+  test::is_true(abierto_cl.is_ok(), "stream: abrir Content-Length")
+  mut stream_cl = abierto_cl.value()
+  test::equal<int>(stream_cl.status(), 200, "stream: estado")
+  test::equal<string>(stream_cl.headers().get("x-stream").value_or(""), "uno", "stream: cabeceras")
+  test::equal<string>(stream_text( mut stream_cl, 2), "hola streaming", "stream: Content-Length en trozos")
+  test::is_true(stream_cl.is_eof(), "stream: EOF de Content-Length")
+  tras_eof = stream_cl.read(2)
+  test::is_true(tras_eof.is_ok())
+  test::is_true(tras_eof.eof(), "stream: read tras EOF")
+  stream_cl.close()
+  test::is_true(stream_cl.is_closed(), "stream: close idempotente")
+
+  -- Chunked con extensión y trailer.
+  abierto_chunked = cliente.open_stream(tinta::Method::Get, "/stream/chunked", tinta::empty_body())
+  test::is_true(abierto_chunked.is_ok(), "stream: abrir chunked")
+  mut stream_chunked = abierto_chunked.value()
+  test::equal<string>(stream_text( mut stream_chunked, 3), "hola, mundo!!", "stream: chunked con extensión y trailer")
+  stream_chunked.close()
+
+  -- Sin Content-Length: el cuerpo termina con el cierre ordenado.
+  abierto_sin_largo = cliente.open_stream(tinta::Method::Get, "/stream/no-length", tinta::empty_body())
+  test::is_true(abierto_sin_largo.is_ok(), "stream: abrir sin longitud")
+  mut stream_sin_largo = abierto_sin_largo.value()
+  test::equal<string>(stream_text( mut stream_sin_largo, 4), "sin longitud stream", "stream: cuerpo hasta cierre")
+  stream_sin_largo.close()
+
+  -- Lectura parcial y cierre anticipado: no se simula el resto.
+  abierto_parcial = cliente.open_stream(tinta::Method::Get, "/stream/get", tinta::empty_body())
+  test::is_true(abierto_parcial.is_ok())
+  mut stream_parcial = abierto_parcial.value()
+  cero_parcial = stream_parcial.read(0)
+  test::is_true(cero_parcial.is_err(), "stream: read(0) no consume")
+  test::equal<string>(cero_parcial.error().kind().name(), "invalid_limit")
+  excesivo_parcial = stream_parcial.read(16777217)
+  test::is_true(excesivo_parcial.is_err(), "stream: read > 16 MiB no consume")
+  test::equal<string>(excesivo_parcial.error().kind().name(), "invalid_limit")
+  trozo_parcial = stream_parcial.read(3)
+  test::is_true(trozo_parcial.is_ok())
+  test::equal<int>(int::try_from(#trozo_parcial.value()).value_or(-1), 3)
+  test::equal<string>(tinta::body_bytes_text(trozo_parcial.value()).value_or(""), "hol")
+  stream_parcial.close()
+  test::is_true(stream_parcial.is_closed(), "stream: cierre anticipado")
+  tras_cierre = stream_parcial.read(3)
+  test::is_true(tras_cierre.is_ok(), "stream: read tras close no falla")
+  test::is_true(tras_cierre.eof(), "stream: read tras close es EOF")
+
+  -- Límite declarado y límite acumulado en chunked.
+  too_large_open = tinta::client().with_base_url(base).with_max_body(size_t::from(10)).open_stream(tinta::Method::Get, "/stream/large", tinta::empty_body())
+  test::is_true(too_large_open.is_err(), "stream: max_body al abrir")
+  test::equal<string>(too_large_open.error().kind().name(), "body_too_large")
+  abierto_chunked_grande = tinta::client().with_base_url(base).with_max_body(size_t::from(10)).open_stream(tinta::Method::Get, "/chunked-big", tinta::empty_body())
+  test::is_true(abierto_chunked_grande.is_ok(), "stream: chunked grande se abre")
+  mut stream_chunked_grande = abierto_chunked_grande.value()
+  lectura_grande = stream_chunked_grande.read(64)
+  test::is_true(lectura_grande.is_err(), "stream: chunked grande supera max_body")
+  test::equal<string>(lectura_grande.error().kind().name(), "body_too_large")
+  stream_chunked_grande.close()
+  abierto_cierre_limite = tinta::client().with_base_url(base).with_max_body(size_t::from(5)).open_stream(tinta::Method::Get, "/stream/no-length", tinta::empty_body())
+  test::is_true(abierto_cierre_limite.is_ok())
+  mut stream_cierre_limite = abierto_cierre_limite.value()
+  lectura_cierre_limite = stream_cierre_limite.read(100)
+  test::is_true(lectura_cierre_limite.is_err(), "stream: cuerpo hasta cierre supera max_body")
+  test::equal<string>(lectura_cierre_limite.error().kind().name(), "body_too_large")
+  stream_cierre_limite.close()
+
+  -- Cuerpo grande con el límite por defecto: se entrega completo en trozos.
+  abierto_grande = cliente.open_stream(tinta::Method::Get, "/stream/large", tinta::empty_body())
+  test::is_true(abierto_grande.is_ok())
+  mut stream_grande = abierto_grande.value()
+  mut total_grande = 0
+  mut fin_grande = false
+  while not fin_grande
+    trozo_grande = stream_grande.read(777)
+    if trozo_grande.is_err()
+      fin_grande = true
+    else
+      total_grande += int::try_from(#trozo_grande.value()).value_or(0)
+      fin_grande = trozo_grande.eof()
+  test::equal<int>(total_grande, 100000, "stream: cuerpo grande completo")
+  stream_grande.close()
+
+  -- HEAD, 204 y 304 no tienen cuerpo: EOF en la primera lectura.
+  abierto_head = cliente.open_stream(tinta::Method::Head, "/head", tinta::empty_body())
+  mut stream_head = abierto_head.value()
+  test::equal<int>(stream_head.status(), 200)
+  lectura_head = stream_head.read(8)
+  test::is_true(lectura_head.is_ok())
+  test::is_true(lectura_head.eof(), "stream: HEAD termina en la primera lectura")
+  test::equal<int>(int::try_from(#lectura_head.value()).value_or(-1), 0)
+  stream_head.close()
+  abierto_204 = cliente.open_stream(tinta::Method::Get, "/options", tinta::empty_body())
+  mut stream_204 = abierto_204.value()
+  test::equal<int>(stream_204.status(), 204)
+  test::is_true(stream_204.read(8).eof(), "stream: 204 termina en la primera lectura")
+  stream_204.close()
+  abierto_304 = cliente.open_stream(tinta::Method::Get, "/stream/304", tinta::empty_body())
+  mut stream_304 = abierto_304.value()
+  test::equal<int>(stream_304.status(), 304)
+  test::is_true(stream_304.read(8).eof(), "stream: 304 termina en la primera lectura")
+  stream_304.close()
+
+  -- Error de red a mitad: el par cierra antes de Content-Length.
+  abierto_error = cliente.open_stream(tinta::Method::Get, "/stream/error", tinta::empty_body())
+  test::is_true(abierto_error.is_ok())
+  mut stream_error = abierto_error.value()
+  lectura_error = stream_error.read(100)
+  test::is_true(lectura_error.is_err(), "stream: error a mitad")
+  test::equal<string>(lectura_error.error().kind().name(), "invalid_response")
+  stream_error.close()
+
+  -- Reset del par: puede fallar al abrir o durante la lectura; nunca se
+  -- interpreta como EOF silencioso.
+  abierto_reset = cliente.open_stream(tinta::Method::Get, "/stream/reset", tinta::empty_body())
+  if abierto_reset.is_err()
+    test::is_true( true, "stream: reset antes de cabeceras")
+  else
+    mut stream_reset = abierto_reset.value()
+    mut fallo_reset = false
+    mut fin_reset = false
+    while not fin_reset
+      trozo_reset = stream_reset.read(100)
+      if trozo_reset.is_err()
+        fallo_reset = true
+        fin_reset = true
+      else if trozo_reset.eof()
+        fin_reset = true
+    test::is_true(fallo_reset, "stream: reset a mitad no es EOF")
+    stream_reset.close()
+
+  -- `open_stream` no sigue redirects: el 3xx se entrega como stream normal.
+  abierto_redirect = cliente.open_stream(tinta::Method::Get, "/stream/redirect", tinta::empty_body())
+  test::is_true(abierto_redirect.is_ok())
+  mut stream_redirect = abierto_redirect.value()
+  test::equal<int>(stream_redirect.status(), 302, "stream: redirect no seguido")
+  test::equal<string>(stream_redirect.headers().get("location").value_or(""), "/stream/get")
+  test::equal<string>(stream_text( mut stream_redirect, 8), "", "stream: cuerpo del 3xx")
+  stream_redirect.close()
+
+  -- Cookies: el jar se envía al abrir y guarda Set-Cookie de la cabecera.
+  mut stream_cookies = tinta::client_session(tinta::client().with_base_url(base))
+  abierto_set_cookie = stream_cookies.open_stream(tinta::Method::Get, "/cookie/set", tinta::empty_body())
+  test::is_true(abierto_set_cookie.is_ok())
+  mut stream_set_cookie = abierto_set_cookie.value()
+  test::equal<string>(stream_text( mut stream_set_cookie, 8), "", "stream: cookie sin cuerpo")
+  stream_set_cookie.close()
+  abierto_cookie = stream_cookies.open_stream(tinta::Method::Get, "/cookie/echo/stream-session", tinta::empty_body())
+  test::is_true(abierto_cookie.is_ok())
+  mut stream_cookie = abierto_cookie.value()
+  test::equal<string>(stream_text( mut stream_cookie, 8), "session=abc", "stream: jar enviado al abrir")
+  stream_cookie.close()
+  abierto_stream_cookie = stream_cookies.open_stream(tinta::Method::Get, "/stream/set-cookie", tinta::empty_body())
+  mut stream_cookie_set = abierto_stream_cookie.value()
+  test::equal<string>(stream_text( mut stream_cookie_set, 8), "ok", "stream: respuesta con Set-Cookie")
+  stream_cookie_set.close()
+  mut stream_set_cookie_only = tinta::client_session(tinta::client().with_base_url(base))
+  abierto_only = stream_set_cookie_only.open_stream(tinta::Method::Get, "/stream/set-cookie", tinta::empty_body())
+  test::is_true(abierto_only.is_ok())
+  mut stream_only = abierto_only.value()
+  test::equal<string>(stream_text( mut stream_only, 8), "ok", "stream: Set-Cookie sin jar previo")
+  stream_only.close()
+  test::equal<string>(stream_set_cookie_only.get("/cookie/echo/streamed").value().text().value_or(""), "streamed=1", "stream: Set-Cookie guardada al abrir")
+
+  -- Pool: consumir el stream devuelve la conexión y la siguiente petición la
+  -- reutiliza.
+  mut pool_stream = tinta::client_session(tinta::client().with_base_url(base_pool).with_header("X-Pool-Tag", "stream-reuse"))
+  abierto_pool = pool_stream.open_stream(tinta::Method::Get, "/pool/stream", tinta::empty_body())
+  test::is_true(abierto_pool.is_ok(), "pool stream: abrir")
+  mut stream_pool = abierto_pool.value()
+  test::equal<int>(int::try_from(pool_stream.idle_connections()).value_or(-1), 0, "pool stream: conexión arrendada")
+  test::equal<string>(stream_text( mut stream_pool, 2), "stream-body", "pool stream: cuerpo")
+  test::equal<int>(int::try_from(pool_stream.idle_connections()).value_or(-1), 1, "pool stream: conexión devuelta")
+  test::equal<string>(pool_stream.get("/pool/get").value().text().value_or(""), "pool", "pool stream: reutiliza")
+  test::equal<int>(int::try_from(pool_stream.idle_connections()).value_or(-1), 1)
+  pool_stream.close()
+
+  -- Chunked en pool y reutilización.
+  mut pool_chunked = tinta::client_session(tinta::client().with_base_url(base_pool).with_header("X-Pool-Tag", "stream-chunked"))
+  abierto_pool_chunked = pool_chunked.open_stream(tinta::Method::Get, "/pool/stream-chunked", tinta::empty_body())
+  test::is_true(abierto_pool_chunked.is_ok())
+  mut stream_pool_chunked = abierto_pool_chunked.value()
+  test::equal<string>(stream_text( mut stream_pool_chunked, 3), "hola, mundo!", "pool stream: chunked")
+  test::equal<int>(int::try_from(pool_chunked.idle_connections()).value_or(-1), 1)
+  test::equal<string>(pool_chunked.get("/pool/get").value().text().value_or(""), "pool")
+  pool_chunked.close()
+
+  -- Cierre anticipado: no devuelve la conexión; la siguiente petición abre
+  -- otra.
+  mut pool_early = tinta::client_session(tinta::client().with_base_url(base_pool).with_header("X-Pool-Tag", "stream-early"))
+  abierto_early = pool_early.open_stream(tinta::Method::Get, "/pool/stream-large", tinta::empty_body())
+  test::is_true(abierto_early.is_ok())
+  mut stream_early = abierto_early.value()
+  trozo_early = stream_early.read(10)
+  test::equal<int>(int::try_from(#trozo_early.value()).value_or(-1), 10)
+  stream_early.close()
+  test::equal<int>(int::try_from(pool_early.idle_connections()).value_or(-1), 0, "pool stream: cierre anticipado no reutiliza")
+  test::equal<string>(pool_early.get("/pool/get").value().text().value_or(""), "pool")
+  test::equal<int>(int::try_from(pool_early.idle_connections()).value_or(-1), 1)
+  pool_early.close()
+
+  -- `Connection: close` en la respuesta tampoco se reutiliza.
+  mut pool_close_stream = tinta::client_session(tinta::client().with_base_url(base_pool).with_header("X-Pool-Tag", "stream-close"))
+  abierto_close = pool_close_stream.open_stream(tinta::Method::Get, "/pool/stream-close", tinta::empty_body())
+  test::is_true(abierto_close.is_ok())
+  mut stream_close_respuesta = abierto_close.value()
+  test::equal<string>(stream_text( mut stream_close_respuesta, 4), "close-stream", "pool stream: Connection close")
+  test::equal<int>(int::try_from(pool_close_stream.idle_connections()).value_or(-1), 0)
+  test::equal<string>(pool_close_stream.get("/pool/get").value().text().value_or(""), "pool")
+  test::equal<int>(int::try_from(pool_close_stream.idle_connections()).value_or(-1), 1)
+  pool_close_stream.close()
+
+  -- Error a mitad en pool: descarta la conexión y no deja handles.
+  mut pool_error_stream = tinta::client_session(tinta::client().with_base_url(base_pool).with_header("X-Pool-Tag", "stream-error"))
+  abierto_pool_error = pool_error_stream.open_stream(tinta::Method::Get, "/pool/stream-error", tinta::empty_body())
+  test::is_true(abierto_pool_error.is_ok())
+  mut stream_pool_error = abierto_pool_error.value()
+  lectura_pool_error = stream_pool_error.read(100)
+  test::is_true(lectura_pool_error.is_err(), "pool stream: error a mitad")
+  test::equal<int>(int::try_from(pool_error_stream.idle_connections()).value_or(-1), 0, "pool stream: error no deja conexión")
+  test::equal<string>(pool_error_stream.get("/pool/get").value().text().value_or(""), "pool")
+  test::equal<int>(int::try_from(pool_error_stream.idle_connections()).value_or(-1), 1)
+  pool_error_stream.close()
+
+  -- Cerrar después de consumir todo el cuerpo también devuelve al pool.
+  mut pool_exact = tinta::client_session(tinta::client().with_base_url(base_pool).with_header("X-Pool-Tag", "stream-exact"))
+  abierto_exact = pool_exact.open_stream(tinta::Method::Get, "/pool/stream", tinta::empty_body())
+  test::is_true(abierto_exact.is_ok())
+  mut stream_exact = abierto_exact.value()
+  lectura_exact = stream_exact.read(100)
+  test::is_true(lectura_exact.is_ok())
+  test::equal<string>(tinta::body_bytes_text(lectura_exact.value()).value_or(""), "stream-body")
+  test::is_false(lectura_exact.eof())
+  stream_exact.close()
+  test::equal<int>(int::try_from(pool_exact.idle_connections()).value_or(-1), 1, "pool stream: close tras cuerpo completo")
+  test::equal<string>(pool_exact.get("/pool/get").value().text().value_or(""), "pool")
+  pool_exact.close()
+
+  -- Cerrar la sesión con un stream activo no filtra el handle: al terminar el
+  -- cuerpo, la liberación ve el pool cerrado y cierra la conexión.
+  mut pool_closed = tinta::client_session(tinta::client().with_base_url(base_pool).with_header("X-Pool-Tag", "stream-closed-pool"))
+  abierto_closed = pool_closed.open_stream(tinta::Method::Get, "/pool/stream", tinta::empty_body())
+  test::is_true(abierto_closed.is_ok())
+  mut stream_closed = abierto_closed.value()
+  lectura_closed = stream_closed.read(100)
+  test::is_true(lectura_closed.is_ok())
+  test::equal<string>(tinta::body_bytes_text(lectura_closed.value()).value_or(""), "stream-body")
+  test::is_false(lectura_closed.eof())
+  pool_closed.close()
+  test::equal<int>(int::try_from(pool_closed.idle_connections()).value_or(-1), 0)
+  fin_closed = stream_closed.read(1)
+  test::is_true(fin_closed.is_ok())
+  test::is_true(fin_closed.eof(), "stream: liberación en pool cerrado termina")
+  stream_closed.close()
+  test::equal<int>(int::try_from(pool_closed.idle_connections()).value_or(-1), 0, "stream: pool cerrado no conserva handles")
 
   -- Cierre explícito.
   mut cerrado = tinta::client().with_base_url(base)

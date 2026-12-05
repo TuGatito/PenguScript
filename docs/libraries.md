@@ -8,7 +8,8 @@ básico en C++/POSIX; F11.B.1.2d completado: keep-alive y chunked; F11.B.2a
 completado: redirects del cliente; F11.B.2b completado: gzip y deflate en el
 cliente; F11.B.2c completado: cookies de cliente con `CookieJar` portable y
 `ClientSession`; F11.B.2d completado: pool de conexiones keep-alive de
-`ClientSession`; HTTP/2 y HTTP/3 quedan para
+`ClientSession`; F11.B.2e completado: streaming de respuesta en el cliente
+nativo; HTTP/2 y HTTP/3 quedan para
 F11.B.4–F11.B.6**.
 F8 fijó la constitución
 del ecosistema: qué es una librería pura, un binding y una capa híbrida. F10.0
@@ -1262,7 +1263,7 @@ F11.B deberá fijar versión/checksum si introduce un binding.
 ### 10.11 Fase 11.B — contrato de `tinta` completa
 
 Estado: **F11.B.0 completado; F11.B.1.2a, F11.B.1.2b, F11.B.1.2c,
-F11.B.1.2d, F11.B.2a, F11.B.2b, F11.B.2c y F11.B.2d implementados**. B.0 fija el
+F11.B.1.2d, F11.B.2a, F11.B.2b, F11.B.2c, F11.B.2d y F11.B.2e implementados**. B.0 fija el
 contrato, la
 arquitectura,
 la paridad funcional, las licencias y la metadata de `tinta` completa. B.1.2a
@@ -1379,7 +1380,7 @@ el cliente JS en un navegador—, `tinta` documenta la divergencia en
 | --- | --- | --- |
 | B.0 | Este contrato, la matriz, la política de licencias, el diseño multi-upstream y los tests documentales | Sin transporte, sin código nativo, sin cambio de manifiesto y sin diagnósticos nuevos |
 | B.1 | Esqueleto híbrido de `tinta` y primer cliente HTTP/1.1: `kind = "hybrid"`, `[targets.cpp]`/`[targets.js]`, shim TCP POSIX, metadata multi-upstream cuando haya upstream | B.1.1 cierra la metadata; B.1.2a entrega cliente HTTP/1.1 en claro con tests locales; B.1.2b añade TLS cliente con OpenSSL 3, timeouts, SNI y verificación obligatoria; B.1.2c entrega un servidor HTTP/1.1 básico, una conexión por vez, sin TLS servidor ni pool; B.1.2d añade keep-alive secuencial, HTTP/1.0, timeout idle, límite de peticiones y chunked con extensiones y trailers. El núcleo F11.A sigue pasando en C++ y JS |
-| B.2 | Cliente HTTP/1.1 real: DNS, TCP, TLS, llhttp, redirects, cookies, proxy, pool, gzip/deflate y streaming de respuesta. B.2a entrega redirects; B.2b entrega gzip/deflate; B.2c entrega cookies; B.2d entrega el pool keep-alive de `ClientSession`; proxy y streaming quedan fuera de este corte | Pruebas locales de cliente, backpressure, timeouts, certificados, proxy y límites; paridad JS documentada |
+| B.2 | Cliente HTTP/1.1 real: DNS, TCP, TLS, llhttp, redirects, cookies, proxy, pool, gzip/deflate y streaming de respuesta. B.2a entrega redirects; B.2b entrega gzip/deflate; B.2c entrega cookies; B.2d entrega el pool keep-alive de `ClientSession`; B.2e entrega streaming de respuesta; proxy y streaming de petición quedan fuera de este corte | Pruebas locales de cliente, timeouts, certificados, proxy y límites; streaming de respuesta bloqueante; paridad JS documentada |
 | B.3 | Servidor HTTP/1.1: event loop, pool de workers, routing con `umbral`, cuerpo por bloques, límites y graceful shutdown | Servidor local bajo carga, 404/405, drenaje, cancelación y ausencia de fugas; el keep-alive secuencial ya está en B.1.2d; E0812 en JS |
 | B.4 | HTTP/2 cliente y servidor con nghttp2: ALPN, multiplexación, flow control, trailers y h2c explícito | Interoperabilidad con un servidor/cliente de referencia, límites de streams y pruebas de flujo |
 | B.5 | WebSocket, SSE, multipart y streaming bidireccional con backpressure | Handshake, frames, fragmentación, cierre, reconexión SSE, multipart adversarial y límites |
@@ -1401,7 +1402,7 @@ F11.A. Ninguna firma de esta sección se anuncia como disponible hasta su corte.
 | `Client` | `rune` con configuración, event loop y pool | `client(ClientConfig) -> Result<Client, TransportError>`, `request(Request, RequestOptions = ...) -> Result<Response, TransportError>`, `open_stream(Request, RequestOptions) -> Result<ResponseStream, TransportError>`, `websocket(Request, WebSocketOptions) -> Result<WebSocket, TransportError>`, `mut close() -> void`, `is_closed() -> bool` |
 | `ClientConfig` | `rune` con TLS, DNS, proxy, límites y pool | `default()`, `with_tls(TlsOptions)`, `with_proxy(Proxy)`, `with_limits(Limits)`, `with_pool(PoolOptions)`, `with_dns(DnsOptions)` |
 | `RequestOptions` | `rune` con timeouts, redirects, cookies, compresión y cuerpo | `default()`, `with_timeout(Duration)`, `with_redirects(RedirectPolicy)`, `with_cookie_jar(ref<CookieJar>)`, `with_compression(Compression)`, `with_max_body(size_t)` |
-| `ResponseStream` | `rune` con estado, cabeceras y lector | `status()`, `headers()`, `mut read(mut buffer: vector<uint8_t>) -> Result<int, TransportError>`, `mut close() -> void`; `0` significa fin de cuerpo |
+| `ResponseStream` | `rune` con estado, cabeceras y lector | `status()`, `headers()`, `mut read(max_bytes: int) -> StreamReadResult`, `mut close() -> void`, `is_eof()`, `is_closed()`, `last_error()`; `eof()` marca el fin del cuerpo. Implementado en B.2e para el cliente C++ |
 | `Server` | `rune` con configuración, event loop y workers | `server(ServerConfig) -> Result<Server, TransportError>`, `mut serve(Handler) -> Result<void, TransportError>`, `mut shutdown(ShutdownOptions = ...) -> void`, `local_addr() -> SocketAddr?`, `is_running() -> bool` |
 | `ServerConfig` | `rune` con bind, TLS, protocolos, workers y límites | `default()`, `bind(string, int)`, `with_tls(ServerTlsOptions)`, `with_workers(int)`, `with_limits(Limits)`, `with_protocols(Protocols)`, `with_graceful(ShutdownOptions)` |
 | `ConnectionInfo` | `rune` con par, TLS, protocolo y SNI | `peer_addr()`, `local_addr()`, `protocol()`, `tls_version()`, `sni()`, `alpn()`, `is_secure()` |
@@ -1469,8 +1470,11 @@ Límites por defecto del contrato (todos configurables; superarlos devuelve
 
 Backpressure:
 
-- `ResponseStream::read` y el escritor de cuerpos devuelven `WouldBlock` cuando
-  el consumidor no puede avanzar; no se acumulan bytes sin cota.
+- En B.2e, `ResponseStream::read` es bloqueante: espera al socket hasta el
+  timeout y devuelve bytes, EOF o un error; no hay `WouldBlock` ni acumulación
+  sin cota. `max_body` acota el total y el parser no bufferiza el cuerpo
+  completo. Un modelo con `WouldBlock` y agua alta/baja pertenece al servidor y
+  a los cortes asíncronos posteriores, no a este cliente C++.
 - El servidor aplica agua alta y baja por conexión; si el cliente no lee, la
   conexión se pausa o se cierra por timeout, no se consume memoria sin límite.
 - HTTP/2 y HTTP/3 respetan el flow control del protocolo; el pool no reutiliza
@@ -1992,6 +1996,67 @@ No añade proxy, `CONNECT`, streaming, HTTP/2, HTTP/3, llhttp ni B.3.
   cierre de sesión, redirect + cookie y descarte tras un error de parseo. El
   test de TypeScript también verifica que no quedan sockets abiertos al
   terminar.
+
+#### 10.11.19 F11.B.2e — streaming de respuesta
+
+B.2e añade lectura incremental del cuerpo en el cliente HTTP/1.1 nativo. No
+implementa proxy, `CONNECT`, llhttp, HTTP/2, HTTP/3, streaming de petición,
+WebSocket, SSE, multipart ni B.3. El cliente sigue siendo bloqueante: `read`
+espera al socket hasta el timeout, no devuelve `WouldBlock`.
+
+- **API:** `Client.open_stream(metodo, target, cuerpo)` y
+  `ClientSession.open_stream(metodo, target, cuerpo)` devuelven
+  `StreamOpenResult` (`is_ok`, `is_err`, `value() -> ResponseStream`, `error()`)
+  en cuanto llegan las cabeceras. `ResponseStream` expone `status()`,
+  `headers()`, `read(max_bytes) -> StreamReadResult`, `close()`, `is_eof()`,
+  `is_closed()` y `last_error()`. `StreamReadResult` ofrece `is_ok`, `is_err`,
+  `value()`/`bytes()`, `eof()` y `error()`. La API de streaming no expone
+  handles, `raw<T>`, `unsafe` ni `extern`.
+- **Framing:** `Content-Length`, `Transfer-Encoding: chunked` con extensiones y
+  trailers, y cuerpo delimitado por cierre. `HEAD`, 204 y 304 terminan en la
+  primera lectura. El chunked se decodifica de forma incremental: el parser
+  mantiene un búfer de bytes, el estado del chunk y los trailers, sin acumular
+  el cuerpo completo. `max_body` se aplica al total entregado, un chunk cuyo
+  tamaño exceda el resto permitido devuelve `body_too_large` y el número de
+  trozos se limita como en el parser bufferizado. El límite de trailers usa
+  `max_header`. Un chunk o trailer malformado es `invalid_response`.
+- **Pool:** el estado del pool se comparte por `shared<ClientPool>` entre la
+  sesión y los streams abiertos, sin pool global. Al llegar al EOF, el stream
+  devuelve el handle al pool solo si el cuerpo se consumió completo, el búfer
+  quedó vacío, la petición/respuesta no pidieron cerrar y el framing es
+  reutilizable. Un error o `close()` anticipado cierran el socket. Si la sesión
+  cerró su pool mientras un stream sigue activo, la liberación posterior cierra
+  el handle en vez de insertarlo en un pool cerrado. `Client` no tiene pool:
+  cierra al terminar o al llamar a `close()`.
+- **Redirects y cookies:** `open_stream` no sigue redirects, con independencia
+  de la política; un 3xx se entrega como stream normal. En `ClientSession`, el
+  jar envía sus cookies al abrir y guarda las `Set-Cookie` de las cabeceras en
+  ese momento. Un cambio de origen no existe porque no hay saltos.
+- **Compresión:** el streaming no decodifica gzip/deflate de forma incremental.
+  La petición anuncia `identity` salvo que el usuario fije `Accept-Encoding` a
+  mano; el cuerpo se entrega tal cual y las cabeceras de entidad siguen
+  visibles. La decodificación incremental queda para un corte posterior.
+- **Ciclo de vida:** `ResponseStream` es un valor explícito sin destructor
+  implícito, igual que `HttpStream`: hay que consumirlo o cerrarlo. Copiarlo
+  comparte el handle y el pool; el contrato documenta no copiarlo. Un `read`
+  posterior al EOF devuelve `eof` sin bytes; un `read` posterior a un cierre
+  anticipado también termina sin leer más datos.
+- **Nativo:** no se añade upstream ni shim. Se reutilizan los handles de
+  `tinta_tcp.c` y `tinta_tls.c`; `ResponseStream` conserva el token opaco y
+  `HttpStream` gana `detach()` para transferir la conexión al pool sin
+  cerrarla. `pengu audit` y `pengu bindgen --check` siguen igual.
+- **JavaScript:** el núcleo portable sigue compilando en JS, pero `open_stream`
+  y `ResponseStream` son exclusivos de C++; `--target js` responde `E0812`. La
+  alternativa documentada es `fetch`/`Promise` y los streams del host, sin
+  `ResponseStream` de `tinta`.
+- **Cierre:** `tests/client_offline.test.pengu` valida tipos y errores sin red;
+  `tests/integration.pengu` y `tests/packages/tinta_client.test.ts` levantan
+  servidores reales y cubren `Content-Length` en trozos, chunked con
+  extensión/trailer, cuerpo hasta cierre, `HEAD`/204/304, `max_body` declarado y
+  acumulado, lectura parcial, `close` anticipado, error a mitad, `Connection:
+  close`, redirect no seguido, cookies al abrir y reutilización/no
+  reutilización del pool contando conexiones aceptadas. El test de TypeScript
+  comprueba que no quedan sockets abiertos al terminar.
 
 ## 11. Roadmap
 

@@ -2,7 +2,7 @@
 
 # API de `tinta`
 
-HTTP de PenguScript: núcleo portable, cliente HTTP/1.1 con TLS, compresión, cookies y pool, y servidor HTTP/1.1 básico
+HTTP de PenguScript: núcleo portable, cliente HTTP/1.1 con TLS, compresión, cookies, pool y streaming, y servidor HTTP/1.1 básico
 
 - **Versión:** `0.2.0`
 - **Tipo:** `lib`
@@ -39,6 +39,12 @@ convención.
 - main() -> void
 
 ## `benchmarks/server_bench.pengu`
+
+### Funciones
+
+- main() -> void
+
+## `benchmarks/stream_bench.pengu`
 
 ### Funciones
 
@@ -109,6 +115,12 @@ Realm: `tinta_native`.
 - main() -> void
 
 ## `examples/client_pool.pengu`
+
+### Funciones
+
+- main() -> void
+
+## `examples/client_stream.pengu`
 
 ### Funciones
 
@@ -213,12 +225,36 @@ Realm: `tinta`.
 ### Runes
 
 - `rune Client` — campos: `_base: Url?`, `_headers: Headers`, `_timeout_ms: int`, `_max_body: size_t`, `_max_header: size_t`, `_tls: TlsOptions`, `_error: HttpError?`, `_closed: bool`, `_redirects: RedirectPolicy`, `_compression: bool`; constructor `Client(base: Url?, headers: Headers, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, error: HttpError?, closed: bool, redirects: RedirectPolicy = …, compression: bool = true)`
-- `rune ClientSession` — campos: `_client: Client?`, `_jar: CookieJar`, `_pool: ClientPool`; constructor `ClientSession(client: Client, jar: CookieJar, pool: ClientPool = …)`
+- `rune ClientSession` — campos: `_client: Client?`, `_jar: CookieJar`, `_pool: shared<ClientPool>`; constructor `ClientSession(client: Client, jar: CookieJar, pool: ClientPool = …)`
 
 ### Métodos (enchantings)
 
-- `enchanting Client` — `base_url() -> string`, `timeout_ms() -> int`, `max_body() -> size_t`, `max_header() -> size_t`, `tls() -> TlsOptions`, `headers() -> Headers`, `last_error() -> HttpError?`, `redirects() -> RedirectPolicy`, `compression() -> bool`, `is_closed() -> bool`, `with_base_url(texto: string) -> Client`, `with_header(nombre: string, valor: string) -> Client`, `with_headers(cabeceras: Headers) -> Client`, `with_tls(opciones: TlsOptions) -> Client`, `with_redirects(politica: RedirectPolicy) -> Client`, `with_compression(activa: bool) -> Client`, `with_timeout(milisegundos: int) -> Client`, `with_max_body(bytes: size_t) -> Client`, `with_max_header(bytes: size_t) -> Client`, `mut close() -> void`, `resolve_target(target: string) -> UrlResult`, `request(metodo: Method, target: string, cuerpo: Body) -> ClientResult`, `send(pedido: Request) -> ClientResult`, `get(target: string) -> ClientResult`, `post(target: string, cuerpo: Body) -> ClientResult`, `put(target: string, cuerpo: Body) -> ClientResult`, `patch(target: string, cuerpo: Body) -> ClientResult`, `delete(target: string) -> ClientResult`, `head(target: string) -> ClientResult`, `options(target: string) -> ClientResult`
-- `enchanting ClientSession` — `client() -> Client`, `jar() -> CookieJar`, `is_closed() -> bool`, `cookies() -> vector<Cookie>`, `pool_options() -> PoolOptions`, `is_pool_enabled() -> bool`, `idle_connections() -> size_t`, `cookie_header(target: string) -> string`, `mut with_client(cliente: Client) -> ClientSession`, `mut with_jar(jar: CookieJar) -> ClientSession`, `mut with_pool(opciones: PoolOptions) -> ClientSession`, `mut with_pool_enabled(activa: bool) -> ClientSession`, `mut add_cookie(cookie: Cookie) -> void`, `mut remove_cookie(nombre: string) -> bool`, `mut clear_cookies() -> void`, `mut close() -> void`, `mut request(metodo: Method, target: string, cuerpo: Body) -> ClientResult`, `mut send(pedido: Request) -> ClientResult`, `mut get(target: string) -> ClientResult`, `mut post(target: string, cuerpo: Body) -> ClientResult`, `mut put(target: string, cuerpo: Body) -> ClientResult`, `mut patch(target: string, cuerpo: Body) -> ClientResult`, `mut delete(target: string) -> ClientResult`, `mut head(target: string) -> ClientResult`, `mut options(target: string) -> ClientResult`
+- `enchanting Client` — `base_url() -> string`, `timeout_ms() -> int`, `max_body() -> size_t`, `max_header() -> size_t`, `tls() -> TlsOptions`, `headers() -> Headers`, `last_error() -> HttpError?`, `redirects() -> RedirectPolicy`, `compression() -> bool`, `is_closed() -> bool`, `with_base_url(texto: string) -> Client`, `with_header(nombre: string, valor: string) -> Client`, `with_headers(cabeceras: Headers) -> Client`, `with_tls(opciones: TlsOptions) -> Client`, `with_redirects(politica: RedirectPolicy) -> Client`, `with_compression(activa: bool) -> Client`, `with_timeout(milisegundos: int) -> Client`, `with_max_body(bytes: size_t) -> Client`, `with_max_header(bytes: size_t) -> Client`, `mut close() -> void`, `resolve_target(target: string) -> UrlResult`, `request(metodo: Method, target: string, cuerpo: Body) -> ClientResult`, `send(pedido: Request) -> ClientResult`, `open_stream(metodo: Method, target: string, cuerpo: Body) -> StreamOpenResult`, `get(target: string) -> ClientResult`, `post(target: string, cuerpo: Body) -> ClientResult`, `put(target: string, cuerpo: Body) -> ClientResult`, `patch(target: string, cuerpo: Body) -> ClientResult`, `delete(target: string) -> ClientResult`, `head(target: string) -> ClientResult`, `options(target: string) -> ClientResult`
+- `enchanting ClientSession` — `client() -> Client`, `jar() -> CookieJar`, `is_closed() -> bool`, `cookies() -> vector<Cookie>`, `pool_options() -> PoolOptions`, `is_pool_enabled() -> bool`, `idle_connections() -> size_t`, `cookie_header(target: string) -> string`, `mut with_client(cliente: Client) -> ClientSession`, `mut with_jar(jar: CookieJar) -> ClientSession`, `mut with_pool(opciones: PoolOptions) -> ClientSession`, `mut with_pool_enabled(activa: bool) -> ClientSession`, `mut add_cookie(cookie: Cookie) -> void`, `mut remove_cookie(nombre: string) -> bool`, `mut clear_cookies() -> void`, `mut close() -> void`, `mut request(metodo: Method, target: string, cuerpo: Body) -> ClientResult`, `mut send(pedido: Request) -> ClientResult`, `mut open_stream(metodo: Method, target: string, cuerpo: Body) -> StreamOpenResult`, `mut get(target: string) -> ClientResult`, `mut post(target: string, cuerpo: Body) -> ClientResult`, `mut put(target: string, cuerpo: Body) -> ClientResult`, `mut patch(target: string, cuerpo: Body) -> ClientResult`, `mut delete(target: string) -> ClientResult`, `mut head(target: string) -> ClientResult`, `mut options(target: string) -> ClientResult`
+
+## `src/client_stream.pengu`
+
+Realm: `tinta`.
+
+### Funciones
+
+- read_stream_head(stream: HttpStream, max_header: size_t, timeout_ms: int) -> StreamHeadResult
+- stream_open_error(kind: HttpErrorKind, message: string, detail: string) -> StreamOpenResult
+- client_open_stream_pooled(metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, pool: shared<ClientPool>, usar_pool: bool) -> StreamOpenResult
+
+### Runes
+
+- `rune StreamReadResult` — campos: `_data: vector<uint8_t>`, `_eof: bool`, `_error: HttpError?`, `_ok: bool`; constructor `StreamReadResult(data: vector<uint8_t>, eof: bool, error: HttpError?, ok: bool)`
+- `rune StreamHeadResult` — campos: `_status: int`, `_headers: Headers`, `_buffer: vector<uint8_t>`, `_error: HttpError?`, `_ok: bool`; constructor `StreamHeadResult(status: int, headers: Headers, buffer: vector<uint8_t>, error: HttpError?, ok: bool)`
+- `rune ResponseStream` — campos: `_status: int`, `_headers: Headers`, `_stream: HttpStream`, `_handle: int64_t`, `_pool: shared<ClientPool>`, `_pooled: bool`, `_pool_key: string`, `_mode: string`, `_remaining: int`, `_chunk_remaining: int`, `_chunk_state: int`, `_chunks: int`, `_trailer_bytes: int`, `_buffer: vector<uint8_t>`, `_total: size_t`, `_max_body: size_t`, `_max_header: size_t`, `_timeout_ms: int`, `_body_complete: bool`, `_reusable: bool`, `_finalized: bool`, `_error: HttpError?`, `_closed: bool`; constructor `ResponseStream(status: int, headers: Headers, stream: HttpStream, handle: int64_t, pool: shared<ClientPool>, pooled: bool, pool_key: string, mode: string, remaining: int, chunk_remaining: int, chunk_state: int, chunks: int, trailer_bytes: int, buffer: vector<uint8_t>, total: size_t, max_body: size_t, max_header: size_t, timeout_ms: int, body_complete: bool, reusable: bool, finalized: bool, error: HttpError?, closed: bool)`
+- `rune StreamOpenResult` — campos: `_stream: ResponseStream?`, `_error: HttpError?`; constructor `StreamOpenResult(stream: ResponseStream?, error: HttpError?)`
+
+### Métodos (enchantings)
+
+- `enchanting StreamReadResult` — `is_ok() -> bool`, `is_err() -> bool`, `value() -> vector<uint8_t>`, `bytes() -> vector<uint8_t>`, `eof() -> bool`, `error() -> HttpError`
+- `enchanting StreamHeadResult` — `is_ok() -> bool`, `is_err() -> bool`, `status() -> int`, `headers() -> Headers`, `buffer() -> vector<uint8_t>`, `error() -> HttpError`
+- `enchanting ResponseStream` — `status() -> int`, `headers() -> Headers`, `is_closed() -> bool`, `is_eof() -> bool`, `last_error() -> HttpError?`, `mut read(max_bytes: int) -> StreamReadResult`, `mut close() -> void`, `mut _finalize() -> HttpError?`, `mut _finish_read() -> StreamReadResult`, `mut _fail(fallo: HttpError) -> StreamReadResult`, `mut _read_content_length(max_bytes: int) -> StreamReadResult`, `mut _read_until_close(max_bytes: int) -> StreamReadResult`, `mut _read_chunked(max_bytes: int) -> StreamReadResult`
+- `enchanting StreamOpenResult` — `is_ok() -> bool`, `is_err() -> bool`, `value() -> ResponseStream`, `error() -> HttpError`
 
 ## `src/client_support.pengu`
 
@@ -459,18 +495,26 @@ Realm: `tinta`.
 
 - pool_key(url: Url, tls: TlsOptions) -> string
 - pool_new(options: PoolOptions) -> ClientPool
+- shared_pool_new(options: PoolOptions) -> shared<ClientPool>
+- shared_pool_options(pool: shared<ClientPool>) -> PoolOptions
+- shared_pool_idle(pool: shared<ClientPool>) -> size_t
+- shared_pool_clone(pool: shared<ClientPool>) -> ClientPool
+- shared_pool_store(pool: shared<ClientPool>, valor: ClientPool) -> void
+- shared_pool_acquire(pool: shared<ClientPool>, key: string, tls: bool, ahora_ms: int64_t) -> PoolLease
+- shared_pool_release(pool: shared<ClientPool>, key: string, tls: bool, handle: int64_t, ahora_ms: int64_t) -> HttpError?
+- shared_pool_close(pool: shared<ClientPool>) -> HttpError?
 
 ### Runes
 
 - `rune PoolEntry` — campos: `_key: string`, `_handle: int64_t`, `_tls: bool`, `_idle_since_ms: int64_t`; constructor `PoolEntry(key: string, handle: int64_t, tls: bool, idle_since_ms: int64_t)`
 - `rune PoolLease` — campos: `_handle: int64_t`, `_tls: bool`, `_from_pool: bool`, `_error: HttpError?`; constructor `PoolLease(handle: int64_t, tls: bool, from_pool: bool, error: HttpError?)`
-- `rune ClientPool` — campos: `_options: PoolOptions`, `_entries: vector<PoolEntry>`; constructor `ClientPool(options: PoolOptions = …, entries: vector<PoolEntry> = …)`
+- `rune ClientPool` — campos: `_options: PoolOptions`, `_entries: vector<PoolEntry>`, `_closed: bool`; constructor `ClientPool(options: PoolOptions = …, entries: vector<PoolEntry> = …, closed: bool = false)`
 
 ### Métodos (enchantings)
 
 - `enchanting PoolEntry` — `key() -> string`, `handle() -> int64_t`, `is_tls() -> bool`, `idle_since_ms() -> int64_t`, `mut close() -> HttpError?`
 - `enchanting PoolLease` — `is_ok() -> bool`, `is_err() -> bool`, `handle() -> int64_t`, `is_tls() -> bool`, `from_pool() -> bool`, `error() -> HttpError`
-- `enchanting ClientPool` — `options() -> PoolOptions`, `idle_connections() -> size_t`, `mut close_handle(tls: bool, handle: int64_t) -> HttpError?`, `mut prune(ahora_ms: int64_t) -> HttpError?`, `mut acquire(key: string, tls: bool, ahora_ms: int64_t) -> PoolLease`, `mut release(key: string, tls: bool, handle: int64_t, ahora_ms: int64_t) -> HttpError?`, `mut close() -> HttpError?`
+- `enchanting ClientPool` — `options() -> PoolOptions`, `idle_connections() -> size_t`, `entries() -> vector<PoolEntry>`, `is_closed() -> bool`, `mut close_handle(tls: bool, handle: int64_t) -> HttpError?`, `mut prune(ahora_ms: int64_t) -> HttpError?`, `mut acquire(key: string, tls: bool, ahora_ms: int64_t) -> PoolLease`, `mut release(key: string, tls: bool, handle: int64_t, ahora_ms: int64_t) -> HttpError?`, `mut close() -> HttpError?`
 
 ## `src/pool_types.pengu`
 
@@ -663,11 +707,11 @@ Realm: `tinta`.
 
 ### Runes
 
-- `rune HttpStream` — campos: `_tls: bool`, `_handle: int64_t`, `_closed: bool`; constructor `HttpStream(tls: bool, handle: int64_t, closed: bool)`
+- `rune HttpStream` — campos: `_tls: bool`, `_handle: int64_t`, `_closed: bool`; constructor `HttpStream(tls: bool = false, handle: int64_t = 0, closed: bool = true)`
 
 ### Métodos (enchantings)
 
-- `enchanting HttpStream` — `is_open() -> bool`, `is_tls() -> bool`, `read(max_bytes: int, timeout_ms: int) -> TcpReadResult`, `write(data: vector<uint8_t>, timeout_ms: int) -> TcpWriteResult`, `write_text(text: string, timeout_ms: int) -> TcpWriteResult`, `mut close() -> TcpCloseResult`
+- `enchanting HttpStream` — `is_open() -> bool`, `is_tls() -> bool`, `mut detach() -> void`, `read(max_bytes: int, timeout_ms: int) -> TcpReadResult`, `write(data: vector<uint8_t>, timeout_ms: int) -> TcpWriteResult`, `write_text(text: string, timeout_ms: int) -> TcpWriteResult`, `mut close() -> TcpCloseResult`
 
 ## `src/tinta.pengu`
 
@@ -840,4 +884,5 @@ Realm: `tinta`.
 
 - base_de(puerto: int) -> string
 - https_de(puerto: int) -> string
+- stream_text(mut stream: tinta::ResponseStream, maximo: int) -> string
 - main() -> void

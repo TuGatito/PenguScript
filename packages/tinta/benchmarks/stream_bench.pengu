@@ -1,0 +1,62 @@
+invoke "std/int"
+invoke "std/io"
+invoke "std/os"
+invoke "std/string"
+invoke "std/time"
+invoke "../src/cpp"
+
+-- Benchmark del streaming de respuesta contra un servidor local. Mide abrir un
+-- `ResponseStream`, consumirlo en bloques de 2 KiB y cerrarlo. No publica
+-- cifras universales.
+--
+-- Uso:
+--   pengu run benchmarks/stream_bench.pengu -- http://127.0.0.1:8080 100
+
+main = -> void
+  argumentos = os::args()
+  mut base = "http://127.0.0.1:8080"
+  if argumentos.size() >= 2
+    base = argumentos[1]
+  mut iteraciones = 100
+  if argumentos.size() >= 3
+    iteraciones = argumentos[2].to_int().value_or(100)
+  if iteraciones <= 0
+    iteraciones = 1
+
+  cliente = tinta::client().with_base_url(base)
+  calentamiento = cliente.open_stream(tinta::Method::Get, "/get", tinta::empty_body())
+  if calentamiento.is_err()
+    io::println("error=#{calentamiento.error().kind().name()} #{calentamiento.error().to_string()}")
+    return
+  mut caliente = calentamiento.value()
+  while true
+    trozo = caliente.read(2048)
+    if trozo.is_err()
+      break
+    if trozo.eof()
+      break
+  caliente.close()
+
+  mut bytes = 0
+  mut errores = 0
+  inicio = time::monotonic_millis()
+  mut i = 0
+  while i < iteraciones
+    abierto = cliente.open_stream(tinta::Method::Get, "/get", tinta::empty_body())
+    if abierto.is_err()
+      errores += 1
+    else
+      mut stream = abierto.value()
+      mut fin = false
+      while not fin
+        trozo = stream.read(2048)
+        if trozo.is_err()
+          errores += 1
+          fin = true
+        else
+          bytes += int::try_from(#trozo.value()).value_or(0)
+          fin = trozo.eof()
+      stream.close()
+    i += 1
+  fin_tiempo = time::monotonic_millis()
+  io::println("stream-get: #{iteraciones} respuestas en #{fin_tiempo - inicio} ms; bytes=#{bytes}; errores=#{errores}")

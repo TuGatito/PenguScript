@@ -16,7 +16,7 @@ rune HttpStream
   _handle: int64_t
   _closed: bool
 
-  constructor(tls: bool, handle: int64_t, closed: bool)
+  constructor(tls: bool = false, handle: int64_t = 0, closed: bool = true)
     @_tls = tls
     @_handle = handle
     @_closed = closed
@@ -27,6 +27,11 @@ enchanting HttpStream
 
   is_tls = -> bool
     @_tls
+
+  -- Marca esta instancia como cerrada sin cerrar el socket. Solo lo usa el
+  -- pool cuando la conexión pasa a ser ociosa y deja de pertenecer al stream.
+  mut detach = -> void
+    @_closed = true
 
   read = (max_bytes: int, timeout_ms: int) -> TcpReadResult
     if @_closed

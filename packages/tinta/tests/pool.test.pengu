@@ -49,6 +49,8 @@ main = -> void
   test::equal<string>(malo_origen.get("http://127.0.0.1/").error().kind().name(), "invalid_limit")
   mut malo_timeout = tinta::client_session(base).with_pool(tinta::pool_options().with_idle_timeout(0))
   test::equal<string>(malo_timeout.get("http://127.0.0.1/").error().kind().name(), "invalid_timeout")
+  mut malo_stream = tinta::client_session(base).with_pool(tinta::pool_options().with_max_total(0))
+  test::equal<string>(malo_stream.open_stream(tinta::Method::Get, "http://127.0.0.1/", tinta::empty_body()).error().kind().name(), "invalid_limit")
 
   -- El cierre vacía el pool y es idempotente a nivel de estado.
   malo_total.close()

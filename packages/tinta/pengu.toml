@@ -4,7 +4,7 @@ version = "0.2.0"
 type = "lib"
 kind = "hybrid"
 entry = "src/tinta.pengu"
-description = "HTTP de PenguScript: núcleo portable, cliente HTTP/1.1 con TLS, compresión, cookies y pool, y servidor HTTP/1.1 básico"
+description = "HTTP de PenguScript: núcleo portable, cliente HTTP/1.1 con TLS, compresión, cookies, pool y streaming, y servidor HTTP/1.1 básico"
 license = "MIT AND Apache-2.0"
 
 [targets.cpp]

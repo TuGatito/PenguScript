@@ -17,6 +17,7 @@ realm tinta
 
 invoke "std/assert"
 invoke "std/int"
+invoke "std/memory"
 invoke "std/time"
 invoke "std/vector"
 invoke "./pool_types"
@@ -109,10 +110,12 @@ pool_key = (url: Url, tls: TlsOptions) -> string
 rune ClientPool
   _options: PoolOptions
   _entries: vector<PoolEntry>
+  _closed: bool
 
-  constructor(options: PoolOptions = default_pool_options(), entries: vector<PoolEntry> = vector<PoolEntry>[])
+  constructor(options: PoolOptions = default_pool_options(), entries: vector<PoolEntry> = vector<PoolEntry>[], closed: bool = false)
     @_options = options
     @_entries = entries
+    @_closed = closed
 
 enchanting ClientPool
   options = -> PoolOptions
@@ -120,6 +123,14 @@ enchanting ClientPool
 
   idle_connections = -> size_t
     #@_entries
+
+  -- Copia de las entradas. El streaming la usa para clonar el estado del pool
+  -- compartido sin exponer los handles a la API pública.
+  entries = -> vector<PoolEntry>
+    @_entries
+
+  is_closed = -> bool
+    @_closed
 
   -- Cierra un handle recién liberado que no cabe en el pool.
   mut close_handle = (tls: bool, handle: int64_t) -> HttpError?
@@ -151,6 +162,8 @@ enchanting ClientPool
   -- Retira una conexión ociosa compatible. Si no existe, el llamador conecta
   -- una nueva. Se prefiere la entrada más reciente (LIFO).
   mut acquire = (key: string, tls: bool, ahora_ms: int64_t) -> PoolLease
+    if @_closed
+      return PoolLease(0, tls, false, HttpError(HttpErrorKind::Closed, "el pool ya está cerrado", ""))
     fallo = @.prune(ahora_ms)
     if fallo.is_some()
       return PoolLease(0, tls, false, fallo)
@@ -175,6 +188,8 @@ enchanting ClientPool
   -- Devuelve una conexión al pool si queda dentro de los límites y el plazo
   -- idle. Si no cabe, la cierra en el acto y devuelve el error de cierre.
   mut release = (key: string, tls: bool, handle: int64_t, ahora_ms: int64_t) -> HttpError?
+    if @_closed
+      return @.close_handle(tls, handle)
     fallo = @.prune(ahora_ms)
     if fallo.is_some()
       error_nuevo = @.close_handle(tls, handle)
@@ -197,6 +212,7 @@ enchanting ClientPool
   -- Cierra todas las conexiones ociosas. Es idempotente y deja el pool vacío
   -- aunque algún cierre devuelva un error.
   mut close = -> HttpError?
+    @_closed = true
     mut fallo: HttpError? = none
     for mut entrada in @_entries
       error_cierre = entrada.close()
@@ -206,4 +222,42 @@ enchanting ClientPool
     fallo
 
 pool_new = (options: PoolOptions) -> ClientPool
-  ClientPool(options, vector<PoolEntry>[])
+  ClientPool(options, vector<PoolEntry>[], false)
+
+-- Estado de pool compartido entre una `ClientSession` y los `ResponseStream`
+-- abiertos por ella. Ambas partes conservan el mismo `shared<ClientPool>`:
+-- liberar una conexión al terminar el cuerpo es visible para la sesión, y
+-- cerrar la sesión mientras un stream sigue activo hace que la liberación
+-- posterior cierre el handle en lugar de devolverlo a un pool cerrado.
+shared_pool_new = (options: PoolOptions) -> shared<ClientPool>
+  shared<ClientPool>(options, vector<PoolEntry>[], false)
+
+shared_pool_options = (pool: shared<ClientPool>) -> PoolOptions
+  pool.get().options()
+
+shared_pool_idle = (pool: shared<ClientPool>) -> size_t
+  pool.get().idle_connections()
+
+shared_pool_clone = (pool: shared<ClientPool>) -> ClientPool
+  ClientPool(pool.get().options(), pool.get().entries(), pool.get().is_closed())
+
+shared_pool_store = (pool: shared<ClientPool>, valor: ClientPool) -> void
+  pool.set(valor)
+
+shared_pool_acquire = (pool: shared<ClientPool>, key: string, tls: bool, ahora_ms: int64_t) -> PoolLease
+  mut copia = shared_pool_clone(pool)
+  resultado = copia.acquire(key, tls, ahora_ms)
+  shared_pool_store(pool, copia)
+  resultado
+
+shared_pool_release = (pool: shared<ClientPool>, key: string, tls: bool, handle: int64_t, ahora_ms: int64_t) -> HttpError?
+  mut copia = shared_pool_clone(pool)
+  fallo = copia.release(key, tls, handle, ahora_ms)
+  shared_pool_store(pool, copia)
+  fallo
+
+shared_pool_close = (pool: shared<ClientPool>) -> HttpError?
+  mut copia = shared_pool_clone(pool)
+  fallo = copia.close()
+  shared_pool_store(pool, copia)
+  fallo

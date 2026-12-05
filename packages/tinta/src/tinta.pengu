@@ -7,8 +7,10 @@ realm tinta
 -- HTTP/1.1 nativo y TLS cliente en la capa C++ (`src/cpp.pengu`); F11.B.2a
 -- añade la política portable `RedirectPolicy`, F11.B.2c los tipos portables
 -- `Cookie`, `CookieJar` y `SameSite`, y F11.B.2d las opciones portables
--- `PoolOptions` del pool de sesión. Este núcleo no importa `extern`,
--- `link`, `meld` ni `std/js/*`, así que sigue compilando con `--target js`.
+-- `PoolOptions` del pool de sesión. F11.B.2e añade el streaming de respuesta
+-- nativo (`ResponseStream`), exclusivo de C++ como el resto del transporte.
+-- Este núcleo no importa `extern`, `link`, `meld` ni `std/js/*`, así que sigue
+-- compilando con `--target js`.
 --
 -- El cliente y el servidor nativos son solo C++ y no implementan HTTP/2 ni
 -- HTTP/3. Los consumidores piden explícitamente `invoke "tinta/cpp"` para usar

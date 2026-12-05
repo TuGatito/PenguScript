@@ -1,0 +1,39 @@
+invoke "std/int"
+invoke "std/io"
+invoke "std/os"
+invoke "../src/cpp"
+
+-- Ejemplo de streaming de respuesta con `ResponseStream` (F11.B.2e). El
+-- servidor debe hablar HTTP/1.1 y responder `/get`.
+--
+-- Uso:
+--   pengu run examples/client_stream.pengu -- http://127.0.0.1:8080
+
+main = -> void
+  argumentos = os::args()
+  mut base = "http://127.0.0.1:8080"
+  if argumentos.size() >= 2
+    base = argumentos[1]
+
+  cliente = tinta::client().with_base_url(base)
+  abierto = cliente.open_stream(tinta::Method::Get, "/get", tinta::empty_body())
+  if abierto.is_err()
+    io::println("error=#{abierto.error().kind().name()} #{abierto.error().to_string()}")
+    return
+
+  mut stream = abierto.value()
+  io::println("status=#{stream.status()}")
+
+  mut total = vector<uint8_t>[]
+  mut fin = false
+  while not fin
+    trozo = stream.read(2)
+    if trozo.is_err()
+      io::println("error=#{trozo.error().kind().name()} #{trozo.error().to_string()}")
+      break
+    for valor in trozo.value()
+      total.push(valor)
+    fin = trozo.eof()
+
+  io::println("body=#{tinta::body_bytes_text(total).value_or("")}")
+  stream.close()

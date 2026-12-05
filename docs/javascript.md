@@ -261,7 +261,14 @@ un `ClientSession` JavaScript ni un jar global. **F11.B.2d** añade `PoolOptions
 al núcleo portable (opciones y validación compilan en C++ y JavaScript), pero
 el pool de conexiones keep-alive vive dentro de `ClientSession` y es exclusivo
 de C++: no hay conexiones, handles ni pool en JavaScript. `Client` sigue sin
-pool y abre una conexión por petición. La capa JS conserva el error
+pool y abre una conexión por petición. **F11.B.2e** añade `ResponseStream` y
+`open_stream` al cliente C++ nativo: `Content-Length`, chunked incremental y
+cuerpos hasta cierre, con `max_body` acumulado y devolución al pool al EOF.
+Esta API no existe en JavaScript: `Client.open_stream`, `ClientSession`,
+`ResponseStream` y el resto del transporte responden `E0812` porque
+`invoke "tinta/cpp"` no compila con `--target js`. La alternativa documentada
+es `fetch`/`Promise` y los streams del host (Node, Bun o navegador), sin
+`ResponseStream` de `tinta` ni pool controlable. La capa JS conserva el error
 `tls_unsupported` del núcleo y el cliente JavaScript con `fetch`/`Promise`
 llegará en un corte posterior.
 
@@ -273,13 +280,15 @@ hay stubs que acepten peticiones falsas ni una emulación de sockets en el
 navegador.
 
 El cliente C++ es bloqueante; `Client` abre una conexión por petición y
-`ClientSession` puede reutilizarla con un pool de sesión. El servidor atiende
+`ClientSession` puede reutilizarla con un pool de sesión. `open_stream` entrega
+un `ResponseStream` bloqueante: `read(max_bytes)` espera al socket y no hay
+`WouldBlock` ni `async/await` en C++. El servidor atiende
 una conexión por vez, con keep-alive secuencial y cierre por `Connection:
 close`, timeout idle o límite de peticiones. No se añade `async/await` a C++. El cliente y el servidor C++
 decodifican y emiten respuestas chunked con extensión y trailer; en JavaScript
-no existe servidor y el cliente `fetch`/`Promise` llegará en un corte
-posterior. Las capacidades del cliente JS dependerán del host (Node, Bun o
-navegador) y se documentarán como divergencia, no como paridad total. El
+no existe servidor ni `ResponseStream` y el cliente `fetch`/`Promise` llegará en
+un corte posterior. Las capacidades del cliente JS dependerán del host (Node,
+Bun o navegador) y se documentarán como divergencia, no como paridad total. El
 contrato de F11.B, la matriz de paridad y los límites están en
 [`docs/libraries.md`](libraries.md#1011-fase-11b--contrato-de-tinta-completa).
 

@@ -4,6 +4,49 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 11.B.2e: streaming de respuesta
+
+- **API nativa:** `Client.open_stream(metodo, target, cuerpo)` y
+  `ClientSession.open_stream(metodo, target, cuerpo)` devuelven
+  `StreamOpenResult` tras leer solo las cabeceras. `ResponseStream` expone
+  `status()`, `headers()`, `read(max_bytes) -> StreamReadResult`, `close()`,
+  `is_eof()`, `is_closed()` y `last_error()`. `StreamReadResult` ofrece bytes,
+  `eof` y error. La API de streaming no expone handles de socket, `raw<T>`,
+  `unsafe` ni `extern`.
+- **Framing:** lectura incremental de `Content-Length`, chunked con extensiones
+  y trailers, y cuerpo hasta cierre. `HEAD`, 204 y 304 terminan en la primera
+  lectura. `max_body` se aplica al total acumulado y devuelve `body_too_large`;
+  los trailers se limitan con `max_header`. Un chunk o trailer malformado es
+  `invalid_response`.
+- **Pool:** el estado del pool se comparte entre la sesión y sus streams con
+  `shared<ClientPool>`, sin pool global. Al EOF la conexión vuelve al pool solo
+  si el cuerpo se consumió completo, el búfer quedó vacío y el framing es
+  reutilizable. Un error o un `close` anticipado cierran el socket. Si la
+  sesión cerró el pool mientras un stream sigue activo, la liberación posterior
+  cierra el handle. `Client` no tiene pool y cierra al terminar.
+- **Redirects, cookies y compresión:** `open_stream` no sigue redirects; un 3xx
+  se entrega como stream normal. La sesión envía el jar al abrir y guarda las
+  `Set-Cookie` de las cabeceras en ese momento. El streaming no decodifica
+  gzip/deflate de forma incremental y anuncia `identity` salvo cabecera manual.
+- **Ciclo de vida:** `ResponseStream` no tiene destructor implícito, igual que
+  `HttpStream`: debe consumirse o cerrarse. `ResponseStream` conserva el token
+  opaco del handle y `HttpStream` añade `detach()` para transferir la conexión
+  al pool sin cerrarla.
+- **JavaScript:** `open_stream` y `ResponseStream` son exclusivos de C++;
+  `--target js` responde `E0812`. La alternativa documentada es
+  `fetch`/`Promise` y los streams del host.
+- **Tests:** `tests/client_offline.test.pengu`, `tests/integration.pengu` y
+  `tests/packages/tinta_client.test.ts` cubren `Content-Length` en trozos,
+  chunked con extensión/trailer, cuerpo hasta cierre, `HEAD`/204/304,
+  `max_body` declarado y acumulado, lectura parcial, cierre anticipado, error de
+  red a mitad, `Connection: close`, redirect no seguido, cookies al abrir y
+  reutilización/no reutilización del pool contando conexiones. El test de
+  TypeScript comprueba que no quedan sockets abiertos.
+- **Documentación:** se actualizan `docs/libraries.md`, `docs/javascript.md`,
+  `docs/bindings.md`, `README.md`, el README y la API de `tinta`, un ejemplo
+  `examples/client_stream.pengu` y un benchmark `benchmarks/stream_bench.pengu`.
+  No se implementan proxy, `CONNECT`, llhttp, HTTP/2, HTTP/3 ni B.3.
+
 ## Fase 11.B.2d: pool de conexiones del cliente
 
 - **API portable:** `packages/tinta` añade `PoolOptions` con `enabled`,

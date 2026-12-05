@@ -9,17 +9,18 @@ HTTP en **PenguScript**. `tinta` es una sola librería con dos capas explícitas
   TLS y zlib POSIX, y servidor HTTP/1.1 básico sobre un shim POSIX propio. Solo
   C++.
 
-Este corte es **F11.B.2d**. Implementa HTTP/1.1 en claro, TLS cliente, un
+Este corte es **F11.B.2e**. Implementa HTTP/1.1 en claro, TLS cliente, un
 servidor HTTP/1.1 con una conexión por vez, keep-alive secuencial, HTTP/1.0
 mínimo, `Connection: close`, timeout idle, límite de peticiones por conexión,
 chunked de entrada/salida con extensiones y trailers, redirects configurables
 en el cliente (`RedirectPolicy`), compresión de respuesta gzip/deflate con
 zlib, cookies de cliente con `Cookie`, `CookieJar`, `SameSite` y
-`ClientSession`, y un pool de conexiones keep-alive propio de cada sesión
-(`PoolOptions`). No hay servidor TLS, HTTP/2, HTTP/3, proxy, `CONNECT`,
-streaming incremental, cookies globales, pool global, compresión de servidor ni
-compresión de peticiones. El cliente JavaScript con `fetch`/`Promise` llega en
-un corte posterior; las APIs de servidor no existen en JavaScript.
+`ClientSession`, un pool de conexiones keep-alive propio de cada sesión
+(`PoolOptions`) y streaming de respuesta con `ResponseStream`. No hay servidor
+TLS, HTTP/2, HTTP/3, proxy, `CONNECT`, streaming de petición, cookies globales,
+pool global, compresión de servidor ni compresión de peticiones. El cliente
+JavaScript con `fetch`/`Promise` llega en un corte posterior; las APIs de
+servidor y `open_stream` nativo no existen en JavaScript (`E0812`).
 
 ## Problema
 
@@ -93,6 +94,53 @@ acota el cuerpo descomprimido y una bomba de compresión devuelve
 y rechaza una respuesta comprimida con `unsupported_encoding`; una
 codificación desconocida o una cadena de codificaciones también devuelve
 `unsupported_encoding`.
+
+## Streaming de respuesta
+
+`open_stream(method, target, body)` devuelve un `StreamOpenResult` en cuanto
+llegan las cabeceras. El cuerpo se lee por bloques con `read(max_bytes)`; el
+resultado trae bytes, `eof` y error, y `close()` cierra o libera la conexión.
+`Content-Length`, chunked con extensiones/trailers y cuerpos delimitados por
+cierre están soportados; `max_body` se aplica al total acumulado. `HEAD`, 204 y
+304 devuelven EOF en la primera lectura.
+
+```pengu
+invoke "std/io"
+invoke "std/vector"
+invoke "tinta/cpp"
+
+main = ->
+  cliente = tinta::client().with_base_url("http://127.0.0.1:8080")
+  abierto = cliente.open_stream(tinta::Method::Get, "/descarga", tinta::empty_body())
+  if abierto.is_err()
+    io::println("error=#{abierto.error().kind().name()}")
+    return
+
+  mut stream = abierto.value()
+  io::println("status=#{stream.status()}")
+  mut cuerpo = vector<uint8_t>[]
+  mut fin = false
+  while not fin
+    trozo = stream.read(8192)
+    if trozo.is_err()
+      io::println("error=#{trozo.error().kind().name()}")
+      break
+    for valor in trozo.value()
+      cuerpo.push(valor)
+    fin = trozo.eof()
+  stream.close()
+```
+
+`open_stream` **no sigue redirects**: un 3xx se entrega como stream normal. La
+respuesta no se descomprime de forma incremental; se anuncia `identity` salvo
+que el usuario fije `Accept-Encoding` a mano. En `ClientSession`, al llegar al
+EOF la conexión vuelve al pool si el framing es reutilizable; un error o un
+`close` anticipado la cierran. La sesión aplica las `Set-Cookie` de las
+cabeceras al abrir y envía las cookies del jar. El stream es un valor
+explícito: hay que consumirlo o cerrarlo, igual que `HttpStream`; copiarlo
+comparte el handle y no se admite como patrón de uso. En JavaScript esta API
+nativa responde `E0812`; la alternativa es `fetch`/`Promise` del host, sin
+`ResponseStream`.
 
 ## Cookies de cliente
 
@@ -211,10 +259,12 @@ En el monorepo, el ejemplo equivalente usa
 pengu run examples/client.pengu -- http://127.0.0.1:8080
 pengu run examples/client.pengu -- https://localhost:8443 ruta/a/ca.pem
 pengu run examples/client_pool.pengu -- http://127.0.0.1:8080
+pengu run examples/client_stream.pengu -- http://127.0.0.1:8080
 pengu run examples/server.pengu -- 8080 8
 pengu run examples/server.pengu -- 0 8          # puerto efímero impreso
 pengu run benchmarks/client_bench.pengu -- http://127.0.0.1:8080 100
 pengu run benchmarks/pool_bench.pengu -- http://127.0.0.1:8080 100
+pengu run benchmarks/stream_bench.pengu -- http://127.0.0.1:8080 100
 pengu run benchmarks/server_bench.pengu -- 0 500
 pengu run benchmarks/tls_bench.pengu -- https://localhost:8443 ruta/a/ca.pem 25
 ```
@@ -319,6 +369,17 @@ de F11.B en
   variantes; `validate_pool_options` devuelve `invalid_limit` o
   `invalid_timeout` para valores fuera de rango. El tipo y la validación son
   portables; el pool con handles es solo C++.
+- `open_stream(method, target, body)` existe en `Client` y en `ClientSession`
+  (este último es `mut`). Devuelve `StreamOpenResult` con `is_ok`, `is_err`,
+  `value() -> ResponseStream` y `error()`. `Client` cierra la conexión al
+  terminar; `ClientSession` la devuelve al pool si es reutilizable.
+- `ResponseStream`: `status()`, `headers()`, `read(max_bytes) -> StreamReadResult`,
+  `close()`, `is_eof()`, `is_closed()` y `last_error()`. `StreamReadResult`
+  ofrece `is_ok`, `is_err`, `value()`/`bytes()`, `eof()` y `error()`. El cuerpo
+  no se bufferiza completo: `max_body` se aplica al total entregado.
+- `open_stream` no sigue redirects; `Manual`, `None` y `Follow` entregan el 3xx
+  como stream normal. No decodifica gzip/deflate de forma incremental: anuncia
+  `identity` salvo cabecera manual. En JavaScript nativo responde `E0812`.
 
 ### Servidor
 
@@ -365,6 +426,12 @@ de F11.B en
 - Las respuestas chunked aceptan extensiones de chunk y trailers, exigen CRLF
   y aplican los límites de línea, cuerpo y cabeceras; un chunk malformado es
   `invalid_response`.
+- `open_stream` usa el mismo framing que una respuesta bufferizada. Un cuerpo
+  `Content-Length` se entrega en trozos sin leer por delante; un chunked se
+  decodifica incrementalmente; sin longitud, termina con el cierre ordenado.
+  La conexión vuelve al pool solo si el cuerpo se consumió completo, el buffer
+  quedó vacío y el framing es reutilizable. Un `close` anticipado o un error
+  cierra el socket y no deja handles en el pool.
 - Las líneas de estado deben ser `HTTP/1.1 <código>` con un código 200–599.
   Las cabeceras deben usar `CRLF`, tener `:` y pasar la validación de nombre y
   valor del núcleo.
@@ -428,7 +495,7 @@ solo transporta bytes; el parser HTTP/1.1 vive en `server_support.pengu`. Los
 handles son opacos y se validan en una tabla con generación; un handle
 inventado devuelve `closed` y no se desreferencia.
 
-- La capa nativa es POSIX (Linux y macOS). Windows queda fuera de B.2c.
+- La capa nativa es POSIX (Linux y macOS). Windows queda fuera de B.2e.
 - El paquete declara `[binding.upstreams.openssl]` con OpenSSL 3.0.0 como
   referencia mínima, licencia Apache-2.0 y checksum declarativo; `pengu audit`
   no descarga el upstream. La versión realmente enlazada es la del sistema.
@@ -441,6 +508,9 @@ inventado devuelve `closed` y no se desreferencia.
   hilos, event loop ni pool; una instancia atiende una conexión por vez y
   reutiliza esa conexión para peticiones secuenciales mientras el keep-alive
   siga vigente.
+- `ResponseStream` reutiliza `tinta_tcp.c` y `tinta_tls.c`; no añade shims,
+  upstreams ni `.d.pengu`. La lectura incremental y el framing viven en
+  `client_stream.pengu`; el shim solo transporta bytes.
 - La API pública no expone `raw<T>`, `unsafe` ni `extern`.
 
 ### Decisión de implementación
@@ -479,11 +549,14 @@ librería criptográfica o fingir que `sello-tls` aplica plazos que no tiene.
 - Los redirects se limitan a 20 saltos como máximo (`follow(n)`, por defecto
   10). Una política fuera de 1..20 es `invalid_limit`; un bucle o el límite
   agotado es `too_many_redirects`. Cada salto abre una conexión nueva.
-- No hay streaming, backpressure, HTTP/2, HTTP/3, WebSocket, SSE, multipart,
-  proxy, mTLS, TLS servidor, compresión de servidor, compresión de peticiones
-  ni pool de workers. Las cookies solo existen en `CookieJar`/`ClientSession`;
-  no hay jar global ni persistencia en disco. No se implementa una lista de
-  sufijos públicos ni se aplica `SameSite` como política de navegador.
+- No hay streaming de petición, backpressure, HTTP/2, HTTP/3, WebSocket, SSE,
+  multipart, proxy, mTLS, TLS servidor, compresión de servidor, compresión de
+  peticiones ni pool de workers. El streaming de respuesta es bloqueante y
+  explícito: `read(max_bytes)` no devuelve `WouldBlock`; el hilo espera al
+  socket hasta el timeout o hasta que haya bytes. Las cookies solo existen en
+  `CookieJar`/`ClientSession`; no hay jar global ni persistencia en disco. No se
+  implementa una lista de sufijos públicos ni se aplica `SameSite` como política
+  de navegador.
 - No se promete seguridad sobre el sistema operativo, OpenSSL ni zlib.
 
 ## Tests y benchmarks
@@ -499,11 +572,13 @@ pengu run examples/cookies.pengu
 pengu run --target js examples/cookies.pengu
 pengu run examples/client.pengu -- http://127.0.0.1:8080
 pengu run examples/client.pengu -- https://localhost:8443 ruta/a/ca.pem
+pengu run examples/client_stream.pengu -- http://127.0.0.1:8080
 pengu run examples/server.pengu -- 8080 8
 pengu run examples/server.pengu -- 0 8
 pengu run benchmarks/bench.pengu
 pengu run benchmarks/client_bench.pengu -- http://127.0.0.1:8080 100
-pengu run benchmarks/server_bench.pengu -- 0 100
+pengu run benchmarks/pool_bench.pengu -- http://127.0.0.1:8080 100
+pengu run benchmarks/stream_bench.pengu -- http://127.0.0.1:8080 100
 pengu run benchmarks/tls_bench.pengu -- https://localhost:8443 ruta/a/ca.pem 25
 pengu audit
 ```
@@ -530,7 +605,13 @@ desactivado, `HEAD`/204 sin cuerpo y la cabecera manual. Para cookies,
 dos jars independientes; la integración y el test de TypeScript comprueban
 envío en la siguiente petición, aislamiento entre sesiones, cookie manual,
 path, expiración, borrado, dominio no relacionado, redirect con `Set-Cookie`,
-cross-origin sin filtrado y `Secure` solo por https.
+cross-origin sin filtrado y `Secure` solo por https. Para streaming, la
+integración lee `Content-Length` en trozos, chunked con extensión/trailer,
+cuerpo hasta cierre, `HEAD`/204/304, error de red a mitad, `Connection: close`,
+`max_body` declarado y acumulado, lectura parcial con cierre anticipado,
+redirect no seguido, cookies al abrir y reutilización del pool solo cuando el
+cuerpo se consume completo; el test de TypeScript cuenta las conexiones
+aceptadas para comprobar que un cierre anticipado no reutiliza la conexión.
 
 `tests/packages/tinta_server.test.ts` compila `examples/server.pengu` y
 `tests/fixtures/server_client.pengu` como binarios separados, arranca el

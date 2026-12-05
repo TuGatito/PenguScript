@@ -88,6 +88,18 @@ main = ->
   cliente.close()
   test::is_true(cliente.is_closed())
   test::equal<string>(cliente.get("http://127.0.0.1/").error().kind().name(), "closed")
+  abierto_cerrado = cliente.open_stream(tinta::Method::Get, "http://127.0.0.1/", tinta::empty_body())
+  test::is_true(abierto_cerrado.is_err())
+  test::equal<string>(abierto_cerrado.error().kind().name(), "closed")
+
+  -- Tipos de streaming sin red: EOF explícito y error estable.
+  lectura_vacia = tinta::StreamReadResult(vector<uint8_t>[], true, none, true)
+  test::is_true(lectura_vacia.is_ok())
+  test::is_true(lectura_vacia.eof())
+  test::equal<int>(int::try_from(#lectura_vacia.value()).value_or(-1), 0)
+  lectura_error = tinta::StreamReadResult(vector<uint8_t>[], true, tinta::HttpError(tinta::HttpErrorKind::BodyTooLarge, "demasiado", "x"), false)
+  test::is_true(lectura_error.is_err())
+  test::equal<string>(lectura_error.error().kind().name(), "body_too_large")
 
   -- La sesión posee su jar: añadir, consultar, borrar y cerrar.
   mut sesion = tinta::client_session(base)
