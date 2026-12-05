@@ -1,6 +1,6 @@
-// F11.A.1 / F11.B.1.2a / F11.B.2c: `tinta` compila, ejecuta su suite en C++ y
-// JavaScript, mantiene la paridad del ejemplo, pasa la auditoría y declara una
-// capa nativa mínima sin inventar upstreams.
+// F11.A.1 / F11.B.1.2a / F11.B.2c / F11.B.2d: `tinta` compila, ejecuta su
+// suite en C++ y JavaScript, mantiene la paridad del ejemplo, pasa la auditoría
+// y declara una capa nativa mínima sin inventar upstreams.
 
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
@@ -26,7 +26,7 @@ describe("tinta (F11.A.1 / F11.B.1.2a)", () => {
   test("ejecuta la suite PenguScript del paquete en C++ y JavaScript", () => {
     const cpp = run(["test", "."], package_root);
     expect(cpp.stderr).toBe("");
-    expect(cpp.stdout).toContain("4 pass / 0 fail");
+    expect(cpp.stdout).toContain("5 pass / 0 fail");
     expect(cpp.status).toBe(0);
 
     const js = run(["run", "--target", "js", "tests/tinta.test.pengu"], package_root);

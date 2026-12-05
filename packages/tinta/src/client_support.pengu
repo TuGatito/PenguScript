@@ -6,13 +6,16 @@ realm tinta
 -- lee bytes y valida estado, cabeceras, Content-Length, Transfer-Encoding
 -- chunked y cuerpo. F11.B.2a añade el bucle de redirects con política
 -- explícita; F11.B.2b decodifica gzip y deflate con zlib y aplica `max_body`
--- al cuerpo descomprimido. No implementa cookies, proxy ni TLS fuera del
--- stream que recibe. Los errores son `HttpError`.
+-- al cuerpo descomprimido; F11.B.2d toma conexiones de un `ClientPool` de la
+-- sesión y las devuelve solo si la respuesta es reutilizable. No implementa
+-- cookies, proxy ni TLS fuera del stream que recibe. Los errores son
+-- `HttpError`.
 
 invoke "std/char"
 invoke "std/encoding"
 invoke "std/int"
 invoke "std/string"
+invoke "std/time"
 invoke "std/vector"
 invoke "./tinta"
 invoke "./cookies"
@@ -23,6 +26,8 @@ invoke "./tls_types"
 invoke "./tls_native"
 invoke "./stream"
 invoke "./zlib_native"
+invoke "./pool_types"
+invoke "./pool"
 
 const READ_CHUNK = 8192
 const CHUNK_LINE_LIMIT = 8192
@@ -289,11 +294,15 @@ merge_headers = (base: Headers, extra: Headers) -> Headers
     salida.add(entrada.name(), entrada.value())
   salida
 
-prepare_headers = (base: Headers, extra: Headers, url: Url, cuerpo: Body, compresion: bool) -> Headers
+prepare_headers = (base: Headers, extra: Headers, url: Url, cuerpo: Body, compresion: bool, keep_alive: bool) -> Headers
   mut salida = merge_headers(base, extra)
   if not salida.has("host")
     salida.set("host", host_header(url))
-  salida.set("connection", "close")
+  if keep_alive
+    if not salida.has("connection")
+      salida.set("connection", "keep-alive")
+  else
+    salida.set("connection", "close")
   if not salida.has("accept-encoding")
     if compresion
       salida.set("accept-encoding", "gzip, deflate")
@@ -321,6 +330,30 @@ request_head = (metodo: Method, url: Url, cabeceras: Headers) -> string
     texto += "#{entrada.name()}: #{entrada.value()}\r\n"
   texto += "\r\n"
   texto
+
+client_header_has_token = (cabeceras: Headers, nombre: string, buscado: string) -> bool
+  normal = buscado.to_lower()
+  for valor in cabeceras.get_all(nombre)
+    for parte in valor.split(",")
+      if parte.trim().to_lower() == normal
+        return true
+  false
+
+-- Una conexión solo vuelve al pool si el cuerpo quedó completamente enmarcado
+-- y la respuesta no pide cerrar. Un cuerpo delimitado por EOF no es
+-- reutilizable; `HEAD`, 204 y 304 no tienen cuerpo y sí lo son.
+response_reusable = (metodo: Method, respuesta: Response) -> bool
+  if client_header_has_token(respuesta.headers(), "connection", "close")
+    return false
+  if not body_expected(metodo, respuesta.status())
+    return true
+  modo = transfer_mode(respuesta.headers())
+  if modo == "chunked"
+    return true
+  largo = content_length_of(respuesta.headers())
+  if largo.is_some() and largo.value() >= 0
+    return true
+  false
 
 read_response = (stream: HttpStream, metodo: Method, max_header: size_t, max_body: size_t, timeout_ms: int) -> ClientResult
   mut buffer: vector<uint8_t> = []
@@ -411,28 +444,58 @@ connect_host = (url: Url) -> string
   servidor
 
 http_exchange = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: bool) -> ClientResult
+  mut pool = pool_new(pool_options())
+  http_exchange_pooled(metodo, url, base, extra, cuerpo, timeout_ms, max_body, max_header, tls, compresion, mut pool, false)
+
+-- Intercambio con pool opcional. La conexión se toma del pool si hay una
+-- compatible; si no, se conecta. Al terminar se devuelve al pool solo cuando
+-- la respuesta no pide cerrar y el cuerpo quedó completo; en cualquier error
+-- o respuesta no reutilizable se cierra y se descarta.
+http_exchange_pooled = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: bool, mut pool: ClientPool, usar_pool: bool) -> ClientResult
   if url.scheme() != "http" and url.scheme() != "https"
     return client_error(HttpErrorKind::UnsupportedScheme, "el cliente solo habla HTTP/1.1 sobre http o https", url.scheme())
-  preparadas = prepare_headers(base, extra, url, cuerpo, compresion)
+  preparadas = prepare_headers(base, extra, url, cuerpo, compresion, usar_pool)
   if preparadas.has("transfer-encoding")
     return client_error(HttpErrorKind::InvalidRequest, "el cliente no genera cuerpos chunked", "quita Transfer-Encoding")
   if preparadas.has("expect")
     return client_error(HttpErrorKind::InvalidRequest, "Expect: 100-continue no está implementado", "quita la cabecera Expect")
-  mut tls_activo = false
-  mut conectado: TcpConnectResult? = none
-  if url.scheme() == "https"
-    tls_activo = true
-    conectado = connect_tls_stream(connect_host(url), url.port(), tls.ca_file(), tls.alpn(), timeout_ms)
-  else
-    conectado = connect_stream(connect_host(url), url.port(), timeout_ms)
-  if conectado.is_none()
-    return client_error(HttpErrorKind::ConnectFailed, "no se intentó conectar", url.scheme())
-  if conectado.value().is_err()
-    return ClientResult( none, conectado.value().error())
-  mut stream = HttpStream(tls_activo, conectado.value().handle(), false)
+  mut tls_activo = url.scheme() == "https"
+  mut clave = ""
+  mut handle: int64_t = 0
+  if usar_pool
+    clave = pool_key(url, tls)
+    arrendada = pool.acquire(clave, tls_activo, time::monotonic_millis())
+    if arrendada.is_err()
+      return ClientResult( none, arrendada.error())
+    if arrendada.from_pool()
+      handle = arrendada.handle()
+      tls_activo = arrendada.is_tls()
+  if handle == 0
+    mut conectado: TcpConnectResult? = none
+    if url.scheme() == "https"
+      conectado = connect_tls_stream(connect_host(url), url.port(), tls.ca_file(), tls.alpn(), timeout_ms)
+    else
+      conectado = connect_stream(connect_host(url), url.port(), timeout_ms)
+    if conectado.is_none()
+      return client_error(HttpErrorKind::ConnectFailed, "no se intentó conectar", url.scheme())
+    if conectado.value().is_err()
+      return ClientResult( none, conectado.value().error())
+    handle = conectado.value().handle()
+  mut stream = HttpStream(tls_activo, handle, false)
   resultado = exchange_connected(stream, metodo, url, preparadas, cuerpo, max_header, max_body, timeout_ms)
+  if resultado.is_err()
+    mut descartado = stream.close()
+    return resultado
+  respuesta = resultado.value()
+  cerrar_peticion = client_header_has_token(preparadas, "connection", "close")
+  reutilizable = usar_pool and not cerrar_peticion and response_reusable(metodo, respuesta)
+  if reutilizable
+    liberado = pool.release(clave, tls_activo, handle, time::monotonic_millis())
+    if liberado.is_some()
+      return ClientResult( none, liberado.value())
+    return resultado
   cierre = stream.close()
-  if resultado.is_ok() and cierre.is_err()
+  if cierre.is_err()
     return ClientResult( none, cierre.error())
   resultado
 
@@ -600,6 +663,10 @@ combine_cookie_header = (manual: string, jar: string) -> string
 -- cambio de origen descarta la cookie manual pero no las cookies del jar que
 -- sigan siendo válidas para el nuevo dominio.
 http_follow_with_jar = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, redirects: RedirectPolicy, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: bool, mut jar: CookieJar, usar_jar: bool) -> ClientResult
+  mut pool = pool_new(pool_options())
+  http_follow_with_jar_pooled(metodo, url, base, extra, cuerpo, redirects, timeout_ms, max_body, max_header, tls, compresion, mut jar, usar_jar, mut pool, false)
+
+http_follow_with_jar_pooled = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, redirects: RedirectPolicy, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: bool, mut jar: CookieJar, usar_jar: bool, mut pool: ClientPool, usar_pool: bool) -> ClientResult
   limite = redirect_limit(redirects)
   fallo = validate_redirect_policy(redirects)
   if fallo.is_some()
@@ -625,7 +692,7 @@ http_follow_with_jar = (metodo: Method, url: Url, base: Headers, extra: Headers,
         agregada = extra_salto.set("cookie", combinada)
         if agregada.is_err()
           return ClientResult( none, agregada.error())
-    resultado = http_exchange(metodo_actual, actual, base_salto, extra_salto, cuerpo_actual, timeout_ms, max_body, max_header, tls, compresion)
+    resultado = http_exchange_pooled(metodo_actual, actual, base_salto, extra_salto, cuerpo_actual, timeout_ms, max_body, max_header, tls, compresion, mut pool, usar_pool)
     if resultado.is_err()
       return resultado
     respuesta = resultado.value()

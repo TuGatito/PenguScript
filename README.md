@@ -162,16 +162,21 @@ zlib, `max_body` aplicado al cuerpo descomprimido y `unsupported_encoding` para
 codificaciones desconocidas. F11.B.2c añade cookies de cliente: `Cookie`,
 `CookieJar` y `SameSite` portables, parser `Set-Cookie`, matching de
 dominio/path/secure, expiración y `ClientSession` nativa con un jar explícito;
-no hay jar global. No hay servidor TLS, event loop, pool de workers,
-streaming incremental, HTTP/2, HTTP/3 ni proxy. `tinta` declara
+no hay jar global. F11.B.2d añade un pool de conexiones keep-alive propio de
+cada `ClientSession`: reutiliza conexiones por origen solo si la respuesta no
+pide `Connection: close`, con límites por origen y total, timeout idle y cierre
+ordenado; `Client` sigue sin pool y no hay pool global. No hay servidor TLS,
+event loop, pool de workers, streaming incremental, HTTP/2, HTTP/3 ni proxy.
+`tinta` declara
 `[binding.upstreams.openssl]` para el TLS nativo y
 `[binding.upstreams.zlib]` para la compresión. `umbral` queda
 reclasificado como híbrido y conserva su router portable. El detalle está en
 [packages/tinta/README.md](packages/tinta/README.md),
 [docs/libraries.md](docs/libraries.md#101113-f11b12c--servidor-http11-básico),
 [docs/libraries.md](docs/libraries.md#101114-f11b12d--keep-alive-y-chunked),
-[docs/libraries.md](docs/libraries.md#101115-f11b2a--redirects-del-cliente) y
-[docs/libraries.md](docs/libraries.md#101116-f11b2b--gzip-y-deflate-en-el-cliente).
+[docs/libraries.md](docs/libraries.md#101115-f11b2a--redirects-del-cliente),
+[docs/libraries.md](docs/libraries.md#101116-f11b2b--gzip-y-deflate-en-el-cliente) y
+[docs/libraries.md](docs/libraries.md#101118-f11b2d--pool-de-conexiones-del-cliente).
 
 ```sh
 scripts/bench_f10.sh              # los ocho paquetes

@@ -257,7 +257,11 @@ añade `SameSite`, `Cookie` y `CookieJar` al núcleo portable con paridad
 C++/JavaScript: el parser `Set-Cookie`, el matching de dominio/path/secure y la
 expiración no dependen de sockets. La sesión que envía y guarda cookies
 (`ClientSession`) es exclusiva de C++ porque usa el cliente HTTP nativo; no hay
-un `ClientSession` JavaScript ni un jar global. La capa JS conserva el error
+un `ClientSession` JavaScript ni un jar global. **F11.B.2d** añade `PoolOptions`
+al núcleo portable (opciones y validación compilan en C++ y JavaScript), pero
+el pool de conexiones keep-alive vive dentro de `ClientSession` y es exclusivo
+de C++: no hay conexiones, handles ni pool en JavaScript. `Client` sigue sin
+pool y abre una conexión por petición. La capa JS conserva el error
 `tls_unsupported` del núcleo y el cliente JavaScript con `fetch`/`Promise`
 llegará en un corte posterior.
 
@@ -268,9 +272,10 @@ que indica que el servidor es exclusivo de C++. Cualquier programa que pida
 hay stubs que acepten peticiones falsas ni una emulación de sockets en el
 navegador.
 
-El cliente C++ es bloqueante y el servidor atiende una conexión por vez, con
-keep-alive secuencial y cierre por `Connection: close`, timeout idle o límite
-de peticiones. No se añade `async/await` a C++. El cliente y el servidor C++
+El cliente C++ es bloqueante; `Client` abre una conexión por petición y
+`ClientSession` puede reutilizarla con un pool de sesión. El servidor atiende
+una conexión por vez, con keep-alive secuencial y cierre por `Connection:
+close`, timeout idle o límite de peticiones. No se añade `async/await` a C++. El cliente y el servidor C++
 decodifican y emiten respuestas chunked con extensión y trailer; en JavaScript
 no existe servidor y el cliente `fetch`/`Promise` llegará en un corte
 posterior. Las capacidades del cliente JS dependerán del host (Node, Bun o

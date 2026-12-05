@@ -1,0 +1,58 @@
+invoke "std/int"
+invoke "std/test"
+invoke "../src/cpp"
+
+-- Configuración sin red del pool de conexiones de `ClientSession` (F11.B.2d).
+-- La reutilización real, los límites y el cierre se prueban contra servidores
+-- locales en `tests/integration.pengu` y `tests/packages/tinta_client.test.ts`.
+
+main = -> void
+  opciones = tinta::pool_options()
+  test::is_true(opciones.enabled())
+  test::equal<int>(opciones.max_idle_per_origin(), 4)
+  test::equal<int>(opciones.max_total(), 8)
+  test::equal<int>(opciones.idle_timeout_ms(), 30000)
+
+  ajustadas = opciones.with_max_idle_per_origin(2).with_max_total(3).with_idle_timeout(250)
+  test::is_true(ajustadas.enabled())
+  test::equal<int>(ajustadas.max_idle_per_origin(), 2)
+  test::equal<int>(ajustadas.max_total(), 3)
+  test::equal<int>(ajustadas.idle_timeout_ms(), 250)
+  test::is_false(ajustadas.with_enabled( false).enabled())
+  test::is_true(opciones.enabled())
+
+  -- La sesión nace con el pool activo, sin conexiones ociosas y con el jar
+  -- vacío. Dos sesiones no comparten ni jars ni pools.
+  base = tinta::client().with_base_url("http://127.0.0.1/")
+  mut sesion = tinta::client_session(base)
+  test::is_true(sesion.is_pool_enabled())
+  test::equal<int>(int::try_from(sesion.idle_connections()).value_or(-1), 0)
+  test::equal<int>(sesion.pool_options().max_total(), 8)
+  mut otra = tinta::client_session(base)
+  test::equal<int>(int::try_from(otra.idle_connections()).value_or(-1), 0)
+
+  mut reducida = sesion.with_pool(ajustadas)
+  test::is_true(reducida.is_pool_enabled())
+  test::equal<int>(reducida.pool_options().max_idle_per_origin(), 2)
+  test::equal<int>(reducida.pool_options().max_total(), 3)
+  test::equal<int>(reducida.pool_options().idle_timeout_ms(), 250)
+
+  mut apagada = reducida.with_pool_enabled( false)
+  test::is_false(apagada.is_pool_enabled())
+  test::equal<int>(apagada.pool_options().max_total(), 3)
+
+  -- Una configuración inválida no se recorta en silencio: la petición devuelve
+  -- el error estable antes de abrir red.
+  mut malo_total = tinta::client_session(base).with_pool(tinta::pool_options().with_max_total(0))
+  test::equal<string>(malo_total.get("http://127.0.0.1/").error().kind().name(), "invalid_limit")
+  mut malo_origen = tinta::client_session(base).with_pool(tinta::pool_options().with_max_idle_per_origin(0))
+  test::equal<string>(malo_origen.get("http://127.0.0.1/").error().kind().name(), "invalid_limit")
+  mut malo_timeout = tinta::client_session(base).with_pool(tinta::pool_options().with_idle_timeout(0))
+  test::equal<string>(malo_timeout.get("http://127.0.0.1/").error().kind().name(), "invalid_timeout")
+
+  -- El cierre vacía el pool y es idempotente a nivel de estado.
+  malo_total.close()
+  test::is_true(malo_total.is_closed())
+  test::equal<int>(int::try_from(malo_total.idle_connections()).value_or(-1), 0)
+  malo_total.close()
+  test::equal<string>(malo_total.get("http://127.0.0.1/").error().kind().name(), "closed")

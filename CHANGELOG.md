@@ -4,6 +4,47 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 11.B.2d: pool de conexiones del cliente
+
+- **API portable:** `packages/tinta` añade `PoolOptions` con `enabled`,
+  `max_idle_per_origin`, `max_total` e `idle_timeout_ms`. Por defecto está
+  activo, conserva 4 conexiones ociosas por origen, 8 en total y 30 s de
+  timeout idle. `pool_options()`, `with_enabled`, `with_max_idle_per_origin`,
+  `with_max_total`, `with_idle_timeout` y `validate_pool_options` compilan en
+  C++ y JavaScript sin `extern`, `raw<T>` ni `unsafe`.
+- **Sesión:** `ClientSession` posee un pool propio con `pool_options()`,
+  `is_pool_enabled()`, `idle_connections()`, `with_pool(PoolOptions)` y
+  `with_pool_enabled(bool)`. `with_pool`, `with_pool_enabled`, `with_client` y
+  `with_jar` son `mut` y cierran el pool anterior; no hay pool global ni
+  conexiones compartidas entre sesiones. `Client` sigue abriendo y cerrando una
+  conexión por petición.
+- **Reutilización:** la clave es esquema + host + puerto + CA/ALPN TLS
+  relevante. Una conexión vuelve al pool solo si la respuesta no pide
+  `Connection: close`, la petición tampoco lo pidió y el cuerpo se leyó completo
+  con `Content-Length`, chunked o sin cuerpo (`HEAD`, 204, 304). Un cuerpo
+  delimitado por EOF no se reutiliza.
+- **Límites y cierre:** `max_idle_per_origin` y `max_total` acotan las
+  conexiones ociosas; al liberar una que no cabe se cierra en el acto.
+  `idle_timeout_ms` descarta conexiones vencidas antes de reutilizarlas.
+  `ClientSession.close()` vacía el pool y es idempotente. Los errores de
+  escritura, lectura o parseo cierran y descartan la conexión, sin devolver
+  handles dudosos al pool.
+- **Compatibilidad:** redirects, cookies, gzip/deflate, chunked, TLS, timeouts
+  y límites conservan su semántica. No se añade proxy, `CONNECT`, streaming,
+  llhttp, HTTP/2, HTTP/3, pool global, upstream ni shim nuevos. La capa JS solo
+  expone `PoolOptions`; el pool con handles es exclusivo de C++.
+- **Tests:** `tests/pool.test.pengu` cubre opciones, validación y sesión sin
+  red; `tests/integration.pengu` y `tests/packages/tinta_client.test.ts`
+  levantan servidores keep-alive que cuentan conexiones por etiqueta y cubren
+  dos GET con una conexión, `Connection: close`, distinto origen, límites,
+  timeout idle, pool desactivado, aislamiento entre sesiones, cierre de sesión,
+  redirect + cookie, error de parseo sin handles colgados y ausencia de sockets
+  abiertos al terminar.
+- **Documentación:** se actualizan `docs/libraries.md` (B.2d y límites),
+  `docs/javascript.md`, `docs/bindings.md`, `README.md`, el README de `tinta`,
+  la API generada, un ejemplo `examples/client_pool.pengu` y un benchmark
+  `benchmarks/pool_bench.pengu`. No se implementan B.2e, B.3 ni B.4–B.6.
+
 ## Fase 11.B.2c: cookies del cliente
 
 - **API portable:** `packages/tinta` añade `SameSite`, `Cookie` y `CookieJar`

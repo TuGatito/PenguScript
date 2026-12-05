@@ -5,8 +5,9 @@ realm tinta
 -- F11.A entrega el núcleo HTTP en memoria: `Method`, `Url`, `Headers`, `Body`,
 -- `Request`, `Response` y errores. F11.B.1.2a/B.1.2b añaden el cliente
 -- HTTP/1.1 nativo y TLS cliente en la capa C++ (`src/cpp.pengu`); F11.B.2a
--- añade la política portable `RedirectPolicy` y F11.B.2c los tipos portables
--- `Cookie`, `CookieJar` y `SameSite`. Este núcleo no importa `extern`,
+-- añade la política portable `RedirectPolicy`, F11.B.2c los tipos portables
+-- `Cookie`, `CookieJar` y `SameSite`, y F11.B.2d las opciones portables
+-- `PoolOptions` del pool de sesión. Este núcleo no importa `extern`,
 -- `link`, `meld` ni `std/js/*`, así que sigue compilando con `--target js`.
 --
 -- El cliente y el servidor nativos son solo C++ y no implementan HTTP/2 ni
@@ -15,6 +16,7 @@ realm tinta
 
 invoke "./types"
 invoke "./redirect"
+invoke "./pool_types"
 invoke "./url"
 invoke "./body"
 invoke "./message"

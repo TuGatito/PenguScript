@@ -176,6 +176,23 @@ main = ->
   test::equal<string>(tinta::validate_redirect_policy(tinta::follow(0)).value().kind().name(), "invalid_limit")
   test::equal<string>(tinta::validate_redirect_policy(tinta::follow(21)).value().kind().name(), "invalid_limit")
 
+  -- Política portable del pool de conexiones (F11.B.2d). El transporte y los
+  -- handles son solo C++; las opciones y su validación existen en ambos
+  -- backends.
+  test::is_true(tinta::pool_options().enabled())
+  test::equal<int>(tinta::pool_options().max_idle_per_origin(), 4)
+  test::equal<int>(tinta::pool_options().max_total(), 8)
+  test::equal<int>(tinta::pool_options().idle_timeout_ms(), 30000)
+  personalizadas = tinta::pool_options().with_max_idle_per_origin(1).with_max_total(2).with_idle_timeout(500).with_enabled( true)
+  test::equal<int>(personalizadas.max_idle_per_origin(), 1)
+  test::equal<int>(personalizadas.max_total(), 2)
+  test::equal<int>(personalizadas.idle_timeout_ms(), 500)
+  test::is_none(tinta::validate_pool_options(tinta::pool_options()))
+  test::is_none(tinta::validate_pool_options(tinta::pool_options().with_enabled( false)))
+  test::equal<string>(tinta::validate_pool_options(tinta::pool_options().with_max_total(0)).value().kind().name(), "invalid_limit")
+  test::equal<string>(tinta::validate_pool_options(tinta::pool_options().with_max_idle_per_origin(0)).value().kind().name(), "invalid_limit")
+  test::equal<string>(tinta::validate_pool_options(tinta::pool_options().with_idle_timeout(0)).value().kind().name(), "invalid_timeout")
+
   -- Mensajes de error estables.
   fallo = tinta::url_parse("ftp://x").error()
   test::is_true(fallo.to_string().contains("unsupported_scheme"))

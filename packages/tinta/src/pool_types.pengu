@@ -1,0 +1,85 @@
+realm tinta
+
+-- Opciones portables del pool de conexiones del cliente (F11.B.2d).
+--
+-- El pool vive dentro de una `ClientSession` y nunca es global. Estos valores
+-- solo describen la política: el pool real y sus handles viven en la capa C++
+-- (`src/pool.pengu`). Los límites son explícitos y acotados; un valor fuera de
+-- rango no se recorta en silencio, se devuelve como `invalid_limit` o
+-- `invalid_timeout` en la primera petición de la sesión.
+
+invoke "./base"
+
+const POOL_DEFAULT_MAX_IDLE_PER_ORIGIN = 4
+const POOL_DEFAULT_MAX_TOTAL = 8
+const POOL_DEFAULT_IDLE_TIMEOUT_MS = 30000
+const POOL_MIN_IDLE_PER_ORIGIN = 1
+const POOL_MAX_IDLE_PER_ORIGIN = 1024
+const POOL_MIN_TOTAL = 1
+const POOL_MAX_TOTAL = 4096
+const POOL_MIN_IDLE_TIMEOUT_MS = 1
+const POOL_MAX_IDLE_TIMEOUT_MS = 600000
+
+-- `enabled` es verdadero por defecto: una sesión reutiliza conexiones
+-- HTTP/1.1 si el servidor no pide cerrarlas. `max_idle_per_origin` y
+-- `max_total` acotan cuántas conexiones ociosas se conservan;
+-- `idle_timeout_ms` descarta una conexión que lleva demasiado tiempo sin uso.
+rune PoolOptions
+  _enabled: bool
+  _max_idle_per_origin: int
+  _max_total: int
+  _idle_timeout_ms: int
+
+  constructor(enabled: bool = true, max_idle_per_origin: int = 4, max_total: int = 8, idle_timeout_ms: int = 30000)
+    @_enabled = enabled
+    @_max_idle_per_origin = max_idle_per_origin
+    @_max_total = max_total
+    @_idle_timeout_ms = idle_timeout_ms
+
+enchanting PoolOptions
+  enabled = -> bool
+    @_enabled
+
+  max_idle_per_origin = -> int
+    @_max_idle_per_origin
+
+  max_total = -> int
+    @_max_total
+
+  idle_timeout_ms = -> int
+    @_idle_timeout_ms
+
+  with_enabled = (activa: bool) -> PoolOptions
+    PoolOptions(activa, @_max_idle_per_origin, @_max_total, @_idle_timeout_ms)
+
+  with_max_idle_per_origin = (conexiones: int) -> PoolOptions
+    PoolOptions(@_enabled, conexiones, @_max_total, @_idle_timeout_ms)
+
+  with_max_total = (conexiones: int) -> PoolOptions
+    PoolOptions(@_enabled, @_max_idle_per_origin, conexiones, @_idle_timeout_ms)
+
+  with_idle_timeout = (milisegundos: int) -> PoolOptions
+    PoolOptions(@_enabled, @_max_idle_per_origin, @_max_total, milisegundos)
+
+-- Política por defecto: activa, 4 conexiones ociosas por origen, 8 en total y
+-- 30 s de plazo idle.
+pool_options = -> PoolOptions
+  PoolOptions( true, POOL_DEFAULT_MAX_IDLE_PER_ORIGIN, POOL_DEFAULT_MAX_TOTAL, POOL_DEFAULT_IDLE_TIMEOUT_MS)
+
+-- Alias sin colisión con el método `ClientSession::pool_options`; el
+-- constructor de la sesión usa este nombre para su argumento por defecto.
+default_pool_options = -> PoolOptions
+  PoolOptions( true, POOL_DEFAULT_MAX_IDLE_PER_ORIGIN, POOL_DEFAULT_MAX_TOTAL, POOL_DEFAULT_IDLE_TIMEOUT_MS)
+
+-- Un pool desactivado no se valida: permite desactivar una configuración
+-- inválida sin que la sesión la convierta en un error de petición.
+validate_pool_options = (opciones: PoolOptions) -> HttpError?
+  if not opciones.enabled()
+    return none
+  if opciones.max_idle_per_origin() < POOL_MIN_IDLE_PER_ORIGIN or opciones.max_idle_per_origin() > POOL_MAX_IDLE_PER_ORIGIN
+    return HttpError(HttpErrorKind::InvalidLimit, "el máximo de conexiones ociosas por origen debe estar entre 1 y 1024", "#{opciones.max_idle_per_origin()}")
+  if opciones.max_total() < POOL_MIN_TOTAL or opciones.max_total() > POOL_MAX_TOTAL
+    return HttpError(HttpErrorKind::InvalidLimit, "el máximo total de conexiones ociosas debe estar entre 1 y 4096", "#{opciones.max_total()}")
+  if opciones.idle_timeout_ms() < POOL_MIN_IDLE_TIMEOUT_MS or opciones.idle_timeout_ms() > POOL_MAX_IDLE_TIMEOUT_MS
+    return HttpError(HttpErrorKind::InvalidTimeout, "el timeout idle del pool debe estar entre 1 y 600000 ms", "#{opciones.idle_timeout_ms()}")
+  none

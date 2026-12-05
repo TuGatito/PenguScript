@@ -2,7 +2,7 @@
 
 # API de `tinta`
 
-HTTP de PenguScript: núcleo portable, cliente HTTP/1.1 con TLS, compresión y cookies, y servidor HTTP/1.1 básico
+HTTP de PenguScript: núcleo portable, cliente HTTP/1.1 con TLS, compresión, cookies y pool, y servidor HTTP/1.1 básico
 
 - **Versión:** `0.2.0`
 - **Tipo:** `lib`
@@ -27,6 +27,12 @@ convención.
 - main() -> void
 
 ## `benchmarks/client_bench.pengu`
+
+### Funciones
+
+- main() -> void
+
+## `benchmarks/pool_bench.pengu`
 
 ### Funciones
 
@@ -97,6 +103,12 @@ Realm: `tinta_native`.
 - `rune tinta_zlib_read_result` — campos: `ok: int`, `kind: int`, `needed: size_t`, `written: size_t`
 
 ## `examples/client.pengu`
+
+### Funciones
+
+- main() -> void
+
+## `examples/client_pool.pengu`
 
 ### Funciones
 
@@ -201,12 +213,12 @@ Realm: `tinta`.
 ### Runes
 
 - `rune Client` — campos: `_base: Url?`, `_headers: Headers`, `_timeout_ms: int`, `_max_body: size_t`, `_max_header: size_t`, `_tls: TlsOptions`, `_error: HttpError?`, `_closed: bool`, `_redirects: RedirectPolicy`, `_compression: bool`; constructor `Client(base: Url?, headers: Headers, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, error: HttpError?, closed: bool, redirects: RedirectPolicy = …, compression: bool = true)`
-- `rune ClientSession` — campos: `_client: Client?`, `_jar: CookieJar`; constructor `ClientSession(client: Client, jar: CookieJar)`
+- `rune ClientSession` — campos: `_client: Client?`, `_jar: CookieJar`, `_pool: ClientPool`; constructor `ClientSession(client: Client, jar: CookieJar, pool: ClientPool = …)`
 
 ### Métodos (enchantings)
 
 - `enchanting Client` — `base_url() -> string`, `timeout_ms() -> int`, `max_body() -> size_t`, `max_header() -> size_t`, `tls() -> TlsOptions`, `headers() -> Headers`, `last_error() -> HttpError?`, `redirects() -> RedirectPolicy`, `compression() -> bool`, `is_closed() -> bool`, `with_base_url(texto: string) -> Client`, `with_header(nombre: string, valor: string) -> Client`, `with_headers(cabeceras: Headers) -> Client`, `with_tls(opciones: TlsOptions) -> Client`, `with_redirects(politica: RedirectPolicy) -> Client`, `with_compression(activa: bool) -> Client`, `with_timeout(milisegundos: int) -> Client`, `with_max_body(bytes: size_t) -> Client`, `with_max_header(bytes: size_t) -> Client`, `mut close() -> void`, `resolve_target(target: string) -> UrlResult`, `request(metodo: Method, target: string, cuerpo: Body) -> ClientResult`, `send(pedido: Request) -> ClientResult`, `get(target: string) -> ClientResult`, `post(target: string, cuerpo: Body) -> ClientResult`, `put(target: string, cuerpo: Body) -> ClientResult`, `patch(target: string, cuerpo: Body) -> ClientResult`, `delete(target: string) -> ClientResult`, `head(target: string) -> ClientResult`, `options(target: string) -> ClientResult`
-- `enchanting ClientSession` — `client() -> Client`, `jar() -> CookieJar`, `is_closed() -> bool`, `cookies() -> vector<Cookie>`, `cookie_header(target: string) -> string`, `with_client(cliente: Client) -> ClientSession`, `with_jar(jar: CookieJar) -> ClientSession`, `mut add_cookie(cookie: Cookie) -> void`, `mut remove_cookie(nombre: string) -> bool`, `mut clear_cookies() -> void`, `mut close() -> void`, `mut request(metodo: Method, target: string, cuerpo: Body) -> ClientResult`, `mut send(pedido: Request) -> ClientResult`, `mut get(target: string) -> ClientResult`, `mut post(target: string, cuerpo: Body) -> ClientResult`, `mut put(target: string, cuerpo: Body) -> ClientResult`, `mut patch(target: string, cuerpo: Body) -> ClientResult`, `mut delete(target: string) -> ClientResult`, `mut head(target: string) -> ClientResult`, `mut options(target: string) -> ClientResult`
+- `enchanting ClientSession` — `client() -> Client`, `jar() -> CookieJar`, `is_closed() -> bool`, `cookies() -> vector<Cookie>`, `pool_options() -> PoolOptions`, `is_pool_enabled() -> bool`, `idle_connections() -> size_t`, `cookie_header(target: string) -> string`, `mut with_client(cliente: Client) -> ClientSession`, `mut with_jar(jar: CookieJar) -> ClientSession`, `mut with_pool(opciones: PoolOptions) -> ClientSession`, `mut with_pool_enabled(activa: bool) -> ClientSession`, `mut add_cookie(cookie: Cookie) -> void`, `mut remove_cookie(nombre: string) -> bool`, `mut clear_cookies() -> void`, `mut close() -> void`, `mut request(metodo: Method, target: string, cuerpo: Body) -> ClientResult`, `mut send(pedido: Request) -> ClientResult`, `mut get(target: string) -> ClientResult`, `mut post(target: string, cuerpo: Body) -> ClientResult`, `mut put(target: string, cuerpo: Body) -> ClientResult`, `mut patch(target: string, cuerpo: Body) -> ClientResult`, `mut delete(target: string) -> ClientResult`, `mut head(target: string) -> ClientResult`, `mut options(target: string) -> ClientResult`
 
 ## `src/client_support.pengu`
 
@@ -238,13 +250,16 @@ Realm: `tinta`.
 - read_chunked_body(stream: HttpStream, inicial: vector<uint8_t>, max_header: size_t, max_body: size_t, timeout_ms: int) -> ClientBodyResult
 - host_header(url: Url) -> string
 - merge_headers(base: Headers, extra: Headers) -> Headers
-- prepare_headers(base: Headers, extra: Headers, url: Url, cuerpo: Body, compresion: bool) -> Headers
+- prepare_headers(base: Headers, extra: Headers, url: Url, cuerpo: Body, compresion: bool, keep_alive: bool) -> Headers
 - request_target(url: Url) -> string
 - request_head(metodo: Method, url: Url, cabeceras: Headers) -> string
+- client_header_has_token(cabeceras: Headers, nombre: string, buscado: string) -> bool
+- response_reusable(metodo: Method, respuesta: Response) -> bool
 - read_response(stream: HttpStream, metodo: Method, max_header: size_t, max_body: size_t, timeout_ms: int) -> ClientResult
 - exchange_connected(stream: HttpStream, metodo: Method, url: Url, cabeceras: Headers, cuerpo: Body, max_header: size_t, max_body: size_t, timeout_ms: int) -> ClientResult
 - connect_host(url: Url) -> string
 - http_exchange(metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: bool) -> ClientResult
+- http_exchange_pooled(metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: bool, mut pool: ClientPool, usar_pool: bool) -> ClientResult
 - is_redirect_status(status: int) -> bool
 - redirect_location(respuesta: Response, actual: Url) -> UrlResult
 - same_origin(primera: Url, segunda: Url) -> bool
@@ -260,6 +275,7 @@ Realm: `tinta`.
 - cookie_names_in(valor: string) -> vector<string>
 - combine_cookie_header(manual: string, jar: string) -> string
 - http_follow_with_jar(metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, redirects: RedirectPolicy, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: bool, mut jar: CookieJar, usar_jar: bool) -> ClientResult
+- http_follow_with_jar_pooled(metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, redirects: RedirectPolicy, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: bool, mut jar: CookieJar, usar_jar: bool, mut pool: ClientPool, usar_pool: bool) -> ClientResult
 - http_follow(metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, redirects: RedirectPolicy, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: bool) -> ClientResult
 
 ## `src/client_types.pengu`
@@ -434,6 +450,57 @@ Realm: `tinta`.
 - write_stream(handle: int64_t, data: vector<uint8_t>, timeout_ms: int) -> TcpWriteResult
 - write_text_stream(handle: int64_t, text: string, timeout_ms: int) -> TcpWriteResult
 - close_stream(handle: int64_t) -> TcpCloseResult
+
+## `src/pool.pengu`
+
+Realm: `tinta`.
+
+### Funciones
+
+- pool_key(url: Url, tls: TlsOptions) -> string
+- pool_new(options: PoolOptions) -> ClientPool
+
+### Runes
+
+- `rune PoolEntry` — campos: `_key: string`, `_handle: int64_t`, `_tls: bool`, `_idle_since_ms: int64_t`; constructor `PoolEntry(key: string, handle: int64_t, tls: bool, idle_since_ms: int64_t)`
+- `rune PoolLease` — campos: `_handle: int64_t`, `_tls: bool`, `_from_pool: bool`, `_error: HttpError?`; constructor `PoolLease(handle: int64_t, tls: bool, from_pool: bool, error: HttpError?)`
+- `rune ClientPool` — campos: `_options: PoolOptions`, `_entries: vector<PoolEntry>`; constructor `ClientPool(options: PoolOptions = …, entries: vector<PoolEntry> = …)`
+
+### Métodos (enchantings)
+
+- `enchanting PoolEntry` — `key() -> string`, `handle() -> int64_t`, `is_tls() -> bool`, `idle_since_ms() -> int64_t`, `mut close() -> HttpError?`
+- `enchanting PoolLease` — `is_ok() -> bool`, `is_err() -> bool`, `handle() -> int64_t`, `is_tls() -> bool`, `from_pool() -> bool`, `error() -> HttpError`
+- `enchanting ClientPool` — `options() -> PoolOptions`, `idle_connections() -> size_t`, `mut close_handle(tls: bool, handle: int64_t) -> HttpError?`, `mut prune(ahora_ms: int64_t) -> HttpError?`, `mut acquire(key: string, tls: bool, ahora_ms: int64_t) -> PoolLease`, `mut release(key: string, tls: bool, handle: int64_t, ahora_ms: int64_t) -> HttpError?`, `mut close() -> HttpError?`
+
+## `src/pool_types.pengu`
+
+Realm: `tinta`.
+
+### Constantes y estado
+
+- const POOL_DEFAULT_MAX_IDLE_PER_ORIGIN
+- const POOL_DEFAULT_MAX_TOTAL
+- const POOL_DEFAULT_IDLE_TIMEOUT_MS
+- const POOL_MIN_IDLE_PER_ORIGIN
+- const POOL_MAX_IDLE_PER_ORIGIN
+- const POOL_MIN_TOTAL
+- const POOL_MAX_TOTAL
+- const POOL_MIN_IDLE_TIMEOUT_MS
+- const POOL_MAX_IDLE_TIMEOUT_MS
+
+### Funciones
+
+- pool_options() -> PoolOptions
+- default_pool_options() -> PoolOptions
+- validate_pool_options(opciones: PoolOptions) -> HttpError?
+
+### Runes
+
+- `rune PoolOptions` — campos: `_enabled: bool`, `_max_idle_per_origin: int`, `_max_total: int`, `_idle_timeout_ms: int`; constructor `PoolOptions(enabled: bool = true, max_idle_per_origin: int = 4, max_total: int = 8, idle_timeout_ms: int = 30000)`
+
+### Métodos (enchantings)
+
+- `enchanting PoolOptions` — `enabled() -> bool`, `max_idle_per_origin() -> int`, `max_total() -> int`, `idle_timeout_ms() -> int`, `with_enabled(activa: bool) -> PoolOptions`, `with_max_idle_per_origin(conexiones: int) -> PoolOptions`, `with_max_total(conexiones: int) -> PoolOptions`, `with_idle_timeout(milisegundos: int) -> PoolOptions`
 
 ## `src/redirect.pengu`
 

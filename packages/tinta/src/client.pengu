@@ -1,14 +1,16 @@
 realm tinta
 
--- Cliente HTTP/1.1 nativo de `tinta` (B.1.2a/B.1.2b/B.1.2d/B.2a/B.2b/B.2c).
+-- Cliente HTTP/1.1 nativo de `tinta` (B.1.2a/B.1.2b/B.1.2d/B.2a/B.2b/B.2c/B.2d).
 --
 -- Es bloqueante y solo C++: sigue redirects según `RedirectPolicy`, decodifica
--- gzip y deflate y, con `ClientSession`, mantiene una cookie jar explícita. No
--- hay proxy, pooling, streaming, servidor TLS ni cookies globales. Cada
--- petición abre una conexión TCP o TLS, envía `Connection: close`, lee la
--- respuesta completa y la cierra. TLS usa OpenSSL 3 con verificación de
--- certificado y nombre siempre activa. La API pública no expone `unsafe`,
--- `raw<T>` ni `extern`.
+-- gzip y deflate y, con `ClientSession`, mantiene una cookie jar explícita y un
+-- pool de conexiones keep-alive de la propia sesión. No hay proxy, streaming,
+-- servidor TLS, cookies globales ni pool global. `Client` sigue siendo el
+-- cliente sin estado: cada petición abre una conexión y envía `Connection:
+-- close`. Una `ClientSession` reutiliza conexiones HTTP/1.1 si el servidor no
+-- pide cerrarlas, sin compartirlas con otra sesión. TLS usa OpenSSL 3 con
+-- verificación de certificado y nombre siempre activa. La API pública no
+-- expone `unsafe`, `raw<T>` ni `extern`.
 
 invoke "std/assert"
 invoke "std/string"
@@ -17,6 +19,8 @@ invoke "./cookies"
 invoke "./client_types"
 invoke "./client_support"
 invoke "./tls_types"
+invoke "./pool_types"
+invoke "./pool"
 
 const DEFAULT_TIMEOUT_MS = 30000
 const DEFAULT_MAX_BODY = 16777216
@@ -196,16 +200,19 @@ enchanting Client
   options = (target: string) -> ClientResult
     @.request(Method::Options, target, empty_body())
 
--- Sesión de cliente con una cookie jar explícita. `Client` sigue siendo el
--- cliente sin estado; una `ClientSession` posee el jar y por eso sus métodos de
--- petición son `mut`. No hay estado global: dos sesiones no comparten cookies.
+-- Sesión de cliente con una cookie jar explícita y un pool de conexiones
+-- propio. `Client` sigue siendo el cliente sin estado; una `ClientSession`
+-- posee el jar y el pool, y por eso sus métodos de petición son `mut`. No hay
+-- estado global: dos sesiones no comparten cookies ni conexiones.
 rune ClientSession
   _client: Client?
   _jar: CookieJar
+  _pool: ClientPool
 
-  constructor(client: Client, jar: CookieJar)
+  constructor(client: Client, jar: CookieJar, pool: ClientPool = pool_new(default_pool_options()))
     @_client = client
     @_jar = jar
+    @_pool = pool
 
 enchanting ClientSession
   client = -> Client
@@ -220,17 +227,47 @@ enchanting ClientSession
   cookies = -> vector<Cookie>
     @_jar.cookies()
 
+  -- Política del pool de esta sesión.
+  pool_options = -> PoolOptions
+    @_pool.options()
+
+  is_pool_enabled = -> bool
+    @_pool.options().enabled()
+
+  -- Conexiones ociosas que la sesión conserva ahora mismo.
+  idle_connections = -> size_t
+    @_pool.idle_connections()
+
   cookie_header = (target: string) -> string
     resuelta = @_client.value().resolve_target(target)
     if resuelta.is_err()
       return ""
     @_jar.header_for(resuelta.value())
 
-  with_client = (cliente: Client) -> ClientSession
-    ClientSession(cliente, @_jar)
+  -- Cambiar de cliente cierra el pool actual: una sesión nunca comparte sus
+  -- handles con otra. El jar se conserva.
+  mut with_client = (cliente: Client) -> ClientSession
+    mut opciones = @_pool.options()
+    mut cerrado = @_pool.close()
+    ClientSession(cliente, @_jar, pool_new(opciones))
 
-  with_jar = (jar: CookieJar) -> ClientSession
-    ClientSession(@_client.value(), jar)
+  -- Cambiar de jar cierra el pool actual por la misma razón: el resultado es
+  -- una sesión nueva con su propio pool vacío.
+  mut with_jar = (jar: CookieJar) -> ClientSession
+    mut opciones = @_pool.options()
+    mut cerrado = @_pool.close()
+    ClientSession(@_client.value(), jar, pool_new(opciones))
+
+  -- Sustituye la política del pool. Cierra las conexiones ociosas anteriores
+  -- para que un cambio de configuración no deje handles con la política vieja.
+  mut with_pool = (opciones: PoolOptions) -> ClientSession
+    mut cerrado = @_pool.close()
+    ClientSession(@_client.value(), @_jar, pool_new(opciones))
+
+  mut with_pool_enabled = (activa: bool) -> ClientSession
+    mut opciones = @_pool.options().with_enabled(activa)
+    mut cerrado = @_pool.close()
+    ClientSession(@_client.value(), @_jar, pool_new(opciones))
 
   mut add_cookie = (cookie: Cookie) -> void
     @_jar.add(cookie)
@@ -241,7 +278,10 @@ enchanting ClientSession
   mut clear_cookies = -> void
     @_jar.clear()
 
+  -- Cierra el pool y marca el cliente como cerrado. Es idempotente: cerrar dos
+  -- veces no toca handles ya liberados.
   mut close = -> void
+    mut cerrado = @_pool.close()
     mut cliente = @_client.value()
     cliente.close()
     @_client = cliente
@@ -251,12 +291,19 @@ enchanting ClientSession
       return client_error(HttpErrorKind::Closed, "el cliente ya está cerrado", "")
     if @_client.value().last_error().is_some()
       return ClientResult( none, @_client.value().last_error().value())
+    opciones = @_pool.options()
+    if opciones.enabled()
+      fallo_pool = validate_pool_options(opciones)
+      if fallo_pool.is_some()
+        return ClientResult( none, fallo_pool.value())
     resuelta = @_client.value().resolve_target(target)
     if resuelta.is_err()
       return ClientResult( none, resuelta.error())
     mut jar = @_jar
-    resultado = http_follow_with_jar(metodo, resuelta.value(), @_client.value().headers(), headers_new(), cuerpo, @_client.value().redirects(), @_client.value().timeout_ms(), @_client.value().max_body(), @_client.value().max_header(), @_client.value().tls(), @_client.value().compression(), mut jar, true)
+    mut pool = @_pool
+    resultado = http_follow_with_jar_pooled(metodo, resuelta.value(), @_client.value().headers(), headers_new(), cuerpo, @_client.value().redirects(), @_client.value().timeout_ms(), @_client.value().max_body(), @_client.value().max_header(), @_client.value().tls(), @_client.value().compression(), mut jar, true, mut pool, opciones.enabled())
     @_jar = jar
+    @_pool = pool
     resultado
 
   mut send = (pedido: Request) -> ClientResult
@@ -264,9 +311,16 @@ enchanting ClientSession
       return client_error(HttpErrorKind::Closed, "el cliente ya está cerrado", "")
     if @_client.value().last_error().is_some()
       return ClientResult( none, @_client.value().last_error().value())
+    opciones = @_pool.options()
+    if opciones.enabled()
+      fallo_pool = validate_pool_options(opciones)
+      if fallo_pool.is_some()
+        return ClientResult( none, fallo_pool.value())
     mut jar = @_jar
-    resultado = http_follow_with_jar(pedido.method(), pedido.url(), @_client.value().headers(), pedido.headers(), pedido.body(), @_client.value().redirects(), @_client.value().timeout_ms(), @_client.value().max_body(), @_client.value().max_header(), @_client.value().tls(), @_client.value().compression(), mut jar, true)
+    mut pool = @_pool
+    resultado = http_follow_with_jar_pooled(pedido.method(), pedido.url(), @_client.value().headers(), pedido.headers(), pedido.body(), @_client.value().redirects(), @_client.value().timeout_ms(), @_client.value().max_body(), @_client.value().max_header(), @_client.value().tls(), @_client.value().compression(), mut jar, true, mut pool, opciones.enabled())
     @_jar = jar
+    @_pool = pool
     resultado
 
   mut get = (target: string) -> ClientResult
@@ -290,14 +344,15 @@ enchanting ClientSession
   mut options = (target: string) -> ClientResult
     @.request(Method::Options, target, empty_body())
 
--- Construye una sesión con un jar vacío.
+-- Construye una sesión con un jar vacío y un pool activo con la política por
+-- defecto.
 client_session = (cliente: Client) -> ClientSession
-  ClientSession(cliente, cookie_jar_new())
+  ClientSession(cliente, cookie_jar_new(), pool_new(pool_options()))
 
--- Construye una sesión con un jar ya poblado. El jar se copia; no se comparte
--- estado mutable entre sesiones.
+-- Construye una sesión con un jar ya poblado. El jar se copia y el pool es
+-- nuevo; no se comparte estado mutable entre sesiones.
 client_session_with = (cliente: Client, jar: CookieJar) -> ClientSession
-  ClientSession(cliente, jar)
+  ClientSession(cliente, jar, pool_new(pool_options()))
 
 client = -> Client
   Client( none, headers_new(), DEFAULT_TIMEOUT_MS, size_t::from(DEFAULT_MAX_BODY), size_t::from(DEFAULT_MAX_HEADER), tls_system_roots(), none, false, RedirectPolicy::Follow(DEFAULT_REDIRECT_LIMIT), true)

@@ -1,8 +1,8 @@
-// F11.B.1.2a / F11.B.1.2b / F11.B.2a / F11.B.2b / F11.B.2c: `tinta` es
-// híbrida y su capa C++ ofrece un cliente HTTP/1.1 nativo con TLS, redirects,
-// compresión y sesiones con cookie jar. La prueba ejecuta las suites sin red,
-// la integración contra servidores HTTP y HTTPS locales, la auditoría, el
-// bindgen y la compilación de los shims.
+// F11.B.1.2a / F11.B.1.2b / F11.B.2a / F11.B.2b / F11.B.2c / F11.B.2d:
+// `tinta` es híbrida y su capa C++ ofrece un cliente HTTP/1.1 nativo con TLS,
+// redirects, compresión, sesiones con cookie jar y pool de conexiones. La
+// prueba ejecuta las suites sin red, la integración contra servidores HTTP y
+// HTTPS locales, la auditoría, el bindgen y la compilación de los shims.
 
 import { describe, expect, test } from "bun:test";
 import { spawn, spawnSync } from "node:child_process";
@@ -79,6 +79,20 @@ interface Fixture {
   readonly server: Server;
   readonly port: number;
   readonly seen: SeenRequest[];
+}
+
+interface PoolFixture {
+  readonly server: Server;
+  readonly port: number;
+  readonly seen: SeenRequest[];
+  readonly connections: Map<string, number>;
+  readonly active: Set<Socket>;
+}
+
+interface PoolFixtureState {
+  readonly seen: SeenRequest[];
+  readonly connections: Map<string, number>;
+  readonly active: Set<Socket>;
 }
 
 interface TlsFixture {
@@ -554,6 +568,105 @@ function handle_http(socket: Socket | TLSSocket, sni: string, alpn: string, stat
   });
 }
 
+function pool_response(
+  status: string,
+  headers: readonly string[],
+  body: string | Buffer,
+  keep_alive: boolean,
+): Buffer {
+  const payload = typeof body === "string" ? Buffer.from(body, "utf8") : body;
+  const block = [
+    `HTTP/1.1 ${status}`,
+    ...headers.filter((line) => !line.toLowerCase().startsWith("content-length:")),
+    `Content-Length: ${payload.length}`,
+    keep_alive ? "Connection: keep-alive" : "Connection: close",
+    "",
+    "",
+  ].join("\r\n");
+  return Buffer.concat([Buffer.from(block, "latin1"), payload]);
+}
+
+function handle_pool_http(socket: Socket, state: PoolFixtureState): void {
+  socket.on("error", () => {});
+  state.active.add(socket);
+  socket.on("close", () => state.active.delete(socket));
+  let data = Buffer.alloc(0);
+  let tag: string | undefined;
+  socket.on("data", (chunk: Buffer) => {
+    data = Buffer.concat([data, chunk]);
+    for (;;) {
+      const end = data.indexOf("\r\n\r\n");
+      if (end < 0) return;
+      const head = data.subarray(0, end).toString("latin1");
+      const lines = head.split("\r\n");
+      const request_line = lines[0] ?? "";
+      const parts = request_line.split(" ");
+      const method = parts[0] ?? "GET";
+      const target = parts[1] ?? "/";
+      let content_length = 0;
+      let request_tag = "";
+      for (const line of lines.slice(1)) {
+        const separator = line.indexOf(":");
+        if (separator <= 0) continue;
+        const name = line.slice(0, separator).toLowerCase();
+        const value = line.slice(separator + 1).trim();
+        if (name === "content-length") content_length = Number(value);
+        if (name === "x-pool-tag") request_tag = value;
+      }
+      if (data.length < end + 4 + content_length) return;
+      const body = data.subarray(end + 4, end + 4 + content_length);
+      data = data.subarray(end + 4 + content_length);
+      if (tag === undefined) {
+        tag = request_tag === "" ? "default" : request_tag;
+        state.connections.set(tag, (state.connections.get(tag) ?? 0) + 1);
+      }
+      state.seen.push({
+        method,
+        target,
+        headers: lines.slice(1),
+        body: body.toString("latin1"),
+      });
+
+      if (target === "/pool/malformed") {
+        socket.end("HTTP/1.1 nope\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        return;
+      }
+      if (target === "/pool/close") {
+        socket.end(pool_response("200 OK", ["Content-Type: text/plain"], "close", false));
+        return;
+      }
+      if (target === "/pool/get") {
+        socket.write(pool_response("200 OK", ["Content-Type: text/plain"], "pool", true));
+        continue;
+      }
+      if (target === "/get") {
+        socket.write(pool_response("200 OK", ["Content-Type: text/plain", "X-Tinta: uno"], "hola", true));
+        continue;
+      }
+      if (target === "/pool/redirect") {
+        socket.write(
+          pool_response(
+            "302 Found",
+            ["Location: /pool/redirect-target", "Set-Cookie: pooled=1; Path=/"],
+            "",
+            true,
+          ),
+        );
+        continue;
+      }
+      if (target === "/pool/redirect-target") {
+        socket.write(pool_response("200 OK", ["Content-Type: text/plain"], "redirected", true));
+        continue;
+      }
+      if (target === "/pool/cookie-echo") {
+        socket.write(pool_response("200 OK", ["Content-Type: text/plain"], cookie_header(lines), true));
+        continue;
+      }
+      socket.write(pool_response("404 Not Found", ["Content-Type: text/plain"], "desconocido", true));
+    }
+  });
+}
+
 function start_fixture(options: FixtureOptions = {}): Promise<Fixture> {
   const seen = options.seen ?? [];
   const state: FixtureState = { seen, redirect_port: options.redirect_port, tls_port: options.tls_port };
@@ -567,6 +680,25 @@ function start_fixture(options: FixtureOptions = {}): Promise<Fixture> {
         return;
       }
       resolve({ server, port: address.port, seen });
+    });
+  });
+}
+
+function start_pool_fixture(): Promise<PoolFixture> {
+  const seen: SeenRequest[] = [];
+  const connections = new Map<string, number>();
+  const active = new Set<Socket>();
+  const state: PoolFixtureState = { seen, connections, active };
+  const server = createServer((socket: Socket) => handle_pool_http(socket, state));
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      if (address === null || typeof address === "string") {
+        reject(new Error("el servidor keep-alive de fixture no tiene puerto"));
+        return;
+      }
+      resolve({ server, port: address.port, seen, connections, active });
     });
   });
 }
@@ -615,6 +747,14 @@ async function stop(server: Server | TlsServer): Promise<void> {
   });
 }
 
+async function wait_for(predicate: () => boolean, timeout_ms = 2000): Promise<void> {
+  const deadline = Date.now() + timeout_ms;
+  while (!predicate()) {
+    if (Date.now() > deadline) throw new Error("se agotó la espera del fixture");
+    await new Promise<void>((resolve) => setTimeout(resolve, 10));
+  }
+}
+
 function requests_to(seen: readonly SeenRequest[], target: string): SeenRequest[] {
   return seen.filter((entry) => entry.target === target);
 }
@@ -633,19 +773,21 @@ function header_value(entry: SeenRequest, name: string): string | undefined {
   return line?.slice(prefix.length).trim();
 }
 
-describe("tinta cliente HTTP/1.1 (F11.B.1.2a/B.1.2b/B.2a/B.2b/B.2c)", () => {
+describe("tinta cliente HTTP/1.1 (F11.B.1.2a/B.1.2b/B.2a/B.2b/B.2c/B.2d)", () => {
   test("la suite PenguScript sin red pasa con el cliente nativo y TLS", () => {
     const result = run(["test", "."], package_root);
     expect(result.stderr).toBe("");
-    expect(result.stdout).toContain("4 pass / 0 fail");
+    expect(result.stdout).toContain("5 pass / 0 fail");
     expect(result.status).toBe(0);
   }, 300000);
 
-  test("integración HTTP/1.1, TLS y redirects contra servidores locales", async () => {
+  test("integración HTTP/1.1, TLS, redirects y pool contra servidores locales", async () => {
     const tls = await start_tls_fixture(join(sello_tls_fixtures, "server.pem"), join(sello_tls_fixtures, "server-key.pem"));
     const expired = await start_tls_fixture(join(expired_fixtures, "server.pem"), join(expired_fixtures, "server-key.pem"));
     const cross = await start_fixture();
     const fixture = await start_fixture({ redirect_port: cross.port, tls_port: tls.port });
+    const pool = await start_pool_fixture();
+    const pool_b = await start_pool_fixture();
     const refused = await closed_port();
     try {
       const result = await run_async(
@@ -661,6 +803,8 @@ describe("tinta cliente HTTP/1.1 (F11.B.1.2a/B.1.2b/B.2a/B.2b/B.2c)", () => {
           String(expired.port),
           join(expired_fixtures, "ca.pem"),
           String(cross.port),
+          String(pool.port),
+          String(pool_b.port),
         ],
         package_root,
       );
@@ -738,17 +882,44 @@ describe("tinta cliente HTTP/1.1 (F11.B.1.2a/B.1.2b/B.2a/B.2b/B.2c)", () => {
       const head_fin = request_to(fixture.seen, "/redirect/target/head");
       expect(head_fin.method).toBe("HEAD");
       expect(head_fin.body).toBe("");
+
+      // Pool de conexiones: el fixture cuenta conexiones aceptadas por
+      // etiqueta `X-Pool-Tag`, así que cada prueba aísla su propio origen.
+      expect(pool.connections.get("reuse")).toBe(1);
+      expect(pool.connections.get("server-close")).toBe(2);
+      expect(pool.connections.get("per-origin")).toBe(1);
+      expect(pool.connections.get("origins")).toBe(1);
+      expect(pool_b.connections.get("origins")).toBe(1);
+      expect(pool.connections.get("limit")).toBe(1);
+      expect(pool_b.connections.get("limit")).toBe(2);
+      expect(pool.connections.get("idle")).toBe(2);
+      expect(pool.connections.get("off")).toBe(2);
+      expect(pool.connections.get("redirect")).toBe(1);
+      expect(pool.connections.get("error")).toBe(2);
+      expect(pool.connections.get("isolation-a")).toBe(1);
+      expect(pool.connections.get("isolation-b")).toBe(1);
+      expect(pool.connections.get("shutdown")).toBe(1);
+
+      const cookie_echo = requests_to(pool.seen, "/pool/cookie-echo")[0];
+      expect(cookie_echo).toBeDefined();
+      expect(header_value(cookie_echo!, "cookie")).toBe("pooled=1");
+
+      // Todas las sesiones cerraron su pool: no quedan sockets abiertos.
+      await wait_for(() => pool.active.size === 0 && pool_b.active.size === 0);
     } finally {
       await stop(fixture.server);
       await stop(cross.server);
       await stop(tls.server);
       await stop(expired.server);
+      await stop(pool.server);
+      await stop(pool_b.server);
     }
   }, 300000);
 
   test("el ejemplo del cliente funciona contra el servidor local y HTTPS", async () => {
     const fixture = await start_fixture();
     const tls = await start_tls_fixture(join(sello_tls_fixtures, "server.pem"), join(sello_tls_fixtures, "server-key.pem"));
+    const pool = await start_pool_fixture();
     try {
       const plain = await run_async(
         ["run", "examples/client.pengu", "--", `http://127.0.0.1:${fixture.port}`],
@@ -758,6 +929,16 @@ describe("tinta cliente HTTP/1.1 (F11.B.1.2a/B.1.2b/B.2a/B.2b/B.2c)", () => {
       expect(plain.status).toBe(0);
       expect(plain.stdout).toContain("status=200");
       expect(plain.stdout).toContain("body=hola");
+
+      const pooled = await run_async(
+        ["run", "examples/client_pool.pengu", "--", `http://127.0.0.1:${pool.port}`],
+        package_root,
+      );
+      expect(pooled.stderr).toBe("");
+      expect(pooled.status).toBe(0);
+      expect(pooled.stdout).toContain("status=200");
+      expect(pooled.stdout).toContain("body=hola");
+      expect(pooled.stdout).toContain("idle=1");
 
       const secure = await run_async(
         [
@@ -776,6 +957,7 @@ describe("tinta cliente HTTP/1.1 (F11.B.1.2a/B.1.2b/B.2a/B.2b/B.2c)", () => {
     } finally {
       await stop(fixture.server);
       await stop(tls.server);
+      await stop(pool.server);
     }
   }, 240000);
 

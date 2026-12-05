@@ -7,6 +7,7 @@ completado: TLS cliente con OpenSSL; F11.B.1.2c completado: servidor HTTP/1.1
 básico en C++/POSIX; F11.B.1.2d completado: keep-alive y chunked; F11.B.2a
 completado: redirects del cliente; F11.B.2b completado: gzip y deflate en el
 cliente; F11.B.2c completado: cookies de cliente con `CookieJar` portable y
+`ClientSession`; F11.B.2d completado: pool de conexiones keep-alive de
 `ClientSession`; HTTP/2 y HTTP/3 quedan para
 F11.B.4–F11.B.6**.
 F8 fijó la constitución
@@ -1261,7 +1262,7 @@ F11.B deberá fijar versión/checksum si introduce un binding.
 ### 10.11 Fase 11.B — contrato de `tinta` completa
 
 Estado: **F11.B.0 completado; F11.B.1.2a, F11.B.1.2b, F11.B.1.2c,
-F11.B.1.2d, F11.B.2a, F11.B.2b y F11.B.2c implementados**. B.0 fija el
+F11.B.1.2d, F11.B.2a, F11.B.2b, F11.B.2c y F11.B.2d implementados**. B.0 fija el
 contrato, la
 arquitectura,
 la paridad funcional, las licencias y la metadata de `tinta` completa. B.1.2a
@@ -1283,10 +1284,14 @@ cuerpo descomprimido, verificación CRC/tamaño de gzip y error
 `unsupported_encoding` para codificaciones no soportadas. B.2c añade cookies
 de cliente: `Cookie`, `CookieJar` y `SameSite` portables, parser `Set-Cookie`,
 matching de dominio/path/secure, expiración y `ClientSession` nativa con jar
-explícito. **No implementa proxy, pooling, streaming incremental, HTTP/2,
-HTTP/3, WebSocket, SSE, servidor TLS, event loop, pool de workers ni compresión
-de servidor.** El núcleo portable de F11.A sigue compilando en C++ y
-JavaScript; cliente y servidor nativos son solo C++.
+explícito. B.2d añade un pool de conexiones keep-alive **propio de cada
+`ClientSession`**: reutiliza `HttpStream` por esquema, host, puerto y
+configuración TLS relevante, solo si la respuesta no pide `Connection: close`
+y el cuerpo se leyó completo; aplica límites de idle por origen y total, plazo
+idle y cierre ordenado. **No implementa proxy, `CONNECT`, streaming
+incremental, HTTP/2, HTTP/3, WebSocket, SSE, servidor TLS, event loop, pool de
+workers ni compresión de servidor.** El núcleo portable de F11.A sigue
+compilando en C++ y JavaScript; cliente y servidor nativos son solo C++.
 
 #### 10.11.1 Una sola `tinta`, ahora híbrida
 
@@ -1374,7 +1379,7 @@ el cliente JS en un navegador—, `tinta` documenta la divergencia en
 | --- | --- | --- |
 | B.0 | Este contrato, la matriz, la política de licencias, el diseño multi-upstream y los tests documentales | Sin transporte, sin código nativo, sin cambio de manifiesto y sin diagnósticos nuevos |
 | B.1 | Esqueleto híbrido de `tinta` y primer cliente HTTP/1.1: `kind = "hybrid"`, `[targets.cpp]`/`[targets.js]`, shim TCP POSIX, metadata multi-upstream cuando haya upstream | B.1.1 cierra la metadata; B.1.2a entrega cliente HTTP/1.1 en claro con tests locales; B.1.2b añade TLS cliente con OpenSSL 3, timeouts, SNI y verificación obligatoria; B.1.2c entrega un servidor HTTP/1.1 básico, una conexión por vez, sin TLS servidor ni pool; B.1.2d añade keep-alive secuencial, HTTP/1.0, timeout idle, límite de peticiones y chunked con extensiones y trailers. El núcleo F11.A sigue pasando en C++ y JS |
-| B.2 | Cliente HTTP/1.1 real: DNS, TCP, TLS, llhttp, redirects, cookies, proxy, pool, gzip/deflate y streaming de respuesta. B.2a entrega redirects; B.2b entrega gzip/deflate; B.2c entrega cookies; proxy, pool y streaming quedan fuera de este corte | Pruebas locales de cliente, backpressure, timeouts, certificados, proxy y límites; paridad JS documentada |
+| B.2 | Cliente HTTP/1.1 real: DNS, TCP, TLS, llhttp, redirects, cookies, proxy, pool, gzip/deflate y streaming de respuesta. B.2a entrega redirects; B.2b entrega gzip/deflate; B.2c entrega cookies; B.2d entrega el pool keep-alive de `ClientSession`; proxy y streaming quedan fuera de este corte | Pruebas locales de cliente, backpressure, timeouts, certificados, proxy y límites; paridad JS documentada |
 | B.3 | Servidor HTTP/1.1: event loop, pool de workers, routing con `umbral`, cuerpo por bloques, límites y graceful shutdown | Servidor local bajo carga, 404/405, drenaje, cancelación y ausencia de fugas; el keep-alive secuencial ya está en B.1.2d; E0812 en JS |
 | B.4 | HTTP/2 cliente y servidor con nghttp2: ALPN, multiplexación, flow control, trailers y h2c explícito | Interoperabilidad con un servidor/cliente de referencia, límites de streams y pruebas de flujo |
 | B.5 | WebSocket, SSE, multipart y streaming bidireccional con backpressure | Handshake, frames, fragmentación, cierre, reconexión SSE, multipart adversarial y límites |
@@ -1404,6 +1409,7 @@ F11.A. Ninguna firma de esta sección se anuncia como disponible hasta su corte.
 | `Cookie` / `CookieJar` | `rune` con pares y política | `cookie_jar_new()`, `CookieJar::add(Cookie)`, `get(string)`, `remove(string)`, `clear()`, `cookies()`, `header_for(url)`, `store_from_response(url, headers)`; `ClientSession` añade `add_cookie`, `remove_cookie`, `clear_cookies` y `cookie_header` |
 | `Proxy` | `omen` con `None`, `Http(Url)`, `Https(Url)`, `NoProxy(vector<string>)` | `proxy_from_env()` solo si el usuario lo pide; no hay lectura implícita |
 | `RedirectPolicy` | `omen` con `None`, `Manual`, `Follow(int)` | `follow(int)` acota el número de saltos entre 1 y 20; el valor por defecto es 10. Implementado en B.2a para el cliente C++ |
+| `PoolOptions` | `rune` con `enabled`, `max_idle_per_origin`, `max_total` e `idle_timeout_ms` | `pool_options()`, `with_enabled(bool)`, `with_max_idle_per_origin(int)`, `with_max_total(int)` y `with_idle_timeout(int)`; por defecto activo, 4 por origen, 8 en total y 30 s. Implementado en B.2d para `ClientSession` |
 | `Compression` | `omen` con `Identity`, `Gzip`, `Deflate`, `Brotli`, `Zstd` | `name()`, `is_required()`, `is_optional()` |
 | `Multipart` | `rune` con partes y límites | `multipart_new()`, `add_field(string, string)`, `add_file(string, string, Body)`, `finish() -> Body`; el parser devuelve `MultipartForm` |
 | `WebSocket` | `rune` con estado y transporte | `send_text(string)`, `send_binary(vector<uint8_t>)`, `receive() -> Result<WebSocketMessage, TransportError>`, `mut close(int, string)` |
@@ -1927,6 +1933,65 @@ global.
   la comparten, la cookie manual, path, expiración, borrado, dominio no
   relacionado, redirect con `Set-Cookie`, cross-origin sin filtrado y
   `Secure` solo por https.
+
+#### 10.11.18 F11.B.2d — pool de conexiones del cliente
+
+B.2d añade keep-alive reutilizable al cliente HTTP/1.1 nativo. El pool es
+**explícito y de sesión**: no hay pool global, no se comparte con otra
+`ClientSession` y `Client` sigue abriendo y cerrando una conexión por petición.
+No añade proxy, `CONNECT`, streaming, HTTP/2, HTTP/3, llhttp ni B.3.
+
+- **API:** `PoolOptions(enabled = true, max_idle_per_origin = 4, max_total = 8,
+  idle_timeout_ms = 30000)` con `enabled()`, `max_idle_per_origin()`,
+  `max_total()`, `idle_timeout_ms()`, `with_enabled(bool)`,
+  `with_max_idle_per_origin(int)`, `with_max_total(int)` y
+  `with_idle_timeout(int)`. `pool_options()` construye la política por
+  defecto y `validate_pool_options` valida el rango (1..1024 por origen,
+  1..4096 total, 1..600000 ms). `ClientSession` añade `pool_options()`,
+  `is_pool_enabled()`, `idle_connections()`, `with_pool(PoolOptions)` y
+  `with_pool_enabled(bool)`. `with_pool`, `with_pool_enabled`, `with_client` y
+  `with_jar` son `mut` y cierran el pool anterior antes de devolver la sesión
+  nueva: así no se comparten handles entre sesiones ni se filtran conexiones
+  con una configuración vieja.
+- **Clave de origen:** esquema + host + puerto + configuración TLS relevante
+  (CA y ALPN para https). Un cambio de CA, ALPN, host, puerto o esquema impide
+  reutilizar. La clave no incluye cookies ni cabeceras de aplicación.
+- **Reutilización:** una conexión vuelve al pool solo si la respuesta no pide
+  `Connection: close`, la petición tampoco lo pidió y el cuerpo quedó
+  completamente enmarcado (`Content-Length`, chunked o sin cuerpo por `HEAD`,
+  204 y 304). Un cuerpo delimitado por EOF no se reutiliza. La conexión se
+  toma del pool antes de conectar; si no hay una compatible, se abre una nueva.
+- **Límites:** `max_idle_per_origin` acota las conexiones ociosas por clave y
+  `max_total` las de toda la sesión. Al liberar una conexión que no cabe se
+  cierra en el acto; no se evicta una conexión viva. `idle_timeout_ms` se mide
+  con `monotonic_millis`; una conexión vencida se cierra y se descarta antes de
+  buscar una nueva.
+- **Errores y cierre:** un fallo de escritura, lectura o parseo cierra y
+  descarta la conexión sin devolverla al pool. `ClientSession.close()` vacía el
+  pool y después marca el cliente como cerrado; es idempotente. No quedan
+  handles sin cerrar en los caminos de error. Una conexión reutilizada que el
+  servidor cerró entre peticiones produce el error de transporte normal; B.2d
+  no reintenta peticiones no idempotentes.
+- **Redirects, cookies, compresión y TLS:** cada salto usa el mismo mecanismo;
+  al ser blocking y secuencial, una sesión mantiene como máximo una conexión
+  en uso y, por tanto, como máximo una ociosa por origen en la práctica. Los
+  redirects, el jar, gzip/deflate, chunked, TLS y los timeouts conservan su
+  semántica. El pool no cambia `max_body` ni `max_header`.
+- **Nativo:** no se añade upstream ni shim. El pool reutiliza los handles de
+  `tinta_tcp.c` y `tinta_tls.c`; `HttpStream` ya cierra de forma idempotente y
+  valida generaciones. `pengu audit` y `pengu bindgen --check` siguen igual.
+- **Fuera de B.2d:** proxy, `CONNECT`, streaming/backpressure, reintentos,
+  `Retry-After`, HTTP/2, HTTP/3, pool de servidor, B.2e, B.3, B.4–B.6 y
+  cualquier cambio de protocolo. No se implementa compresión de servidor ni de
+  peticiones.
+- **Cierre:** `tests/pool.test.pengu` cubre opciones, validación y sesión sin
+  red; `tests/integration.pengu` y `tests/packages/tinta_client.test.ts`
+  levantan servidores keep-alive que cuentan conexiones por etiqueta y
+  comprueban dos GET con una conexión, `Connection: close`, distinto origen,
+  límite total, timeout idle, pool desactivado, aislamiento entre sesiones,
+  cierre de sesión, redirect + cookie y descarte tras un error de parseo. El
+  test de TypeScript también verifica que no quedan sockets abiertos al
+  terminar.
 
 ## 11. Roadmap
 

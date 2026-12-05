@@ -1,0 +1,36 @@
+invoke "std/int"
+invoke "std/io"
+invoke "std/os"
+invoke "../src/cpp"
+
+-- Ejemplo del pool keep-alive de `ClientSession` (F11.B.2d). El servidor debe
+-- hablar HTTP/1.1 y no cerrar la conexión en las respuestas de `/get`.
+--
+-- Uso:
+--   pengu run examples/client_pool.pengu -- http://127.0.0.1:8080
+
+main = -> void
+  argumentos = os::args()
+  mut base = "http://127.0.0.1:8080"
+  if argumentos.size() >= 2
+    base = argumentos[1]
+
+  politica = tinta::pool_options().with_max_idle_per_origin(2).with_max_total(4).with_idle_timeout(15000)
+  mut sesion = tinta::client_session(tinta::client().with_base_url(base).with_header("Accept", "text/plain"))
+  mut sesion = sesion.with_pool(politica)
+
+  primera = sesion.get("/get")
+  if primera.is_err()
+    io::println("error=#{primera.error().kind().name()} #{primera.error().to_string()}")
+    sesion.close()
+    return
+
+  segunda = sesion.get("/get")
+  if segunda.is_err()
+    io::println("error=#{segunda.error().kind().name()} #{segunda.error().to_string()}")
+  else
+    io::println("status=#{segunda.value().status()}")
+    io::println("body=#{segunda.value().text().value_or("")}")
+
+  io::println("idle=#{sesion.idle_connections()}")
+  sesion.close()

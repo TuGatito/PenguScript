@@ -2,6 +2,7 @@ invoke "std/int"
 invoke "std/os"
 invoke "std/string"
 invoke "std/test"
+invoke "std/time"
 invoke "std/vector"
 invoke "../src/cpp"
 
@@ -9,12 +10,15 @@ invoke "../src/cpp"
 --
 -- Argumentos después de `--`:
 --   <puerto_http> <puerto_rechazado> <puerto_tls> <ca> <wrong_ca>
---   <puerto_caducado> <ca_caducada> <puerto_cruzado>
+--   <puerto_caducado> <ca_caducada> <puerto_cruzado> <puerto_pool>
+--   <puerto_pool_b>
 --
 -- El servidor de fixture es `tests/packages/tinta_client.test.ts`; habla
 -- HTTP/1.1 en claro o TLS con la PKI de `sello-tls` y devuelve respuestas
 -- controladas para cada ruta, incluidas respuestas chunked con extensión,
--- trailer y redirects relativos, absolutos y cross-origin.
+-- trailer y redirects relativos, absolutos y cross-origin. Los dos últimos
+-- puertos son servidores keep-alive que cuentan conexiones por etiqueta para
+-- las pruebas del pool.
 
 base_de = (puerto: int) -> string
   "http://127.0.0.1:#{puerto}"
@@ -24,8 +28,8 @@ https_de = (puerto: int) -> string
 
 main = ->
   argumentos = os::args()
-  if argumentos.size() < size_t::from(9)
-    test::is_true( false, "faltan argumentos: <puerto_http> <puerto_rechazado> <puerto_tls> <ca> <wrong_ca> <puerto_caducado> <ca_caducada> <puerto_cruzado>")
+  if argumentos.size() < size_t::from(11)
+    test::is_true( false, "faltan argumentos: <puerto_http> <puerto_rechazado> <puerto_tls> <ca> <wrong_ca> <puerto_caducado> <ca_caducada> <puerto_cruzado> <puerto_pool> <puerto_pool_b>")
   puerto = argumentos[1].to_int().value_or(0)
   puerto_rechazado = argumentos[2].to_int().value_or(0)
   puerto_tls = argumentos[3].to_int().value_or(0)
@@ -34,11 +38,15 @@ main = ->
   puerto_caducado = argumentos[6].to_int().value_or(0)
   ca_caducada = argumentos[7]
   puerto_cruzado = argumentos[8].to_int().value_or(0)
+  puerto_pool = argumentos[9].to_int().value_or(0)
+  puerto_pool_b = argumentos[10].to_int().value_or(0)
   test::is_true(puerto > 0, "el puerto HTTP debe ser válido")
   test::is_true(puerto_rechazado > 0, "el puerto rechazado debe ser válido")
   test::is_true(puerto_tls > 0, "el puerto TLS debe ser válido")
   test::is_true(puerto_caducado > 0, "el puerto TLS caducado debe ser válido")
   test::is_true(puerto_cruzado > 0, "el puerto cruzado debe ser válido")
+  test::is_true(puerto_pool > 0, "el puerto del pool debe ser válido")
+  test::is_true(puerto_pool_b > 0, "el segundo puerto del pool debe ser válido")
   base = base_de(puerto)
   cliente = tinta::client().with_base_url(base)
 
@@ -415,6 +423,117 @@ main = ->
   test::equal<string>(timeout_malo.error().kind().name(), "invalid_timeout")
   limite_malo = tinta::client().with_base_url(base).with_max_body(size_t::from(0)).get("/get")
   test::equal<string>(limite_malo.error().kind().name(), "invalid_limit")
+
+  -- Pool de conexiones keep-alive de `ClientSession` (F11.B.2d).
+  base_pool = base_de(puerto_pool)
+  base_pool_b = base_de(puerto_pool_b)
+
+  -- Dos GET a la misma sesión y origen reutilizan una sola conexión.
+  mut pool_reuse = tinta::client_session(tinta::client().with_base_url(base_pool).with_header("X-Pool-Tag", "reuse"))
+  test::is_true(pool_reuse.is_pool_enabled())
+  test::equal<string>(pool_reuse.get("/pool/get").value().text().value_or(""), "pool", "pool: primer GET")
+  test::equal<string>(pool_reuse.get("/pool/get").value().text().value_or(""), "pool", "pool: segundo GET")
+  test::equal<int>(int::try_from(pool_reuse.idle_connections()).value_or(-1), 1, "pool: una conexión ociosa")
+  pool_reuse.close()
+  test::equal<int>(int::try_from(pool_reuse.idle_connections()).value_or(-1), 0, "pool: close vacía el pool")
+
+  -- `Connection: close` de la respuesta impide reutilizar.
+  mut pool_servidor_cierra = tinta::client_session(tinta::client().with_base_url(base_pool).with_header("X-Pool-Tag", "server-close"))
+  test::equal<string>(pool_servidor_cierra.get("/pool/close").value().text().value_or(""), "close")
+  test::equal<int>(int::try_from(pool_servidor_cierra.idle_connections()).value_or(-1), 0, "pool: respuesta close no se guarda")
+  test::equal<string>(pool_servidor_cierra.get("/pool/get").value().text().value_or(""), "pool")
+  test::equal<int>(int::try_from(pool_servidor_cierra.idle_connections()).value_or(-1), 1)
+  pool_servidor_cierra.close()
+
+  -- Límite por origen: con una conexión ociosa permitida, la sesión sigue
+  -- reutilizando y nunca conserva más de una para el mismo origen.
+  mut pool_origen_base = tinta::client_session(tinta::client().with_base_url(base_pool).with_header("X-Pool-Tag", "per-origin"))
+  mut pool_origen = pool_origen_base.with_pool(tinta::pool_options().with_max_idle_per_origin(1))
+  test::equal<int>(pool_origen.pool_options().max_idle_per_origin(), 1)
+  test::equal<string>(pool_origen.get("/pool/get").value().text().value_or(""), "pool")
+  test::equal<string>(pool_origen.get("/pool/get").value().text().value_or(""), "pool")
+  test::equal<int>(int::try_from(pool_origen.idle_connections()).value_or(-1), 1, "pool: límite por origen")
+  pool_origen.close()
+
+  -- Distinto origen no reutiliza: cada origen conserva su propia conexión.
+  mut pool_origenes = tinta::client_session(tinta::client().with_base_url(base_pool).with_header("X-Pool-Tag", "origins"))
+  test::equal<string>(pool_origenes.get("/pool/get").value().text().value_or(""), "pool")
+  test::equal<string>(pool_origenes.get(base_pool_b + "/pool/get").value().text().value_or(""), "pool")
+  test::equal<string>(pool_origenes.get("/pool/get").value().text().value_or(""), "pool")
+  test::equal<string>(pool_origenes.get(base_pool_b + "/pool/get").value().text().value_or(""), "pool")
+  test::equal<int>(int::try_from(pool_origenes.idle_connections()).value_or(-1), 2, "pool: dos orígenes")
+  pool_origenes.close()
+
+  -- Límite total: con `max_total = 1`, el segundo origen no se guarda y una
+  -- petición posterior al primero sigue reutilizando su conexión.
+  mut pool_limite_base = tinta::client_session(tinta::client().with_base_url(base_pool).with_header("X-Pool-Tag", "limit"))
+  mut pool_limite = pool_limite_base.with_pool(tinta::pool_options().with_max_total(1))
+  test::equal<int>(pool_limite.pool_options().max_total(), 1)
+  test::equal<string>(pool_limite.get("/pool/get").value().text().value_or(""), "pool")
+  test::equal<int>(int::try_from(pool_limite.idle_connections()).value_or(-1), 1)
+  test::equal<string>(pool_limite.get(base_pool_b + "/pool/get").value().text().value_or(""), "pool")
+  test::equal<int>(int::try_from(pool_limite.idle_connections()).value_or(-1), 1, "pool: límite total descarta el segundo origen")
+  test::equal<string>(pool_limite.get("/pool/get").value().text().value_or(""), "pool")
+  test::equal<string>(pool_limite.get(base_pool_b + "/pool/get").value().text().value_or(""), "pool")
+  test::equal<int>(int::try_from(pool_limite.idle_connections()).value_or(-1), 1)
+  pool_limite.close()
+
+  -- Timeout idle: una conexión que vence se descarta y la siguiente petición
+  -- abre otra; no se devuelve al pool un handle caducado.
+  mut pool_idle_base = tinta::client_session(tinta::client().with_base_url(base_pool).with_header("X-Pool-Tag", "idle"))
+  mut pool_idle = pool_idle_base.with_pool(tinta::pool_options().with_idle_timeout(50))
+  test::equal<string>(pool_idle.get("/pool/get").value().text().value_or(""), "pool")
+  test::equal<int>(int::try_from(pool_idle.idle_connections()).value_or(-1), 1)
+  time::sleep_millis(int64_t::from(150))
+  test::equal<string>(pool_idle.get("/pool/get").value().text().value_or(""), "pool")
+  test::equal<int>(int::try_from(pool_idle.idle_connections()).value_or(-1), 1, "pool: timeout idle")
+  pool_idle.close()
+
+  -- Pool desactivado: cada petición abre y cierra su conexión.
+  mut pool_off_base = tinta::client_session(tinta::client().with_base_url(base_pool).with_header("X-Pool-Tag", "off"))
+  mut pool_off = pool_off_base.with_pool_enabled( false)
+  test::is_false(pool_off.is_pool_enabled())
+  test::equal<string>(pool_off.get("/pool/get").value().text().value_or(""), "pool")
+  test::equal<string>(pool_off.get("/pool/get").value().text().value_or(""), "pool")
+  test::equal<int>(int::try_from(pool_off.idle_connections()).value_or(-1), 0, "pool: desactivado no conserva conexiones")
+  pool_off.close()
+
+  -- Redirects y cookies siguen funcionando con pool y reutilizan el mismo
+  -- origen entre saltos y peticiones.
+  mut pool_redir = tinta::client_session(tinta::client().with_base_url(base_pool).with_header("X-Pool-Tag", "redirect"))
+  test::equal<string>(pool_redir.get("/pool/redirect").value().text().value_or(""), "redirected", "pool: redirect")
+  test::equal<string>(pool_redir.get("/pool/cookie-echo").value().text().value_or(""), "pooled=1", "pool: cookie tras redirect")
+  test::equal<int>(int::try_from(pool_redir.idle_connections()).value_or(-1), 1)
+  pool_redir.close()
+
+  -- Un error de parseo descarta la conexión y no deja handles colgados.
+  mut pool_errores = tinta::client_session(tinta::client().with_base_url(base_pool).with_header("X-Pool-Tag", "error"))
+  malo_pool = pool_errores.get("/pool/malformed")
+  test::is_true(malo_pool.is_err())
+  test::equal<string>(malo_pool.error().kind().name(), "invalid_response")
+  test::equal<int>(int::try_from(pool_errores.idle_connections()).value_or(-1), 0, "pool: error no deja conexión")
+  test::equal<string>(pool_errores.get("/pool/get").value().text().value_or(""), "pool")
+  test::equal<int>(int::try_from(pool_errores.idle_connections()).value_or(-1), 1)
+  pool_errores.close()
+
+  -- Dos sesiones no comparten conexiones aunque apunten al mismo origen.
+  mut pool_aislada_a = tinta::client_session(tinta::client().with_base_url(base_pool).with_header("X-Pool-Tag", "isolation-a"))
+  mut pool_aislada_b = tinta::client_session(tinta::client().with_base_url(base_pool).with_header("X-Pool-Tag", "isolation-b"))
+  test::equal<string>(pool_aislada_a.get("/pool/get").value().text().value_or(""), "pool")
+  test::equal<string>(pool_aislada_b.get("/pool/get").value().text().value_or(""), "pool")
+  test::equal<int>(int::try_from(pool_aislada_a.idle_connections()).value_or(-1), 1)
+  test::equal<int>(int::try_from(pool_aislada_b.idle_connections()).value_or(-1), 1)
+  pool_aislada_a.close()
+  pool_aislada_b.close()
+
+  -- Cierre explícito de sesión: el pool se vacía antes de marcar el cliente.
+  mut pool_cierre = tinta::client_session(tinta::client().with_base_url(base_pool).with_header("X-Pool-Tag", "shutdown"))
+  test::equal<string>(pool_cierre.get("/pool/get").value().text().value_or(""), "pool")
+  test::equal<int>(int::try_from(pool_cierre.idle_connections()).value_or(-1), 1)
+  pool_cierre.close()
+  test::is_true(pool_cierre.is_closed())
+  test::equal<int>(int::try_from(pool_cierre.idle_connections()).value_or(-1), 0, "pool: close de sesión")
+  test::equal<string>(pool_cierre.get("/pool/get").error().kind().name(), "closed")
 
   -- Cierre explícito.
   mut cerrado = tinta::client().with_base_url(base)

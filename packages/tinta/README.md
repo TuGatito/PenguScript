@@ -9,27 +9,27 @@ HTTP en **PenguScript**. `tinta` es una sola librería con dos capas explícitas
   TLS y zlib POSIX, y servidor HTTP/1.1 básico sobre un shim POSIX propio. Solo
   C++.
 
-Este corte es **F11.B.2c**. Implementa HTTP/1.1 en claro, TLS cliente, un
+Este corte es **F11.B.2d**. Implementa HTTP/1.1 en claro, TLS cliente, un
 servidor HTTP/1.1 con una conexión por vez, keep-alive secuencial, HTTP/1.0
 mínimo, `Connection: close`, timeout idle, límite de peticiones por conexión,
 chunked de entrada/salida con extensiones y trailers, redirects configurables
 en el cliente (`RedirectPolicy`), compresión de respuesta gzip/deflate con
-zlib y cookies de cliente con `Cookie`, `CookieJar`, `SameSite` y
-`ClientSession`. No hay servidor TLS, HTTP/2, HTTP/3, proxy, pooling, streaming
-incremental, cookies globales, compresión de servidor ni compresión de
-peticiones. El cliente JavaScript con `fetch`/`Promise` llega en un corte
-posterior; las APIs de servidor no existen en JavaScript.
+zlib, cookies de cliente con `Cookie`, `CookieJar`, `SameSite` y
+`ClientSession`, y un pool de conexiones keep-alive propio de cada sesión
+(`PoolOptions`). No hay servidor TLS, HTTP/2, HTTP/3, proxy, `CONNECT`,
+streaming incremental, cookies globales, pool global, compresión de servidor ni
+compresión de peticiones. El cliente JavaScript con `fetch`/`Promise` llega en
+un corte posterior; las APIs de servidor no existen en JavaScript.
 
 ## Problema
 
 Una aplicación necesita construir y validar URLs, cabeceras y mensajes HTTP y,
 cuando corre en C++, hacer peticiones reales con timeouts, límites explícitos y
 verificación TLS, o atender peticiones con un handler propio. `tinta` mantiene
-el núcleo de F11.A y añade un cliente mínimo y un servidor básico, verificables
-y sin magia: keep-alive secuencial con `Connection: close`, timeout idle y
-errores estables. No hay ninguna opción para desactivar la verificación del
-certificado
-ni del nombre, ni un callback C escondido en el servidor.
+el núcleo de F11.A y añade un cliente con pool keep-alive de sesión y un
+servidor básico, verificables y sin magia: reutilización acotada, timeout idle
+y errores estables. No hay ninguna opción para desactivar la verificación del
+certificado ni del nombre, ni un callback C escondido en el servidor.
 
 ## Uso del núcleo
 
@@ -130,6 +130,37 @@ cookie `Secure` solo se envía por https. No se implementa una lista de sufijos
 públicos: se rechazan dominios de una sola etiqueta y dominios no relacionados
 con el origen.
 
+## Pool de conexiones de sesión
+
+`ClientSession` conserva conexiones HTTP/1.1 ociosas y las reutiliza dentro de
+la misma sesión. El pool no es global: dos sesiones no comparten conexiones.
+`Client` sigue abriendo y cerrando una conexión por petición.
+
+```pengu
+invoke "std/io"
+invoke "tinta/cpp"
+
+main = ->
+  politica = tinta::pool_options().with_max_total(4).with_idle_timeout(15000)
+  mut sesion = tinta::client_session(tinta::client().with_base_url("http://127.0.0.1:8080"))
+  mut sesion = sesion.with_pool(politica)
+
+  primero = sesion.get("/get")
+  segundo = sesion.get("/get")
+  if segundo.is_ok()
+    io::println("status=#{segundo.value().status()}")
+  io::println("idle=#{sesion.idle_connections()}")
+  sesion.close()
+```
+
+Una conexión vuelve al pool solo si la respuesta no pide `Connection: close` y
+el cuerpo quedó completo (`Content-Length`, chunked o sin cuerpo). Un error de
+escritura, lectura o parseo la descarta. `max_idle_per_origin` (4 por defecto),
+`max_total` (8 por defecto) e `idle_timeout_ms` (30 s por defecto) acotan el
+pool. `with_pool_enabled(false)` desactiva la reutilización y vuelve al
+comportamiento de una conexión por petición. Cambiar de cliente, de jar o de
+política cierra el pool anterior antes de devolver la sesión nueva.
+
 ## Uso del servidor nativo
 
 ```pengu
@@ -179,9 +210,11 @@ En el monorepo, el ejemplo equivalente usa
 ```sh
 pengu run examples/client.pengu -- http://127.0.0.1:8080
 pengu run examples/client.pengu -- https://localhost:8443 ruta/a/ca.pem
+pengu run examples/client_pool.pengu -- http://127.0.0.1:8080
 pengu run examples/server.pengu -- 8080 8
 pengu run examples/server.pengu -- 0 8          # puerto efímero impreso
 pengu run benchmarks/client_bench.pengu -- http://127.0.0.1:8080 100
+pengu run benchmarks/pool_bench.pengu -- http://127.0.0.1:8080 100
 pengu run benchmarks/server_bench.pengu -- 0 500
 pengu run benchmarks/tls_bench.pengu -- https://localhost:8443 ruta/a/ca.pem 25
 ```
@@ -259,9 +292,9 @@ de F11.B en
 - `request(method, target, body)`, `send(request)`, `get(target)`,
   `post(target, body)`, `put(target, body)`, `patch(target, body)`,
   `delete(target)`, `head(target)` y `options(target)` devuelven `ClientResult`.
-- `close()` marca el cliente como cerrado e `is_closed()` lo consulta. No hay
-  recursos persistentes que liberar porque cada petición abre y cierra su
-  conexión.
+- `close()` marca el cliente como cerrado e `is_closed()` lo consulta. `Client`
+  no tiene recursos persistentes: cada petición abre y cierra su conexión. La
+  `ClientSession` sí libera su pool en `close()`.
 - `ClientResult`: `is_ok`, `is_err`, `value() -> Response` y `error()`.
   Un estado HTTP 4xx/5xx es una respuesta válida (`ClientResult.is_ok` es
   verdadero) con `Response.is_ok()` falso.
@@ -272,10 +305,20 @@ de F11.B en
   cuerpo; `HEAD` nunca lleva cuerpo. Al cambiar de origen se eliminan
   `Authorization`, `Proxy-Authorization` y `Cookie` de la petición siguiente.
 - `ClientSession`: `client_session(client)` o `client_session_with(client,
-  jar)` crean una sesión con un `CookieJar` propio. Sus peticiones son `mut`
-  porque guardan `Set-Cookie`; expone `cookies()`, `cookie_header(target)`,
-  `with_client`, `with_jar`, `add_cookie`, `remove_cookie`, `clear_cookies` y
-  `close`. Dos sesiones no comparten cookies. No hay jar global.
+  jar)` crean una sesión con un `CookieJar` y un pool propios. Sus peticiones
+  son `mut` porque guardan `Set-Cookie` y el pool; expone `cookies()`,
+  `cookie_header(target)`, `pool_options()`, `is_pool_enabled()`,
+  `idle_connections()`, `with_pool`, `with_pool_enabled`, `with_client`,
+  `with_jar`, `add_cookie`, `remove_cookie`, `clear_cookies` y `close`. Dos
+  sesiones no comparten cookies ni conexiones. No hay jar ni pool globales.
+  `with_client`, `with_jar`, `with_pool` y `with_pool_enabled` son `mut` y
+  cierran el pool anterior.
+- `PoolOptions`: `pool_options()` devuelve la política activa, 4 conexiones
+  ociosas por origen, 8 en total y 30 s de timeout idle. `with_enabled`,
+  `with_max_idle_per_origin`, `with_max_total` y `with_idle_timeout` construyen
+  variantes; `validate_pool_options` devuelve `invalid_limit` o
+  `invalid_timeout` para valores fuera de rango. El tipo y la validación son
+  portables; el pool con handles es solo C++.
 
 ### Servidor
 
@@ -313,8 +356,10 @@ de F11.B en
 
 ## Semántica HTTP/1.1
 
-- El cliente envía `HTTP/1.1`, `Host`, `Connection: close` y
-  `Content-Length`; abre una conexión por petición.
+- El cliente envía `HTTP/1.1`, `Host` y `Content-Length`. `Client` añade
+  `Connection: close` y abre una conexión por petición; `ClientSession` usa
+  `Connection: keep-alive` y reutiliza la conexión si la respuesta no pide
+  cerrarla.
 - Se admite una respuesta con `Content-Length`, `Transfer-Encoding: chunked` o
   delimitada por cierre ordenado. `HEAD`, `204` y `304` no tienen cuerpo.
 - Las respuestas chunked aceptan extensiones de chunk y trailers, exigen CRLF

@@ -5,8 +5,9 @@ en `pengu audit`; F11.B.1.2a usa sockets del sistema, F11.B.1.2b fija OpenSSL 3
 en `[binding.upstreams.openssl]` para el TLS cliente de `tinta`, F11.B.1.2c
 añade el shim POSIX `tinta_server.c`, F11.B.1.2d completa el parser HTTP/1.1
 (keep-alive y chunked), F11.B.2a añade redirects del cliente, F11.B.2b añade
-gzip/deflate y F11.B.2c añade cookies portables con sesión nativa; ninguno
-introduce un upstream nuevo.**
+gzip/deflate y F11.B.2c añade cookies portables con sesión nativa; F11.B.2d
+añade el pool de conexiones de `ClientSession` reutilizando los handles TCP/TLS
+existentes. Ninguno introduce un upstream nuevo.**
 Este documento define qué debe demostrar un binding de PenguScript antes de
 considerarse confiable. No sustituye a `docs/ffi.md`, que explica la mecánica
 de `.d.pengu`, `pengu bindgen` y el codegen; aquí se fija qué se puede
@@ -266,7 +267,11 @@ licencia `Zlib`, URL oficial y el SHA-256 real del tarball; se enlaza la zlib
 del sistema con `links = ["z"]` y no hay árbol vendorizado. F11.B.2c añade
 cookies portables (`Cookie`, `CookieJar`, `SameSite`, parser `Set-Cookie`) y
 `ClientSession` sobre el cliente C++; no introduce código nativo, upstream ni
-`.d.pengu` nuevos. El servidor no añade
+`.d.pengu` nuevos. F11.B.2d añade el pool de conexiones keep-alive de
+`ClientSession`: reutiliza handles ya abiertos de `tinta_tcp.c` y
+`tinta_tls.c`, los valida por generación y los cierra de forma idempotente. No
+expone punteros, `raw<T>` ni `unsafe`, no añade shims, upstreams ni `.d.pengu`,
+y no promete seguridad sobre el socket nativo. El servidor no añade
 ningún upstream externo: no hay TLS servidor, event loop ni pool. No se publica
 un checksum agregado ni se presenta la capa nativa como código puro. `NOTICE`,
 `licenses/openssl.txt` y `licenses/zlib.txt` conservan la atribución de cada

@@ -1,0 +1,209 @@
+realm tinta
+
+-- Pool de conexiones keep-alive del cliente HTTP/1.1 (F11.B.2d).
+--
+-- Es un pool **de sesión**: cada `ClientSession` posee su propio `ClientPool`.
+-- No hay pool global ni conexiones compartidas entre sesiones. El pool guarda
+-- handles opacos de `HttpStream` ya conectados, con una clave por esquema,
+-- host, puerto y configuración TLS relevante (CA y ALPN). Solo se conserva una
+-- conexión si la respuesta no pide `Connection: close` y el cuerpo se leyó
+-- completo con un framing conocido (`Content-Length`, chunked o sin cuerpo).
+--
+-- Los límites son explícitos: máximo de conexiones ociosas por origen, máximo
+-- total y plazo idle. Al liberar una conexión que no cabe se cierra en el acto;
+-- no se evicta una conexión viva para dejar sitio. Todas las operaciones
+-- cierran los handles que descartan: un error de E/S nunca devuelve al pool una
+-- conexión en estado dudoso.
+
+invoke "std/assert"
+invoke "std/int"
+invoke "std/time"
+invoke "std/vector"
+invoke "./pool_types"
+invoke "./tinta"
+invoke "./client_types"
+invoke "./tls_types"
+invoke "./stream"
+
+rune PoolEntry
+  _key: string
+  _handle: int64_t
+  _tls: bool
+  _idle_since_ms: int64_t
+
+  constructor(key: string, handle: int64_t, tls: bool, idle_since_ms: int64_t)
+    @_key = key
+    @_handle = handle
+    @_tls = tls
+    @_idle_since_ms = idle_since_ms
+
+enchanting PoolEntry
+  key = -> string
+    @_key
+
+  handle = -> int64_t
+    @_handle
+
+  is_tls = -> bool
+    @_tls
+
+  idle_since_ms = -> int64_t
+    @_idle_since_ms
+
+  -- Cierra el handle de esta entrada. Un identificador ya cerrado no es un
+  -- error nuevo: el recurso ya está libre.
+  mut close = -> HttpError?
+    mut stream = HttpStream(@_tls, @_handle, false)
+    cerrado = stream.close()
+    if cerrado.is_ok()
+      return none
+    if cerrado.error().kind() == HttpErrorKind::Closed
+      return none
+    cerrado.error()
+
+rune PoolLease
+  _handle: int64_t
+  _tls: bool
+  _from_pool: bool
+  _error: HttpError?
+
+  constructor(handle: int64_t, tls: bool, from_pool: bool, error: HttpError?)
+    @_handle = handle
+    @_tls = tls
+    @_from_pool = from_pool
+    @_error = error
+
+enchanting PoolLease
+  is_ok = -> bool
+    @_error.is_none()
+
+  is_err = -> bool
+    @_error.is_some()
+
+  -- Handle reutilizado; `0` significa que el llamador debe conectar.
+  handle = -> int64_t
+    @_handle
+
+  is_tls = -> bool
+    @_tls
+
+  from_pool = -> bool
+    @_from_pool
+
+  error = -> HttpError
+    if @_error.is_none()
+      assert::fail("PoolLease::error sobre un valor")
+    @_error.value()
+
+-- Clave estable de origen. El TLS solo forma parte de la clave cuando el
+-- esquema es https; CA y ALPN se incluyen con su longitud para que no puedan
+-- colisionar entre sí.
+pool_key = (url: Url, tls: TlsOptions) -> string
+  if url.scheme() == "https"
+    ca = tls.ca_file()
+    alpn = tls.alpn()
+    "https|#{url.host_name()}|#{url.port()}|#{#ca}:#{ca}|#{#alpn}:#{alpn}"
+  else
+    "http|#{url.host_name()}|#{url.port()}"
+
+rune ClientPool
+  _options: PoolOptions
+  _entries: vector<PoolEntry>
+
+  constructor(options: PoolOptions = default_pool_options(), entries: vector<PoolEntry> = vector<PoolEntry>[])
+    @_options = options
+    @_entries = entries
+
+enchanting ClientPool
+  options = -> PoolOptions
+    @_options
+
+  idle_connections = -> size_t
+    #@_entries
+
+  -- Cierra un handle recién liberado que no cabe en el pool.
+  mut close_handle = (tls: bool, handle: int64_t) -> HttpError?
+    mut stream = HttpStream(tls, handle, false)
+    cerrado = stream.close()
+    if cerrado.is_ok()
+      return none
+    if cerrado.error().kind() == HttpErrorKind::Closed
+      return none
+    cerrado.error()
+
+  -- Descarta las conexiones cuyo plazo idle venció. Devuelve el primer error
+  -- de cierre, pero sigue cerrando y vaciando el resto: una entrada caducada
+  -- nunca permanece en el pool.
+  mut prune = (ahora_ms: int64_t) -> HttpError?
+    limite = int64_t::from(@_options.idle_timeout_ms())
+    mut vivos = vector<PoolEntry>[]
+    mut fallo: HttpError? = none
+    for mut entrada in @_entries
+      if ahora_ms - entrada.idle_since_ms() > limite
+        error_cierre = entrada.close()
+        if fallo.is_none() and error_cierre.is_some()
+          fallo = error_cierre
+      else
+        vivos.push(entrada)
+    @_entries = vivos
+    fallo
+
+  -- Retira una conexión ociosa compatible. Si no existe, el llamador conecta
+  -- una nueva. Se prefiere la entrada más reciente (LIFO).
+  mut acquire = (key: string, tls: bool, ahora_ms: int64_t) -> PoolLease
+    fallo = @.prune(ahora_ms)
+    if fallo.is_some()
+      return PoolLease(0, tls, false, fallo)
+    mut indice = -1
+    mut i = 0
+    while i < int::try_from(#@_entries).value_or(0)
+      if @_entries[i].key() == key
+        indice = i
+      i += 1
+    if indice < 0
+      return PoolLease(0, tls, false, none)
+    entrada = @_entries[indice]
+    mut resto = vector<PoolEntry>[]
+    i = 0
+    while i < int::try_from(#@_entries).value_or(0)
+      if i != indice
+        resto.push(@_entries[i])
+      i += 1
+    @_entries = resto
+    PoolLease(entrada.handle(), entrada.is_tls(), true, none)
+
+  -- Devuelve una conexión al pool si queda dentro de los límites y el plazo
+  -- idle. Si no cabe, la cierra en el acto y devuelve el error de cierre.
+  mut release = (key: string, tls: bool, handle: int64_t, ahora_ms: int64_t) -> HttpError?
+    fallo = @.prune(ahora_ms)
+    if fallo.is_some()
+      error_nuevo = @.close_handle(tls, handle)
+      if error_nuevo.is_some()
+        return error_nuevo
+      return fallo
+    if int::try_from(#@_entries).value_or(0) >= @_options.max_total()
+      return @.close_handle(tls, handle)
+    mut por_origen = 0
+    for entrada in @_entries
+      if entrada.key() == key
+        por_origen += 1
+    if por_origen >= @_options.max_idle_per_origin()
+      return @.close_handle(tls, handle)
+    mut nuevas = @_entries
+    nuevas.push(PoolEntry(key, handle, tls, ahora_ms))
+    @_entries = nuevas
+    none
+
+  -- Cierra todas las conexiones ociosas. Es idempotente y deja el pool vacío
+  -- aunque algún cierre devuelva un error.
+  mut close = -> HttpError?
+    mut fallo: HttpError? = none
+    for mut entrada in @_entries
+      error_cierre = entrada.close()
+      if fallo.is_none() and error_cierre.is_some()
+        fallo = error_cierre
+    @_entries = vector<PoolEntry>[]
+    fallo
+
+pool_new = (options: PoolOptions) -> ClientPool
+  ClientPool(options, vector<PoolEntry>[])
