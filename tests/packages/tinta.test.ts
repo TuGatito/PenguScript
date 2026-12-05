@@ -1,5 +1,6 @@
-// F11.A.1: `tinta` compila, ejecuta su suite en C++ y JavaScript, mantiene la
-// paridad del ejemplo y pasa la auditoría sin código nativo ni red.
+// F11.A.1 / F11.B.1.2a: `tinta` compila, ejecuta su suite en C++ y
+// JavaScript, mantiene la paridad del ejemplo, pasa la auditoría y declara una
+// capa nativa mínima sin inventar upstreams.
 
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
@@ -21,11 +22,11 @@ function run(args: readonly string[], cwd: string): { status: number | null; std
   return { status: result.status, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
 }
 
-describe("tinta (F11.A.1)", () => {
+describe("tinta (F11.A.1 / F11.B.1.2a)", () => {
   test("ejecuta la suite PenguScript del paquete en C++ y JavaScript", () => {
     const cpp = run(["test", "."], package_root);
     expect(cpp.stderr).toBe("");
-    expect(cpp.stdout).toContain("1 pass / 0 fail");
+    expect(cpp.stdout).toContain("2 pass / 0 fail");
     expect(cpp.status).toBe(0);
 
     const js = run(["run", "--target", "js", "tests/tinta.test.pengu"], package_root);
@@ -48,12 +49,14 @@ describe("tinta (F11.A.1)", () => {
     expect(js.stdout).toBe(cpp.stdout);
   }, 240000);
 
-  test("es un paquete puro, sin red ni código nativo, y la auditoría está limpia", () => {
+  test("es un paquete híbrido con shim nativo, sin upstream inventado, y la auditoría está limpia", () => {
     const manifest = readFileSync(join(package_root, "pengu.toml"), "utf8");
-    expect(manifest).toContain('kind = "pengu"');
-    for (const forbidden of ["[native]", "[binding]", "c_sources", "static_libs", "shared_libs", "[dependencies"]) {
-      expect(manifest).not.toContain(forbidden);
-    }
+    expect(manifest).toContain('kind = "hybrid"');
+    expect(manifest).toContain("[targets.cpp]");
+    expect(manifest).toContain("[targets.js]");
+    expect(manifest).toContain("[native]");
+    expect(manifest).toContain("native/src/tinta_tcp.c");
+    expect(manifest).not.toContain("[binding");
 
     const sources = ["base", "types", "headers", "url_support", "url", "body", "message", "tinta"];
     for (const name of sources) {
@@ -63,7 +66,7 @@ describe("tinta (F11.A.1)", () => {
         expect(line).not.toContain("raw<");
         expect(line).not.toContain("extern ");
         expect(line).not.toContain("unsafe");
-        for (const forbidden of ["socket", "connect(", "listen(", "accept(", "Tls", "tls_"]) {
+        for (const forbidden of ["socket", "connect(", "listen(", "accept(", "TlsStream"]) {
           expect(line).not.toContain(forbidden);
         }
       }
@@ -73,6 +76,7 @@ describe("tinta (F11.A.1)", () => {
       expect(existsSync(join(package_root, artifact))).toBe(true);
     }
     expect(existsSync(join(package_root, "examples", "demo.pengu"))).toBe(true);
+    expect(existsSync(join(package_root, "examples", "client.pengu"))).toBe(true);
     expect(readFileSync(join(package_root, "docs", "api.md"), "utf8")).toContain("Generado por pengu doc");
 
     const audit = run(["audit"], package_root);

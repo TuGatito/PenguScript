@@ -4,6 +4,44 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 11.B.1.2a: cliente HTTP/1.1 nativo
+
+- **`tinta` híbrida y cliente nativo**: `packages/tinta` pasa a
+  `kind = "hybrid"` con núcleo portable (`src/tinta.pengu`), capa C++
+  (`src/cpp.pengu`) y capa JS (`src/js.pengu`). La API de F11.A se conserva;
+  `Response` añade `header`, `text`, `bytes`, `json`, `is_ok` y `error`. El
+  cliente C++ expone `client`, `with_base_url`, `with_header`, `with_headers`,
+  `with_timeout`, `with_max_body`, `with_max_header`, `request`, `send`,
+  `get/post/put/patch/delete/head/options` y `close`.
+- **Shim TCP POSIX**: `native/include/tinta_tcp.h` y
+  `native/src/tinta_tcp.c` ofrecen `connect`, `read`, `write` y `close` con
+  timeouts de conexión/lectura/escritura, handles opacos validados por
+  generación y errores estables. No hay TLS, event loop, DNS asíncrono ni
+  servidor. El manifiesto declara `[native]` y no declara `[binding]` porque
+  solo usa sockets del sistema; no se inventan checksums ni upstreams.
+- **HTTP/1.1**: línea de estado, cabeceras, `Content-Length` y cuerpo; cuerpo
+  delimitado por cierre ordenado; `HEAD`, `204` y `304` sin cuerpo;
+  `Transfer-Encoding: chunked` rechazado con error explícito. Límites por
+  defecto de 64 KiB de cabeceras, 16 MiB de cuerpo y 30 s por operación. Sin
+  redirects, cookies, proxy, compresión, pooling, keep-alive, HTTP/2 ni HTTP/3.
+- **`umbral` híbrido**: `packages/umbral` pasa a `kind = "hybrid"` porque
+  depende de `tinta` híbrida. Conserva el router portable, no declara
+  `[native]` ni upstreams y sus capas `cpp`/`js` son reexports del núcleo hasta
+  que el servidor de `tinta` llegue en B.1.2c.
+- **Tests**: nueva suite de integración local en
+  `tests/packages/tinta_client.test.ts` con servidor HTTP/1.1 de fixture:
+  GET, POST con cuerpo textual y binario, cabeceras repetidas, estados no 2xx,
+  timeout, conexión rechazada, límite de cuerpo/cabeceras, respuesta
+  malformada, chunked rechazado, `HEAD`, `OPTIONS`, cierre ordenado, redirect
+  no seguido, URL relativa, `https` rechazado, configuración inválida y cierre
+  del cliente. Se añaden pruebas de auditoría, bindgen `--check`, compilación
+  del shim con `-Wall -Wextra -Werror` y ABI de los structs de estado.
+- **Documentación**: README de `tinta` y `umbral`, `docs/libraries.md`,
+  `docs/bindings.md`, `docs/packages.md`, `docs/javascript.md`, API generada,
+  ejemplo `examples/client.pengu` y benchmark
+  `benchmarks/client_bench.pengu`. No se implementan B.1.2b (TLS), B.1.2c
+  (servidor), B.2 ni B.3.
+
 ## Fase 11.B.1.1: metadata multi-upstream
 
 - **F11.B.1.1 — manifiesto y auditoría**: `src/project/manifest.ts` acepta

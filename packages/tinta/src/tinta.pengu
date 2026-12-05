@@ -1,10 +1,15 @@
 realm tinta
 
--- API pública de `tinta`: núcleo HTTP puro de F11.A.
+-- API pública portable de `tinta`.
 --
--- El paquete no declara `[native]`, no expone `unsafe`, `raw<T>` ni `extern`
--- y no contiene sockets, TLS, DNS, wire HTTP, servidor ni E/S. Solo construye
--- y valida mensajes HTTP en memoria; el transporte pertenece a F11.B.
+-- F11.A entrega el núcleo HTTP en memoria: `Method`, `Url`, `Headers`, `Body`,
+-- `Request`, `Response` y errores. F11.B.1.2a añade el cliente HTTP/1.1 nativo
+-- en la capa C++ (`src/cpp.pengu`); este núcleo no importa `extern`, `link`,
+-- `meld` ni `std/js/*`, así que sigue compilando con `--target js`.
+--
+-- El cliente nativo es solo C++ y no implementa TLS, servidor, HTTP/2 ni
+-- HTTP/3. Los consumidores piden explícitamente `invoke "tinta/cpp"` para
+-- usar `Client`.
 
 invoke "./types"
 invoke "./url"

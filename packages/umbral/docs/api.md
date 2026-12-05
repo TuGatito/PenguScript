@@ -2,11 +2,11 @@
 
 # API de `umbral`
 
-Routing y middleware puros sobre tinta, sin red ni hilos
+Routing y middleware sobre tinta, sin red ni hilos en el núcleo
 
 - **Versión:** `0.1.0`
 - **Tipo:** `lib`
-- **Kind:** `pengu`
+- **Kind:** `hybrid`
 - **Entrada:** `src/umbral.pengu`
 - **Licencia:** `MIT`
 
@@ -74,6 +74,18 @@ Realm: `umbral`.
 - `enchanting Params` — `get(nombre: string) -> string?`, `get_all(nombre: string) -> vector<string>`, `has(nombre: string) -> bool`, `keys() -> vector<string>`, `len() -> size_t`, `items() -> vector<Param>`
 - `enchanting Context` — `request() -> tinta::Request`, `method() -> tinta::Method`, `path() -> string`, `param(nombre: string) -> string?`, `query(nombre: string) -> string?`, `params() -> Params`, `query_params() -> Params`, `allowed() -> vector<tinta::Method>`, `json(texto: string) -> tinta::Response`, `text(texto: string) -> tinta::Response`, `html(texto: string) -> tinta::Response`, `redirect(destino: string, status: int = 302) -> tinta::Response`, `status(codigo: int) -> tinta::ResponseResult`, `with_header(nombre: string, valor: string) -> tinta::ResponseResult`
 - `enchanting MiddlewareDecision` — `name() -> string`
+
+## `src/cpp.pengu`
+
+Realm: `umbral_cpp`.
+
+Sin símbolos públicos.
+
+## `src/js.pengu`
+
+Realm: `umbral_js`.
+
+Sin símbolos públicos.
 
 ## `src/route.pengu`
 

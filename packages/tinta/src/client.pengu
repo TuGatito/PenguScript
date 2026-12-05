@@ -1,0 +1,147 @@
+realm tinta
+
+-- Cliente HTTP/1.1 nativo de `tinta` (B.1.2a).
+--
+-- Es bloqueante y solo C++: no hay TLS, redirects, cookies, proxy, pooling,
+-- chunked ni servidor. Cada petición abre una conexión TCP, envía
+-- `Connection: close`, lee la respuesta completa y la cierra. La API pública
+-- no expone `unsafe`, `raw<T>` ni `extern`.
+
+invoke "std/assert"
+invoke "std/string"
+invoke "./tinta"
+invoke "./client_types"
+invoke "./client_support"
+
+const DEFAULT_TIMEOUT_MS = 30000
+const DEFAULT_MAX_BODY = 16777216
+const DEFAULT_MAX_HEADER = 65536
+
+rune Client
+  _base: Url?
+  _headers: Headers
+  _timeout_ms: int
+  _max_body: size_t
+  _max_header: size_t
+  _error: HttpError?
+  _closed: bool
+
+  constructor(base: Url?, headers: Headers, timeout_ms: int, max_body: size_t, max_header: size_t, error: HttpError?, closed: bool)
+    @_base = base
+    @_headers = headers
+    @_timeout_ms = timeout_ms
+    @_max_body = max_body
+    @_max_header = max_header
+    @_error = error
+    @_closed = closed
+
+enchanting Client
+  base_url = -> string
+    if @_base.is_none()
+      return ""
+    @_base.value().to_string()
+
+  timeout_ms = -> int
+    @_timeout_ms
+
+  max_body = -> size_t
+    @_max_body
+
+  max_header = -> size_t
+    @_max_header
+
+  is_closed = -> bool
+    @_closed
+
+  -- Fija una URL base absoluta. Una URL inválida no lanza: queda como error
+  -- de configuración y la primera petición lo devuelve.
+  with_base_url = (texto: string) -> Client
+    resultado = url_parse(texto)
+    if resultado.is_err()
+      return Client( none, @_headers, @_timeout_ms, @_max_body, @_max_header, resultado.error(), @_closed)
+    Client(resultado.value(), @_headers, @_timeout_ms, @_max_body, @_max_header, @_error, @_closed)
+
+  with_header = (nombre: string, valor: string) -> Client
+    mut cabeceras = @_headers
+    resultado = cabeceras.add(nombre, valor)
+    if resultado.is_err()
+      return Client(@_base, cabeceras, @_timeout_ms, @_max_body, @_max_header, resultado.error(), @_closed)
+    Client(@_base, cabeceras, @_timeout_ms, @_max_body, @_max_header, @_error, @_closed)
+
+  with_headers = (cabeceras: Headers) -> Client
+    Client(@_base, cabeceras, @_timeout_ms, @_max_body, @_max_header, @_error, @_closed)
+
+  -- Aplica el mismo plazo a conexión, lectura y escritura. El máximo es 10
+  -- minutos para que un error de configuración no quede oculto.
+  with_timeout = (milisegundos: int) -> Client
+    if milisegundos <= 0 or milisegundos > 600000
+      error = HttpError(HttpErrorKind::InvalidTimeout, "el timeout debe estar entre 1 y 600000 ms", "#{milisegundos}")
+      return Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, error, @_closed)
+    Client(@_base, @_headers, milisegundos, @_max_body, @_max_header, @_error, @_closed)
+
+  with_max_body = (bytes: size_t) -> Client
+    if bytes == 0
+      error = HttpError(HttpErrorKind::InvalidLimit, "el límite de cuerpo debe ser mayor que cero", "0")
+      return Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, error, @_closed)
+    Client(@_base, @_headers, @_timeout_ms, bytes, @_max_header, @_error, @_closed)
+
+  with_max_header = (bytes: size_t) -> Client
+    if bytes == 0
+      error = HttpError(HttpErrorKind::InvalidLimit, "el límite de cabeceras debe ser mayor que cero", "0")
+      return Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, error, @_closed)
+    Client(@_base, @_headers, @_timeout_ms, @_max_body, bytes, @_error, @_closed)
+
+  mut close = -> void
+    @_closed = true
+
+  resolve_target = (target: string) -> UrlResult
+    if target.contains("://")
+      return url_parse(target)
+    if @_base.is_none()
+      return err_url(HttpError(HttpErrorKind::RelativeUrl, "la petición necesita una URL absoluta o una base configurada", target))
+    url_join(@_base.value(), target)
+
+  -- Petición con método explícito. `target` puede ser absoluto o relativo a
+  -- la base del cliente.
+  request = (metodo: Method, target: string, cuerpo: Body) -> ClientResult
+    if @_closed
+      return client_error(HttpErrorKind::Closed, "el cliente ya está cerrado", "")
+    if @_error.is_some()
+      return ClientResult( none, @_error.value())
+    resuelta = @.resolve_target(target)
+    if resuelta.is_err()
+      return ClientResult( none, resuelta.error())
+    http_exchange(metodo, resuelta.value(), @_headers, headers_new(), cuerpo, @_timeout_ms, @_max_body, @_max_header)
+
+  -- Envía una `Request` ya construida. Sus cabeceras se suman a las del
+  -- cliente; las de la petición van después.
+  send = (pedido: Request) -> ClientResult
+    if @_closed
+      return client_error(HttpErrorKind::Closed, "el cliente ya está cerrado", "")
+    if @_error.is_some()
+      return ClientResult( none, @_error.value())
+    http_exchange(pedido.method(), pedido.url(), @_headers, pedido.headers(), pedido.body(), @_timeout_ms, @_max_body, @_max_header)
+
+  get = (target: string) -> ClientResult
+    @.request(Method::Get, target, empty_body())
+
+  post = (target: string, cuerpo: Body) -> ClientResult
+    @.request(Method::Post, target, cuerpo)
+
+  put = (target: string, cuerpo: Body) -> ClientResult
+    @.request(Method::Put, target, cuerpo)
+
+  patch = (target: string, cuerpo: Body) -> ClientResult
+    @.request(Method::Patch, target, cuerpo)
+
+  delete = (target: string) -> ClientResult
+    @.request(Method::Delete, target, empty_body())
+
+  head = (target: string) -> ClientResult
+    @.request(Method::Head, target, empty_body())
+
+  options = (target: string) -> ClientResult
+    @.request(Method::Options, target, empty_body())
+
+client = -> Client
+  Client( none, headers_new(), DEFAULT_TIMEOUT_MS, size_t::from(DEFAULT_MAX_BODY), size_t::from(DEFAULT_MAX_HEADER), none, false)

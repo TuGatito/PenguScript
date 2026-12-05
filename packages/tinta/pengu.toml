@@ -1,8 +1,21 @@
 [package]
 name = "tinta"
-version = "0.1.0"
+version = "0.2.0"
 type = "lib"
-kind = "pengu"
+kind = "hybrid"
 entry = "src/tinta.pengu"
-description = "Núcleo HTTP puro: métodos, URLs, cabeceras, cuerpos y mensajes en PenguScript"
+description = "HTTP de PenguScript: núcleo portable y cliente HTTP/1.1 nativo sin TLS en B.1.2a"
 license = "MIT"
+
+[targets.cpp]
+entry = "src/cpp.pengu"
+
+[targets.js]
+entry = "src/js.pengu"
+
+[native]
+include_dirs = ["native/include"]
+c_sources = ["native/src/tinta_tcp.c"]
+
+[native.linux]
+links = ["pthread"]

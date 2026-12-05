@@ -69,11 +69,13 @@ rune Response
   _status: int
   _headers: Headers
   _body: Body
+  _error: HttpError?
 
-  constructor(status: int, headers: Headers, body: Body)
+  constructor(status: int, headers: Headers, body: Body, error: HttpError?)
     @_status = status
     @_headers = headers
     @_body = body
+    @_error = error
 
 rune ResponseResult
   _response: Response?
@@ -102,10 +104,10 @@ enchanting ResponseResult
 
 enchanting Response
   with_headers = (cabeceras: Headers) -> Response
-    Response(@_status, cabeceras, @_body)
+    Response(@_status, cabeceras, @_body, @_error)
 
   with_body = (cuerpo: Body) -> Response
-    Response(@_status, @_headers, cuerpo)
+    Response(@_status, @_headers, cuerpo, @_error)
 
   status = -> int
     @_status
@@ -115,6 +117,47 @@ enchanting Response
 
   body = -> Body
     @_body
+
+  -- Primer valor de una cabecera, sin distinguir mayúsculas.
+  header = (nombre: string) -> string?
+    @_headers.get(nombre)
+
+  -- Texto del cuerpo. Un cuerpo `Bytes` se decodifica como UTF-8; si no es
+  -- válido devuelve `none` en lugar de inventar caracteres.
+  text = -> string?
+    directo = body_as_text(@_body)
+    if directo.is_some()
+      return directo
+    datos = body_as_bytes(@_body)
+    if datos.is_none()
+      return none
+    body_bytes_text(datos.value())
+
+  -- Bytes del cuerpo; vacío si el cuerpo está vacío.
+  bytes = -> vector<uint8_t>
+    datos = body_as_bytes(@_body)
+    if datos.is_none()
+      return vector<uint8_t>[]
+    datos.value()
+
+  -- Texto JSON sin parsear. Solo devuelve algo si el cuerpo es `Json` o si
+  -- `Content-Type` contiene `json`; `tinta` no depende de `bruma`.
+  json = -> string?
+    if body_type_name(@_body) == "json"
+      return body_as_text(@_body)
+    tipo = @.header("content-type")
+    if tipo.is_some() and tipo.value().to_lower().contains("json")
+      return @.text()
+    none
+
+  -- Una respuesta de transporte correcto es `is_ok` solo con estado 2xx.
+  is_ok = -> bool
+    @_error.is_none() and @_status >= 200 and @_status <= 299
+
+  -- Error de transporte asociado, si el cliente no pudo completar la
+  -- petición. Una respuesta HTTP 4xx/5xx no es un error de transporte.
+  error = -> HttpError?
+    @_error
 
   reason = -> string
     if @_status == 200
@@ -180,11 +223,11 @@ request_with_header = (base: Request, nombre: string, valor: string) -> RequestR
 response_new = (status: int) -> ResponseResult
   if status < 100 or status > 599
     return ResponseResult( none, HttpError(HttpErrorKind::InvalidStatus, "el estado HTTP debe estar entre 100 y 599", "#{status}"))
-  ResponseResult(Response(status, headers_new(), Body::Empty), none)
+  ResponseResult(Response(status, headers_new(), Body::Empty, none), none)
 
 response_with_header = (base: Response, nombre: string, valor: string) -> ResponseResult
   mut cabeceras = base.headers()
   resultado = cabeceras.set(nombre, valor)
   if resultado.is_err()
     return ResponseResult( none, resultado.error())
-  ResponseResult(Response(base.status(), cabeceras, base.body()), none)
+  ResponseResult(Response(base.status(), cabeceras, base.body(), base.error()), none)

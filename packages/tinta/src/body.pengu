@@ -61,6 +61,13 @@ body_as_bytes = (cuerpo: Body) -> vector<uint8_t>?
     else
       none
 
+-- Decodifica bytes como UTF-8 estricto. Devuelve `none` si no es válido.
+body_bytes_text = (datos: vector<uint8_t>) -> string?
+  mut salida = vector<byte>[]
+  for valor in datos
+    salida.push(byte::try_from(int::try_from(valor).value_or(0)).value())
+  encoding::from_bytes(salida)
+
 body_content_type = (cuerpo: Body) -> string
   match cuerpo
     when Empty then ""

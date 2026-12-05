@@ -1,19 +1,25 @@
 # tinta
 
-HTTP en **PenguScript puro**. `tinta` es la familia oficial de HTTP de F11: en
-F11.A aporta el núcleo de mensajes (`Method`, `Url`, `Headers`, `Body`,
-`Request`, `Response`) sin sockets, TLS, DNS, parser de wire, servidor ni E/S.
-No declara `[native]`, no expone `unsafe`, `raw<T>` ni `extern` y no depende de
-ningún binding. El transporte real pertenece a F11.B.
+HTTP en **PenguScript**. `tinta` es una sola librería con dos capas explícitas:
+
+- **Núcleo portable** (`kind = "hybrid"`, entrada `src/tinta.pengu`): `Method`,
+  `Url`, `Headers`, `Body`, `Request`, `Response` y errores. Compila en C++ y
+  JavaScript, no importa `extern`, `link`, `meld` ni `std/js/*`.
+- **Cliente HTTP/1.1 nativo** (`src/cpp.pengu`): cliente bloqueante sobre un
+  shim TCP POSIX. Solo C++.
+
+Este corte es **F11.B.1.2a**. Implementa HTTP/1.1 en claro, sin TLS, servidor,
+HTTP/2, HTTP/3, redirects automáticos, cookies, proxy, pooling ni chunked. La
+API de servidor y el cliente JavaScript llegan en cortes posteriores.
 
 ## Problema
 
-Una aplicación necesita construir y validar URLs, cabeceras y mensajes HTTP
-antes de tener un cliente o un servidor. `tinta` ofrece esos tipos con errores
-explícitos, validación de CR/LF y paridad C++/JavaScript, para que el routing y
-la lógica HTTP se puedan probar sin red.
+Una aplicación necesita construir y validar URLs, cabeceras y mensajes HTTP y,
+cuando corre en C++, hacer peticiones reales con timeouts y límites explícitos.
+`tinta` mantiene el núcleo de F11.A y añade un cliente mínimo, verificable y sin
+magia: una conexión por petición, `Connection: close` y errores estables.
 
-## Uso
+## Uso del núcleo
 
 ```pengu
 invoke "std/vector"
@@ -32,21 +38,55 @@ main = ->
   response = response.with_body(tinta::text_body("hola"))
 ```
 
-El ejemplo completo está en [`examples/demo.pengu`](examples/demo.pengu). Se
-ejecuta con:
+## Uso del cliente nativo
+
+```pengu
+invoke "std/io"
+invoke "tinta/cpp"
+
+main = ->
+  cliente = tinta::client().with_base_url("http://127.0.0.1:8080").with_timeout(5000)
+
+  respuesta = cliente.get("/get")
+  if respuesta.is_err()
+    io::println("error=#{respuesta.error().kind().name()}")
+  else
+    ok = respuesta.value()
+    io::println("status=#{ok.status()}")
+    io::println("body=#{ok.text().value_or("")}")
+
+  eco = cliente.post("/echo", tinta::text_body("hola"))
+  if eco.is_ok()
+    io::println("echo=#{eco.value().text().value_or("")}")
+```
+
+En el monorepo, el ejemplo equivalente usa
+`invoke "../src/cpp"` desde `packages/tinta/examples/client.pengu`:
+
+```sh
+pengu run examples/client.pengu -- http://127.0.0.1:8080
+pengu run benchmarks/client_bench.pengu -- http://127.0.0.1:8080 100
+```
+
+El ejemplo completo sin red está en
+[`examples/demo.pengu`](examples/demo.pengu). Se ejecuta con:
 
 ```sh
 pengu run examples/demo.pengu
 pengu run --target js examples/demo.pengu
 ```
 
-La salida es determinista y coincide en C++ y JavaScript.
+La salida del núcleo es determinista y coincide en C++ y JavaScript.
 
 ## API
 
-El contrato de F11.A está en
-[`docs/libraries.md`](../../docs/libraries.md#103-tinta--núcleo-http-puro). La
-referencia generada con `pengu doc` está en [`docs/api.md`](docs/api.md).
+La referencia generada con `pengu doc` está en [`docs/api.md`](docs/api.md).
+El contrato de F11.A sigue en
+[`docs/libraries.md`](../../docs/libraries.md#103-tinta--núcleo-http-puro) y el
+de F11.B en
+[`docs/libraries.md`](../../docs/libraries.md#1011-fase-11b--contrato-de-tinta-completa).
+
+### Núcleo
 
 - `Method`: `Get`, `Post`, `Put`, `Patch`, `Delete`, `Head`, `Options`, con
   `name()`, `is_safe()`, `is_idempotent()` y `method_from_text(texto)`.
@@ -58,71 +98,75 @@ referencia generada con `pengu doc` está en [`docs/api.md`](docs/api.md).
   `HeaderResult`.
 - `Body`: `Empty`, `Text`, `Bytes` y `Json`. Los accesos son funciones libres
   `body_type_name`, `body_is_blank`, `body_is_empty`, `body_len`,
-  `body_as_text`, `body_as_bytes` y `body_content_type`.
+  `body_as_text`, `body_as_bytes`, `body_bytes_text` y `body_content_type`.
 - `Request`: `request_new`, `request_with_header`, `with_headers`,
   `with_body`, `method`, `url`, `headers` y `body`.
 - `Response`: `response_new`, `response_with_header`, `with_headers`,
-  `with_body`, `status`, `headers`, `body` y `reason`.
-- `HttpErrorKind` / `HttpError`: `invalid_url`, `unsupported_scheme`,
-  `relative_url`, `invalid_host`, `invalid_port`, `invalid_path`,
-  `invalid_escape`, `invalid_header_name`, `invalid_header_value`,
-  `invalid_status` e `invalid_request`.
-- Resultados concretos: `UrlResult`, `HeaderResult`, `RequestResult` y
-  `ResponseResult`, con `is_ok`, `is_err`, `value`/`error`.
+  `with_body`, `status`, `headers`, `header`, `body`, `text`, `bytes`, `json`,
+  `is_ok`, `error` y `reason`. `json` devuelve texto sin parsear; no hay
+  dependencia de `bruma`.
+- `HttpErrorKind` / `HttpError`: además de los errores de F11.A, el cliente usa
+  `invalid_response`, `invalid_timeout`, `invalid_limit`, `tls_unsupported`,
+  `connection_refused`, `dns_failure`, `connect_failed`, `timeout`, `closed`,
+  `io_failure`, `body_too_large`, `header_too_large` y `chunked_unsupported`.
 
-### Diferencias de forma respecto al contrato F11.A.0
+### Cliente
 
-El codegen actual obliga a tres ajustes que no cambian la semántica:
+- `client() -> Client` crea un cliente sin base, timeout de 30 s, cuerpo máximo
+  de 16 MiB y cabeceras máximas de 64 KiB.
+- `with_base_url(texto)`, `with_header(nombre, valor)`, `with_headers(headers)`,
+  `with_timeout(ms)`, `with_max_body(bytes)` y `with_max_header(bytes)`
+  devuelven un cliente nuevo; no mutan el original.
+- `request(method, target, body)`, `send(request)`, `get(target)`,
+  `post(target, body)`, `put(target, body)`, `patch(target, body)`,
+  `delete(target)`, `head(target)` y `options(target)` devuelven `ClientResult`.
+- `close()` marca el cliente como cerrado e `is_closed()` lo consulta. No hay
+  recursos persistentes que liberar porque cada petición abre y cierra su
+  conexión.
+- `ClientResult`: `is_ok`, `is_err`, `value() -> Response` y `error()`.
+  Un estado HTTP 4xx/5xx es una respuesta válida (`ClientResult.is_ok` es
+  verdadero) con `Response.is_ok()` falso.
 
-- Los constructores estáticos de un rune no se resuelven como métodos. Por eso
-  `Url::parse` es `url_parse`, `Url::join` es `url_join`, `Headers::new` es
-  `headers_new`, `Request::new` es `request_new` y `Response::new` es
-  `response_new`. `with_header` se expone como `request_with_header` y
-  `response_with_header` porque los resultados necesitan el tipo completo antes
-  de los métodos.
-- `host` es una palabra clave del lenguaje (`host` para APIs del navegador);
-  el acceso al host de una URL se llama `host_name`.
-- Los métodos de un omen algebraico con retorno opcional se emitían con un
-  alias sin retorno en JavaScript. `Body` expone sus accesos como funciones
-  libres (`body_len`, `body_as_text`, etc.) para mantener paridad exacta.
+## Semántica HTTP/1.1
 
-### URLs
+- Se envía `HTTP/1.1`, `Host`, `Connection: close` y `Content-Length`.
+- Se admite una respuesta con `Content-Length` o delimitada por cierre
+  ordenado. `HEAD`, `204` y `304` no tienen cuerpo.
+- `Transfer-Encoding: chunked` se rechaza con `chunked_unsupported`; no se
+  implementa en este corte.
+- Las líneas de estado deben ser `HTTP/1.1 <código>` con un código 200–599.
+  Las cabeceras deben usar `CRLF`, tener `:` y pasar la validación de nombre y
+  valor del núcleo.
+- No se siguen redirects: una `302` se devuelve tal cual. No hay cookies,
+  proxy, compresión, autenticación ni reintentos.
 
-- Solo se aceptan URLs absolutas `http://` y `https://`. Una referencia
-  relativa es `relative_url`; se resuelve con `url_join`.
-- El puerto efectivo es 80 para `http` y 443 para `https`. `port()` devuelve el
-  efectivo y `explicit_port()` solo el escrito.
-- Se admiten nombres DNS, IPv4 e IPv6 entre corchetes. `to_string` normaliza el
-  esquema y el host a minúsculas y omite el puerto por defecto.
-- `url_encode` aplica porcentaje RFC 3986 sobre bytes UTF-8 (`%20` para el
-  espacio, hexadecimal en mayúsculas). `url_decode` valida las secuencias y
-  rechaza `%` truncado, no hexadecimal o que no forme UTF-8.
+## Frontera nativa
 
-### Cabeceras
+El shim `native/src/tinta_tcp.c` usa sockets POSIX (`getaddrinfo`, `connect`,
+`poll`, `recv`, `send`, `close`). Ofrece `connect`, `read`, `write` y `close`
+con timeouts de conexión/lectura/escritura y errores estables. Los sockets se
+identifican con handles opacos validados por una tabla con generación; un
+handle inventado devuelve `closed` y no se desreferencia.
 
-- Los nombres son case-insensitive y se normalizan a minúsculas. Los valores
-  conservan su texto y pueden repetirse.
-- `set` reemplaza todos los valores de un nombre; `add` añade uno nuevo.
-- Se rechazan nombres fuera del token HTTP y valores con CR, LF, NUL u otros
-  controles (salvo tab). El error no modifica la colección.
-
-### Cuerpos y mensajes
-
-- `Json` no parsea ni serializa: recibe texto ya construido. Usa `bruma` si
-  necesitas producir el documento.
-- `Response::new` exige un estado entre 100 y 599.
-- `with_header` devuelve un mensaje nuevo; no muta el original.
+- No hay TLS en este corte; una URL `https://` devuelve `tls_unsupported`.
+- La capa nativa es POSIX (Linux y macOS). Windows queda fuera de B.1.2a.
+- El paquete no declara `[binding]` porque no enlaza un upstream externo:
+  usa la interfaz de sockets del sistema. Cuando lleguen OpenSSL, libuv o
+  llhttp se fijarán sus versiones, licencias y checksums reales.
+- La API pública no expone `raw<T>`, `unsafe` ni `extern`.
 
 ## Límites explícitos
 
-- No hay sockets, `connect`, `bind`, `listen`, `accept`, TLS, DNS, HTTP/1.1 de
-  wire, HTTP/2, HTTP/3, WebSocket ni proxy. No hay servidor ni cliente real.
-- No hay asincronía, hilos, timeouts, reintentos, redirecciones ni pool de
-  conexiones.
-- No hay límite de tamaño oculto; el usuario decide sus propios límites antes
-  de enviar o aceptar un mensaje.
-- No hay cookies, autenticación, multipart, compresión ni cache HTTP.
-- No se promete seguridad sobre una futura capa nativa de F11.B.
+- Una conexión por petición, sin keep-alive ni pool.
+- Timeout por operación, configurable con `with_timeout`; máximo 600000 ms.
+- Cuerpo de respuesta máximo de 16 MiB por defecto; límite configurable.
+- Cabeceras de respuesta máximas de 64 KiB por defecto; límite configurable.
+- No hay límite de cuerpo de petición más allá de la memoria del shim (16 MiB
+  por escritura).
+- No hay streaming, backpressure, HTTP/2, HTTP/3, WebSocket, SSE, multipart,
+  compresión, cookies, redirects, proxy, TLS, mTLS ni servidor.
+- No se promete seguridad sobre el sistema operativo ni sobre futuros upstreams
+  nativos.
 
 ## Tests y benchmarks
 
@@ -130,17 +174,20 @@ El codegen actual obliga a tres ajustes que no cambian la semántica:
 cd packages/tinta
 pengu test .
 pengu run --target js tests/tinta.test.pengu
+pengu run tests/integration.pengu -- <puerto_http> <puerto_rechazado>
 pengu run examples/demo.pengu
 pengu run --target js examples/demo.pengu
+pengu run examples/client.pengu -- http://127.0.0.1:8080
 pengu run benchmarks/bench.pengu
+pengu run benchmarks/client_bench.pengu -- http://127.0.0.1:8080 100
 pengu audit
 ```
 
-La suite cubre URLs absolutas y relativas, puertos, IPv6, join y
-normalización, porcentaje UTF-8, cabeceras case-insensitive y múltiples,
-validación de CR/LF, cuerpos, mensajes, errores y paridad C++/JavaScript.
-El benchmark mide parseo, join, cabeceras y codificación en cada máquina; no
-publica cifras universales.
+`tests/packages/tinta_client.test.ts` levanta un servidor HTTP/1.1 local y
+cubre GET, POST con cuerpo, cabeceras repetidas, estados no 2xx, timeout,
+conexión rechazada, límites de cuerpo/cabeceras, respuesta malformada, chunked
+rechazado, `HEAD`, `OPTIONS`, cierre ordenado, redirect no seguido y la
+ausencia de `unsafe`/`raw` en la API pública.
 
 ## Licencia
 

@@ -1,5 +1,7 @@
-// F11.A.2: `umbral` compila, ejecuta su suite en C++ y JavaScript, mantiene la
-// paridad del ejemplo, depende solo de tinta y pasa la auditoría.
+// F11.A.2 / F11.B.1.2a: `umbral` compila, ejecuta su suite en C++ y
+// JavaScript, mantiene la paridad del ejemplo, depende de tinta híbrida y pasa
+// la auditoría. Su núcleo sigue siendo portable; las capas cpp/js existen por
+// la reclasificación de F11.B.
 
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
@@ -50,9 +52,11 @@ describe("umbral (F11.A.2)", () => {
     expect(js.stdout).toBe(cpp.stdout);
   }, 240000);
 
-  test("es un paquete puro, depende de tinta y la auditoría está limpia", () => {
+  test("es un paquete híbrido, depende de tinta y la auditoría está limpia", () => {
     const manifest = readFileSync(join(package_root, "pengu.toml"), "utf8");
-    expect(manifest).toContain('kind = "pengu"');
+    expect(manifest).toContain('kind = "hybrid"');
+    expect(manifest).toContain("[targets.cpp]");
+    expect(manifest).toContain("[targets.js]");
     for (const forbidden of ["[native]", "[binding]", "c_sources", "static_libs", "shared_libs", "[dependencies"]) {
       expect(manifest).not.toContain(forbidden);
     }

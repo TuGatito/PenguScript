@@ -1,0 +1,147 @@
+invoke "std/int"
+invoke "std/os"
+invoke "std/string"
+invoke "std/test"
+invoke "std/vector"
+invoke "../src/cpp"
+
+-- Integración local del cliente HTTP/1.1 nativo.
+--
+-- Argumentos después de `--`:
+--   <puerto_http> <puerto_rechazado>
+--
+-- El servidor de fixture es `tests/packages/tinta_client.test.ts`; habla
+-- HTTP/1.1 en claro y devuelve respuestas controladas para cada ruta. No hay
+-- TLS, redirects automáticos ni chunked.
+
+base_de = (puerto: int) -> string
+  "http://127.0.0.1:#{puerto}"
+
+main = ->
+  argumentos = os::args()
+  if argumentos.size() < size_t::from(3)
+    test::is_true( false, "faltan argumentos: <puerto_http> <puerto_rechazado>")
+  puerto = argumentos[1].to_int().value_or(0)
+  puerto_rechazado = argumentos[2].to_int().value_or(0)
+  test::is_true(puerto > 0, "el puerto HTTP debe ser válido")
+  test::is_true(puerto_rechazado > 0, "el puerto rechazado debe ser válido")
+  base = base_de(puerto)
+  cliente = tinta::client().with_base_url(base)
+
+  -- GET, estado, cabeceras, texto y bytes.
+  respuesta = cliente.get("/get").value()
+  test::equal<int>(respuesta.status(), 200)
+  test::equal<string>(respuesta.header("x-tinta").value_or(""), "uno")
+  test::equal<string>(respuesta.text().value_or(""), "hola")
+  test::equal<int>(int::try_from(#respuesta.bytes()).value_or(-1), 4)
+  test::is_true(respuesta.is_ok())
+  test::is_none(respuesta.error())
+
+  -- POST con cuerpo y eco.
+  enviado = cliente.post("/echo", tinta::text_body("hola desde tinta")).value()
+  test::equal<int>(enviado.status(), 200)
+  test::equal<string>(enviado.text().value_or(""), "hola desde tinta")
+
+  -- POST binario.
+  binario = cliente.post("/echo", tinta::bytes_body(vector<uint8_t>[uint8_t::try_from(0).value(), uint8_t::try_from(255).value()])).value()
+  test::equal<int>(int::try_from(#binario.bytes()).value_or(-1), 2)
+  test::equal<int>(int::try_from(binario.bytes()[0]).value_or(-1), 0)
+  test::equal<int>(int::try_from(binario.bytes()[1]).value_or(-1), 255)
+
+  -- Cabeceras repetidas.
+  repetidas = cliente.get("/headers").value()
+  test::equal<int>(int::try_from(#repetidas.headers().get_all("set-cookie")).value_or(-1), 2)
+  test::equal<string>(repetidas.headers().get_all("x-repeat").join(","), "uno,dos")
+
+  -- Cabeceras del cliente.
+  personalizado = cliente.with_header("X-Cliente", "tinta").get("/request-headers").value()
+  test::is_true(personalizado.text().value_or("").contains("x-cliente: tinta"), personalizado.text().value_or(""))
+
+  -- Status no 2xx: la respuesta es válida y el error de transporte no existe.
+  no_encontrado = cliente.get("/status/404").value()
+  test::equal<int>(no_encontrado.status(), 404)
+  test::is_false(no_encontrado.is_ok())
+  test::is_none(no_encontrado.error())
+
+  -- HEAD y OPTIONS.
+  cabeza = cliente.head("/head").value()
+  test::equal<int>(cabeza.status(), 200)
+  test::equal<int>(int::try_from(#cabeza.bytes()).value_or(-1), 0)
+  test::equal<string>(cabeza.header("content-length").value_or(""), "4")
+  opciones = cliente.options("/options").value()
+  test::equal<int>(opciones.status(), 204)
+
+  -- Sin Content-Length: cuerpo delimitado por cierre ordenado.
+  sin_largo = cliente.get("/no-length").value()
+  test::equal<string>(sin_largo.text().value_or(""), "sin longitud")
+
+  -- JSON no se parsea; `json` devuelve el texto por Content-Type.
+  json = cliente.get("/json").value()
+  test::equal<string>(json.json().value_or(""), "{\"ok\":true}")
+
+  -- Redirect no se sigue.
+  redireccion = cliente.get("/redirect").value()
+  test::equal<int>(redireccion.status(), 302)
+  test::equal<string>(redireccion.header("location").value_or(""), "/get")
+
+  -- Resolución relativa contra una base con ruta.
+  con_ruta = tinta::client().with_base_url(base + "/base/")
+  resuelto = con_ruta.get("items?x=1").value()
+  test::equal<string>(resuelto.text().value_or(""), "/base/items?x=1")
+
+  -- `send` con una `Request` construida.
+  pedido = tinta::request_new(tinta::Method::Post, tinta::url_parse(base + "/echo").value()).with_body(tinta::text_body("send"))
+  enviada = cliente.send(pedido).value()
+  test::equal<string>(enviada.text().value_or(""), "send")
+
+  -- Timeout de lectura.
+  limitado = tinta::client().with_base_url(base).with_timeout(100)
+  vencido = limitado.get("/slow")
+  test::is_true(vencido.is_err())
+  test::equal<string>(vencido.error().kind().name(), "timeout")
+
+  -- Conexión rechazada.
+  rechazado = tinta::client().get(base_de(puerto_rechazado) + "/")
+  test::is_true(rechazado.is_err())
+  test::equal<string>(rechazado.error().kind().name(), "connection_refused")
+
+  -- Límite de cuerpo.
+  cuerpo_pequeno = tinta::client().with_base_url(base).with_max_body(size_t::from(10))
+  grande = cuerpo_pequeno.get("/large")
+  test::is_true(grande.is_err())
+  test::equal<string>(grande.error().kind().name(), "body_too_large")
+
+  -- Límite de cabeceras.
+  cabeceras_pequenas = tinta::client().with_base_url(base).with_max_header(size_t::from(128))
+  cabecera_grande = cabeceras_pequenas.get("/bigheader")
+  test::is_true(cabecera_grande.is_err())
+  test::equal<string>(cabecera_grande.error().kind().name(), "header_too_large")
+
+  -- Respuesta malformada.
+  malformada = cliente.get("/malformed")
+  test::is_true(malformada.is_err())
+  test::equal<string>(malformada.error().kind().name(), "invalid_response")
+
+  -- Chunked rechazado explícitamente.
+  chunked = cliente.get("/chunked")
+  test::is_true(chunked.is_err())
+  test::equal<string>(chunked.error().kind().name(), "chunked_unsupported")
+
+  -- URL relativa sin base y TLS no soportado.
+  relativa = tinta::client().get("/relativo")
+  test::equal<string>(relativa.error().kind().name(), "relative_url")
+  tls = tinta::client().get("https://example.com/")
+  test::equal<string>(tls.error().kind().name(), "tls_unsupported")
+
+  -- Configuración inválida.
+  timeout_malo = tinta::client().with_base_url(base).with_timeout(0).get("/get")
+  test::equal<string>(timeout_malo.error().kind().name(), "invalid_timeout")
+  limite_malo = tinta::client().with_base_url(base).with_max_body(size_t::from(0)).get("/get")
+  test::equal<string>(limite_malo.error().kind().name(), "invalid_limit")
+
+  -- Cierre explícito.
+  mut cerrado = tinta::client().with_base_url(base)
+  cerrado.close()
+  test::is_true(cerrado.is_closed())
+  despues = cerrado.get("/get")
+  test::equal<string>(despues.error().kind().name(), "closed")

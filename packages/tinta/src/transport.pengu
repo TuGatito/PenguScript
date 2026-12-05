@@ -1,0 +1,51 @@
+realm tinta
+
+-- Stream TCP bloqueante del cliente HTTP/1.1.
+--
+-- El identificador es un token opaco que el shim valida en una tabla interna;
+-- un valor inventado no se desreferencia y devuelve `closed`. La instancia no
+-- es segura para usarse desde varios hilos a la vez. `close` libera el socket;
+-- no hay destructor implícito.
+
+invoke "./client_types"
+invoke "./native_ops"
+
+rune TcpStream
+  _handle: int64_t
+  _closed: bool
+
+  constructor(handle: int64_t, closed: bool)
+    @_handle = handle
+    @_closed = closed
+
+enchanting TcpStream
+  is_open = -> bool
+    not @_closed
+
+  -- Lee hasta `max_bytes` (máximo 16 MiB por llamada). Un cierre ordenado del
+  -- par devuelve `is_ok` con `eof` verdadero y ningún dato.
+  read = (max_bytes: int, timeout_ms: int) -> TcpReadResult
+    if @_closed
+      return TcpReadResult(vector<uint8_t>[], false, closed_error(), false)
+    read_stream(@_handle, max_bytes, timeout_ms)
+
+  -- Escribe todos los bytes. La entrada es binaria y la longitud es explícita.
+  write = (data: vector<uint8_t>, timeout_ms: int) -> TcpWriteResult
+    if @_closed
+      return TcpWriteResult(0, closed_error(), false)
+    write_stream(@_handle, data, timeout_ms)
+
+  -- Escribe texto UTF-8 ya construido por el cliente.
+  write_text = (text: string, timeout_ms: int) -> TcpWriteResult
+    if @_closed
+      return TcpWriteResult(0, closed_error(), false)
+    write_text_stream(@_handle, text, timeout_ms)
+
+  -- Cierra el stream. Es idempotente sobre esta instancia.
+  mut close = -> TcpCloseResult
+    if @_closed
+      return TcpCloseResult( none, true)
+    resultado = close_stream(@_handle)
+    if resultado.is_ok()
+      @_closed = true
+    resultado

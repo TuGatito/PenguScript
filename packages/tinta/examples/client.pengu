@@ -1,0 +1,35 @@
+invoke "std/io"
+invoke "std/os"
+invoke "../src/cpp"
+
+-- Ejemplo del cliente HTTP/1.1 nativo. El servidor debe hablar HTTP/1.1 en
+-- claro; este corte no implementa TLS, redirects, cookies ni chunked.
+--
+-- Uso:
+--   pengu run examples/client.pengu -- http://127.0.0.1:8080
+--
+-- Sin argumento usa `http://127.0.0.1:8080`. Todas las rutas se resuelven
+-- contra la base.
+
+main = ->
+  argumentos = os::args()
+  mut base = "http://127.0.0.1:8080"
+  if argumentos.size() >= 2
+    base = argumentos[1]
+
+  cliente = tinta::client().with_base_url(base).with_header("Accept", "text/plain")
+  respuesta = cliente.get("/get")
+  if respuesta.is_err()
+    io::println("error=#{respuesta.error().kind().name()} #{respuesta.error().to_string()}")
+  else
+    ok = respuesta.value()
+    io::println("status=#{ok.status()}")
+    io::println("body=#{ok.text().value_or("")}")
+    io::println("x-tinta=#{ok.header("x-tinta").value_or("")}")
+    io::println("ok=#{ok.is_ok()}")
+
+    eco = cliente.post("/echo", tinta::text_body("hola desde tinta"))
+    if eco.is_err()
+      io::println("error=#{eco.error().kind().name()}")
+    else
+      io::println("echo=#{eco.value().text().value_or("")}")

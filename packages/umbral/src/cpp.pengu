@@ -1,0 +1,10 @@
+realm umbral_cpp
+
+-- Capa C++ de `umbral` en F11.B.1.2a.
+--
+-- El router sigue siendo portable y no añade E/S ni hilos. La conexión con el
+-- servidor de `tinta` llega en B.1.2c; este corte solo reclasifica el paquete
+-- como híbrido porque depende de `tinta` híbrida. El código nativo vive en
+-- `tinta`, no aquí.
+
+invoke "./umbral"

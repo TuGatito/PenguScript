@@ -132,18 +132,26 @@ benchmarks.
 
 F11.B.0 fija el contrato de `tinta` completa sin implementar todavía el
 transporte. `tinta` sigue siendo una sola librería y pasa a `kind = "hybrid"`
-en F11.B: cliente C++ bloqueante con event loop interno, servidor C++ con
-event loop y pool de workers, y cliente JavaScript con `fetch`/`Promise`. El
-servidor JavaScript no existe y responde `E0812`; `async/await` en C++ queda
-fuera. La matriz de paridad frente a Node/Python/Go, los no objetivos, las
-fases B.0–B.6, los upstreams con sus licencias y los límites están en
+en F11.B: cliente C++ bloqueante, servidor C++ con event loop y pool de
+workers, y cliente JavaScript con `fetch`/`Promise`. El servidor JavaScript no
+existe y responde `E0812`; `async/await` en C++ queda fuera. La matriz de
+paridad frente a Node/Python/Go, los no objetivos, las fases B.0–B.6, los
+upstreams con sus licencias y los límites están en
 [docs/libraries.md](docs/libraries.md#10-fase-11--red-y-observabilidad), con
 el detalle de este corte en
 [docs/libraries.md](docs/libraries.md#1011-fase-11b--contrato-de-tinta-completa);
 la metadata multi-upstream y la auditoría propuesta, en
 [docs/bindings.md](docs/bindings.md#21-bindings-agregados-varios-upstreams).
 `umbral` pasa a híbrido en F11.B porque depende de `tinta`; `faro` sigue puro.
-B.0 no toca código nativo ni cambia aún el manifiesto de `packages/tinta`.
+
+F11.B.1.2a entrega el primer corte nativo de `tinta`: `kind = "hybrid"`, shim
+TCP POSIX y cliente HTTP/1.1 en claro con GET/POST, cabeceras, `Content-Length`,
+timeouts y límites de cabeceras/cuerpo. No hay TLS, servidor, HTTP/2, HTTP/3,
+redirects, cookies, proxy ni chunked; `tinta` no declara `[binding]` porque usa
+sockets del sistema y no inventa upstreams. `umbral` queda reclasificado como
+híbrido y conserva su router portable. El detalle está en
+[packages/tinta/README.md](packages/tinta/README.md) y
+[docs/libraries.md](docs/libraries.md#101111-f11b12a--cliente-http11-nativo).
 
 ```sh
 scripts/bench_f10.sh              # los ocho paquetes

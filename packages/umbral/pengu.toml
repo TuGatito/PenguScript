@@ -2,7 +2,13 @@
 name = "umbral"
 version = "0.1.0"
 type = "lib"
-kind = "pengu"
+kind = "hybrid"
 entry = "src/umbral.pengu"
-description = "Routing y middleware puros sobre tinta, sin red ni hilos"
+description = "Routing y middleware sobre tinta, sin red ni hilos en el núcleo"
 license = "MIT"
+
+[targets.cpp]
+entry = "src/cpp.pengu"
+
+[targets.js]
+entry = "src/js.pengu"

@@ -1,9 +1,11 @@
 # umbral
 
-Routing y middleware en **PenguScript puro**. `umbral` es la familia oficial de
-routing de F11.A: router síncrono, params, query, middleware y dispatch sin
-red, sin hilos y sin servidor. No declara `[native]`, no expone `unsafe`,
-`raw<T>` ni `extern` y depende del núcleo puro de `tinta`.
+Routing y middleware en **PenguScript**. `umbral` es la familia oficial de
+routing de F11: router síncrono, params, query, middleware y dispatch sin red,
+sin hilos y sin servidor en el núcleo. En F11.B el paquete es `kind = "hybrid"`
+porque depende de `tinta` híbrida; conserva la API portable de F11.A, no declara
+`[native]`, no expone `unsafe`, `raw<T>` ni `extern` y el código nativo vive en
+`tinta`. La conexión con el servidor de `tinta` llega en B.1.2c.
 
 ## Problema
 

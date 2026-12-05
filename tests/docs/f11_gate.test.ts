@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 const read = (path: string): string => readFileSync(new URL(path, import.meta.url), "utf8");
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const packages = join(root, "packages");
-const PURE = ["tinta", "umbral", "faro"] as const;
+const PACKAGES = ["tinta", "umbral", "faro"] as const;
 
 function sources(directory: string): string[] {
   const found: string[] = [];
@@ -111,13 +111,27 @@ describe("docs/libraries.md — contrato F11.A", () => {
 });
 
 describe("puerta F11.A — paquetes puros y dependencias", () => {
-  for (const name of PURE) {
-    test(`${name} es puro y tiene los artefactos mínimos`, () => {
+  for (const name of PACKAGES) {
+    test(`${name} conserva sus artefactos y límites de capa`, () => {
       const directory = join(packages, name);
       const manifest = readFileSync(join(directory, "pengu.toml"), "utf8");
-      expect(manifest).toContain('kind = "pengu"');
-      for (const forbidden of ["[native]", "[binding]", "c_sources", "static_libs", "shared_libs", "[dependencies"]) {
-        expect(manifest).not.toContain(forbidden);
+      if (name === "faro") {
+        expect(manifest).toContain('kind = "pengu"');
+        for (const forbidden of ["[native]", "[binding]", "c_sources", "static_libs", "shared_libs", "[dependencies"]) {
+          expect(manifest).not.toContain(forbidden);
+        }
+      } else if (name === "tinta") {
+        expect(manifest).toContain('kind = "hybrid"');
+        expect(manifest).toContain("[native]");
+        expect(manifest).toContain("c_sources");
+        expect(manifest).not.toContain("[binding");
+      } else {
+        expect(manifest).toContain('kind = "hybrid"');
+        expect(manifest).toContain("[targets.cpp]");
+        expect(manifest).toContain("[targets.js]");
+        for (const forbidden of ["[native]", "[binding]", "c_sources", "static_libs", "shared_libs", "[dependencies"]) {
+          expect(manifest).not.toContain(forbidden);
+        }
       }
       for (const file of sources(join(directory, "src"))) {
         for (const line of readFileSync(file, "utf8").split("\n")) {
@@ -134,12 +148,14 @@ describe("puerta F11.A — paquetes puros y dependencias", () => {
     });
   }
 
-  test("tinta no contiene red y umbral/faro respetan la dirección de dependencia", () => {
-    for (const file of sources(join(packages, "tinta", "src"))) {
-      const text = readFileSync(file, "utf8");
+  test("el núcleo de tinta no contiene red y umbral/faro respetan la dirección de dependencia", () => {
+    // El cliente y el shim viven en la capa C++; el núcleo portable debe seguir
+    // sin sockets, TLS ni dependencias de umbral/faro.
+    for (const name of ["base", "types", "headers", "url_support", "url", "body", "message", "tinta", "js"]) {
+      const text = readFileSync(join(packages, "tinta", "src", `${name}.pengu`), "utf8");
       for (const line of text.split("\n")) {
         if (line.trimStart().startsWith("--")) continue;
-        for (const forbidden of ["socket", "connect(", "listen(", "accept(", "Tls", "tls_", "../../umbral", "../../faro"]) {
+        for (const forbidden of ["socket", "connect(", "listen(", "accept(", "TlsStream", "../../umbral", "../../faro"]) {
           expect(line).not.toContain(forbidden);
         }
       }
@@ -159,7 +175,7 @@ describe("puerta F11.A — paquetes puros y dependencias", () => {
     expect(existsSync(script)).toBe(true);
     expect((statSync(script).mode & 0o111) !== 0).toBe(true);
     const text = readFileSync(script, "utf8");
-    for (const name of PURE) expect(text).toContain(`  ${name}`);
+    for (const name of PACKAGES) expect(text).toContain(`  ${name}`);
     expect(text).toContain("benchmarks/bench.pengu");
   });
 });

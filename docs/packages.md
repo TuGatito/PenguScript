@@ -286,6 +286,13 @@ arquitecturas base son `x86_64` y `aarch64` (se aceptan `x64`, `amd64` y
 Cuando el target es `js`, `[native]` se ignora por completo y no se exige
 compilador de C.
 
+Un paquete puede declarar `[native]` **sin** `[binding]` cuando solo usa
+interfaces del sistema operativo (por ejemplo, sockets POSIX) y no enlaza un
+upstream externo. Ese caso no es un binding auditado: no hay versión ni
+checksum de terceros que fijar. `packages/tinta` en F11.B.1.2a es el ejemplo;
+cuando enlace OpenSSL, libuv o llhttp deberá añadir
+`[binding.upstreams.<id>]` con tag, licencia y SHA-256 reales.
+
 ### Metadatos de binding
 
 Un binding nativo declara la tabla `[binding]` (solo `cpp`, `js` o `hybrid`) y

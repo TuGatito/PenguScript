@@ -1,0 +1,9 @@
+realm umbral_js
+
+-- Capa JavaScript de `umbral` en F11.B.1.2a.
+--
+-- Mantiene el router puro para pruebas y aplicaciones de cliente. No hay
+-- servidor ni middleware asíncrono. La capa JS acompaña al cliente `fetch`
+-- cuando exista; en este corte solo expone el núcleo portable.
+
+invoke "./umbral"

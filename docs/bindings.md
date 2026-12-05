@@ -1,10 +1,11 @@
 # Bindings confiables
 
 Estado: **F11.B.1.1, metadata multi-upstream implementada en el manifiesto y
-en `pengu audit`**. Este documento define qué debe demostrar un binding de
-PenguScript antes de considerarse confiable. No sustituye a `docs/ffi.md`, que
-explica la mecánica de `.d.pengu`, `pengu bindgen` y el codegen; aquí se fija
-qué se puede prometer, qué no y cómo se verifica.
+en `pengu audit`; F11.B.1.2a usa sockets del sistema sin declarar `[binding]`.**
+Este documento define qué debe demostrar un binding de PenguScript antes de
+considerarse confiable. No sustituye a `docs/ffi.md`, que explica la mecánica
+de `.d.pengu`, `pengu bindgen` y el codegen; aquí se fija qué se puede
+prometer, qué no y cómo se verifica.
 
 Un binding es una frontera de confianza: el código nativo puede retener
 punteros, violar sus propias reglas o cambiar de comportamiento entre versiones.
@@ -240,9 +241,13 @@ de tests, no una promesa que el audit actual ya implemente.
 F11.B.1.1 implementa el parseo, la validación y la auditoría por upstream de
 `[binding.upstreams.<id>]`; los tests cubren manifiesto válido, mezcla de
 formas, licencia, checksum, ids, árbol vendorizado, fuente ausente y checksum
-declarativo. No implementa sockets, TLS, HTTP ni código nativo: `tinta` sigue
-siendo pura y no declara `[binding]` hasta B.1.2. No se publica un checksum
-agregado ni se presenta la capa nativa como código puro.
+declarativo. F11.B.1.2a convierte `tinta` en un paquete híbrido con un shim TCP
+propio sobre sockets POSIX: **no declara `[binding]`** porque no enlaza un
+upstream externo y no hay versión/checksum que fijar. El `.d.pengu` del shim
+vive en `bindings/tinta/` y se verifica con `pengu bindgen --check`; cuando
+B.1.2b/B.2 introduzcan OpenSSL, libuv o llhttp se añadirán sus entradas
+`[binding.upstreams.<id>]` con tag, licencia y SHA-256 reales. No se publica un
+checksum agregado ni se presenta la capa nativa como código puro.
 
 ## 3. `.d.pengu` reproducible y `bindgen --check`
 

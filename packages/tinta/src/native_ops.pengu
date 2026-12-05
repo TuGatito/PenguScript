@@ -1,0 +1,143 @@
+realm tinta
+
+-- Operaciones de bajo nivel sobre el shim TCP nativo.
+--
+-- El shim posee los sockets; aquí solo se traducen sus códigos estables a
+-- `HttpError` y se copian los buffers hexadecimales. No se expone ningún
+-- puntero, `raw<T>` ni `unsafe`.
+
+invoke "std/encoding"
+invoke "std/ffi"
+invoke "std/int"
+invoke "std/vector"
+invoke "../bindings/tinta/tinta_tcp"
+invoke "./client_types"
+
+const TCP_OK = 0
+const TCP_INVALID_HOST = 1
+const TCP_INVALID_PORT = 2
+const TCP_INVALID_TIMEOUT = 3
+const TCP_INVALID_ARGUMENT = 4
+const TCP_CONNECT_FAILED = 5
+const TCP_REFUSED = 6
+const TCP_DNS_FAILURE = 7
+const TCP_TIMEOUT = 8
+const TCP_CLOSED = 9
+const TCP_IO_FAILURE = 10
+const TCP_INPUT_TOO_LARGE = 11
+const TCP_BACKEND_FAILURE = 12
+
+_error_kind = (kind: int) -> HttpErrorKind
+  if kind == TCP_INVALID_HOST
+    HttpErrorKind::InvalidHost
+  else if kind == TCP_INVALID_PORT
+    HttpErrorKind::InvalidPort
+  else if kind == TCP_INVALID_TIMEOUT
+    HttpErrorKind::InvalidTimeout
+  else if kind == TCP_INVALID_ARGUMENT
+    HttpErrorKind::InvalidRequest
+  else if kind == TCP_REFUSED
+    HttpErrorKind::ConnectionRefused
+  else if kind == TCP_DNS_FAILURE
+    HttpErrorKind::DnsFailure
+  else if kind == TCP_TIMEOUT
+    HttpErrorKind::Timeout
+  else if kind == TCP_CLOSED
+    HttpErrorKind::Closed
+  else if kind == TCP_IO_FAILURE
+    HttpErrorKind::IoFailure
+  else if kind == TCP_INPUT_TOO_LARGE
+    HttpErrorKind::BodyTooLarge
+  else if kind == TCP_CONNECT_FAILED
+    HttpErrorKind::ConnectFailed
+  else
+    HttpErrorKind::IoFailure
+
+_error_message = (kind: int) -> string
+  if kind == TCP_INVALID_HOST
+    "el host TCP está vacío, contiene NUL o supera el máximo admitido"
+  else if kind == TCP_INVALID_PORT
+    "el puerto TCP debe estar entre 1 y 65535"
+  else if kind == TCP_INVALID_TIMEOUT
+    "el timeout TCP debe estar entre 1 y 600000 ms"
+  else if kind == TCP_INVALID_ARGUMENT
+    "la operación TCP recibió un argumento inválido"
+  else if kind == TCP_REFUSED
+    "el servidor rechazó la conexión TCP"
+  else if kind == TCP_DNS_FAILURE
+    "no se pudo resolver el nombre del servidor"
+  else if kind == TCP_TIMEOUT
+    "la operación TCP agotó su plazo"
+  else if kind == TCP_CLOSED
+    "el socket TCP ya está cerrado o el identificador no es válido"
+  else if kind == TCP_IO_FAILURE
+    "la operación de E/S TCP falló"
+  else if kind == TCP_INPUT_TOO_LARGE
+    "la entrada supera el tamaño máximo del transporte"
+  else if kind == TCP_CONNECT_FAILED
+    "no se pudo conectar al servidor TCP"
+  else
+    "el transporte TCP rechazó la operación"
+
+error_for_status = (kind: int) -> HttpError
+  HttpError(_error_kind(kind), _error_message(kind), "")
+
+closed_error = -> HttpError
+  error_for_status(TCP_CLOSED)
+
+connect_stream = (servidor: string, port: int, timeout_ms: int) -> TcpConnectResult
+  resultado = tinta_native::tinta_tcp_connect(servidor, #servidor, port, timeout_ms)
+  if resultado.ok == 0
+    return TcpConnectResult(0, error_for_status(resultado.kind), false)
+  TcpConnectResult(resultado.handle, none, true)
+
+read_stream = (handle: int64_t, max_bytes: int, timeout_ms: int) -> TcpReadResult
+  cantidad = size_t::try_from(max_bytes).value_or(0)
+  medido = tinta_native::tinta_tcp_read_measure(cantidad)
+  if medido.ok == 0
+    return TcpReadResult(vector<uint8_t>[], false, error_for_status(medido.kind), false)
+  mut buffer = ffi::cstring("", medido.needed)
+  leido = tinta_native::tinta_tcp_read(handle, cantidad, timeout_ms, mut ref(buffer), medido.needed)
+  if leido.ok == 0
+    return TcpReadResult(vector<uint8_t>[], false, error_for_status(leido.kind), false)
+  if leido.eof != 0
+    return TcpReadResult(vector<uint8_t>[], true, none, true)
+  decodificado = encoding::hex_to_bytes(buffer.text())
+  if decodificado.is_none()
+    return TcpReadResult(vector<uint8_t>[], false, error_for_status(TCP_BACKEND_FAILURE), false)
+  TcpReadResult(byte_vector_to_uint8(decodificado.value()), false, none, true)
+
+byte_vector_to_uint8 = (datos: vector<byte>) -> vector<uint8_t>
+  mut salida = vector<uint8_t>[]
+  for valor in datos
+    salida.push(uint8_t::try_from(int::try_from(valor).value_or(0)).value())
+  salida
+
+uint8_to_byte_vector = (datos: vector<uint8_t>) -> vector<byte>
+  mut salida = vector<byte>[]
+  for valor in datos
+    salida.push(byte::try_from(int::try_from(valor).value_or(0)).value())
+  salida
+
+write_raw_stream = (handle: int64_t, data: vector<byte>, timeout_ms: int) -> TcpWriteResult
+  texto = encoding::bytes_text_raw(data)
+  escrito = tinta_native::tinta_tcp_write(handle, texto, #texto, timeout_ms)
+  if escrito.ok == 0
+    total = int::try_from(escrito.written).value_or(0)
+    return TcpWriteResult(total, error_for_status(escrito.kind), false)
+  total = int::try_from(escrito.written).value_or(-1)
+  if total < 0
+    return TcpWriteResult(0, error_for_status(TCP_INPUT_TOO_LARGE), false)
+  TcpWriteResult(total, none, true)
+
+write_stream = (handle: int64_t, data: vector<uint8_t>, timeout_ms: int) -> TcpWriteResult
+  write_raw_stream(handle, uint8_to_byte_vector(data), timeout_ms)
+
+write_text_stream = (handle: int64_t, text: string, timeout_ms: int) -> TcpWriteResult
+  write_raw_stream(handle, encoding::bytes(text), timeout_ms)
+
+close_stream = (handle: int64_t) -> TcpCloseResult
+  cerrado = tinta_native::tinta_tcp_close(handle)
+  if cerrado.ok == 0
+    return TcpCloseResult(error_for_status(cerrado.kind), false)
+  TcpCloseResult( none, true)

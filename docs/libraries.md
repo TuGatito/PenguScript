@@ -2,7 +2,8 @@
 
 Estado: **F10.7 completado; F11.A completada; F11.B.0 completado: contrato de
 `tinta` completa; F11.B.1.1 completado: metadata multi-upstream y auditoría por
-upstream; el transporte real queda para F11.B.1.2–F11.B.6**.
+upstream; F11.B.1.2a completado: cliente HTTP/1.1 nativo sin TLS; TLS, servidor,
+HTTP/2 y HTTP/3 quedan para F11.B.1.2b–F11.B.6**.
 F8 fijó la constitución
 del ecosistema: qué es una librería pura, un binding y una capa híbrida. F10.0
 clasifica las familias oficiales de la fase 10, su inclusión condicional y el
@@ -1215,6 +1216,10 @@ F11.A se cierra con tres paquetes puros, sin red y sin bindings:
 | `umbral` | puro | `tinta` | ambos | lock íntegro | `benchmarks/bench.pengu`; matching, dispatch y query | sin red, hilos ni middleware `onion` |
 | `faro` | puro | ninguna | ambos | lock íntegro | `benchmarks/bench.pengu`; métricas, spans y JSON | sin Prometheus/OTLP, agentes ni exportación remota |
 
+La tabla describe el cierre histórico de F11.A. Desde F11.B.1.2a, `tinta` y
+`umbral` son `kind = "hybrid"`: conservan el núcleo portable descrito aquí y
+añaden capas por backend; `faro` sigue siendo `kind = "pengu"`.
+
 La integración F11.A.4 añade `examples/f11_integration/main.pengu`, que compone
 `tinta` (URL, request y response), `umbral` (router, matching y dispatch) y
 `faro` (contador, span y export JSON) en un flujo determinista sin red, con
@@ -1250,13 +1255,13 @@ F11.B deberá fijar versión/checksum si introduce un binding.
 
 ### 10.11 Fase 11.B — contrato de `tinta` completa
 
-Estado: **F11.B.0 completado**. Este corte fija el contrato, la arquitectura,
-la paridad funcional, las licencias y la metadata de `tinta` completa. **No
-implementa transporte, sockets, TLS, HTTP/1.1 de wire, HTTP/2, HTTP/3,
-WebSocket, SSE, servidor ni cliente real.** Tampoco cambia todavía el manifiesto
-de `packages/tinta`: durante B.0 sigue siendo `kind = "pengu"` y no declara
-`[native]`, `[binding]` ni `c_sources`. El cambio a `kind = "hybrid"` ocurre en
-B.1, cuando exista una capa nativa que auditar.
+Estado: **F11.B.0 completado; F11.B.1.2a implementado**. B.0 fija el contrato,
+la arquitectura, la paridad funcional, las licencias y la metadata de `tinta`
+completa. B.1.2a convierte `packages/tinta` en `kind = "hybrid"`, añade el shim
+TCP POSIX, el cliente HTTP/1.1 nativo y reclasifica `umbral` como híbrido.
+**No implementa TLS, servidor, HTTP/2, HTTP/3, WebSocket, SSE, redirects,
+cookies, proxy, pooling ni chunked.** El núcleo portable de F11.A sigue
+compilando en C++ y JavaScript; el cliente nativo es solo C++.
 
 #### 10.11.1 Una sola `tinta`, ahora híbrida
 
@@ -1341,7 +1346,7 @@ el cliente JS en un navegador—, `tinta` documenta la divergencia en
 | Corte | Entrega | Puerta de salida |
 | --- | --- | --- |
 | B.0 | Este contrato, la matriz, la política de licencias, el diseño multi-upstream y los tests documentales | Sin transporte, sin código nativo, sin cambio de manifiesto y sin diagnósticos nuevos |
-| B.1 | Esqueleto híbrido de `tinta`: `kind = "hybrid"`, `[targets.cpp]`/`[targets.js]`, metadata multi-upstream, auditoría y plan de compilación nativo | `pengu audit` entiende varios upstreams; el núcleo F11.A sigue pasando en C++ y JS; sin wire todavía |
+| B.1 | Esqueleto híbrido de `tinta` y primer cliente HTTP/1.1: `kind = "hybrid"`, `[targets.cpp]`/`[targets.js]`, shim TCP POSIX, metadata multi-upstream cuando haya upstream | B.1.1 cierra la metadata; B.1.2a entrega cliente HTTP/1.1 en claro con tests locales. El núcleo F11.A sigue pasando en C++ y JS; TLS y servidor quedan en B.1.2b/B.1.2c |
 | B.2 | Cliente HTTP/1.1 real: DNS, TCP, TLS, llhttp, redirects, cookies, proxy, pool, gzip/deflate y streaming de respuesta | Pruebas locales de cliente, backpressure, timeouts, certificados, proxy y límites; paridad JS documentada |
 | B.3 | Servidor HTTP/1.1: event loop, pool de workers, routing con `umbral`, cuerpo por bloques, límites y graceful shutdown | Servidor local bajo carga, 404/405, keep-alive, drenaje, cancelación y ausencia de fugas; E0812 en JS |
 | B.4 | HTTP/2 cliente y servidor con nghttp2: ALPN, multiplexación, flow control, trailers y h2c explícito | Interoperabilidad con un servidor/cliente de referencia, límites de streams y pruebas de flujo |
@@ -1532,6 +1537,52 @@ F11.B.0 se acepta cuando:
 - [x] `bun run typecheck`, `bun run test:docs` y `git diff --check` pasan.
 - [ ] B.1 no se implementa en este corte; el manifiesto de `packages/tinta`
   sigue siendo `kind = "pengu"`.
+
+#### 10.11.11 F11.B.1.2a — cliente HTTP/1.1 nativo
+
+B.1.2a convierte `packages/tinta` en `kind = "hybrid"` y entrega el primer
+corte vertical del transporte:
+
+- **Núcleo portable:** `src/tinta.pengu` conserva la API de F11.A y sigue
+  compilando con `--target js`. `Response` añade `header`, `text`, `bytes`,
+  `json`, `is_ok` y `error` sin duplicar el tipo.
+- **Capa C++:** `src/cpp.pengu` expone `Client`, `client()` y las operaciones
+  `request`, `send`, `get`, `post`, `put`, `patch`, `delete`, `head`,
+  `options` y `close`. Es bloqueante; cada petición abre una conexión y envía
+  `Connection: close`.
+- **Shim TCP:** `native/src/tinta_tcp.c` usa sockets POSIX y ofrece `connect`,
+  `read`, `write` y `close` con timeouts independientes de conexión, lectura y
+  escritura. Los handles son opacos y se validan en una tabla con generación.
+  No hay TLS, DNS asíncrono, event loop ni hilos por conexión.
+- **Metadata:** el manifiesto declara `[native]` con
+  `include_dirs`/`c_sources` y `[native.linux].links = ["pthread"]`. **No
+  declara `[binding]`** porque en este corte no enlaza un upstream externo:
+  usa la interfaz de sockets del sistema. OpenSSL, libuv y llhttp se fijarán
+  con versión, licencia y checksum reales cuando se usen; no se inventan
+  checksums.
+- **HTTP/1.1:** se parsean línea de estado, cabeceras, `Content-Length` y
+  cuerpo. Se admite cuerpo delimitado por cierre ordenado. `HEAD`, `204` y
+  `304` no llevan cuerpo. `Transfer-Encoding: chunked` se rechaza con
+  `chunked_unsupported`. Una respuesta malformada es `invalid_response`.
+- **Límites:** 64 KiB de cabeceras y 16 MiB de cuerpo por defecto, timeout de
+  30 s por operación, todos configurables. Superarlos devuelve
+  `header_too_large`, `body_too_large` o `timeout`; nunca se trunca en
+  silencio.
+- **Fuera de este corte:** TLS (`tls_unsupported`), servidor, HTTP/2, HTTP/3,
+  redirects automáticos, cookies, proxy, compresión, pooling, keep-alive,
+  chunked y streaming. El cliente JavaScript con `fetch`/`Promise` tampoco se
+  implementa todavía: `src/js.pengu` solo expone el núcleo portable y el
+  servidor sigue respondiendo `E0812` cuando exista esa API.
+- **Plataformas:** el shim es POSIX; Linux y macOS son las plataformas
+  previstas en B.1.2a. Windows queda fuera de este corte y no se finge paridad.
+- **`umbral`:** pasa a `kind = "hybrid"` porque depende de `tinta` híbrida.
+  Conserva su router portable y sus tests; sus capas `cpp`/`js` son reexports
+  del núcleo hasta que el servidor de `tinta` llegue en B.1.2c.
+- **Cierre:** `tests/packages/tinta_client.test.ts` levanta un servidor
+  HTTP/1.1 local y cubre GET, POST, cabeceras repetidas, estados no 2xx,
+  timeout, conexión rechazada, límites, respuesta malformada y chunked
+  rechazado. `pengu audit`, `pengu bindgen --check`, la compilación del shim
+  con `-Wall -Wextra -Werror` y la suite completa forman parte de la puerta.
 
 ## 11. Roadmap
 

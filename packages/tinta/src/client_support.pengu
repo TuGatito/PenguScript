@@ -1,0 +1,285 @@
+realm tinta
+
+-- Parser y serialización HTTP/1.1 del cliente nativo.
+--
+-- Este módulo no posee sockets: recibe `TcpStream`, construye la petición,
+-- lee bytes y valida estado, cabeceras, Content-Length y cuerpo. No implementa
+-- chunked, redirects, cookies, proxy ni TLS. Los errores son `HttpError`.
+
+invoke "std/encoding"
+invoke "std/int"
+invoke "std/string"
+invoke "std/vector"
+invoke "./tinta"
+invoke "./client_types"
+invoke "./transport"
+invoke "./native_ops"
+
+const READ_CHUNK = 8192
+
+client_error = (kind: HttpErrorKind, message: string, detail: string) -> ClientResult
+  ClientResult( none, HttpError(kind, message, detail))
+
+invalid_response = (detail: string) -> ClientResult
+  client_error(HttpErrorKind::InvalidResponse, "la respuesta HTTP/1.1 no es válida", detail)
+
+bytes_slice = (datos: vector<uint8_t>, inicio: int, cantidad: int) -> vector<uint8_t>
+  mut salida = vector<uint8_t>[]
+  if cantidad <= 0
+    return salida
+  mut i = 0
+  while i < cantidad and inicio + i < int::try_from(#datos).value_or(0)
+    salida.push(datos[inicio + i])
+    i += 1
+  salida
+
+bytes_at = (datos: vector<uint8_t>, indice: int) -> int
+  if indice < 0 or indice >= int::try_from(#datos).value_or(0)
+    return -1
+  int::try_from(datos[indice]).value_or(-1)
+
+bytes_text_lossless = (datos: vector<uint8_t>) -> string
+  mut salida = vector<byte>[]
+  for valor in datos
+    salida.push(byte::try_from(int::try_from(valor).value_or(0)).value())
+  encoding::bytes_text_raw(salida)
+
+append_bytes = (destino: vector<uint8_t>, origen: vector<uint8_t>) -> vector<uint8_t>
+  mut salida = destino
+  for valor in origen
+    salida.push(valor)
+  salida
+
+find_header_end = (datos: vector<uint8_t>) -> int
+  mut i: int = 0
+  mut total: int = int::try_from(#datos).value_or(0)
+  mut limite: int = total - 3
+  mut encontrado: int = -1
+  while i < limite and encontrado < 0
+    if bytes_at(datos, i) == 13 and bytes_at(datos, i + 1) == 10 and bytes_at(datos, i + 2) == 13 and bytes_at(datos, i + 3) == 10
+      encontrado = i
+    else
+      i += 1
+  encontrado
+
+parse_status_line = (head: string) -> int?
+  fin = head.find("\r\n")
+  if fin.is_none()
+    return none
+  linea = head.substr(0, fin.value())
+  if not linea.starts_with("HTTP/1.1 ")
+    return none
+  resto = linea.substr(9, #linea - 9)
+  if #resto < 3
+    return none
+  codigo_texto = resto.substr(0, 3)
+  codigo = codigo_texto.to_int()
+  if codigo.is_none()
+    return none
+  if #resto > 3 and resto.substr(3, 1) != " "
+    return none
+  valor = codigo.value()
+  if valor < 200 or valor > 599
+    return none
+  codigo
+
+parse_headers = (head: string) -> Headers?
+  fin_estado = head.find("\r\n")
+  if fin_estado.is_none()
+    return none
+  mut inicio = fin_estado.value() + 2
+  mut salida = headers_new()
+  while inicio < #head
+    fin = head.find_from("\r\n", inicio)
+    mut linea = ""
+    if fin.is_none()
+      linea = head.substr(inicio, #head - inicio)
+      inicio = #head
+    else
+      linea = head.substr(inicio, fin.value() - inicio)
+      inicio = fin.value() + 2
+    if linea.is_empty()
+      continue
+    separador = linea.find(":")
+    if separador.is_none()
+      return none
+    nombre = linea.substr(0, separador.value()).trim()
+    valor = linea.substr(separador.value() + 1, #linea - separador.value() - 1).trim()
+    if not valid_header_name(nombre)
+      return none
+    if not valid_header_value(valor)
+      return none
+    agregado = salida.add(nombre, valor)
+    if agregado.is_err()
+      return none
+  salida
+
+content_length_of = (cabeceras: Headers) -> int?
+  valores = cabeceras.get_all("content-length")
+  if #valores == 0
+    return none
+  mut largo = -1
+  mut visto = false
+  for texto in valores
+    valor = texto.trim().to_int()
+    if valor.is_none()
+      return -1
+    if valor.value() < 0
+      return -1
+    if not visto
+      largo = valor.value()
+      visto = true
+    else if largo != valor.value()
+      return -1
+  largo
+
+body_expected = (metodo: Method, status: int) -> bool
+  if metodo == Method::Head
+    return false
+  if status == 204 or status == 304
+    return false
+  true
+
+host_header = (url: Url) -> string
+  mut servidor = url.host_name()
+  if url.explicit_port().is_some() and url.port() != default_port(url.scheme())
+    servidor += ":#{url.port()}"
+  servidor
+
+merge_headers = (base: Headers, extra: Headers) -> Headers
+  mut salida = headers_new()
+  for entrada in base.entries()
+    salida.add(entrada.name(), entrada.value())
+  for entrada in extra.entries()
+    salida.add(entrada.name(), entrada.value())
+  salida
+
+prepare_headers = (base: Headers, extra: Headers, url: Url, cuerpo: Body) -> Headers
+  mut salida = merge_headers(base, extra)
+  if not salida.has("host")
+    salida.set("host", host_header(url))
+  salida.set("connection", "close")
+  largo = int::try_from(body_len(cuerpo)).value_or(0)
+  salida.set("content-length", "#{largo}")
+  if largo > 0 and not salida.has("content-type")
+    tipo = body_content_type(cuerpo)
+    if not tipo.is_empty()
+      salida.set("content-type", tipo)
+  salida
+
+request_target = (url: Url) -> string
+  mut target = url.path()
+  if target.is_empty()
+    target = "/"
+  if not url.query().is_empty()
+    target += "?" + url.query()
+  target
+
+request_head = (metodo: Method, url: Url, cabeceras: Headers) -> string
+  mut texto = "#{metodo.name()} #{request_target(url)} HTTP/1.1\r\n"
+  for entrada in cabeceras.entries()
+    texto += "#{entrada.name()}: #{entrada.value()}\r\n"
+  texto += "\r\n"
+  texto
+
+read_response = (stream: TcpStream, metodo: Method, max_header: size_t, max_body: size_t, timeout_ms: int) -> ClientResult
+  mut buffer: vector<uint8_t> = []
+  mut header_end = -1
+  while header_end < 0
+    if #buffer > max_header
+      return client_error(HttpErrorKind::HeaderTooLarge, "el bloque de cabeceras supera el límite configurado", "#{#buffer} bytes")
+    trozo = stream.read(READ_CHUNK, timeout_ms)
+    if trozo.is_err()
+      return ClientResult( none, trozo.error())
+    if trozo.eof()
+      return invalid_response("el par cerró antes de terminar las cabeceras")
+    buffer = append_bytes(buffer, trozo.value())
+    header_end = find_header_end(buffer)
+  if header_end + 4 > int::try_from(max_header).value_or(0)
+    return client_error(HttpErrorKind::HeaderTooLarge, "el bloque de cabeceras supera el límite configurado", "#{header_end + 4} bytes")
+
+  head = bytes_text_lossless(bytes_slice(buffer, 0, header_end))
+  resto = bytes_slice(buffer, header_end + 4, int::try_from(#buffer).value_or(0) - header_end - 4)
+  status = parse_status_line(head)
+  if status.is_none()
+    return invalid_response("la línea de estado no es HTTP/1.1 con un código 2xx-5xx")
+  cabeceras = parse_headers(head)
+  if cabeceras.is_none()
+    return invalid_response("las cabeceras contienen una línea sin «:» o un nombre/valor inválido")
+
+  transferencia = cabeceras.value().get("transfer-encoding").value_or("").to_lower()
+  if transferencia.contains("chunked")
+    return client_error(HttpErrorKind::ChunkedUnsupported, "Transfer-Encoding: chunked no está implementado en este corte", transferencia)
+  if not transferencia.is_empty() and transferencia != "identity"
+    return invalid_response("Transfer-Encoding no soportado: #{transferencia}")
+
+  if not body_expected(metodo, status.value())
+    return ClientResult(Response(status.value(), cabeceras.value(), Body::Bytes(vector<uint8_t>[]), none), none)
+
+  largo = content_length_of(cabeceras.value())
+  if largo.is_some() and largo.value() < 0
+    return invalid_response("Content-Length no es un entero no negativo o hay valores contradictorios")
+
+  mut cuerpo: vector<uint8_t> = resto
+  if largo.is_some()
+    objetivo = largo.value()
+    if size_t::try_from(objetivo).value_or(0) > max_body
+      return client_error(HttpErrorKind::BodyTooLarge, "el cuerpo declarado supera el límite configurado", "#{objetivo} bytes")
+    while int::try_from(#cuerpo).value_or(0) < objetivo
+      trozo = stream.read(READ_CHUNK, timeout_ms)
+      if trozo.is_err()
+        return ClientResult( none, trozo.error())
+      if trozo.eof()
+        return invalid_response("el par cerró antes de completar Content-Length")
+      cuerpo = append_bytes(cuerpo, trozo.value())
+      if #cuerpo > max_body
+        return client_error(HttpErrorKind::BodyTooLarge, "el cuerpo de la respuesta supera el límite configurado", "#{#cuerpo} bytes")
+    cuerpo = bytes_slice(cuerpo, 0, objetivo)
+  else
+    while true
+      trozo = stream.read(READ_CHUNK, timeout_ms)
+      if trozo.is_err()
+        return ClientResult( none, trozo.error())
+      if trozo.eof()
+        break
+      cuerpo = append_bytes(cuerpo, trozo.value())
+      if #cuerpo > max_body
+        return client_error(HttpErrorKind::BodyTooLarge, "el cuerpo de la respuesta supera el límite configurado", "#{#cuerpo} bytes")
+
+  ClientResult(Response(status.value(), cabeceras.value(), Body::Bytes(cuerpo), none), none)
+
+exchange_connected = (stream: TcpStream, metodo: Method, url: Url, cabeceras: Headers, cuerpo: Body, max_header: size_t, max_body: size_t, timeout_ms: int) -> ClientResult
+  head = request_head(metodo, url, cabeceras)
+  escrito = stream.write_text(head, timeout_ms)
+  if escrito.is_err()
+    return ClientResult( none, escrito.error())
+  datos = body_as_bytes(cuerpo)
+  if datos.is_some() and #datos.value() > 0
+    escrito_cuerpo = stream.write(datos.value(), timeout_ms)
+    if escrito_cuerpo.is_err()
+      return ClientResult( none, escrito_cuerpo.error())
+  read_response(stream, metodo, max_header, max_body, timeout_ms)
+
+connect_host = (url: Url) -> string
+  servidor = url.host_name()
+  if servidor.starts_with("[") and servidor.ends_with("]")
+    return servidor.substr(1, #servidor - 2)
+  servidor
+
+http_exchange = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, timeout_ms: int, max_body: size_t, max_header: size_t) -> ClientResult
+  if url.scheme() != "http"
+    return client_error(HttpErrorKind::TlsUnsupported, "este corte solo implementa HTTP/1.1 en claro; TLS llega en B.1.2b", url.scheme())
+  preparadas = prepare_headers(base, extra, url, cuerpo)
+  if preparadas.has("transfer-encoding")
+    return client_error(HttpErrorKind::InvalidRequest, "el cliente no genera cuerpos chunked", "quita Transfer-Encoding")
+  if preparadas.has("expect")
+    return client_error(HttpErrorKind::InvalidRequest, "Expect: 100-continue no está implementado", "quita la cabecera Expect")
+  conectado = connect_stream(connect_host(url), url.port(), timeout_ms)
+  if conectado.is_err()
+    return ClientResult( none, conectado.error())
+  mut stream = TcpStream(conectado.handle(), false)
+  resultado = exchange_connected(stream, metodo, url, preparadas, cuerpo, max_header, max_body, timeout_ms)
+  cierre = stream.close()
+  if resultado.is_ok() and cierre.is_err()
+    return ClientResult( none, cierre.error())
+  resultado

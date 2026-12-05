@@ -239,17 +239,22 @@ registros en el propio `Logger` y sus métodos de registro son `mut`.
 ## F11.B: `tinta` híbrida en JavaScript
 
 En F11.B `tinta` pasa a `kind = "hybrid"` y separa el transporte por backend.
-El target JavaScript solo ofrece el **cliente** con `fetch`/`Promise`: no hay
-servidor HTTP, sockets, TLS crudo, HTTP/2 de bajo nivel, HTTP/3, proxy ni mTLS
-en el navegador. Las APIs de servidor (`server`, `serve`, `shutdown`,
-`ServerConfig`, `ConnectionInfo` de servidor y `ServerTlsOptions`) responden
+El núcleo portable (`src/tinta.pengu`) mantiene `Method`, `Url`, `Headers`,
+`Body`, `Request`, `Response` y sus errores con paridad C++/JavaScript. En
+**F11.B.1.2a** la capa JS (`src/js.pengu`) solo expone ese núcleo: el cliente
+HTTP/1.1 nativo es exclusivo de C++ y se pide con `invoke "tinta/cpp"`. El
+cliente JavaScript con `fetch`/`Promise` llegará en un corte posterior.
+
+El servidor HTTP no existe en JavaScript; cuando se añada la API de servidor,
+las funciones de servidor (`server`, `serve`, `shutdown`, `ServerConfig`,
+`ConnectionInfo` de servidor y `ServerTlsOptions`) responderán
 `E0812` con una nota que indica que el servidor es exclusivo de C++.
 
-El cliente C++ es bloqueante con event loop interno y el servidor C++ usa event
-loop y pool de workers; no se añade `async/await` a C++. Las capacidades del
-cliente JS dependen del host (Node, Bun o navegador) y se documentan como
-divergencia, no como paridad total. El contrato de F11.B.0, la matriz de
-paridad y los límites están en
+El cliente C++ es bloqueante; cada petición abre una conexión TCP y envía
+`Connection: close`. No se añade `async/await` a C++. Las capacidades del
+cliente JS dependerán del host (Node, Bun o navegador) y se documentarán como
+divergencia, no como paridad total. El contrato de F11.B, la matriz de paridad
+y los límites están en
 [`docs/libraries.md`](libraries.md#1011-fase-11b--contrato-de-tinta-completa).
 
 ## Opciones

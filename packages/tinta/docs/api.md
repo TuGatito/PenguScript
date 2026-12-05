@@ -2,11 +2,11 @@
 
 # API de `tinta`
 
-Núcleo HTTP puro: métodos, URLs, cabeceras, cuerpos y mensajes en PenguScript
+HTTP de PenguScript: núcleo portable y cliente HTTP/1.1 nativo sin TLS en B.1.2a
 
-- **Versión:** `0.1.0`
+- **Versión:** `0.2.0`
 - **Tipo:** `lib`
-- **Kind:** `pengu`
+- **Kind:** `hybrid`
 - **Entrada:** `src/tinta.pengu`
 - **Licencia:** `MIT`
 
@@ -21,6 +21,31 @@ convención.
 ### Constantes y estado
 
 - const iteraciones
+
+### Funciones
+
+- main() -> void
+
+## `benchmarks/client_bench.pengu`
+
+### Funciones
+
+- main() -> void
+
+## `bindings/tinta/tinta_tcp.d.pengu`
+
+Enlaces generados por «pengu bindgen» desde tinta_tcp.h. Plataforma: linux x64 (LP64). No edites este archivo a mano: vuelve a ejecutar bindgen.
+
+Realm: `tinta_native`.
+
+### Runes
+
+- `rune tinta_tcp_status` — campos: `ok: int`, `kind: int`, `needed: size_t`
+- `rune tinta_tcp_connect_result` — campos: `ok: int`, `kind: int`, `handle: int64_t`
+- `rune tinta_tcp_read_result` — campos: `ok: int`, `kind: int`, `needed: size_t`, `eof: int`
+- `rune tinta_tcp_write_result` — campos: `ok: int`, `kind: int`, `written: size_t`
+
+## `examples/client.pengu`
 
 ### Funciones
 
@@ -52,7 +77,7 @@ Realm: `tinta`.
 ### Omens
 
 - `omen Method` — Get; Post; Put; Patch; Delete; Head; Options
-- `omen HttpErrorKind` — InvalidUrl; UnsupportedScheme; RelativeUrl; InvalidHost; InvalidPort; InvalidPath; InvalidEscape; InvalidHeaderName; InvalidHeaderValue; InvalidStatus; InvalidRequest
+- `omen HttpErrorKind` — InvalidUrl; UnsupportedScheme; RelativeUrl; InvalidHost; InvalidPort; InvalidPath; InvalidEscape; InvalidHeaderName; InvalidHeaderValue; InvalidStatus; InvalidRequest; InvalidResponse; InvalidTimeout; InvalidLimit; TlsUnsupported; ConnectionRefused; DnsFailure; ConnectFailed; Timeout; Closed; IoFailure; BodyTooLarge; HeaderTooLarge; ChunkedUnsupported
 
 ### Métodos (enchantings)
 
@@ -72,6 +97,7 @@ Realm: `tinta`.
 - body_len(cuerpo: Body) -> size_t
 - body_as_text(cuerpo: Body) -> string?
 - body_as_bytes(cuerpo: Body) -> vector<uint8_t>?
+- body_bytes_text(datos: vector<uint8_t>) -> string?
 - body_content_type(cuerpo: Body) -> string
 - body_is_empty(cuerpo: Body) -> bool
 - empty_body() -> Body
@@ -82,6 +108,85 @@ Realm: `tinta`.
 ### Omens
 
 - `omen Body` — Empty; Text(string); Bytes(vector<uint8_t>); Json(string)
+
+## `src/client.pengu`
+
+Realm: `tinta`.
+
+### Constantes y estado
+
+- const DEFAULT_TIMEOUT_MS
+- const DEFAULT_MAX_BODY
+- const DEFAULT_MAX_HEADER
+
+### Funciones
+
+- client() -> Client
+
+### Runes
+
+- `rune Client` — campos: `_base: Url?`, `_headers: Headers`, `_timeout_ms: int`, `_max_body: size_t`, `_max_header: size_t`, `_error: HttpError?`, `_closed: bool`; constructor `Client(base: Url?, headers: Headers, timeout_ms: int, max_body: size_t, max_header: size_t, error: HttpError?, closed: bool)`
+
+### Métodos (enchantings)
+
+- `enchanting Client` — `base_url() -> string`, `timeout_ms() -> int`, `max_body() -> size_t`, `max_header() -> size_t`, `is_closed() -> bool`, `with_base_url(texto: string) -> Client`, `with_header(nombre: string, valor: string) -> Client`, `with_headers(cabeceras: Headers) -> Client`, `with_timeout(milisegundos: int) -> Client`, `with_max_body(bytes: size_t) -> Client`, `with_max_header(bytes: size_t) -> Client`, `mut close() -> void`, `resolve_target(target: string) -> UrlResult`, `request(metodo: Method, target: string, cuerpo: Body) -> ClientResult`, `send(pedido: Request) -> ClientResult`, `get(target: string) -> ClientResult`, `post(target: string, cuerpo: Body) -> ClientResult`, `put(target: string, cuerpo: Body) -> ClientResult`, `patch(target: string, cuerpo: Body) -> ClientResult`, `delete(target: string) -> ClientResult`, `head(target: string) -> ClientResult`, `options(target: string) -> ClientResult`
+
+## `src/client_support.pengu`
+
+Realm: `tinta`.
+
+### Constantes y estado
+
+- const READ_CHUNK
+
+### Funciones
+
+- client_error(kind: HttpErrorKind, message: string, detail: string) -> ClientResult
+- invalid_response(detail: string) -> ClientResult
+- bytes_slice(datos: vector<uint8_t>, inicio: int, cantidad: int) -> vector<uint8_t>
+- bytes_at(datos: vector<uint8_t>, indice: int) -> int
+- bytes_text_lossless(datos: vector<uint8_t>) -> string
+- append_bytes(destino: vector<uint8_t>, origen: vector<uint8_t>) -> vector<uint8_t>
+- find_header_end(datos: vector<uint8_t>) -> int
+- parse_status_line(head: string) -> int?
+- parse_headers(head: string) -> Headers?
+- content_length_of(cabeceras: Headers) -> int?
+- body_expected(metodo: Method, status: int) -> bool
+- host_header(url: Url) -> string
+- merge_headers(base: Headers, extra: Headers) -> Headers
+- prepare_headers(base: Headers, extra: Headers, url: Url, cuerpo: Body) -> Headers
+- request_target(url: Url) -> string
+- request_head(metodo: Method, url: Url, cabeceras: Headers) -> string
+- read_response(stream: TcpStream, metodo: Method, max_header: size_t, max_body: size_t, timeout_ms: int) -> ClientResult
+- exchange_connected(stream: TcpStream, metodo: Method, url: Url, cabeceras: Headers, cuerpo: Body, max_header: size_t, max_body: size_t, timeout_ms: int) -> ClientResult
+- connect_host(url: Url) -> string
+- http_exchange(metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, timeout_ms: int, max_body: size_t, max_header: size_t) -> ClientResult
+
+## `src/client_types.pengu`
+
+Realm: `tinta`.
+
+### Runes
+
+- `rune TcpConnectResult` — campos: `_handle: int64_t`, `_error: HttpError?`, `_ok: bool`; constructor `TcpConnectResult(handle: int64_t, error: HttpError?, ok: bool)`
+- `rune TcpReadResult` — campos: `_data: vector<uint8_t>`, `_eof: bool`, `_error: HttpError?`, `_ok: bool`; constructor `TcpReadResult(data: vector<uint8_t>, eof: bool, error: HttpError?, ok: bool)`
+- `rune TcpWriteResult` — campos: `_written: int`, `_error: HttpError?`, `_ok: bool`; constructor `TcpWriteResult(written: int, error: HttpError?, ok: bool)`
+- `rune TcpCloseResult` — campos: `_error: HttpError?`, `_ok: bool`; constructor `TcpCloseResult(error: HttpError?, ok: bool)`
+- `rune ClientResult` — campos: `_response: Response?`, `_error: HttpError?`; constructor `ClientResult(response: Response?, error: HttpError?)`
+
+### Métodos (enchantings)
+
+- `enchanting TcpConnectResult` — `is_ok() -> bool`, `is_err() -> bool`, `handle() -> int64_t`, `error() -> HttpError`
+- `enchanting TcpReadResult` — `is_ok() -> bool`, `is_err() -> bool`, `value() -> vector<uint8_t>`, `eof() -> bool`, `error() -> HttpError`
+- `enchanting TcpWriteResult` — `is_ok() -> bool`, `is_err() -> bool`, `value() -> int`, `error() -> HttpError`
+- `enchanting TcpCloseResult` — `is_ok() -> bool`, `is_err() -> bool`, `error() -> HttpError`
+- `enchanting ClientResult` — `is_ok() -> bool`, `is_err() -> bool`, `value() -> Response`, `error() -> HttpError`
+
+## `src/cpp.pengu`
+
+Realm: `tinta`.
+
+Sin símbolos públicos.
 
 ## `src/headers.pengu`
 
@@ -103,6 +208,12 @@ Realm: `tinta`.
 - `enchanting HeaderResult` — `is_ok() -> bool`, `is_err() -> bool`, `error() -> HttpError`
 - `enchanting Headers` — `get(nombre: string) -> string?`, `get_all(nombre: string) -> vector<string>`, `has(nombre: string) -> bool`, `mut remove(nombre: string) -> bool`, `mut set(nombre: string, valor: string) -> HeaderResult`, `mut add(nombre: string, valor: string) -> HeaderResult`, `keys() -> vector<string>`, `len() -> size_t`, `entries() -> vector<Header>`
 
+## `src/js.pengu`
+
+Realm: `tinta_js`.
+
+Sin símbolos públicos.
+
 ## `src/message.pengu`
 
 Realm: `tinta`.
@@ -118,7 +229,7 @@ Realm: `tinta`.
 
 - `rune Request` — campos: `_method: Method`, `_url: Url`, `_headers: Headers`, `_body: Body`; constructor `Request(method: Method, url: Url, headers: Headers, body: Body)`
 - `rune RequestResult` — campos: `_request: Request?`, `_error: HttpError?`; constructor `RequestResult(request: Request?, error: HttpError?)`
-- `rune Response` — campos: `_status: int`, `_headers: Headers`, `_body: Body`; constructor `Response(status: int, headers: Headers, body: Body)`
+- `rune Response` — campos: `_status: int`, `_headers: Headers`, `_body: Body`, `_error: HttpError?`; constructor `Response(status: int, headers: Headers, body: Body, error: HttpError?)`
 - `rune ResponseResult` — campos: `_response: Response?`, `_error: HttpError?`; constructor `ResponseResult(response: Response?, error: HttpError?)`
 
 ### Métodos (enchantings)
@@ -126,13 +237,60 @@ Realm: `tinta`.
 - `enchanting RequestResult` — `is_ok() -> bool`, `is_err() -> bool`, `value() -> Request`, `error() -> HttpError`
 - `enchanting Request` — `with_headers(cabeceras: Headers) -> Request`, `with_body(cuerpo: Body) -> Request`, `method() -> Method`, `url() -> Url`, `headers() -> Headers`, `body() -> Body`
 - `enchanting ResponseResult` — `is_ok() -> bool`, `is_err() -> bool`, `value() -> Response`, `error() -> HttpError`
-- `enchanting Response` — `with_headers(cabeceras: Headers) -> Response`, `with_body(cuerpo: Body) -> Response`, `status() -> int`, `headers() -> Headers`, `body() -> Body`, `reason() -> string`
+- `enchanting Response` — `with_headers(cabeceras: Headers) -> Response`, `with_body(cuerpo: Body) -> Response`, `status() -> int`, `headers() -> Headers`, `body() -> Body`, `header(nombre: string) -> string?`, `text() -> string?`, `bytes() -> vector<uint8_t>`, `json() -> string?`, `is_ok() -> bool`, `error() -> HttpError?`, `reason() -> string`
+
+## `src/native_ops.pengu`
+
+Realm: `tinta`.
+
+### Constantes y estado
+
+- const TCP_OK
+- const TCP_INVALID_HOST
+- const TCP_INVALID_PORT
+- const TCP_INVALID_TIMEOUT
+- const TCP_INVALID_ARGUMENT
+- const TCP_CONNECT_FAILED
+- const TCP_REFUSED
+- const TCP_DNS_FAILURE
+- const TCP_TIMEOUT
+- const TCP_CLOSED
+- const TCP_IO_FAILURE
+- const TCP_INPUT_TOO_LARGE
+- const TCP_BACKEND_FAILURE
+
+### Funciones
+
+- _error_kind(kind: int) -> HttpErrorKind
+- _error_message(kind: int) -> string
+- error_for_status(kind: int) -> HttpError
+- closed_error() -> HttpError
+- connect_stream(servidor: string, port: int, timeout_ms: int) -> TcpConnectResult
+- read_stream(handle: int64_t, max_bytes: int, timeout_ms: int) -> TcpReadResult
+- byte_vector_to_uint8(datos: vector<byte>) -> vector<uint8_t>
+- uint8_to_byte_vector(datos: vector<uint8_t>) -> vector<byte>
+- write_raw_stream(handle: int64_t, data: vector<byte>, timeout_ms: int) -> TcpWriteResult
+- write_stream(handle: int64_t, data: vector<uint8_t>, timeout_ms: int) -> TcpWriteResult
+- write_text_stream(handle: int64_t, text: string, timeout_ms: int) -> TcpWriteResult
+- close_stream(handle: int64_t) -> TcpCloseResult
 
 ## `src/tinta.pengu`
 
 Realm: `tinta`.
 
 Sin símbolos públicos.
+
+## `src/transport.pengu`
+
+Realm: `tinta`.
+
+### Runes
+
+- `rune TcpStream` — campos: `_handle: int64_t`, `_closed: bool`; constructor `TcpStream(handle: int64_t, closed: bool)`
+
+### Métodos (enchantings)
+
+- `enchanting TcpStream` — `is_open() -> bool`, `read(max_bytes: int, timeout_ms: int) -> TcpReadResult`, `write(data: vector<uint8_t>, timeout_ms: int) -> TcpWriteResult`, `write_text(text: string, timeout_ms: int) -> TcpWriteResult`, `mut close() -> TcpCloseResult`
 
 ## `src/types.pengu`
 
@@ -183,3 +341,16 @@ Realm: `tinta`.
 - parse_port(texto: string) -> int?
 - normalize_path(camino: string) -> string
 - join_path(base: string, referencia: string) -> string
+
+## `tests/integration.pengu`
+
+### Funciones
+
+- base_de(puerto: int) -> string
+- main() -> void
+
+## `tests/smoke_tmp.pengu`
+
+### Funciones
+
+- main() -> void

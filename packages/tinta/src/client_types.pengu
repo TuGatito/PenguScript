@@ -1,0 +1,143 @@
+realm tinta
+
+-- Tipos internos y resultados del cliente HTTP/1.1 nativo de B.1.2a.
+--
+-- Ninguno expone punteros ni `raw<T>`: el shim entrega identificadores opacos
+-- y buffers hexadecimales que se convierten a `vector<uint8_t>`. La API pública
+-- sigue usando `Request`, `Response`, `Headers`, `Body` y `HttpError`.
+
+invoke "std/assert"
+invoke "./tinta"
+
+rune TcpConnectResult
+  _handle: int64_t
+  _error: HttpError?
+  _ok: bool
+
+  constructor(handle: int64_t, error: HttpError?, ok: bool)
+    @_handle = handle
+    @_error = error
+    @_ok = ok
+
+enchanting TcpConnectResult
+  is_ok = -> bool
+    @_ok
+
+  is_err = -> bool
+    not @_ok
+
+  handle = -> int64_t
+    if not @_ok
+      assert::fail("TcpConnectResult::handle sobre un error")
+    @_handle
+
+  error = -> HttpError
+    if @_ok
+      assert::fail("TcpConnectResult::error sobre un valor")
+    @_error.value()
+
+rune TcpReadResult
+  _data: vector<uint8_t>
+  _eof: bool
+  _error: HttpError?
+  _ok: bool
+
+  constructor(data: vector<uint8_t>, eof: bool, error: HttpError?, ok: bool)
+    @_data = data
+    @_eof = eof
+    @_error = error
+    @_ok = ok
+
+enchanting TcpReadResult
+  is_ok = -> bool
+    @_ok
+
+  is_err = -> bool
+    not @_ok
+
+  value = -> vector<uint8_t>
+    if not @_ok
+      assert::fail("TcpReadResult::value sobre un error")
+    @_data
+
+  eof = -> bool
+    if not @_ok
+      assert::fail("TcpReadResult::eof sobre un error")
+    @_eof
+
+  error = -> HttpError
+    if @_ok
+      assert::fail("TcpReadResult::error sobre un valor")
+    @_error.value()
+
+rune TcpWriteResult
+  _written: int
+  _error: HttpError?
+  _ok: bool
+
+  constructor(written: int, error: HttpError?, ok: bool)
+    @_written = written
+    @_error = error
+    @_ok = ok
+
+enchanting TcpWriteResult
+  is_ok = -> bool
+    @_ok
+
+  is_err = -> bool
+    not @_ok
+
+  value = -> int
+    if not @_ok
+      assert::fail("TcpWriteResult::value sobre un error")
+    @_written
+
+  error = -> HttpError
+    if @_ok
+      assert::fail("TcpWriteResult::error sobre un valor")
+    @_error.value()
+
+rune TcpCloseResult
+  _error: HttpError?
+  _ok: bool
+
+  constructor(error: HttpError?, ok: bool)
+    @_error = error
+    @_ok = ok
+
+enchanting TcpCloseResult
+  is_ok = -> bool
+    @_ok
+
+  is_err = -> bool
+    not @_ok
+
+  error = -> HttpError
+    if @_ok
+      assert::fail("TcpCloseResult::error sobre un valor")
+    @_error.value()
+
+rune ClientResult
+  _response: Response?
+  _error: HttpError?
+
+  constructor(response: Response?, error: HttpError?)
+    @_response = response
+    @_error = error
+
+enchanting ClientResult
+  is_ok = -> bool
+    @_error.is_none()
+
+  is_err = -> bool
+    @_error.is_some()
+
+  value = -> Response
+    if @_error.is_some()
+      assert::fail("ClientResult::value sobre un error")
+    @_response.value()
+
+  error = -> HttpError
+    if @_response.is_some()
+      assert::fail("ClientResult::error sobre un valor")
+    @_error.value()

@@ -30,6 +30,7 @@ const bindings = read("../../docs/bindings.md");
 const bindings_flat = bindings.replace(/\s+/g, " ");
 const errors = read("../../docs/errors.md");
 const javascript = read("../../docs/javascript.md");
+const javascript_flat = javascript.replace(/\s+/g, " ");
 const readme = read("../../README.md");
 const agents = read("../../AGENTS.md");
 const changelog = read("../../CHANGELOG.md");
@@ -149,9 +150,10 @@ describe("docs/libraries.md — contrato F11.B.0", () => {
     expect(flat).toContain("Cliente HTTP con `fetch`/`Promise`");
     expect(flat).toContain("no se añade `async/await` a C++");
     expect(flat).toContain("Las APIs de servidor son solo C++");
-    expect(javascript).toContain("F11.B: `tinta` híbrida en JavaScript");
-    expect(javascript).toContain("solo ofrece el **cliente**");
-    expect(javascript).toContain("responden\n`E0812`");
+    expect(javascript_flat).toContain("F11.B: `tinta` híbrida en JavaScript");
+    expect(javascript_flat).toContain("el cliente HTTP/1.1 nativo es exclusivo de C++");
+    expect(javascript_flat).toContain("solo expone ese núcleo");
+    expect(javascript_flat).toContain("responderán `E0812`");
   });
 
   test("documenta la tabla de upstreams con licencias y sin checksums inventados", () => {
@@ -241,12 +243,15 @@ describe("códigos, paquetes y documentos de cierre", () => {
     }
   });
 
-  test("B.0 no cambia el manifiesto puro de packages/tinta", () => {
+  test("B.1.2a cambia el manifiesto de packages/tinta a híbrido", () => {
     const manifest = readFileSync(join(root, "packages", "tinta", "pengu.toml"), "utf8");
-    expect(manifest).toContain('kind = "pengu"');
-    for (const forbidden of ["[native]", "[binding]", "c_sources", "links"]) {
-      expect(manifest).not.toContain(forbidden);
-    }
+    expect(manifest).toContain('kind = "hybrid"');
+    expect(manifest).toContain("[targets.cpp]");
+    expect(manifest).toContain("[targets.js]");
+    expect(manifest).toContain("[native]");
+    expect(manifest).toContain("c_sources");
+    // No hay upstream externo en este corte: sockets del sistema.
+    expect(manifest).not.toContain("[binding");
     expect(existsSync(join(root, "packages", "tinta", "src"))).toBe(true);
   });
 

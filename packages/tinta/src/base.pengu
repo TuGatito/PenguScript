@@ -77,6 +77,19 @@ omen HttpErrorKind
   InvalidHeaderValue
   InvalidStatus
   InvalidRequest
+  InvalidResponse
+  InvalidTimeout
+  InvalidLimit
+  TlsUnsupported
+  ConnectionRefused
+  DnsFailure
+  ConnectFailed
+  Timeout
+  Closed
+  IoFailure
+  BodyTooLarge
+  HeaderTooLarge
+  ChunkedUnsupported
 
 enchanting HttpErrorKind
   name = -> string
@@ -92,6 +105,19 @@ enchanting HttpErrorKind
       when InvalidHeaderValue then "invalid_header_value"
       when InvalidStatus then "invalid_status"
       when InvalidRequest then "invalid_request"
+      when InvalidResponse then "invalid_response"
+      when InvalidTimeout then "invalid_timeout"
+      when InvalidLimit then "invalid_limit"
+      when TlsUnsupported then "tls_unsupported"
+      when ConnectionRefused then "connection_refused"
+      when DnsFailure then "dns_failure"
+      when ConnectFailed then "connect_failed"
+      when Timeout then "timeout"
+      when Closed then "closed"
+      when IoFailure then "io_failure"
+      when BodyTooLarge then "body_too_large"
+      when HeaderTooLarge then "header_too_large"
+      when ChunkedUnsupported then "chunked_unsupported"
 
 rune HttpError
   _kind: HttpErrorKind
