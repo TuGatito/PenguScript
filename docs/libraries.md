@@ -1093,8 +1093,8 @@ Contrato de métricas y trazas:
   (`0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10`) y conserva
   `count`, `sum`, `min` y `max`. Un valor no finito es `InvalidValue`.
 - Los nombres de métricas, spans y atributos se limitan a 128 bytes y no
-  pueden estar vacíos. `Attributes` limita a 32 pares y rechaza claves
-  duplicadas en `set`/`add`; `Meter` limita a 1024 series registradas y
+  pueden estar vacíos. `Attributes` limita a 32 pares; `set` reemplaza y `add` conserva
+  valores repetidos; `Meter` limita a 1024 series registradas y
   `Tracer` a 1024 spans. Superar un límite devuelve `AttributeLimit` o
   `LimitExceeded`, nunca trunca en silencio.
 - `Attributes::redacted()` y la exportación redactan por nombre de clave

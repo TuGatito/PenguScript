@@ -276,9 +276,6 @@ duplicate_route = (rutas: vector<Route>, ruta: Route) -> bool
       return true
   false
 
-duplicate_route_in = (rutas: vector<Route>, ruta: Route) -> bool
-  duplicate_route(rutas, ruta)
-
 text_response = (status: int, texto: string) -> tinta::Response
   base = tinta::response_new(status).value()
   con_tipo = tinta::response_with_header(base, "Content-Type", "text/plain; charset=utf-8").value()
@@ -299,6 +296,3 @@ options_response = (permitidos: vector<tinta::Method>) -> tinta::Response
 
 internal_error_response = (fallo: RouteError) -> tinta::Response
   text_response(500, "error interno: #{fallo.message()}")
-
-route_params = (ruta: Route, camino: string) -> Params
-  matches_pattern(ruta.path(), camino).value_or(params_new())

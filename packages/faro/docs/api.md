@@ -108,7 +108,6 @@ Realm: `faro`.
 - size_vector_json(valores: vector<size_t>) -> string
 - double_vector_json(valores: vector<double>) -> string
 - histogram_json(valor: Histogram) -> string
-- metric_json(valor: Counter) -> string
 - span_key(valor: Span) -> string
 - sorted_spans(valores: vector<Span>) -> vector<Span>
 - span_end_json(valor: Span) -> string

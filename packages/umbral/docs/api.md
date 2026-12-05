@@ -151,13 +151,11 @@ Realm: `umbral`.
 - make_route(metodo: tinta::Method, camino: string, accion: function<(ref<Context>) -> tinta::Response>, prefijo: string, orden: size_t, middlewares: vector<Middleware>) -> RouteResult
 - same_route(izquierda: Route, derecha: Route) -> bool
 - duplicate_route(rutas: vector<Route>, ruta: Route) -> bool
-- duplicate_route_in(rutas: vector<Route>, ruta: Route) -> bool
 - text_response(status: int, texto: string) -> tinta::Response
 - not_found_response() -> tinta::Response
 - method_not_allowed_response(permitidos: vector<tinta::Method>) -> tinta::Response
 - options_response(permitidos: vector<tinta::Method>) -> tinta::Response
 - internal_error_response(fallo: RouteError) -> tinta::Response
-- route_params(ruta: Route, camino: string) -> Params
 
 ## `src/umbral.pengu`
 

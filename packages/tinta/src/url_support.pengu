@@ -38,9 +38,6 @@ hex_value_code = (codigo: int) -> int
     return codigo - 65 + 10
   255
 
-hex_value = (caracter: char) -> int
-  hex_value_code(byte_value(caracter))
-
 valid_percent = (texto: string) -> bool
   datos = encoding::bytes(texto)
   mut i: size_t = 0

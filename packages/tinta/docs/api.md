@@ -175,7 +175,6 @@ Realm: `tinta`.
 - reserved_byte(codigo: int) -> bool
 - hex_digit(valor: int) -> char
 - hex_value_code(codigo: int) -> int
-- hex_value(caracter: char) -> int
 - valid_percent(texto: string) -> bool
 - valid_component(texto: string) -> bool
 - percent_encode(texto: string) -> string

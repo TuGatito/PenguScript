@@ -112,9 +112,6 @@ double_vector_json = (valores: vector<double>) -> string
 histogram_json = (valor: Histogram) -> string
   "{\"name\":\"#{json_escape(valor.name())}\",\"kind\":\"histogram\",\"unit\":\"#{valor.unit().name()}\",\"attributes\":" + attributes_json(valor.attributes()) + ",\"count\":#{valor.count()},\"sum\":" + format_double(valor.sum()) + ",\"min\":" + format_double(valor.min()) + ",\"max\":" + format_double(valor.max()) + ",\"buckets\":" + double_vector_json(valor.buckets()) + ",\"bucket_counts\":" + size_vector_json(valor.bucket_counts()) + "}"
 
-metric_json = (valor: Counter) -> string
-  counter_json(valor)
-
 span_key = (valor: Span) -> string
   "#{valor.start_millis()}|#{valor.trace_id()}|#{valor.span_id()}"
 
