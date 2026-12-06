@@ -194,8 +194,11 @@ GOAWAY y routing con `umbral`; los streams de una conexión se atienden en
 secuencia y el handler no es concurrente. F11.B.4d añade el pool de sesiones
 HTTP/2 del cliente, multiplexación real de streams, `send_batch` bloqueante,
 `open_stream` con flow control y reintento acotado solo para métodos
-idempotentes. HTTP/1.1 sigue siendo el protocolo por defecto; no hay HTTP/3,
-autenticación de proxy, reactor libuv completo, streaming de petición ni
+idempotentes. F11.B.5d3 añade streaming de petición HTTP/1.1 chunked y de
+longitud fija con `RequestWriter`, backpressure bloqueante, abort y sin replay;
+el streaming de petición HTTP/2 queda para B.5d4. HTTP/1.1 sigue siendo el
+protocolo por defecto; no hay HTTP/3,
+autenticación de proxy, reactor libuv completo, streaming de petición HTTP/2 ni
 handlers concurrentes.
 `tinta` declara `[binding.upstreams.openssl]` para el TLS nativo,
 `[binding.upstreams.zlib]` para la compresión,

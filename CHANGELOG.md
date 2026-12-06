@@ -4,6 +4,54 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 11.B.5d3: streaming de petición en `tinta`
+
+- **API de petición por bloques:** `Client.open_request(metodo, target,
+  BodyFraming)` y `ClientSession.open_request(...)` devuelven un
+  `RequestWriter` en cuanto las cabeceras se escriben. `write`/`write_text`
+  envían bloques, `finish` termina el framing y devuelve el mismo
+  `ClientResult` de una petición bufferizada, y `abort` cierra sin completar el
+  cuerpo. `BodyFraming` es `Chunked` o `Fixed(n)`; los helpers
+  `body_framing_chunked`, `body_framing_fixed`, `framing_length`,
+  `is_chunked_framing` y `validate_body_framing` son portables. `ClientSession`
+  añade `finish_request(writer)` para guardar las `Set-Cookie` en su jar.
+- **HTTP/1.1:** `Chunked` emite un chunk por escritura y `0\r\n\r\n` al
+  terminar; `Fixed(n)` declara `Content-Length: n`, rechaza el exceso antes de
+  enviar el byte sobrante y falla si `finish` llega con menos. No hay
+  truncación silenciosa ni trailers de petición. Un `Content-Length` manual
+  contradictorio, `Transfer-Encoding` manual o `Expect` se rechazan con
+  `invalid_request`.
+- **Backpressure:** no hay cola de aplicación. Cada escritura bloquea en el
+  shim TCP/TLS con el timeout del cliente; un servidor lento frena al
+  productor. Un plazo vencido devuelve `timeout`, una desconexión
+  `closed`/`io_failure`, y el escritor queda fallido y cerrado. No se promete
+  `WouldBlock`.
+- **Sin replay:** las peticiones streamed no siguen redirects ni se reintentan;
+  un 3xx se entrega como respuesta normal y el cuerpo no se reproduce. El pool
+  de `ClientSession` solo recibe la conexión si el cuerpo de la respuesta se
+  leyó completo y el framing es reutilizable; `abort`, error o cuerpo
+  incompleto cierran el socket.
+- **Transporte:** se reutilizan los shims TCP/TLS y el transporte de proxy
+  existente. `Http(proxy)` usa request-target absoluto o túnel `CONNECT`;
+  `Proxy::Https` devuelve `proxy_tls_unsupported` y `Proxy-Authorization`
+  sigue devolviendo `invalid_request`. No hay degradación silenciosa.
+- **HTTP/2 y JavaScript:** con `with_http2` activo, `open_request` devuelve
+  `http2_unsupported`; el streaming de petición HTTP/2 con HEADERS/DATA,
+  flow control, SETTINGS_MAX_FRAME_SIZE, WINDOW_UPDATE, END_STREAM y
+  RST_STREAM/GOAWAY queda para B.5d4. `RequestWriter`, `BodyFraming`,
+  `open_request` y `finish_request` son solo C++ y responden `E0812` en
+  `--target js`; no se añade un writer falso.
+- **Tests y documentación:** `tests/packages/tinta_client_request.test.ts`
+  levanta servidores HTTP/1.1 reales y un proxy, y cubre chunked pequeño y de
+  8 MiB, 32 MiB con lector lento, longitud exacta, exceso/defecto, desconexión,
+  timeout, abort, redirect sin replay, cookies, pool, proxy, HTTP/2 y
+  `Proxy::Https`, ausencia de sockets vivos y compilación
+  `-Wall -Wextra -Werror`. `tests/client_request.test.pengu` cubre validación
+  sin red. Se añaden `examples/client_request_stream.pengu` y
+  `benchmarks/client_request_stream_bench.pengu`, sin cifras inventadas. Se
+  actualizan `docs/libraries.md`, `docs/bindings.md`, `docs/javascript.md`, el
+  README y la API generada; no se añaden diagnósticos nuevos.
+
 ## Fase 11.B.5d2: streaming de servidor sobre HTTP/2 en `tinta`
 
 - **Respuesta h2 incremental:** `serve_stream_until`/`serve_stream` y el mismo

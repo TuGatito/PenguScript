@@ -370,6 +370,16 @@ vivo, usa el shim C++ (`tinta_server_write` o `tinta_h2_server_write`); en
 JavaScript no se finge un servidor `text/event-stream` con `fetch` ni un
 `ResponseWriter` h2. El parser y el formateador SSE siguen siendo portables.
 
+**F11.B.5d3** añade `open_request`, `BodyFraming`, `RequestWriter` y
+`finish_request` al cliente C++ para enviar el cuerpo de una petición HTTP/1.1
+por bloques. Son APIs exclusivas de C++: no existen en `src/js.pengu` ni se
+simulan con `fetch`. Un programa que pida `invoke "tinta/cpp"` con
+`--target js` responde `E0812` antes del codegen. El streaming de petición
+sobre HTTP/2 tampoco existe: `open_request` con `with_http2` devuelve
+`http2_unsupported` y queda para B.5d4. La alternativa JavaScript documentada
+es el cuerpo de `fetch`/`Request` del host, sin `RequestWriter` ni framing
+controlado por `tinta`.
+
 El cliente C++ es bloqueante; `Client` abre una conexión por petición y
 `ClientSession` puede reutilizarla con un pool de sesión. `open_stream` entrega
 un `ResponseStream` bloqueante: `read(max_bytes)` espera al socket y no hay

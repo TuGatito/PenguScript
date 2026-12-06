@@ -31,9 +31,12 @@ bufferizado; F11.B.5c completado: parser y constructor `multipart/form-data`
 portables, helper de servidor y envío de formularios por el cliente nativo;
 F11.B.5d1 completado: respuesta de servidor en vivo HTTP/1.1/TLS con
 backpressure bloqueante y SSE en vivo; F11.B.5d2 completado: respuesta de
-servidor en vivo sobre HTTP/2 con DATA incremental, flow control y SSE, y
-streaming de petición trasladado a B.5d3. HTTP/3 queda para F11.B.6. WebSocket
-sobre HTTP/2, el streaming de petición del cliente, la backpressure
+servidor en vivo sobre HTTP/2 con DATA incremental, flow control y SSE; F11.B.5d3
+completado: streaming de petición HTTP/1.1 chunked y de longitud fija con
+backpressure bloqueante, abort, sin replay y proxy/CONNECT explícitos, con el
+streaming de petición HTTP/2 pendiente para B.5d4. HTTP/3 queda para F11.B.6.
+WebSocket
+sobre HTTP/2, el streaming de petición sobre HTTP/2, la backpressure
 bidireccional completa, el reactor no bloqueante completo y el handler
 concurrente quedan explícitamente pendientes**.
 F8 fijó la constitución
@@ -1290,7 +1293,7 @@ F11.B deberá fijar versión/checksum si introduce un binding.
 Estado: **F11.B.0 completado; F11.B.1.2a, F11.B.1.2b, F11.B.1.2c,
 F11.B.1.2d, F11.B.2a, F11.B.2b, F11.B.2c, F11.B.2d, F11.B.2e, F11.B.2f,
 F11.B.2g, F11.B.2h, F11.B.3a, F11.B.3b, F11.B.4a, F11.B.4b, F11.B.4c,
-F11.B.4d, F11.B.5a, F11.B.5b, F11.B.5c, F11.B.5d1 y F11.B.5d2
+F11.B.4d, F11.B.5a, F11.B.5b, F11.B.5c, F11.B.5d1, F11.B.5d2 y F11.B.5d3
 implementados**.
 B.0 fija el
 contrato, la
@@ -1351,7 +1354,10 @@ HTTP/2 del cliente, la multiplexación real de streams en una conexión, un
 servidor sigue siendo serializado; la concurrencia de B.4d es de streams de
 cliente, no de handlers. B.5d2 extiende `serve_stream` a HTTP/2 con DATA
 incremental, flow control, END_STREAM, RST_STREAM, GOAWAY y SSE; el cuerpo de
-la petición sigue bufferizado y el streaming de petición pasa a B.5d3.
+la petición sigue bufferizado en el servidor. B.5d3 añade el streaming de
+petición del cliente sobre HTTP/1.1 chunked y longitud fija con
+`RequestWriter`, backpressure bloqueante, abort, longitud exacta y sin replay;
+el streaming de petición sobre HTTP/2 pasa a B.5d4.
 
 #### 10.11.1 Una sola `tinta`, ahora híbrida
 
@@ -1392,8 +1398,8 @@ ecosistema habitual (stdlib más la librería madura de facto), no una única AP
 | mTLS | `tls` con `requestCert`/`pfx` | `ssl` con `verify_mode` y cadena de cliente | `tls.Config.ClientAuth` | Certificado de cliente y CA de confianza explícitos; servidor con CA de cliente y handshake obligatorio | B.2/B.4b |
 | WebSocket | `ws`, `undici` | `websockets` | `gorilla/websocket`, `coder/websocket` | Cliente y servidor RFC 6455 | B.5 |
 | SSE | `EventSource`/lectura manual | `sseclient`, lectura manual | Lectura manual de `text/event-stream` | Parser y formateador portables, cliente bloqueante con reconexión acotada, helper de respuesta y servidor en vivo con `ResponseWriter` | B.5b/B.5d1 |
-| Streaming | `Readable`/`Writable` y `fetch` streams | `io`/async iterables | `io.Reader`/`io.Writer` | Cuerpos de respuesta de cliente y servidor por bloques en HTTP/1.1, TLS y HTTP/2; petición por bloques queda pendiente para B.5d3 | B.2/B.5d1/B.5d2 |
-| Backpressure | Streams con `highWaterMark` | `asyncio` y `io` | `io.Reader`/`Writer`; el bloqueo es explícito | Escritura de servidor bloqueante con timeout y flow control HTTP/2 real, sin cola de aplicación; `WouldBlock` en cliente aún pendiente | B.5d1/B.5d2 |
+| Streaming | `Readable`/`Writable` y `fetch` streams | `io`/async iterables | `io.Reader`/`io.Writer` | Cuerpos de respuesta de cliente y servidor por bloques en HTTP/1.1, TLS y HTTP/2; petición por bloques HTTP/1.1 chunked y longitud fija; petición h2 pendiente para B.5d4 | B.2/B.5d1/B.5d2/B.5d3 |
+| Backpressure | Streams con `highWaterMark` | `asyncio` y `io` | `io.Reader`/`Writer`; el bloqueo es explícito | Escritura de cliente y servidor bloqueante con timeout y flow control HTTP/2 real, sin cola de aplicación; `WouldBlock` aún pendiente | B.5d1/B.5d2/B.5d3 |
 | Cookies | `undici`/`tough-cookie` | `http.cookiejar`, `httpx` | `net/http/cookiejar` | `Cookie`, `CookieJar` y política explícita | B.2c |
 | Redirects | `undici`/`fetch` con `redirect` | `urllib` y `httpx` | `Client.CheckRedirect` | Política configurable, límite y método preservado según 301/302/303/307/308 | B.2a |
 | Proxy | `ProxyAgent` de undici | `httpx`/`urllib` | `http.Transport.Proxy` | Proxy HTTP para `http://` y túnel `CONNECT`; `NoProxy` explícito, sin variables de entorno | B.2f/B.2g |
@@ -1442,7 +1448,7 @@ el cliente JS en un navegador—, `tinta` documenta la divergencia en
 | B.2 | Cliente HTTP/1.1 real: DNS, TCP, TLS, llhttp, redirects, cookies, proxy, pool, gzip/deflate y streaming de respuesta. B.2a entrega redirects; B.2b entrega gzip/deflate; B.2c entrega cookies; B.2d entrega el pool keep-alive de `ClientSession`; B.2e entrega streaming de respuesta; B.2f entrega proxy HTTP para `http://`; B.2g entrega `CONNECT` y TLS sobre el túnel para `https://`; B.2h adopta llhttp 9.5.0 para la línea inicial y las cabeceras de cliente y servidor; streaming de petición queda fuera de este corte | Pruebas locales de cliente, timeouts, certificados, proxy y límites; streaming de respuesta bloqueante; paridad JS documentada |
 | B.3 | Servidor HTTP/1.1: acceptor `poll`, pool acotado de workers de transporte, routing con `umbral`, límites y graceful shutdown. B.3a entrega acceptor/workers/límites/parada; B.3b entrega routing. El reactor libuv completo, el handler concurrente y el cuerpo por bloques quedan pendientes y documentados | Servidor local bajo carga, 404/405, drenaje, cancelación y ausencia de fugas; el keep-alive secuencial ya está en B.1.2d; E0812 en JS |
 | B.4 | HTTP/2 cliente y servidor con nghttp2: ALPN, multiplexación, flow control, trailers y h2c explícito. B.4a entrega el cliente de un stream; B.4b entrega TLS servidor; B.4c el servidor HTTP/2; B.4d cierra el pool/multiplexación de cliente y el streaming | Interoperabilidad con un servidor/cliente de referencia, límites de streams y pruebas de flujo; B.4d cierra sesión persistente, lote, GOAWAY, RST_STREAM, reintento idempotente y flow control de streaming |
-| B.5 | WebSocket, SSE, multipart y streaming bidireccional con backpressure. B.5a entrega WebSocket RFC 6455 cliente y servidor sobre HTTP/1.1 y TLS; B.5b entrega SSE portable y cliente nativo; B.5c entrega multipart portable, constructor y helpers de cliente/servidor; B.5d1 entrega respuesta de servidor en vivo HTTP/1.1/TLS con backpressure bloqueante y SSE en vivo; B.5d2 entrega la misma respuesta en vivo sobre HTTP/2 con DATA, flow control, HEAD/204/304, RST_STREAM, GOAWAY, timeout y SSE, y traslada el streaming de petición a B.5d3 | Handshake, frames, fragmentación, cierre, límites y pruebas adversariales; B.5a cierra `ws`/`wss`, masking, ping/pong, close, UTF-8, timeout y servidor secuencial; B.5b cierra parser, formateador, cliente SSE, reconexión acotada y límites; B.5c cierra parser, constructor, límites, inyección CRLF, binario, duplicados y roundtrip C++/JS; B.5d1 cierra chunked, longitud fija, HEAD/204/304, TLS, keep-alive, desconexión, timeout, lector lento y SSE real; B.5d2 cierra h2/h2c/TLS, DATA incremental, WINDOW_UPDATE, lector lento, RST_STREAM, GOAWAY, timeout, longitudes y SSE sobre h2 |
+| B.5 | WebSocket, SSE, multipart y streaming bidireccional con backpressure. B.5a entrega WebSocket RFC 6455 cliente y servidor sobre HTTP/1.1 y TLS; B.5b entrega SSE portable y cliente nativo; B.5c entrega multipart portable, constructor y helpers de cliente/servidor; B.5d1 entrega respuesta de servidor en vivo HTTP/1.1/TLS con backpressure bloqueante y SSE en vivo; B.5d2 entrega la misma respuesta en vivo sobre HTTP/2 con DATA, flow control, HEAD/204/304, RST_STREAM, GOAWAY, timeout y SSE; B.5d3 entrega streaming de petición HTTP/1.1 chunked y longitud fija con `RequestWriter`, backpressure bloqueante, abort, longitud exacta y política sin replay; el streaming de petición HTTP/2 pasa a B.5d4 | Handshake, frames, fragmentación, cierre, límites y pruebas adversariales; B.5a cierra `ws`/`wss`, masking, ping/pong, close, UTF-8, timeout y servidor secuencial; B.5b cierra parser, formateador, cliente SSE, reconexión acotada y límites; B.5c cierra parser, constructor, límites, inyección CRLF, binario, duplicados y roundtrip C++/JS; B.5d1 cierra chunked, longitud fija, HEAD/204/304, TLS, keep-alive, desconexión, timeout, lector lento y SSE real; B.5d2 cierra h2/h2c/TLS, DATA incremental, WINDOW_UPDATE, lector lento, RST_STREAM, GOAWAY, timeout, longitudes y SSE sobre h2; B.5d3 cierra chunked/fijo de petición, 8 MiB/32 MiB, lector lento, desconexión, timeout, abort, redirect sin replay, proxy, cookies, pool y rechazo explícito de h2 |
 | B.6 | HTTP/3 con ngtcp2 + nghttp3, Brotli/Zstd opcionales, c-ares opcional, hooks de observabilidad y puerta final | Interoperabilidad QUIC, compresión opcional, auditoría multi-upstream, benchmarks, docs y CI |
 
 No se empieza un corte si el anterior no ha cerrado su puerta. Una fase no se
@@ -1458,10 +1464,11 @@ F11.A. Ninguna firma de esta sección se anuncia como disponible hasta su corte.
 
 | Tipo | Forma | Métodos y constructores |
 | --- | --- | --- |
-| `Client` | `rune` con configuración, event loop y pool | `client(ClientConfig) -> Result<Client, TransportError>`, `request(Request, RequestOptions = ...) -> Result<Response, TransportError>`, `open_stream(Request, RequestOptions) -> Result<ResponseStream, TransportError>`, `websocket(Request, WebSocketOptions) -> Result<WebSocket, TransportError>`, `mut close() -> void`, `is_closed() -> bool` |
+| `Client` | `rune` con configuración, event loop y pool | `client(ClientConfig) -> Result<Client, TransportError>`, `request(Request, RequestOptions = ...) -> Result<Response, TransportError>`, `open_stream(Request, RequestOptions) -> Result<ResponseStream, TransportError>`, `open_request(Method, string, BodyFraming) -> Result<RequestWriter, TransportError>`, `websocket(Request, WebSocketOptions) -> Result<WebSocket, TransportError>`, `mut close() -> void`, `is_closed() -> bool` |
 | `ClientConfig` | `rune` con TLS, DNS, proxy, límites y pool | `default()`, `with_tls(TlsOptions)`, `with_proxy(Proxy)`, `with_limits(Limits)`, `with_pool(PoolOptions)`, `with_dns(DnsOptions)` |
 | `RequestOptions` | `rune` con timeouts, redirects, cookies, compresión y cuerpo | `default()`, `with_timeout(Duration)`, `with_redirects(RedirectPolicy)`, `with_cookie_jar(ref<CookieJar>)`, `with_compression(Compression)`, `with_max_body(size_t)` |
 | `ResponseStream` | `rune` con estado, cabeceras y lector | `status()`, `headers()`, `mut read(max_bytes: int) -> StreamReadResult`, `mut close() -> void`, `is_eof()`, `is_closed()`, `last_error()`; `eof()` marca el fin del cuerpo. Implementado en B.2e para el cliente C++ |
+| `RequestWriter` / `BodyFraming` | `rune` con estado de escritura y framing `Chunked`/`Fixed(int)` | `url()`, `framing()`, `is_chunked()`, `declared_length()`, `bytes_written()`, `is_open()`, `is_finished()`, `is_aborted()`, `is_failed()`, `last_error()`, `jar()`, `mut write(vector<uint8_t>) -> HttpError?`, `mut write_text(string) -> HttpError?`, `mut finish() -> Result<Response, TransportError>`, `mut abort() -> void`. `ClientSession.finish_request(writer)` termina y actualiza el jar. Implementado en B.5d3 para C++; HTTP/2 request streaming queda para B.5d4 |
 | `Server` | `rune` con configuración, event loop y workers | `server(ServerConfig) -> Result<Server, TransportError>`, `mut serve(Handler) -> Result<void, TransportError>`, `mut shutdown(ShutdownOptions = ...) -> void`, `local_addr() -> SocketAddr?`, `is_running() -> bool` |
 | `ServerConfig` | `rune` con bind, TLS, protocolos, workers y límites | `default()`, `bind(string, int)`, `with_tls(ServerTlsOptions)`, `with_workers(int)`, `with_limits(Limits)`, `with_protocols(Protocols)`, `with_graceful(ShutdownOptions)` |
 | `ConnectionInfo` | `rune` con par, TLS, protocolo y SNI | `peer_addr()`, `local_addr()`, `protocol()`, `tls_version()`, `sni()`, `alpn()`, `is_secure()` |
@@ -1573,6 +1580,14 @@ Backpressure:
   así que nghttp2 no acumula un cuerpo no escrito. Un RST_STREAM se devuelve
   como `http2_stream_reset`; una desconexión, como `closed`. No se promete
   `WouldBlock` ni un reactor no bloqueante.
+- B.5d3 aplica el mismo modelo a la petición HTTP/1.1: `RequestWriter.write`
+  llama al shim TCP/TLS y bloquea hasta que el socket acepta el bloque o vence
+  el timeout del cliente. No hay cola de aplicación entre el productor y el
+  socket; un servidor que no lee frena al productor y un plazo vencido devuelve
+  `timeout`. Una desconexión devuelve `closed`/`io_failure`; `abort` cierra la
+  conexión. La petición es chunked o de longitud fija, nunca bufferiza el
+  cuerpo completo ni se reintenta o reproduce tras un redirect. El streaming
+  de petición sobre HTTP/2 sigue pendiente en B.5d4.
 - HTTP/2 respeta el flow control del protocolo en cliente y servidor. B.4d
   desactiva la actualización automática de ventana en el cliente y consume cada
   bloque cuando lo entrega al llamador; `open_stream` frena al servidor si el
@@ -3015,9 +3030,94 @@ publica un stub ni se finge una API.
   nativa `-Wall -Wextra -Werror` y la suite completa cierran la puerta.
   `examples/server_stream.pengu` y `benchmarks/server_stream_bench.pengu`
   admiten `h2c` sin publicar cifras universales.
-- **Pendiente (B.5d3):** streaming de cuerpo de petición del cliente sobre
-  HTTP/1.1 chunked y HTTP/2 DATA, con backpressure, timeouts, política de
-  redirect/retry sin replay silencioso y proxy/CONNECT explícitos.
+- **Completado en B.5d3 (10.11.33):** streaming de cuerpo de petición HTTP/1.1
+  chunked y de longitud fija con backpressure, timeout, abort, sin replay y
+  proxy/CONNECT explícitos. El streaming de petición sobre HTTP/2 DATA queda
+  para B.5d4.
+
+#### 10.11.33 F11.B.5d3 — streaming de petición HTTP/1.1
+
+B.5d3 añade el cuerpo de petición por bloques al cliente HTTP/1.1 nativo,
+delante del mismo transporte TCP/TLS/proxy que ya usaba la petición
+bufferizada. No entrega streaming de petición HTTP/2, WebSocket, HTTP/3,
+compresión de petición ni un reactor no bloqueante; esos límites se declaran
+abajo.
+
+- **Referencias:** el framing se contrastó con RFC 9112 §6.1 (chunked y
+  terminador `0\r\n\r\n`), §6.2 (Content-Length y cuerpos exactos), §6.3
+  (métodos/estados sin cuerpo) y §7.1 (Transfer-Encoding). La semántica de
+  `RequestWriter` es la misma que la de `ResponseWriter` de B.5d1 para el
+  framing, pero invertida: el productor es el llamador. No se consultó
+  Context7: el corte no usa una API de librería externa nueva; reutiliza
+  sockets POSIX, OpenSSL 3, llhttp y nghttp2 ya fijados.
+- **API:** `Client.open_request(metodo, target, BodyFraming)` y
+  `ClientSession.open_request(...)` devuelven `RequestOpenResult` con
+  `is_ok`/`is_err`, `value() -> RequestWriter` y `error()`. `BodyFraming` es
+  `Chunked` o `Fixed(int)`; `body_framing_chunked`, `body_framing_fixed`,
+  `framing_length`, `is_chunked_framing` y `validate_body_framing` son helpers.
+  `RequestWriter` expone `url`, `framing`, `is_chunked`, `declared_length`,
+  `bytes_written`, `is_open`, `is_finished`, `is_aborted`, `is_failed`,
+  `last_error`, `jar`, `write`, `write_text`, `finish` y `abort`. `finish`
+  devuelve el mismo `ClientResult` de una petición bufferizada y es idempotente.
+  `ClientSession.finish_request(writer)` termina y guarda las `Set-Cookie` en el
+  jar; `writer.finish()` por sí solo no muta la sesión.
+- **HTTP/1.1 chunked:** con `Chunked` no se declara longitud; cada `write` no
+  vacío emite `<hex>\r\n`, los bytes y `\r\n`; `finish` emite `0\r\n\r\n`. No
+  hay trailers de petición. Un bloque vacío es una operación nula.
+- **Longitud fija:** con `Fixed(n)` se envía `Content-Length: n`. Escribir más
+  de `n` devuelve `invalid_request` antes de enviar el byte sobrante; terminar
+  con menos devuelve `invalid_request` y cierra. Un `n` negativo es
+  `invalid_limit`. Nunca se trunca en silencio.
+- **Backpressure:** no hay cola de aplicación. Cada escritura entra en el shim
+  TCP/TLS con el timeout del cliente y bloquea hasta que el socket acepta el
+  bloque o vence el plazo; un servidor que no lee frena al productor. Un plazo
+  vencido es `timeout`, una desconexión `closed` o `io_failure`, y el escritor
+  queda fallido y cerrado. El único búfer es el del núcleo, acotado por el SO.
+  No se promete `WouldBlock`.
+- **Ciclo de vida y pool:** `finish` lee la respuesta completa con el parser
+  existente y aplica `max_body`/`max_header`. `Client` no tiene pool: cierra al
+  terminar o abortar. `ClientSession` devuelve la conexión al pool solo si el
+  cuerpo de la respuesta se leyó completo y el framing es reutilizable; un
+  error, un `abort` o un cuerpo incompleto cierran el socket. Un cierre
+  anticipado no deja handles en el pool.
+- **Redirects y reintentos:** una petición streamed **no sigue redirects** y no
+  tiene reintentos automáticos. Un 3xx se entrega como respuesta normal y el
+  cuerpo nunca se reproduce. Esto evita duplicar un POST no idempotente. El
+  cliente HTTP/1.1 tampoco reintenta una conexión keep-alive cerrada por el
+  servidor; el error se devuelve tal cual.
+- **Proxy y CONNECT:** se reutiliza el transporte existente. Un proxy `Http`
+  manda el request-target absoluto para `http://` y un túnel `CONNECT` con TLS
+  de extremo a extremo para `https://`; `Host` sigue siendo el del destino.
+  `Proxy::Https` devuelve `proxy_tls_unsupported` antes de abrir red y
+  `Proxy-Authorization` sigue siendo `invalid_request`. `NoProxy` es modo
+  directo. No se omite el proxy en silencio ni se conecta directo al destino
+  cuando hay una configuración explícita.
+- **Cookies:** `ClientSession.open_request` envía las cookies del jar que casan
+  con la URL al abrir; `finish_request` guarda las `Set-Cookie` de la respuesta.
+  `Client.open_request` no usa jar.
+- **HTTP/2:** con `Client.with_http2(...)` activo, `open_request` devuelve
+  `http2_unsupported` y no degrada a HTTP/1.1. Enviar HEADERS y DATA
+  incrementales con ventana remota, `SETTINGS_MAX_FRAME_SIZE`, WINDOW_UPDATE,
+  END_STREAM, RST_STREAM/GOAWAY y backpressure sobre nghttp2 queda
+  explícitamente para **B.5d4**. No se entrega un stub.
+- **JavaScript:** `RequestWriter`, `BodyFraming`, `open_request` y
+  `finish_request` son solo C++; `--target js` responde `E0812` porque el
+  programa pide `invoke "tinta/cpp"`. No se añade un writer falso ni streams
+  simulados.
+- **Cierre de B.5d3:** `tests/packages/tinta_client_request.test.ts` levanta
+  servidores HTTP/1.1 reales con `node:http` y cubre chunked pequeño y de
+  8 MiB, 32 MiB con lector lento, longitud exacta, exceso/defecto, desconexión,
+  timeout, abort, redirect sin replay, cookies de sesión, pool, proxy absoluto,
+  `Proxy::Https`, HTTP/2 explícito, ausencia de sockets vivos y compilación
+  nativa `-Wall -Wextra -Werror`. `tests/client_request.test.pengu` cubre
+  validación sin red. `examples/client_request_stream.pengu` y
+  `benchmarks/client_request_stream_bench.pengu` no publican cifras
+  universales. `pengu test .`, `pengu audit`, `pengu bindgen --check`,
+  `pengu fmt --check`, `bun run typecheck`, `bun run test:docs` y la suite
+  completa cierran la puerta.
+- **Pendiente (B.5d4):** HEADERS y DATA de petición sobre HTTP/2, flow control
+  de envío, actualización de ventana, SETTINGS_MAX_FRAME_SIZE, END_STREAM,
+  RST_STREAM/GOAWAY y la misma política sin replay con tests h2 reales.
 
 ## 11. Roadmap
 

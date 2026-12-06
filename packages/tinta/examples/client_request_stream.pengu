@@ -1,0 +1,38 @@
+invoke "std/int"
+invoke "std/io"
+invoke "std/os"
+invoke "../src/cpp"
+
+-- Ejemplo de streaming de petición con `RequestWriter` (F11.B.5d3). El
+-- servidor debe hablar HTTP/1.1 y aceptar un POST chunked en `/echo`.
+--
+-- Uso:
+--   pengu run examples/client_request_stream.pengu -- http://127.0.0.1:8080
+
+main = -> void
+  argumentos = os::args()
+  mut base = "http://127.0.0.1:8080"
+  if argumentos.size() >= 2
+    base = argumentos[1]
+
+  cliente = tinta::client().with_base_url(base)
+  abierto = cliente.open_request(tinta::Method::Post, "/echo", tinta::BodyFraming::Chunked)
+  if abierto.is_err()
+    io::println("error=#{abierto.error().kind().name()} #{abierto.error().to_string()}")
+    return
+
+  mut escritor = abierto.value()
+  for trozo in vector<string>["hola ", "desde ", "tinta streaming"]
+    fallo = escritor.write_text(trozo)
+    if fallo.is_some()
+      io::println("error=#{fallo.value().kind().name()} #{fallo.value().to_string()}")
+      escritor.abort()
+      return
+
+  io::println("escrito=#{escritor.bytes_written()}")
+  respuesta = escritor.finish()
+  if respuesta.is_err()
+    io::println("error=#{respuesta.error().kind().name()} #{respuesta.error().to_string()}")
+    return
+  io::println("status=#{respuesta.value().status()}")
+  io::println("body=#{respuesta.value().text().value_or("")}")

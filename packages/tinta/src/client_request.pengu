@@ -1,0 +1,429 @@
+realm tinta
+
+-- Streaming de petición HTTP/1.1 del cliente nativo (F11.B.5d3).
+--
+-- `Client.open_request` y `ClientSession.open_request` abren una petición y
+-- devuelven un `RequestWriter` en cuanto las cabeceras se han escrito. El
+-- llamador escribe el cuerpo por bloques con `write`/`write_text` y termina con
+-- `finish`, que emite el framing final, lee la respuesta y devuelve el mismo
+-- `ClientResult` de una petición bufferizada. `abort` cierra la conexión sin
+-- completar el cuerpo.
+--
+-- Framing explícito con `BodyFraming`:
+--   * `Chunked`: `Transfer-Encoding: chunked`; cada escritura no vacía produce
+--     un chunk y `finish` emite `0\r\n\r\n`. No hay trailers de petición.
+--   * `Fixed(bytes)`: `Content-Length: bytes`. Escribir de más devuelve
+--     `invalid_request` antes de enviar el byte sobrante; `finish` con menos
+--     bytes devuelve `invalid_request` y cierra. Nunca se trunca en silencio.
+--
+-- Backpressure: no hay cola de aplicación. Cada `write` llama al shim TCP/TLS
+-- con el timeout del cliente y bloquea hasta que el socket acepta los bytes o
+-- vence el plazo. Un servidor lento frena al productor. Un timeout devuelve
+-- `timeout`; una desconexión, `closed` o `io_failure`.
+--
+-- No hay reintentos automáticos ni seguimiento de redirects: un 3xx se
+-- devuelve como respuesta normal y el cuerpo no se reproduce. La petición
+-- puede usar el mismo transporte directo, proxy HTTP o túnel `CONNECT` que una
+-- petición bufferizada; `Proxy::Https` sigue devolviendo
+-- `proxy_tls_unsupported` antes de abrir red. HTTP/2 no se finge: con
+-- `Client.with_http2` activo, `open_request` responde `http2_unsupported` y el
+-- streaming de petición h2 queda para F11.B.5d4.
+--
+-- No expone handles, `raw<T>`, `unsafe` ni `extern`. La API pública solo usa
+-- `HttpError`, `ClientResult`, `Url`, `Method` y `Body`.
+
+invoke "std/assert"
+invoke "std/int"
+invoke "std/string"
+invoke "std/time"
+invoke "std/vector"
+invoke "./tinta"
+invoke "./cookies"
+invoke "./client_types"
+invoke "./client_support"
+invoke "./transport"
+invoke "./stream"
+invoke "./pool"
+invoke "./pool_types"
+invoke "./proxy"
+invoke "./tls_types"
+invoke "./native_ops"
+
+-- Longitud del cuerpo de una petición en streaming. `Fixed` exige que el
+-- llamador escriba exactamente esa cantidad; `Chunked` no declara longitud.
+omen BodyFraming
+  Chunked
+  Fixed(int)
+
+body_framing_chunked = -> BodyFraming
+  BodyFraming::Chunked
+
+body_framing_fixed = (bytes: int) -> BodyFraming
+  BodyFraming::Fixed(bytes)
+
+-- Longitud declarada o `-1` para `Chunked`.
+framing_length = (framing: BodyFraming) -> int
+  match framing
+    when Fixed(bytes) then bytes
+    else
+      -1
+
+is_chunked_framing = (framing: BodyFraming) -> bool
+  match framing
+    when Chunked then true
+    else
+      false
+
+validate_body_framing = (framing: BodyFraming) -> HttpError?
+  if is_chunked_framing(framing)
+    return none
+  largo = framing_length(framing)
+  if largo < 0
+    return HttpError(HttpErrorKind::InvalidLimit, "Content-Length del streaming no puede ser negativo", "#{largo}")
+  none
+
+-- Escritor explícito de una petición. Copiarlo comparte el handle y el pool,
+-- igual que `ResponseStream` y `HttpStream`; hay que consumirlo o llamar a
+-- `abort`. No tiene destructor implícito.
+rune RequestWriter
+  _stream: HttpStream
+  _handle: int64_t
+  _pool: shared<ClientPool>
+  _pooled: bool
+  _pool_key: string
+  _tls: bool
+  _chunked: bool
+  _declared: int
+  _written: int
+  _timeout_ms: int
+  _max_body: size_t
+  _max_header: size_t
+  _compression: bool
+  _metodo: Method
+  _url: Url
+  _request_close: bool
+  _jar: CookieJar
+  _use_jar: bool
+  _finished: bool
+  _aborted: bool
+  _failed: bool
+  _error: HttpError?
+  _result: ClientResult?
+
+  constructor(stream: HttpStream, handle: int64_t, pool: shared<ClientPool>, pooled: bool, pool_key: string, tls: bool, chunked: bool, declared: int, timeout_ms: int, max_body: size_t, max_header: size_t, compression: bool, metodo: Method, url: Url, request_close: bool, jar: CookieJar, use_jar: bool)
+    @_stream = stream
+    @_handle = handle
+    @_pool = pool
+    @_pooled = pooled
+    @_pool_key = pool_key
+    @_tls = tls
+    @_chunked = chunked
+    @_declared = declared
+    @_written = 0
+    @_timeout_ms = timeout_ms
+    @_max_body = max_body
+    @_max_header = max_header
+    @_compression = compression
+    @_metodo = metodo
+    @_url = url
+    @_request_close = request_close
+    @_jar = jar
+    @_use_jar = use_jar
+    @_finished = false
+    @_aborted = false
+    @_failed = false
+    @_error = none
+    @_result = none
+
+enchanting RequestWriter
+  -- URL de destino de la petición. La usa `ClientSession.finish_request` para
+  -- guardar las cookies de la respuesta en el jar de la sesión.
+  url = -> Url
+    @_url
+
+  -- Framing elegido al abrir la petición.
+  framing = -> BodyFraming
+    if @_chunked
+      return BodyFraming::Chunked
+    BodyFraming::Fixed(@_declared)
+
+  is_chunked = -> bool
+    @_chunked
+
+  -- Longitud declarada para `Fixed`, `-1` para `Chunked`.
+  declared_length = -> int
+    if @_chunked
+      return -1
+    @_declared
+
+  -- Bytes de cuerpo entregados al socket, sin framing chunked.
+  bytes_written = -> int
+    @_written
+
+  is_open = -> bool
+    not @_finished and not @_aborted and not @_failed
+
+  is_finished = -> bool
+    @_finished
+
+  is_aborted = -> bool
+    @_aborted
+
+  is_failed = -> bool
+    @_failed
+
+  last_error = -> HttpError?
+    @_error
+
+  -- Copia del jar de la sesión, con las `Set-Cookie` de la respuesta si
+  -- `finish` ya terminó. `Client` no usa jar; devuelve un jar vacío.
+  jar = -> CookieJar
+    @_jar
+
+  -- Escribe un bloque. Un bloque vacío es una operación nula. Con framing fijo
+  -- un bloque que exceda el resto declarado devuelve `invalid_request` sin
+  -- enviar bytes del exceso. Bloquea hasta que el socket acepta el bloque o
+  -- vence el timeout del cliente.
+  mut write = (datos: vector<uint8_t>) -> HttpError?
+    if @_failed
+      return @_error
+    if @_finished or @_aborted
+      return HttpError(HttpErrorKind::InvalidRequest, "la petición ya terminó; no admite más escrituras", "")
+    cantidad = int::try_from(#datos).value_or(0)
+    if cantidad == 0
+      return none
+    if not @_chunked and @_written + cantidad > @_declared
+      return @._fail(HttpError(HttpErrorKind::InvalidRequest, "el bloque supera el Content-Length declarado", "#{@_written + cantidad} > #{@_declared}"))
+    if @_chunked
+      linea = request_hex_text(cantidad) + "\r\n"
+      fallo_linea = @._write_text(linea)
+      if fallo_linea.is_some()
+        return fallo_linea
+      fallo_datos = @._write_bytes(datos)
+      if fallo_datos.is_some()
+        return fallo_datos
+      fallo_crlf = @._write_text("\r\n")
+      if fallo_crlf.is_some()
+        return fallo_crlf
+    else
+      fallo_datos = @._write_bytes(datos)
+      if fallo_datos.is_some()
+        return fallo_datos
+    @_written += cantidad
+    none
+
+  -- Atajo para texto UTF-8. No fija `Content-Type` automáticamente.
+  mut write_text = (texto: string) -> HttpError?
+    datos = body_as_bytes(Body::Text(texto)).value_or(vector<uint8_t>[])
+    @.write(datos)
+
+  -- Termina el cuerpo, lee la respuesta y devuelve el mismo `ClientResult` de
+  -- una petición bufferizada. Es idempotente: una segunda llamada devuelve el
+  -- mismo resultado. Con framing fijo exige haber escrito exactamente la
+  -- longitud declarada. Si el cuerpo se leyó completo y la conexión es
+  -- reutilizable, vuelve al pool de la sesión; si no, se cierra.
+  mut finish = -> ClientResult
+    if @_result.is_some()
+      return @_result.value()
+    if @_failed
+      return @._finish_error(@_error.value_or(HttpError(HttpErrorKind::InvalidRequest, "la petición falló antes de terminar", "")))
+    if @_aborted
+      return @._finish_error(HttpError(HttpErrorKind::InvalidRequest, "la petición se abortó antes de completar el cuerpo", ""))
+    if not @_chunked and @_written != @_declared
+      return @._finish_error(HttpError(HttpErrorKind::InvalidRequest, "el cuerpo no coincide con el Content-Length declarado", "#{@_written} != #{@_declared}"))
+    if @_chunked
+      cierre = @._write_text("0\r\n\r\n")
+      if cierre.is_some()
+        return @._finish_error(cierre.value())
+    leido = read_response(@_stream, @_metodo, @_max_header, @_max_body, @_timeout_ms)
+    if leido.is_err()
+      return @._finish_error(leido.error())
+    respuesta = leido.value()
+    @_finished = true
+    reutilizable = @_pooled and not @_request_close and response_reusable(@_metodo, respuesta)
+    mut fallo: HttpError? = none
+    if reutilizable
+      fallo = shared_pool_release(@_pool, @_pool_key, @_tls, @_handle, time::monotonic_millis())
+      if fallo.is_none()
+        @_stream.detach()
+      else
+        @._close_stream()
+    else
+      @._close_stream()
+    if @_use_jar
+      @_jar.store_from_response(@_url, respuesta.headers())
+    if fallo.is_some()
+      return @._finish_error(fallo.value())
+    final = decode_response_body(respuesta, @_compression, @_max_body)
+    if final.is_err()
+      @_failed = true
+      @_error = final.error()
+    @_result = final
+    final
+
+  -- Aborta la petición sin emitir el terminador chunked ni validar la longitud.
+  -- La conexión se cierra y no vuelve al pool. Es idempotente.
+  mut abort = -> void
+    if @_finished or @_aborted
+      return
+    @_aborted = true
+    @_finished = true
+    @._close_stream()
+
+  mut _write_bytes = (datos: vector<uint8_t>) -> HttpError?
+    escrito = @_stream.write(datos, @_timeout_ms)
+    if escrito.is_err()
+      return @._fail(escrito.error())
+    if escrito.value() != int::try_from(#datos).value_or(0)
+      return @._fail(HttpError(HttpErrorKind::IoFailure, "la escritura del cuerpo quedó incompleta", "#{escrito.value()} bytes"))
+    none
+
+  mut _write_text = (texto: string) -> HttpError?
+    datos = body_as_bytes(Body::Text(texto)).value_or(vector<uint8_t>[])
+    @._write_bytes(datos)
+
+  mut _close_stream = -> void
+    if @_stream.is_open()
+      mut cerrado = @_stream.close()
+      if cerrado.is_err() and @_error.is_none() and cerrado.error().kind() != HttpErrorKind::Closed
+        @_error = cerrado.error()
+
+  mut _fail = (fallo: HttpError) -> HttpError
+    if @_error.is_none()
+      @_error = fallo
+    @_failed = true
+    @_finished = true
+    @._close_stream()
+    @_error.value_or(fallo)
+
+  mut _finish_error = (fallo: HttpError) -> ClientResult
+    if @_error.is_none()
+      @_error = fallo
+    @_failed = true
+    @_finished = true
+    @._close_stream()
+    resultado = ClientResult( none, fallo)
+    @_result = resultado
+    resultado
+
+rune RequestOpenResult
+  _writer: RequestWriter?
+  _error: HttpError?
+
+  constructor(writer: RequestWriter?, error: HttpError?)
+    @_writer = writer
+    @_error = error
+
+enchanting RequestOpenResult
+  is_ok = -> bool
+    @_error.is_none()
+
+  is_err = -> bool
+    @_error.is_some()
+
+  value = -> RequestWriter
+    if @_error.is_some()
+      assert::fail("RequestOpenResult::value sobre un error")
+    @_writer.value()
+
+  error = -> HttpError
+    if @_writer.is_some()
+      assert::fail("RequestOpenResult::error sobre un valor")
+    @_error.value()
+
+request_open_error = (kind: HttpErrorKind, message: string, detail: string) -> RequestOpenResult
+  RequestOpenResult( none, HttpError(kind, message, detail))
+
+-- Construye las cabeceras de la petición. El framing lo decide `BodyFraming`:
+-- no se acepta `Transfer-Encoding` manual ni un `Content-Length` que contradiga
+-- a `Fixed`. Un `Expect` explícito se rechaza porque el cliente no implementa
+-- `100-continue`.
+request_stream_headers = (base: Headers, extra: Headers, url: Url, compression: bool, keep_alive: bool) -> Headers
+  mut salida = merge_headers(base, extra)
+  if not salida.has("host")
+    salida.set("host", host_header(url))
+  if keep_alive
+    if not salida.has("connection")
+      salida.set("connection", "keep-alive")
+  else
+    salida.set("connection", "close")
+  if not salida.has("accept-encoding")
+    if compression
+      salida.set("accept-encoding", "gzip, deflate")
+    else
+      salida.set("accept-encoding", "identity")
+  salida
+
+-- Abre una petición y escribe la cabeza. La conexión se toma del pool si
+-- `usar_pool`; si no, se conecta. Un proxy HTTP cambia el request-target y la
+-- conexión, no el `Host` del destino; `https://` sobre `Http(proxy)` usa el
+-- túnel `CONNECT` existente. La sesión HTTP/2 no entra aquí.
+client_open_request_pooled = (metodo: Method, url: Url, base: Headers, extra: Headers, framing: BodyFraming, compression: bool, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, pool: shared<ClientPool>, usar_pool: bool, proxy: Proxy, use_jar: bool, jar: CookieJar) -> RequestOpenResult
+  fallo_marco = validate_body_framing(framing)
+  if fallo_marco.is_some()
+    return RequestOpenResult( none, fallo_marco.value())
+  if url.scheme() != "http" and url.scheme() != "https"
+    return request_open_error(HttpErrorKind::UnsupportedScheme, "el cliente solo habla HTTP/1.1 sobre http o https", url.scheme())
+  modo_proxy = proxy_mode(proxy, url)
+  if modo_proxy == "unsupported"
+    return RequestOpenResult( none, proxy_tls_unsupported_error(url))
+  mut url_proxy: Url? = none
+  mut objetivo = request_target(url)
+  mut tls_activo = url.scheme() == "https"
+  if modo_proxy == "http" or modo_proxy == "connect"
+    url_proxy = proxy_url(proxy)
+    if url_proxy.is_none()
+      return request_open_error(HttpErrorKind::InvalidRequest, "la configuración de proxy no tiene URL", proxy_name(proxy))
+    if base.has("proxy-authorization") or extra.has("proxy-authorization")
+      return request_open_error(HttpErrorKind::InvalidRequest, "Proxy-Authorization no está soportado: la autenticación de proxy no está implementada en este corte", "quita Proxy-Authorization")
+    if modo_proxy == "http"
+      objetivo = absolute_request_target(url)
+      tls_activo = false
+    else
+      objetivo = request_target(url)
+      tls_activo = true
+  if base.has("expect") or extra.has("expect")
+    return request_open_error(HttpErrorKind::InvalidRequest, "Expect: 100-continue no está implementado", "quita la cabecera Expect")
+  if base.has("transfer-encoding") or extra.has("transfer-encoding")
+    return request_open_error(HttpErrorKind::InvalidRequest, "el framing de la petición lo decide BodyFraming", "quita Transfer-Encoding")
+  if is_chunked_framing(framing)
+    if base.has("content-length") or extra.has("content-length")
+      return request_open_error(HttpErrorKind::InvalidRequest, "Chunked no admite Content-Length", "quita Content-Length")
+  else
+    manual = content_length_of(merge_headers(base, extra))
+    if manual.is_some()
+      if manual.value() < 0 or manual.value() != framing_length(framing)
+        return request_open_error(HttpErrorKind::InvalidRequest, "Content-Length no coincide con BodyFraming::Fixed", "quita Content-Length o usa el valor exacto")
+  mut preparadas = request_stream_headers(base, extra, url, compression, usar_pool)
+  if is_chunked_framing(framing)
+    preparadas.set("transfer-encoding", "chunked")
+  else
+    largo = framing_length(framing)
+    preparadas.set("content-length", "#{largo}")
+  mut proxy_efectivo = url
+  if url_proxy.is_some()
+    proxy_efectivo = url_proxy.value()
+  mut clave = ""
+  mut handle: int64_t = 0
+  if usar_pool
+    clave = connection_pool_key(modo_proxy, proxy_efectivo, url, tls)
+    arrendada = shared_pool_acquire(pool, clave, tls_activo, time::monotonic_millis())
+    if arrendada.is_err()
+      return RequestOpenResult( none, arrendada.error())
+    if arrendada.from_pool()
+      handle = arrendada.handle()
+      tls_activo = arrendada.is_tls()
+  if handle == 0
+    conectado = connect_for_request(modo_proxy, url, proxy_efectivo, tls, timeout_ms, max_header)
+    if conectado.is_err()
+      return RequestOpenResult( none, conectado.error())
+    handle = conectado.handle()
+  mut stream = HttpStream(tls_activo, handle, false)
+  head_text = request_head(metodo, objetivo, preparadas)
+  escrito = stream.write_text(head_text, timeout_ms)
+  if escrito.is_err()
+    mut cerrado = stream.close()
+    return RequestOpenResult( none, escrito.error())
+  request_close = client_header_has_token(preparadas, "connection", "close")
+  escritor = RequestWriter(stream, handle, pool, usar_pool, clave, tls_activo, is_chunked_framing(framing), framing_length(framing), timeout_ms, max_body, max_header, compression, metodo, url, request_close, jar, use_jar)
+  RequestOpenResult(escritor, none)

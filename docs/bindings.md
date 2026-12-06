@@ -39,8 +39,10 @@ detecta `EPIPE`/`ECONNRESET`) y el framing chunked/fijo vive en PenguScript.
 F11.B.5d2 añade streaming de respuesta sobre HTTP/2 en el shim nghttp2
 existente: `tinta_h2_server_begin`, `tinta_h2_server_write` y
 `tinta_h2_server_end` envían HEADERS y DATA con flow control real, sin upstream
-nuevo, y regeneran `tinta_h2.d.pengu`. El streaming de petición del cliente se
-traslada a B.5d3; el reactor libuv completo y WebSocket sobre HTTP/2 siguen
+nuevo, y regeneran `tinta_h2.d.pengu`. F11.B.5d3 añade el streaming de
+petición HTTP/1.1 sin código nativo nuevo: `RequestWriter` usa los mismos shims
+TCP/TLS y el parser existente; el streaming de petición HTTP/2 queda para
+B.5d4. El reactor libuv completo y WebSocket sobre HTTP/2 siguen
 pendientes.**
 Este documento define qué debe demostrar un binding de PenguScript antes de
 considerarse confiable. No sustituye a `docs/ffi.md`, que explica la mecánica

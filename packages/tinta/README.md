@@ -9,7 +9,7 @@ HTTP en **PenguScript**. `tinta` es una sola librería con dos capas explícitas
   TLS, zlib, llhttp y nghttp2 POSIX, y servidor HTTP/1.1 y HTTP/2 sobre un shim
   POSIX propio. Solo C++.
 
-Este corte es **F11.B.5d2**. Implementa HTTP/1.1 en claro, TLS cliente, un
+Este corte es **F11.B.5d3**. Implementa HTTP/1.1 en claro, TLS cliente, un
 servidor HTTP/1.1 con acceptor `poll`, pool acotado de workers de transporte,
 handler serializado, keep-alive, HTTP/1.0 mínimo, `Connection: close`, timeout
 idle, límite de peticiones por conexión, chunked de entrada/salida con
@@ -17,7 +17,9 @@ extensiones y trailers, redirects configurables
 en el cliente (`RedirectPolicy`), compresión de respuesta gzip/deflate con
 zlib, cookies de cliente con `Cookie`, `CookieJar`, `SameSite` y
 `ClientSession`, un pool de conexiones keep-alive propio de cada sesión
-(`PoolOptions`), streaming de respuesta con `ResponseStream`, proxy HTTP para
+(`PoolOptions`), streaming de respuesta con `ResponseStream`, streaming de
+petición con `RequestWriter` sobre HTTP/1.1 chunked o longitud fija, proxy HTTP
+para
 peticiones `http://` y túneles `CONNECT` con TLS de extremo a extremo para
 `https://` (`Proxy`). La línea inicial y las cabeceras de cliente y servidor
 se parsean con **llhttp 9.5.0** (MIT), vendorizado en `third_party/llhttp`; el
@@ -67,14 +69,25 @@ mismo escritor a **HTTP/2**: HEADERS y DATA incrementales, `Content-Length`
 validado, HEAD/204/304 sin cuerpo, END_STREAM, trailers en el shim,
 WINDOW_UPDATE/flow control real, RST_STREAM, GOAWAY, timeout de escritura y SSE
 sobre h2c y TLS ALPN `h2`. Un lector lento frena al productor sin cola de
-aplicación. El streaming de petición del cliente queda explícitamente para
-B.5d3. No hay permessage-deflate, subprotocolos, extensiones, proxy WebSocket,
+aplicación. F11.B.5d3 añade el **streaming de petición HTTP/1.1**:
+`Client.open_request`/`ClientSession.open_request` devuelven un `RequestWriter`
+que escribe bloques con `write`/`write_text`, termina con `finish` y aborta con
+`abort`. `BodyFraming::Chunked` no declara longitud y `BodyFraming::Fixed(n)`
+exige exactamente `n` bytes; un cuerpo corto o largo devuelve `invalid_request`
+sin truncar ni enviar el sobrante. Cada escritura bloquea en el socket hasta el
+timeout o hasta que el par acepta los bytes, sin cola de aplicación. Las
+peticiones streamed no siguen redirects ni se reintentan: un 3xx se entrega
+como respuesta y el cuerpo no se reproduce. El streaming de petición sobre
+HTTP/2 se rechaza con `http2_unsupported` y queda para B.5d4. No hay
+permessage-deflate, subprotocolos, extensiones, proxy WebSocket,
 HTTP/2 extended CONNECT ni reconexión automática de WebSocket. Tampoco hay TLS
 contra el proxy (`Https`), autenticación de proxy, HTTP/3, streaming de
-petición, handlers concurrentes, cookies globales, pool global, compresión de
+petición HTTP/2, handlers concurrentes, cookies globales, pool global,
+compresión de
 servidor ni compresión de peticiones. El cliente JavaScript con
 `fetch`/`Promise` llega en un corte posterior; las APIs de servidor,
-`open_stream` nativo, `send_batch`, HTTP/2, WebSocket y `EventStream` nativos no
+`open_stream` nativo, `open_request`, `send_batch`, HTTP/2, WebSocket y
+`EventStream` nativos no
 existen en JavaScript (`E0812`).
 
 ## Uso de WebSocket
@@ -476,6 +489,64 @@ trailers se recogen al EOF en `trailers()`/`trailer(nombre)`. En JavaScript
 esta API nativa responde
 `E0812`; la alternativa es `fetch`/`Promise` del host, sin `ResponseStream`.
 
+## Streaming de petición
+
+`open_request(method, target, BodyFraming)` existe en `Client` y en
+`ClientSession` (este último es `mut`). Devuelve `RequestOpenResult` en cuanto
+las cabeceras se han escrito. `BodyFraming::Chunked` usa
+`Transfer-Encoding: chunked` y `finish` emite `0\r\n\r\n`;
+`BodyFraming::Fixed(n)` declara `Content-Length: n`, escribir de más devuelve
+`invalid_request` antes de enviar el sobrante y `finish` con menos bytes
+devuelve `invalid_request` y cierra. No hay truncación silenciosa ni trailers
+de petición.
+
+Cada `write`/`write_text` bloquea en el socket hasta que el par acepta los
+bytes o vence el timeout del cliente. No hay cola de aplicación: un servidor
+lento frena al productor. Un timeout devuelve `timeout`; una desconexión,
+`closed` o `io_failure`. `abort` cierra la conexión sin terminar el framing y
+`finish` es idempotente. `Client` no tiene pool: cierra al terminar; una
+`ClientSession` devuelve la conexión al pool si el cuerpo de la respuesta se
+leyó completo y el framing es reutilizable.
+
+```pengu
+invoke "std/io"
+invoke "tinta/cpp"
+
+main = ->
+  cliente = tinta::client().with_base_url("http://127.0.0.1:8080")
+  abierto = cliente.open_request(tinta::Method::Post, "/eco", tinta::BodyFraming::Chunked)
+  if abierto.is_err()
+    io::println("error=#{abierto.error().kind().name()}")
+    return
+
+  mut escritor = abierto.value()
+  for trozo in vector<string>["hola ", "desde ", "tinta"]
+    fallo = escritor.write_text(trozo)
+    if fallo.is_some()
+      io::println("error=#{fallo.value().kind().name()}")
+      escritor.abort()
+      return
+
+  respuesta = escritor.finish()
+  if respuesta.is_err()
+    io::println("error=#{respuesta.error().kind().name()}")
+    return
+  io::println("status=#{respuesta.value().status()}")
+  io::println("body=#{respuesta.value().text().value_or("")}")
+```
+
+La petición usa el mismo transporte que una petición bufferizada: directo,
+proxy HTTP con request-target absoluto o túnel `CONNECT` con TLS de extremo a
+extremo. `Proxy::Https` sigue devolviendo `proxy_tls_unsupported` antes de abrir
+red. Una petición streamed **no sigue redirects** y no tiene reintentos
+automáticos: un 3xx se entrega en `finish` y el cuerpo nunca se reproduce. Con
+`Client.with_http2` activo, `open_request` devuelve `http2_unsupported`; el
+streaming de petición sobre DATA/flow control queda para B.5d4 y no se degrada
+el protocolo en silencio. En `ClientSession`, `open_request` envía las cookies
+del jar y `finish_request(writer)` guarda las `Set-Cookie` de la respuesta en
+el jar; llamar directamente a `writer.finish()` no actualiza el jar de la
+sesión. En JavaScript esta API nativa responde `E0812`.
+
 ## Proxy HTTP y CONNECT
 
 `Proxy` es portable y se configura explícitamente; no se leen variables de
@@ -801,6 +872,7 @@ pengu run examples/client.pengu -- http://127.0.0.1:8080
 pengu run examples/client.pengu -- https://localhost:8443 ruta/a/ca.pem
 pengu run examples/client_pool.pengu -- http://127.0.0.1:8080
 pengu run examples/client_stream.pengu -- http://127.0.0.1:8080
+pengu run examples/client_request_stream.pengu -- http://127.0.0.1:8080
 pengu run examples/client_http2.pengu -- https://localhost:8443 ruta/a/ca.pem
 pengu run examples/client_http2_multiplex.pengu -- https://localhost:8443 ruta/a/ca.pem 4
 pengu run examples/client_proxy.pengu -- http://127.0.0.1:8080 http://127.0.0.1:3128
@@ -812,6 +884,7 @@ pengu run examples/server_h2.pengu -- ruta/a/cert.pem ruta/a/key.pem h2 8443
 pengu run benchmarks/client_bench.pengu -- http://127.0.0.1:8080 100
 pengu run benchmarks/pool_bench.pengu -- http://127.0.0.1:8080 100
 pengu run benchmarks/stream_bench.pengu -- http://127.0.0.1:8080 100
+pengu run benchmarks/client_request_stream_bench.pengu -- http://127.0.0.1:8080 50
 pengu run benchmarks/server_bench.pengu -- 0 500
 pengu run benchmarks/server_loop_bench.pengu -- 0 500 4
 pengu run benchmarks/server_tls_bench.pengu -- cert.pem key.pem - 0 500 4
@@ -952,6 +1025,17 @@ de F11.B en
   (este último es `mut`). Devuelve `StreamOpenResult` con `is_ok`, `is_err`,
   `value() -> ResponseStream` y `error()`. `Client` cierra la conexión al
   terminar; `ClientSession` la devuelve al pool si es reutilizable.
+- `open_request(method, target, BodyFraming)` existe en `Client` y en
+  `ClientSession` (este último es `mut`). Devuelve `RequestOpenResult` con
+  `is_ok`, `is_err`, `value() -> RequestWriter` y `error()`.
+  `BodyFraming` es `Chunked` o `Fixed(bytes)`; `body_framing_chunked()`,
+  `body_framing_fixed(bytes)`, `framing_length`, `is_chunked_framing` y
+  `validate_body_framing` son helpers portables. `RequestWriter` expone
+  `url()`, `framing()`, `is_chunked()`, `declared_length()`, `bytes_written()`,
+  `is_open()`, `is_finished()`, `is_aborted()`, `is_failed()`, `last_error()`,
+  `jar()`, `write(datos)`, `write_text(texto)`, `finish() -> ClientResult` y
+  `abort()`. `ClientSession.finish_request(writer)` termina y actualiza el jar.
+  En JavaScript nativo responde `E0812`.
 - `ResponseStream`: `status()`, `headers()`, `read(max_bytes) -> StreamReadResult`,
   `close()`, `is_eof()`, `is_closed()` y `last_error()`. `StreamReadResult`
   ofrece `is_ok`, `is_err`, `value()`/`bytes()`, `eof()` y `error()`. El cuerpo
@@ -1060,6 +1144,12 @@ de F11.B en
   La conexión vuelve al pool solo si el cuerpo se consumió completo, el buffer
   quedó vacío y el framing es reutilizable. Un `close` anticipado o un error
   cierra el socket y no deja handles en el pool.
+- `open_request` usa el framing opuesto: `Chunked` emite un chunk por escritura
+  y `0\r\n\r\n` en `finish`; `Fixed(n)` escribe exactamente `n` bytes y valida
+  el total. Un cuerpo corto o largo es `invalid_request`, nunca una truncación
+  silenciosa. La petición no se reintenta ni se reproduce tras un redirect; un
+  3xx se entrega como respuesta. El pool solo recibe la conexión si el cuerpo
+  de la respuesta se leyó completo y es reutilizable.
 - Las líneas de estado deben ser `HTTP/1.1 <código>` con un código 200–599.
   Las cabeceras deben usar `CRLF`, tener `:` y pasar la validación de nombre y
   valor del núcleo.
@@ -1217,7 +1307,10 @@ librería criptográfica o fingir que `sello-tls` aplica plazos que no tiene.
   partes anidadas `multipart/mixed` se rechazan con `invalid_request`. El
   streaming de servidor en vivo cubre HTTP/1.1, TLS y HTTP/2 (B.5d1/B.5d2) con
   backpressure bloqueante y flow control h2. El streaming de petición del
-  cliente queda para B.5d3. El streaming de respuesta es bloqueante y
+  cliente cubre HTTP/1.1 chunked y longitud fija (B.5d3) con escritura
+  bloqueante; sobre HTTP/2 queda para B.5d4 y `open_request` devuelve
+  `http2_unsupported` sin degradar el protocolo. El streaming de respuesta es
+  bloqueante y
   explícito: `read(max_bytes)` no devuelve `WouldBlock`; el hilo espera al
   socket hasta el timeout o hasta que haya bytes. Las cookies solo existen en
   `CookieJar`/`ClientSession`; no hay jar global ni persistencia en disco. No se
@@ -1244,6 +1337,7 @@ pengu run --target js examples/cookies.pengu
 pengu run examples/client.pengu -- http://127.0.0.1:8080
 pengu run examples/client.pengu -- https://localhost:8443 ruta/a/ca.pem
 pengu run examples/client_stream.pengu -- http://127.0.0.1:8080
+pengu run examples/client_request_stream.pengu -- http://127.0.0.1:8080
 pengu run examples/client_http2.pengu -- https://localhost:8443 ruta/a/ca.pem
 pengu run examples/server.pengu -- 8080 8
 pengu run examples/server.pengu -- 0 8
@@ -1254,6 +1348,7 @@ pengu run benchmarks/bench.pengu
 pengu run benchmarks/client_bench.pengu -- http://127.0.0.1:8080 100
 pengu run benchmarks/pool_bench.pengu -- http://127.0.0.1:8080 100
 pengu run benchmarks/stream_bench.pengu -- http://127.0.0.1:8080 100
+pengu run benchmarks/client_request_stream_bench.pengu -- http://127.0.0.1:8080 50
 pengu run benchmarks/server_tls_bench.pengu -- cert.pem key.pem - 0 500 4
 pengu run benchmarks/server_h2_bench.pengu -- h2c - - 0 500 4
 pengu run benchmarks/tls_bench.pengu -- https://localhost:8443 ruta/a/ca.pem 25
@@ -1315,6 +1410,17 @@ cuerpo hasta cierre, `HEAD`/204/304, error de red a mitad, `Connection: close`,
 redirect no seguido, cookies al abrir y reutilización del pool solo cuando el
 cuerpo se consume completo; el test de TypeScript cuenta las conexiones
 aceptadas para comprobar que un cierre anticipado no reutiliza la conexión.
+
+`tests/packages/tinta_client_request.test.ts` levanta servidores HTTP/1.1
+reales con `node:http`: uno objetivo que decodifica chunked y longitud fija,
+un proxy que recibe el request-target absoluto y un servidor keep-alive que
+cuenta conexiones. Cubre chunked pequeño y de 8 MiB, lector lento que frena al
+productor con 32 MiB, longitud exacta, exceso y defecto sin truncación,
+desconexión, timeout de escritura, abort, redirect sin replay, cookies de
+sesión, pool, proxy y el rechazo explícito de HTTP/2 y `Proxy::Https`. También
+comprueba que no quedan sockets abiertos y que los shims compilan con
+`-Wall -Wextra -Werror`. `tests/client_request.test.pengu` cubre validación y
+errores sin red.
 
 `tests/packages/tinta_server.test.ts` compila `examples/server.pengu` y
 `tests/fixtures/server_client.pengu` como binarios separados, arranca el

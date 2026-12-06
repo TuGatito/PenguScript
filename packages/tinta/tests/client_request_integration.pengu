@@ -1,0 +1,237 @@
+invoke "std/int"
+invoke "std/os"
+invoke "std/string"
+invoke "std/test"
+invoke "std/time"
+invoke "std/vector"
+invoke "../src/cpp"
+
+-- Integración real del streaming de petición HTTP/1.1 (F11.B.5d3).
+--
+-- Argumentos después de `--`:
+--   <puerto_objetivo> <puerto_proxy> <puerto_pool>
+--
+-- El test de TypeScript levanta tres servidores HTTP/1.1 locales: el objetivo
+-- recibe y decodifica cuerpos chunked o de longitud fija, el proxy recibe el
+-- request-target absoluto y el de pool cuenta conexiones aceptadas. Aquí se
+-- ejercitan framing, longitudes exactas, chunks grandes, lector lento,
+-- desconexión, timeout, abort, redirect sin replay, cookies de sesión,
+-- reutilización del pool y los rechazos explícitos de HTTP/2 y proxy TLS.
+
+bytes_de = (texto: string) -> vector<uint8_t>
+  tinta::body_as_bytes(tinta::text_body(texto)).value_or(vector<uint8_t>[])
+
+techo = (texto: string, veces: int) -> string
+  texto.repeat(veces)
+
+escribir_bloques = ( mut writer: tinta::RequestWriter, bloque: vector<uint8_t>, veces: int) -> tinta::HttpError?
+  mut i = 0
+  while i < veces
+    fallo = writer.write(bloque)
+    if fallo.is_some()
+      return fallo
+    i += 1
+  none
+
+main = ->
+  argumentos = os::args()
+  if argumentos.size() < size_t::from(4)
+    test::is_true( false, "faltan argumentos: <puerto_objetivo> <puerto_proxy> <puerto_pool>")
+  puerto = argumentos[1].to_int().value_or(0)
+  puerto_proxy = argumentos[2].to_int().value_or(0)
+  puerto_pool = argumentos[3].to_int().value_or(0)
+  test::is_true(puerto > 0, "el puerto objetivo debe ser válido")
+  test::is_true(puerto_proxy > 0, "el puerto del proxy debe ser válido")
+  test::is_true(puerto_pool > 0, "el puerto del pool debe ser válido")
+  base = "http://127.0.0.1:#{puerto}"
+  base_proxy = "http://127.0.0.1:#{puerto_proxy}"
+  base_pool = "http://127.0.0.1:#{puerto_pool}"
+  cliente = tinta::client().with_base_url(base).with_timeout(10000)
+
+  -- Chunked pequeño: el servidor decodifica los chunks y hace eco del cuerpo.
+  abierto = cliente.open_request(tinta::Method::Post, "/stream/echo", tinta::BodyFraming::Chunked)
+  test::is_true(abierto.is_ok(), "abrir chunked")
+  mut escritor = abierto.value()
+  test::is_true(escritor.is_chunked(), "el framing debe ser chunked")
+  test::equal<int>(escritor.declared_length(), -1)
+  test::is_none(escritor.write_text("hola "), "primer bloque")
+  test::is_none(escritor.write_text("streaming"), "segundo bloque")
+  test::equal<int>(escritor.bytes_written(), 14)
+  eco = escritor.finish()
+  test::is_true(eco.is_ok(), "finish chunked")
+  test::equal<int>(eco.value().status(), 200)
+  test::equal<string>(eco.value().text().value_or(""), "hola streaming")
+  otra = escritor.finish()
+  test::equal<int>(otra.value().status(), 200, "finish es idempotente")
+
+  -- Chunked grande: 8 MiB en bloques de 64 KiB. El servidor solo devuelve el
+  -- total recibido, así que la prueba no bufferiza una respuesta gigante.
+  bloque = bytes_de(techo("x", 65536))
+  grande = cliente.open_request(tinta::Method::Post, "/stream/count", tinta::BodyFraming::Chunked)
+  test::is_true(grande.is_ok(), "abrir cuerpo grande")
+  mut escritor_grande = grande.value()
+  fallo_grande = escribir_bloques( mut escritor_grande, bloque, 128)
+  test::is_none(fallo_grande, "escribir 8 MiB")
+  total_grande = escritor_grande.finish()
+  test::is_true(total_grande.is_ok(), "finish cuerpo grande")
+  test::equal<string>(total_grande.value().text().value_or(""), "bytes=8388608")
+
+  -- Lector lento: el servidor pausa 800 ms antes de consumir. El productor no
+  -- tiene cola y debe quedar frenado por el socket; 32 MiB superan el búfer
+  -- del núcleo de la prueba local.
+  lento = cliente.open_request(tinta::Method::Post, "/stream/slow", tinta::BodyFraming::Chunked)
+  test::is_true(lento.is_ok(), "abrir lector lento")
+  mut escritor_lento = lento.value()
+  inicio = time::monotonic_millis()
+  fallo_lento = escribir_bloques( mut escritor_lento, bloque, 512)
+  test::is_none(fallo_lento, "escribir 32 MiB con lector lento")
+  total_lento = escritor_lento.finish()
+  test::is_true(total_lento.is_ok(), "finish lector lento")
+  test::equal<string>(total_lento.value().text().value_or(""), "bytes=33554432")
+  transcurrido = time::monotonic_millis() - inicio
+  test::is_true(transcurrido >= 400, "la escritura debe bloquearse con un lector lento; transcurrido=#{transcurrido} ms")
+
+  -- Longitud fija exacta.
+  exacto = cliente.open_request(tinta::Method::Post, "/stream/exact", tinta::BodyFraming::Fixed(11))
+  test::is_true(exacto.is_ok(), "abrir longitud fija")
+  mut escritor_exacto = exacto.value()
+  test::is_false(escritor_exacto.is_chunked(), "el framing debe ser fijo")
+  test::equal<int>(escritor_exacto.declared_length(), 11)
+  test::is_none(escritor_exacto.write_text("hola "), "bloque exacto 1")
+  test::is_none(escritor_exacto.write_text("exacto"), "bloque exacto 2")
+  test::equal<int>(escritor_exacto.bytes_written(), 11)
+  respuesta_exacta = escritor_exacto.finish()
+  test::is_true(respuesta_exacta.is_ok(), "finish longitud exacta")
+  test::equal<string>(respuesta_exacta.value().text().value_or(""), "exact:11")
+
+  -- Exceso de longitud: el byte sobrante no se envía y el escritor falla.
+  exceso = cliente.open_request(tinta::Method::Post, "/stream/overrun", tinta::BodyFraming::Fixed(5))
+  test::is_true(exceso.is_ok(), "abrir exceso")
+  mut escritor_exceso = exceso.value()
+  test::is_none(escritor_exceso.write_text("12345"), "llenar longitud")
+  demasiado = escritor_exceso.write_text("6")
+  test::is_true(demasiado.is_some(), "el exceso debe fallar")
+  test::equal<string>(demasiado.value().kind().name(), "invalid_request")
+  test::is_true(escritor_exceso.is_failed())
+  escritor_exceso.abort()
+
+  -- Defecto de longitud: finish no trunca en silencio ni completa el cuerpo.
+  corto = cliente.open_request(tinta::Method::Post, "/stream/underrun", tinta::BodyFraming::Fixed(10))
+  test::is_true(corto.is_ok(), "abrir defecto")
+  mut escritor_corto = corto.value()
+  test::is_none(escritor_corto.write_text("12345"), "bloque corto")
+  respuesta_corta = escritor_corto.finish()
+  test::is_true(respuesta_corta.is_err(), "el cuerpo corto debe fallar")
+  test::equal<string>(respuesta_corta.error().kind().name(), "invalid_request")
+  test::is_true(escritor_corto.is_failed())
+
+  -- Desconexión a mitad del cuerpo: el error se devuelve, no se silencia.
+  desc = cliente.with_timeout(3000).open_request(tinta::Method::Post, "/stream/disconnect", tinta::BodyFraming::Chunked)
+  test::is_true(desc.is_ok(), "abrir desconexión")
+  mut escritor_desc = desc.value()
+  mut fallo_desc: tinta::HttpError? = none
+  mut i = 0
+  while i < 256 and fallo_desc.is_none()
+    fallo_desc = escritor_desc.write(bloque)
+    i += 1
+  if fallo_desc.is_none()
+    final_desc = escritor_desc.finish()
+    if final_desc.is_err()
+      fallo_desc = final_desc.error()
+  test::is_true(fallo_desc.is_some(), "la desconexión debe devolver error")
+  nombre_desc = fallo_desc.value().kind().name()
+  test::is_true(nombre_desc == "closed" or nombre_desc == "io_failure" or nombre_desc == "timeout", "error de desconexión inesperado: #{nombre_desc}")
+  escritor_desc.abort()
+
+  -- Timeout de escritura con un servidor que nunca lee.
+  timeout_cliente = cliente.with_timeout(150)
+  nunca = timeout_cliente.open_request(tinta::Method::Post, "/stream/never", tinta::BodyFraming::Chunked)
+  test::is_true(nunca.is_ok(), "abrir timeout")
+  mut escritor_nunca = nunca.value()
+  mut fallo_timeout: tinta::HttpError? = none
+  mut j = 0
+  while j < 1024 and fallo_timeout.is_none()
+    fallo_timeout = escritor_nunca.write(bloque)
+    j += 1
+  if fallo_timeout.is_none()
+    final_timeout = escritor_nunca.finish()
+    if final_timeout.is_err()
+      fallo_timeout = final_timeout.error()
+  test::is_true(fallo_timeout.is_some(), "el timeout debe devolver error")
+  test::equal<string>(fallo_timeout.value().kind().name(), "timeout")
+
+  -- Abort explícito antes de terminar.
+  abortado = cliente.open_request(tinta::Method::Post, "/stream/abort", tinta::BodyFraming::Chunked)
+  test::is_true(abortado.is_ok(), "abrir abort")
+  mut escritor_abort = abortado.value()
+  test::is_none(escritor_abort.write_text("parcial"), "bloque parcial")
+  escritor_abort.abort()
+  test::is_true(escritor_abort.is_aborted())
+  test::is_true(escritor_abort.is_finished())
+  final_abort = escritor_abort.finish()
+  test::is_true(final_abort.is_err())
+  test::equal<string>(final_abort.error().kind().name(), "invalid_request")
+
+  -- Redirect: se entrega el 3xx, no se sigue ni se reproduce el cuerpo.
+  redir = cliente.open_request(tinta::Method::Post, "/stream/redirect", tinta::BodyFraming::Chunked)
+  test::is_true(redir.is_ok(), "abrir redirect")
+  mut escritor_redir = redir.value()
+  test::is_none(escritor_redir.write_text("cuerpo"), "bloque del redirect")
+  respuesta_redir = escritor_redir.finish()
+  test::is_true(respuesta_redir.is_ok(), "finish redirect")
+  test::equal<int>(respuesta_redir.value().status(), 302)
+  test::equal<string>(respuesta_redir.value().header("location").value_or(""), "/stream/redirect-target")
+
+  -- Sesión: cookies enviadas al abrir, Set-Cookie guardada al terminar.
+  mut sesion = tinta::client_session(cliente)
+  cookie = sesion.open_request(tinta::Method::Post, "/stream/cookie", tinta::BodyFraming::Chunked)
+  test::is_true(cookie.is_ok(), "abrir cookie de sesión")
+  mut escritor_cookie = cookie.value()
+  test::is_none(escritor_cookie.write_text("cookie"), "bloque de cookie")
+  respuesta_cookie = sesion.finish_request( mut escritor_cookie)
+  test::is_true(respuesta_cookie.is_ok(), "finish cookie de sesión")
+  test::equal<string>(respuesta_cookie.value().text().value_or(""), "cookie")
+  verificacion = sesion.get("/stream/cookie-check")
+  test::is_true(verificacion.is_ok(), "leer cookie de sesión")
+  test::equal<string>(verificacion.value().text().value_or(""), "session=streamed")
+  sesion.close()
+  test::equal<size_t>(sesion.idle_connections(), size_t::from(0))
+
+  -- Pool: dos peticiones streamed al mismo origen deben reutilizar una sola
+  -- conexión keep-alive.
+  mut sesion_pool = tinta::client_session(tinta::client().with_base_url(base_pool))
+  mut vuelta = 0
+  while vuelta < 2
+    pedido = sesion_pool.open_request(tinta::Method::Post, "/stream/pool", tinta::BodyFraming::Chunked)
+    test::is_true(pedido.is_ok(), "abrir pool")
+    mut escritor_pool = pedido.value()
+    test::is_none(escritor_pool.write_text("pool"), "bloque de pool")
+    respuesta_pool = sesion_pool.finish_request( mut escritor_pool)
+    test::is_true(respuesta_pool.is_ok(), "finish pool")
+    test::equal<string>(respuesta_pool.value().text().value_or(""), "pool")
+    vuelta += 1
+  test::equal<size_t>(sesion_pool.idle_connections(), size_t::from(1))
+  sesion_pool.close()
+  test::equal<size_t>(sesion_pool.idle_connections(), size_t::from(0))
+
+  -- Proxy HTTP: el request-target es absoluto y el cuerpo conserva chunked.
+  proxy_url = tinta::url_parse(base_proxy).value()
+  cliente_proxy = cliente.with_proxy(tinta::proxy_http(proxy_url))
+  proxied = cliente_proxy.open_request(tinta::Method::Post, "/stream/proxy", tinta::BodyFraming::Chunked)
+  test::is_true(proxied.is_ok(), "abrir proxy")
+  mut escritor_proxy = proxied.value()
+  test::is_none(escritor_proxy.write_text("hola proxy"), "bloque de proxy")
+  respuesta_proxy = escritor_proxy.finish()
+  test::is_true(respuesta_proxy.is_ok(), "finish proxy")
+  test::equal<int>(respuesta_proxy.value().status(), 200)
+  test::equal<string>(respuesta_proxy.value().text().value_or(""), "proxy:hola proxy")
+
+  -- HTTP/2 no se finge ni se degrada en silencio.
+  h2 = cliente.with_http2(tinta::http2_prior_knowledge()).open_request(tinta::Method::Post, "/stream/echo", tinta::BodyFraming::Chunked)
+  test::is_true(h2.is_err(), "HTTP/2 debe rechazarse en B.5d3")
+  test::equal<string>(h2.error().kind().name(), "http2_unsupported")
+
+  -- Proxy TLS explícito.
+  proxy_tls = cliente.with_proxy(tinta::Proxy::Https(proxy_url)).open_request(tinta::Method::Post, "/stream/echo", tinta::BodyFraming::Chunked)
+  test::is_true(proxy_tls.is_err(), "proxy TLS debe rechazarse")
+  test::equal<string>(proxy_tls.error().kind().name(), "proxy_tls_unsupported")

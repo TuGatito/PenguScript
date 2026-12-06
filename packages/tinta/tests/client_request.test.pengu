@@ -1,0 +1,75 @@
+invoke "std/test"
+invoke "std/vector"
+invoke "../src/cpp"
+
+-- Pruebas sin red del streaming de petición de F11.B.5d3. La integración real
+-- con servidores HTTP/1.1, proxy, sesión y backpressure vive en
+-- `tests/client_request_integration.pengu`.
+
+main = ->
+  -- Framing explícito y validación de longitud.
+  test::is_true(tinta::is_chunked_framing(tinta::BodyFraming::Chunked))
+  test::is_false(tinta::is_chunked_framing(tinta::BodyFraming::Fixed(7)))
+  test::equal<int>(tinta::framing_length(tinta::BodyFraming::Chunked), -1)
+  test::equal<int>(tinta::framing_length(tinta::BodyFraming::Fixed(7)), 7)
+  test::is_none(tinta::validate_body_framing(tinta::body_framing_chunked()))
+  test::is_none(tinta::validate_body_framing(tinta::body_framing_fixed(0)))
+  test::equal<string>(tinta::validate_body_framing(tinta::body_framing_fixed(-1)).value().kind().name(), "invalid_limit")
+
+  base = tinta::client()
+
+  -- Sin URL base, una ruta relativa falla antes de abrir red.
+  relativo = base.open_request(tinta::Method::Post, "/stream", tinta::BodyFraming::Chunked)
+  test::is_true(relativo.is_err())
+  test::equal<string>(relativo.error().kind().name(), "relative_url")
+
+  -- Esquema no HTTP.
+  ftp = base.open_request(tinta::Method::Post, "ftp://example.com/x", tinta::BodyFraming::Chunked)
+  test::is_true(ftp.is_err())
+  test::equal<string>(ftp.error().kind().name(), "unsupported_scheme")
+
+  -- HTTP/2 explícito no se degrada a HTTP/1.1 en silencio.
+  h2 = base.with_http2(tinta::http2_prior_knowledge()).open_request(tinta::Method::Post, "http://127.0.0.1:1/x", tinta::BodyFraming::Chunked)
+  test::is_true(h2.is_err())
+  test::equal<string>(h2.error().kind().name(), "http2_unsupported")
+
+  -- Un proxy TLS no se ignora: responde el error estable antes de conectar.
+  proxy_url = tinta::url_parse("http://127.0.0.1:1").value()
+  proxy_tls = base.with_proxy(tinta::Proxy::Https(proxy_url)).open_request(tinta::Method::Post, "http://127.0.0.1:2/x", tinta::BodyFraming::Chunked)
+  test::is_true(proxy_tls.is_err())
+  test::equal<string>(proxy_tls.error().kind().name(), "proxy_tls_unsupported")
+
+  -- Un cliente cerrado y una configuración inválida no abren sockets.
+  mut cerrado = tinta::client()
+  cerrado.close()
+  sin_cliente = cerrado.open_request(tinta::Method::Post, "http://127.0.0.1:1/x", tinta::BodyFraming::Chunked)
+  test::is_true(sin_cliente.is_err())
+  test::equal<string>(sin_cliente.error().kind().name(), "closed")
+  config_mala = base.with_timeout(0).open_request(tinta::Method::Post, "http://127.0.0.1:1/x", tinta::BodyFraming::Chunked)
+  test::is_true(config_mala.is_err())
+  test::equal<string>(config_mala.error().kind().name(), "invalid_timeout")
+
+  -- `Chunked` y `Content-Length` no se mezclan.
+  con_largo = base.with_header("Content-Length", "10").open_request(tinta::Method::Post, "http://127.0.0.1:1/x", tinta::BodyFraming::Chunked)
+  test::is_true(con_largo.is_err())
+  test::equal<string>(con_largo.error().kind().name(), "invalid_request")
+  largo_malo = base.with_header("Content-Length", "5").open_request(tinta::Method::Post, "http://127.0.0.1:1/x", tinta::BodyFraming::Fixed(10))
+  test::is_true(largo_malo.is_err())
+  test::equal<string>(largo_malo.error().kind().name(), "invalid_request")
+
+  -- Un `RequestWriter` sobre un handle inventado no desreferencia nada: la
+  -- escritura devuelve `closed` y `abort`/`finish` no fingen una respuesta.
+  mut pool = tinta::shared_pool_new(tinta::pool_options().with_enabled( false))
+  mut escritor = tinta::RequestWriter(tinta::HttpStream( false, 1, false), 1, pool, false, "", false, true, -1, 1000, size_t::from(16777216), size_t::from(65536), true, tinta::Method::Post, tinta::url_parse("http://127.0.0.1:1/x").value(), false, tinta::cookie_jar_new(), false)
+  test::is_true(escritor.is_open())
+  test::is_true(escritor.is_chunked())
+  test::equal<int>(escritor.declared_length(), -1)
+  fallo = escritor.write(vector<uint8_t>[uint8_t::try_from(65).value()])
+  test::is_true(fallo.is_some())
+  test::equal<string>(fallo.value().kind().name(), "closed")
+  test::is_true(escritor.is_failed())
+  test::is_true(escritor.is_finished())
+  escritor.abort()
+  repetido = escritor.finish()
+  test::is_true(repetido.is_err())
+  test::equal<string>(repetido.error().kind().name(), "closed")

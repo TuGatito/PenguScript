@@ -1122,7 +1122,7 @@ describe("tinta cliente HTTP/1.1 (F11.B.1.2a/B.1.2b/B.2a/B.2b/B.2c/B.2d/B.2e/B.2
   test("la suite PenguScript sin red pasa con el cliente nativo y TLS", () => {
     const result = run(["test", "."], package_root);
     expect(result.stderr).toBe("");
-    expect(result.stdout).toContain("9 pass / 0 fail");
+    expect(result.stdout).toContain("10 pass / 0 fail");
     expect(result.status).toBe(0);
   }, 300000);
 

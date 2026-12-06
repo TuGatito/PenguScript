@@ -239,6 +239,34 @@ parse_hex = (texto: string) -> int
     valor = valor * 16 + digito
   valor
 
+request_hex_digit = (valor: int) -> string
+  if valor < 10
+    return "#{valor}"
+  if valor == 10
+    return "a"
+  if valor == 11
+    return "b"
+  if valor == 12
+    return "c"
+  if valor == 13
+    return "d"
+  if valor == 14
+    return "e"
+  "f"
+
+-- Representación hexadecimal en minúsculas del tamaño de un chunk de
+-- petición. Vive aquí para que `RequestWriter` pueda usarla desde su método
+-- sin depender de una función declarada más tarde en su propio módulo.
+request_hex_text = (valor: int) -> string
+  if valor <= 0
+    return "0"
+  mut restante = valor
+  mut salida = ""
+  while restante > 0
+    salida = request_hex_digit(restante % 16) + salida
+    restante = restante / 16
+  salida
+
 -- Transfer-Encoding admitido en una respuesta: "", "identity", "chunked" o
 -- "invalid". No se acepta gzip/deflate ni chunked seguido de otro coding.
 transfer_mode = (cabeceras: Headers) -> string
