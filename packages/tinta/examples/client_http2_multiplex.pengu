@@ -1,0 +1,87 @@
+invoke "std/encoding"
+invoke "std/int"
+invoke "std/io"
+invoke "std/os"
+invoke "std/string"
+invoke "../src/cpp"
+
+-- Multiplexación y streaming HTTP/2 con una sesión persistente (F11.B.4d).
+--
+-- `send_batch` abre varios streams en la misma conexión y devuelve las
+-- respuestas en el orden de entrada. `open_stream` entrega el cuerpo por
+-- bloques con flow control real. HTTP/1.1 sigue siendo el valor por defecto:
+-- HTTP/2 se activa de forma explícita.
+--
+-- Uso:
+--   pengu run examples/client_http2_multiplex.pengu -- https://localhost:8443 ruta/a/ca.pem 4
+--   pengu run examples/client_http2_multiplex.pengu -- http://127.0.0.1:8080 "" 4
+
+texto = (datos: vector<uint8_t>) -> string
+  encoding::bytes_text_raw(tinta::h2_uint8_to_bytes(datos))
+
+main = -> void
+  argumentos = os::args()
+  mut base = "https://localhost:8443"
+  if argumentos.size() >= 2
+    base = argumentos[1]
+  mut ca = ""
+  if argumentos.size() >= 3
+    ca = argumentos[2]
+  mut cantidad = 4
+  if argumentos.size() >= 4
+    cantidad = argumentos[3].to_int().value_or(4)
+  if cantidad <= 0
+    cantidad = 1
+
+  mut tls = tinta::tls_system_roots()
+  if not ca.is_empty()
+    tls = tinta::tls_options(ca)
+  mut opciones = tinta::http2_tls()
+  if base.starts_with("http://")
+    opciones = tinta::http2_prior_knowledge()
+  cliente = tinta::client().with_base_url(base).with_tls(tls).with_http2(opciones)
+  mut sesion = tinta::client_session(cliente)
+
+  primera = sesion.get("/get")
+  if primera.is_err()
+    io::println("error=#{primera.error().kind().name()} #{primera.error().to_string()}")
+    sesion.close()
+    return
+  io::println("secuencial=#{primera.value().status()} idle_h2=#{sesion.idle_h2_connections()}")
+
+  mut pedidos = vector<tinta::Request>[]
+  mut indice = 0
+  while indice < cantidad
+    url = tinta::url_parse("#{base}/get").value()
+    pedidos.push(tinta::Request(tinta::Method::Get, url, tinta::headers_new(), tinta::empty_body(), "HTTP/1.1"))
+    indice += 1
+  lote = sesion.send_batch(pedidos)
+  if lote.is_err()
+    io::println("error=#{lote.error().kind().name()} #{lote.error().to_string()}")
+  else
+    mut estados = ""
+    for respuesta in lote.responses()
+      if respuesta.is_err()
+        estados += " error=#{respuesta.error().kind().name()}"
+      else
+        estados += " #{respuesta.value().status()}"
+    io::println("lote=#{cantidad}#{estados} idle_h2=#{sesion.idle_h2_connections()}")
+
+  abierto = sesion.open_stream(tinta::Method::Get, "/get", tinta::empty_body())
+  if abierto.is_err()
+    io::println("error=#{abierto.error().kind().name()} #{abierto.error().to_string()}")
+  else
+    mut stream = abierto.value()
+    mut cuerpo = ""
+    while true
+      trozo = stream.read(4096)
+      if trozo.is_err()
+        io::println("error=#{trozo.error().kind().name()}")
+        break
+      cuerpo += texto(trozo.value())
+      if trozo.eof()
+        break
+    io::println("stream=#{stream.status()} bytes=#{#cuerpo}")
+    stream.close()
+
+  sesion.close()

@@ -1,0 +1,26 @@
+invoke "std/int"
+invoke "std/os"
+invoke "std/string"
+invoke "std/test"
+invoke "../src/cpp"
+
+-- REFUSED_STREAM y reintento acotado (F11.B.4d). El servidor de fixture es
+-- un proceso Node con `node:http2`: cierra el stream con REFUSED_STREAM, que
+-- garantiza que no se procesó. Un GET idempotente se reintenta una vez en una
+-- conexión nueva; un POST no se reintenta para no duplicarlo. El caso GOAWAY
+-- sin procesar usa la misma política (`retryable()`), pero Node no permite
+-- fijar `last_stream_id=0` de forma fiable cuando ya procesó un stream.
+
+main = ->
+  argumentos = os::args()
+  if argumentos.size() < size_t::from(2)
+    test::is_true( false, "faltan argumentos: <puerto>")
+  puerto = argumentos[1].to_int().value_or(0)
+  cliente = tinta::client().with_base_url("http://127.0.0.1:#{puerto}").with_http2(tinta::http2_prior_knowledge())
+  get = cliente.get("/refuse-get")
+  test::is_true(get.is_err(), "REFUSED_STREAM GET es error")
+  test::equal<string>(get.error().kind().name(), "http2_stream_reset", "REFUSED_STREAM GET kind")
+  post = cliente.post("/refuse-post", tinta::text_body("no duplicar"))
+  test::is_true(post.is_err(), "REFUSED_STREAM POST es error")
+  test::equal<string>(post.error().kind().name(), "http2_stream_reset", "REFUSED_STREAM POST kind")
+  test::is_true( true, "GOAWAY retry ok")

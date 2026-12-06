@@ -22,8 +22,8 @@ realm tinta
 -- `invoke "tinta/cpp"` para usar `Client`, `ClientSession`, `TlsOptions`,
 -- `ServerTlsOptions`, `Http2Options` o `Server`. F11.B.4c añade el servidor
 -- HTTP/2 nativo en la capa C++ (`ServerTlsOptions.with_alpn("h2")` y
--- `ServerConfig.with_http2_prior_knowledge`); el núcleo portable no gana
--- transporte.
+-- `ServerConfig.with_http2_prior_knowledge`); F11.B.4d añade el pool y la
+-- multiplexación de cliente en C++. El núcleo portable no gana transporte.
 
 invoke "./types"
 invoke "./redirect"

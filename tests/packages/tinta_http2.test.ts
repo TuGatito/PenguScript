@@ -33,11 +33,21 @@ interface SeenH2 {
 
 type H2ServerLike = Http2Server | Http2SecureServer;
 
+interface MuxState {
+  pending: ServerHttp2Stream[];
+  active: number;
+  max_active: number;
+  threshold: number;
+  label: string;
+}
+
 interface H2Fixture {
   readonly server: H2ServerLike;
   readonly port: number;
   readonly seen: SeenH2[];
   readonly alpn: string[];
+  sessions: number;
+  max_active: number;
 }
 
 interface H1Fixture {
@@ -111,23 +121,74 @@ function close_h1(server: HttpsServer): Promise<void> {
   });
 }
 
-function track_alpn(server: H2ServerLike, alpn: string[]): void {
+function track_alpn(server: H2ServerLike, fixture: H2Fixture): void {
   server.on("session", (session: ServerHttp2Session) => {
-    if (session.socket instanceof TLSSocket && typeof session.socket.alpnProtocol === "string") alpn.push(session.socket.alpnProtocol);
+    fixture.sessions += 1;
+    if (session.socket instanceof TLSSocket && typeof session.socket.alpnProtocol === "string") fixture.alpn.push(session.socket.alpnProtocol);
   });
 }
 
-function handle_stream(stream: ServerHttp2Stream, headers: IncomingHttpHeaders, seen: SeenH2[], label: string): void {
+function handle_stream(stream: ServerHttp2Stream, headers: IncomingHttpHeaders, seen: SeenH2[], fixture: H2Fixture, mux: MuxState): void {
   stream.on("error", () => {});
   const method = headers[":method"] ?? "";
   const path = headers[":path"] ?? "";
   const entry: SeenH2 = { method, path, headers, body: Buffer.alloc(0) };
   seen.push(entry);
-  if (path === "/goaway") {
+  if (path === "/goaway" || path === "/goaway-post") {
     stream.session?.goaway(0, 0);
     return;
   }
   if (path === "/slow") {
+    return;
+  }
+  if (path === "/multiplex") {
+    stream.on("data", () => {});
+    stream.on("end", () => {
+      mux.active += 1;
+      if (mux.active > mux.max_active) mux.max_active = mux.active;
+      if (mux.active > fixture.max_active) fixture.max_active = mux.active;
+      mux.pending.push(stream);
+      stream.on("close", () => {
+        mux.active -= 1;
+      });
+      if (mux.pending.length >= mux.threshold) {
+        const ready = mux.pending.splice(0, mux.pending.length);
+        for (const item of ready) {
+          item.respond({ ":status": 200, "x-tinta": "multiplex" });
+          item.end(mux.label);
+        }
+      }
+    });
+    return;
+  }
+  if (path === "/sessions") {
+    stream.respond({ ":status": 200 });
+    stream.end(String(fixture.sessions));
+    return;
+  }
+  if (path === "/stream") {
+    stream.respond({ ":status": 200, "x-tinta": "stream" }, { waitForTrailers: true });
+    stream.on("wantTrailers", () => stream.sendTrailers({ "x-trailer": "fin" }));
+    stream.write("bloque1-");
+    setTimeout(() => stream.end("bloque2"), 10);
+    return;
+  }
+  if (path === "/stream-large") {
+    const body = Buffer.alloc(300000, "s");
+    stream.respond({ ":status": 200, "content-length": String(body.length) });
+    let offset = 0;
+    const write_more = (): void => {
+      while (offset < body.length) {
+        const chunk = body.subarray(offset, Math.min(offset + 8192, body.length));
+        offset += chunk.length;
+        if (!stream.write(chunk)) {
+          stream.once("drain", write_more);
+          return;
+        }
+      }
+      stream.end();
+    };
+    write_more();
     return;
   }
   const chunks: Buffer[] = [];
@@ -136,7 +197,7 @@ function handle_stream(stream: ServerHttp2Stream, headers: IncomingHttpHeaders, 
     entry.body = Buffer.concat(chunks);
     if (path === "/get") {
       stream.respond({ ":status": 200, "x-tinta": "h2", "content-type": "text/plain" });
-      stream.end(label);
+      stream.end(mux.label);
     } else if (path === "/echo") {
       stream.respond({ ":status": 200 });
       stream.end(entry.body);
@@ -173,25 +234,35 @@ function handle_stream(stream: ServerHttp2Stream, headers: IncomingHttpHeaders, 
   });
 }
 
-async function start_h2_tls(label: string): Promise<H2Fixture> {
+async function start_h2_tls(label: string, options: { readonly max_concurrent?: number; readonly threshold?: number } = {}): Promise<H2Fixture> {
   const seen: SeenH2[] = [];
-  const alpn: string[] = [];
+  const fixture: H2Fixture = { server: undefined as unknown as H2ServerLike, port: 0, seen, alpn: [], sessions: 0, max_active: 0 };
+  const mux: MuxState = { pending: [], active: 0, max_active: 0, threshold: options.threshold ?? 4, label };
+  const settings = options.max_concurrent === undefined ? {} : { settings: { maxConcurrentStreams: options.max_concurrent } };
   const server = createSecureServer({
     key: readFileSync(join(tls_fixtures, "server-key.pem")),
     cert: readFileSync(join(tls_fixtures, "server.pem")),
+    ...settings,
   });
-  track_alpn(server, alpn);
-  server.on("stream", (stream, headers) => handle_stream(stream as ServerHttp2Stream, headers, seen, label));
+  (fixture as { server: H2ServerLike }).server = server;
+  track_alpn(server, fixture);
+  server.on("stream", (stream, headers) => handle_stream(stream as ServerHttp2Stream, headers, seen, fixture, mux));
   const port = await h2_port(server);
-  return { server, port, seen, alpn };
+  (fixture as { port: number }).port = port;
+  return fixture;
 }
 
 async function start_h2c(label: string): Promise<H2Fixture> {
   const seen: SeenH2[] = [];
+  const fixture: H2Fixture = { server: undefined as unknown as H2ServerLike, port: 0, seen, alpn: [], sessions: 0, max_active: 0 };
+  const mux: MuxState = { pending: [], active: 0, max_active: 0, threshold: 4, label };
   const server = createServer();
-  server.on("stream", (stream, headers) => handle_stream(stream as ServerHttp2Stream, headers, seen, label));
+  (fixture as { server: H2ServerLike }).server = server;
+  server.on("session", () => { fixture.sessions += 1; });
+  server.on("stream", (stream, headers) => handle_stream(stream as ServerHttp2Stream, headers, seen, fixture, mux));
   const port = await h2_port(server);
-  return { server, port, seen, alpn: [] };
+  (fixture as { port: number }).port = port;
+  return fixture;
 }
 
 async function start_h1_tls(): Promise<H1Fixture> {
@@ -227,9 +298,45 @@ server.listen(0, "127.0.0.1", () => {
 });
 `;
 
+const goaway_server_script = String.raw`
+const { createServer, constants } = require("node:http2");
+const server = createServer();
+let gets = 0;
+let posts = 0;
+server.on("stream", (stream, headers) => {
+  stream.on("error", () => {});
+  const path = headers[":path"];
+  if (path === "/refuse-get") { gets += 1; console.log("GET " + gets); stream.close(constants.NGHTTP2_REFUSED_STREAM); return; }
+  if (path === "/refuse-post") { posts += 1; console.log("POST " + posts); stream.close(constants.NGHTTP2_REFUSED_STREAM); return; }
+  stream.respond({ ":status": 200 });
+  stream.end("ok");
+});
+server.listen(0, "127.0.0.1", () => {
+  console.log("PORT " + server.address().port);
+});
+`;
+
+function start_goaway_node(): Promise<NodeFixture> {
+  return new Promise((resolve, reject) => {
+    const child = spawn("node", ["-e", goaway_server_script], { stdio: ["ignore", "pipe", "inherit"] });
+    let output = "";
+    const read_output = (): string => output;
+    child.stdout?.on("data", (chunk: Buffer) => {
+      output += chunk.toString();
+      const match = /PORT (\d+)/.exec(output);
+      if (match !== null) resolve({ child, port: Number(match[1]), output: read_output });
+    });
+    child.on("error", reject);
+    child.on("exit", (code) => {
+      if (!/PORT \d+/.test(output)) reject(new Error("el fixture HTTP/2 de GOAWAY terminó con " + String(code)));
+    });
+  });
+}
+
 interface NodeFixture {
   readonly child: ChildProcess;
   readonly port: number;
+  readonly output: () => string;
 }
 
 // Bun implementa `node:http2` con su propio servidor; para un RST_STREAM real
@@ -238,10 +345,11 @@ function start_reset_node(): Promise<NodeFixture> {
   return new Promise((resolve, reject) => {
     const child = spawn("node", ["-e", reset_server_script], { stdio: ["ignore", "pipe", "inherit"] });
     let output = "";
+    const read_output = (): string => output;
     child.stdout?.on("data", (chunk: Buffer) => {
       output += chunk.toString();
       const match = /PORT (\d+)/.exec(output);
-      if (match !== null) resolve({ child, port: Number(match[1]) });
+      if (match !== null) resolve({ child, port: Number(match[1]), output: read_output });
     });
     child.on("error", reject);
     child.on("exit", (code) => {
@@ -373,13 +481,18 @@ describe("tinta HTTP/2 cliente F11.B.4a", () => {
     const dir = mkdtempSync(join(tmpdir(), "tinta-h2-link-"));
     try {
       const binary = join(dir, "client_http2");
-      const built = run(["build", "examples/client_http2.pengu", "--out", binary], package_root);
+      const built = run(["build", "examples/client_http2_multiplex.pengu", "--out", binary], package_root);
       expect(built.status).toBe(0);
       const nm = spawnSync("nm", [binary], { encoding: "utf8" });
       expect(nm.status).toBe(0);
       expect(nm.stdout).toContain("nghttp2_session_client_new");
       expect(nm.stdout).toContain("nghttp2_submit_request2");
-      expect(nm.stdout).toContain("tinta_h2_request");
+      expect(nm.stdout).toContain("nghttp2_session_consume");
+      expect(nm.stdout).toContain("nghttp2_option_set_no_auto_window_update");
+      expect(nm.stdout).toContain("tinta_h2_client_new");
+      expect(nm.stdout).toContain("tinta_h2_client_submit");
+      expect(nm.stdout).toContain("tinta_h2_client_wait");
+      expect(nm.stdout).toContain("tinta_h2_client_read");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -389,6 +502,8 @@ describe("tinta HTTP/2 cliente F11.B.4a", () => {
     const h2 = await start_h2_tls("hola h2 tls");
     const h2c = await start_h2c("hola h2c");
     const h1 = await start_h1_tls();
+    const reuse = await start_h2_tls("reuse");
+    const limited = await start_h2_tls("limited", { max_concurrent: 2, threshold: 2 });
     try {
       const result = await run_async(
         [
@@ -398,6 +513,8 @@ describe("tinta HTTP/2 cliente F11.B.4a", () => {
           String(h2.port),
           String(h2c.port),
           String(h1.port),
+          String(reuse.port),
+          String(limited.port),
           join(tls_fixtures, "ca.pem"),
           join(tls_fixtures, "wrong-ca.pem"),
         ],
@@ -414,18 +531,55 @@ describe("tinta HTTP/2 cliente F11.B.4a", () => {
       expect(requests_to(h2.seen, "/large").length).toBeGreaterThanOrEqual(1);
       expect(requests_to(h2.seen, "/trailers").length).toBe(1);
       expect(requests_to(h2.seen, "/goaway").length).toBe(1);
+      expect(requests_to(h2.seen, "/goaway-post").length).toBe(1);
       expect(requests_to(h2.seen, "/slow").length).toBe(1);
+      expect(requests_to(h2.seen, "/stream").length).toBe(1);
+      expect(requests_to(h2.seen, "/stream-large").length).toBe(1);
       expect(h2.alpn).toContain("h2");
 
       expect(requests_to(h2c.seen, "/get").length).toBe(1);
       expect(requests_to(h2c.seen, "/echo").length).toBe(1);
+      expect(requests_to(h2c.seen, "/multiplex").length).toBe(4);
       expect(h1.paths.filter((path) => path === "/get").length).toBeGreaterThanOrEqual(2);
+
+      // Una sola conexión TLS/nghttp2 para todas las peticiones secuenciales,
+      // el lote multiplexado y el stream del cliente de reutilización. El
+      // último cliente fuerza otra conexión tras vencer el idle timeout.
+      expect(reuse.sessions).toBeGreaterThanOrEqual(2);
+      expect(reuse.max_active).toBeGreaterThanOrEqual(2);
+      expect(requests_to(reuse.seen, "/multiplex").length).toBe(4);
+      expect(requests_to(reuse.seen, "/stream").length).toBe(1);
+
+      // SETTINGS_MAX_CONCURRENT_STREAMS=2 limita los streams abiertos a la vez.
+      expect(limited.max_active).toBe(2);
+      expect(requests_to(limited.seen, "/multiplex").length).toBe(6);
     } finally {
       await close_h2(h2.server);
       await close_h2(h2c.server);
       await close_h1(h1.server);
+      await close_h2(reuse.server);
+      await close_h2(limited.server);
     }
   }, 300000);
+
+  test("REFUSED_STREAM reintenta solo peticiones idempotentes y nunca duplica POST", async () => {
+    const server = await start_goaway_node();
+    try {
+      const result = await run_async(
+        ["run", "tests/http2_goaway_retry.pengu", "--", String(server.port)],
+        package_root,
+      );
+      expect(result.stderr).toBe("");
+      expect(result.status).toBe(0);
+      const output = server.output();
+      expect(output).toContain("GET 1");
+      expect(output).toContain("GET 2");
+      expect(output).toContain("POST 1");
+      expect(output).not.toContain("POST 2");
+    } finally {
+      server.child.kill();
+    }
+  }, 120000);
 
   test("RST_STREAM se mapea a http2_stream_reset y no se finge una respuesta", async () => {
     const reset = await start_reset_node();

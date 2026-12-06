@@ -6,7 +6,8 @@ realm tinta
 -- gzip y deflate y, con `ClientSession`, mantiene una cookie jar explícita y un
 -- pool de conexiones keep-alive de la propia sesión. F11.B.2e añade
 -- `open_stream`, que devuelve `ResponseStream` tras las cabeceras y entrega el
--- cuerpo por bloques. F11.B.2f añade `Proxy`: un proxy HTTP sin leer variables
+-- cuerpo por bloques. F11.B.4d añade el pool de sesiones HTTP/2, `send_batch`
+-- y el streaming HTTP/2 con flow control. F11.B.2f añade `Proxy`: un proxy HTTP sin leer variables
 -- de entorno. F11.B.2g añade `CONNECT` para `https://` sobre un proxy HTTP con
 -- TLS de extremo a extremo dentro del túnel; `Https(proxy)` sigue fuera de este
 -- corte. No hay streaming de petición, servidor TLS, cookies globales ni pool
@@ -19,6 +20,7 @@ realm tinta
 
 invoke "std/assert"
 invoke "std/string"
+invoke "std/time"
 invoke "./tinta"
 invoke "./cookies"
 invoke "./client_types"
@@ -31,10 +33,48 @@ invoke "./proxy"
 invoke "./http2_types"
 invoke "./http2"
 invoke "./h2_native"
+invoke "./native_ops"
+invoke "./tls_native"
 
 const DEFAULT_TIMEOUT_MS = 30000
 const DEFAULT_MAX_BODY = 16777216
 const DEFAULT_MAX_HEADER = 65536
+
+-- Resultado de `ClientSession.send_batch`. Las respuestas conservan el orden
+-- de las peticiones aunque el servidor las complete en otro orden. Un fallo de
+-- sesión (conexión, timeout, GOAWAY global) deja `responses` vacío y se
+-- devuelve en `error`; un fallo de un stream concreto vive en su
+-- `ClientResult`.
+rune BatchResult
+  _responses: vector<ClientResult>
+  _error: HttpError?
+
+  constructor(responses: vector<ClientResult>, error: HttpError?)
+    @_responses = responses
+    @_error = error
+
+enchanting BatchResult
+  is_ok = -> bool
+    @_error.is_none()
+
+  is_err = -> bool
+    @_error.is_some()
+
+  responses = -> vector<ClientResult>
+    @_responses
+
+  len = -> size_t
+    #@_responses
+
+  at = (indice: int) -> ClientResult
+    if indice < 0 or indice >= int::try_from(#@_responses).value_or(0)
+      return client_error(HttpErrorKind::InvalidRequest, "índice de lote fuera de rango", "#{indice}")
+    @_responses[indice]
+
+  error = -> HttpError
+    if @_error.is_none()
+      assert::fail("BatchResult::error sobre un valor")
+    @_error.value()
 
 rune Client
   _base: Url?
@@ -228,14 +268,14 @@ enchanting Client
   open_stream = (metodo: Method, target: string, cuerpo: Body) -> StreamOpenResult
     if @_closed
       return stream_open_error(HttpErrorKind::Closed, "el cliente ya está cerrado", "")
-    if @_http2.is_enabled()
-      return stream_open_error(HttpErrorKind::Http2Unsupported, "el streaming HTTP/2 no está implementado en B.4a", "usa request() o HTTP/1.1 para open_stream")
     if @_error.is_some()
       return StreamOpenResult( none, @_error.value())
     resuelta = @.resolve_target(target)
     if resuelta.is_err()
       return StreamOpenResult( none, resuelta.error())
     pool = shared_pool_new(default_pool_options().with_enabled( false))
+    if @_http2.is_enabled()
+      return client_open_stream_h2(metodo, resuelta.value(), @_headers, headers_new(), cuerpo, @_timeout_ms, @_max_body, @_max_header, @_tls, pool, false, @_proxy, @_http2)
     client_open_stream_pooled(metodo, resuelta.value(), @_headers, headers_new(), cuerpo, @_timeout_ms, @_max_body, @_max_header, @_tls, pool, false, @_proxy)
 
   get = (target: string) -> ClientResult
@@ -296,6 +336,14 @@ enchanting ClientSession
   -- Conexiones ociosas que la sesión conserva ahora mismo.
   idle_connections = -> size_t
     shared_pool_idle(@_pool)
+
+  -- Desglose por protocolo. Una sesión HTTP/2 ociosa cuenta como una conexión
+  -- aunque haya multiplexado varios streams.
+  idle_http1_connections = -> size_t
+    shared_pool_idle_http1(@_pool)
+
+  idle_h2_connections = -> size_t
+    shared_pool_idle_h2(@_pool)
 
   cookie_header = (target: string) -> string
     resuelta = @_client.value().resolve_target(target)
@@ -382,14 +430,144 @@ enchanting ClientSession
     shared_pool_store(@_pool, pool)
     resultado
 
+  -- Envía varias peticiones del mismo origen por una sola sesión HTTP/2. El
+  -- método es bloqueante: abre todos los streams que permite el servidor,
+  -- avanza la sesión mientras haya trabajo y devuelve las respuestas en el
+  -- orden de entrada. No sigue redirects y no reintenta: los errores de cada
+  -- stream se entregan en su `ClientResult`. HTTP/2 es obligatorio; con
+  -- HTTP/1.1 o `Disabled` devuelve `http2_unsupported` en lugar de simular
+  -- multiplexación. El jar de la sesión se aplica a cada petición.
+  mut send_batch = (pedidos: vector<Request>) -> BatchResult
+    if @_client.value().is_closed()
+      return BatchResult(vector<ClientResult>[], HttpError(HttpErrorKind::Closed, "el cliente ya está cerrado", ""))
+    if @_client.value().last_error().is_some()
+      return BatchResult(vector<ClientResult>[], @_client.value().last_error().value())
+    if #pedidos == 0
+      return BatchResult(vector<ClientResult>[], HttpError(HttpErrorKind::InvalidRequest, "el lote HTTP/2 no puede estar vacío", "0 peticiones"))
+    if not @_client.value().http2().is_enabled()
+      return BatchResult(vector<ClientResult>[], HttpError(HttpErrorKind::Http2Unsupported, "send_batch exige HTTP/2 explícito", "usa Client.with_http2"))
+    if proxy_mode(@_client.value().proxy(), pedidos[0].url()) != "direct"
+      return BatchResult(vector<ClientResult>[], HttpError(HttpErrorKind::Http2Unsupported, "send_batch no admite proxy", "usa una conexión directa o HTTP/1.1"))
+    opciones = @.pool_options()
+    if opciones.enabled()
+      fallo_pool = validate_pool_options(opciones)
+      if fallo_pool.is_some()
+        return BatchResult(vector<ClientResult>[], fallo_pool.value())
+    primera = pedidos[0].url()
+    if primera.scheme() != "http" and primera.scheme() != "https"
+      return BatchResult(vector<ClientResult>[], HttpError(HttpErrorKind::UnsupportedScheme, "el lote HTTP/2 solo admite http o https", primera.scheme()))
+    for pedido in pedidos
+      if not same_origin(primera, pedido.url())
+        return BatchResult(vector<ClientResult>[], HttpError(HttpErrorKind::InvalidRequest, "send_batch exige un solo origen", pedido.url().to_string()))
+    cliente = @_client.value()
+    http2 = cliente.http2()
+    if primera.scheme() == "https"
+      if http2.mode() == Http2Mode::PriorKnowledge
+        return BatchResult(vector<ClientResult>[], HttpError(HttpErrorKind::Http2Unsupported, "h2c con conocimiento previo no se admite sobre https", primera.scheme()))
+    else
+      if http2.mode() != Http2Mode::PriorKnowledge
+        return BatchResult(vector<ClientResult>[], HttpError(HttpErrorKind::Http2Unsupported, "send_batch en claro exige h2c de conocimiento previo", primera.scheme()))
+    clave = h2_pool_key(primera, cliente.tls(), cliente.max_header(), http2)
+    mut sesion: int64_t = 0
+    mut transporte = 0
+    if opciones.enabled()
+      arrendada = shared_pool_acquire(@_pool, clave, primera.scheme() == "https", time::monotonic_millis())
+      if arrendada.is_err()
+        return BatchResult(vector<ClientResult>[], arrendada.error())
+      if arrendada.from_pool()
+        sesion = arrendada.handle()
+    if sesion == 0
+      mut handle: int64_t = 0
+      if primera.scheme() == "https"
+        mut alpn = "h2"
+        mut aceptar = "h2"
+        mut permitir_sin_alpn = false
+        if http2.mode() == Http2Mode::TlsFallback
+          alpn = "h2,http/1.1"
+          aceptar = "h2,http/1.1"
+          permitir_sin_alpn = true
+        negociado = connect_tls_negotiated(connect_host(primera), primera.port(), cliente.tls().ca_file(), alpn, aceptar, permitir_sin_alpn, cliente.timeout_ms())
+        if negociado.is_err()
+          return BatchResult(vector<ClientResult>[], negociado.error())
+        if negociado.protocol() != TLS_ALPN_H2
+          mut stream = HttpStream( true, negociado.handle(), false)
+          mut cerrado = stream.close()
+          return BatchResult(vector<ClientResult>[], HttpError(HttpErrorKind::AlpnMismatch, "el servidor no negoció h2 para el lote", "ALPN"))
+        handle = negociado.handle()
+        transporte = 1
+      else
+        conectado = connect_stream(connect_host(primera), primera.port(), cliente.timeout_ms())
+        if conectado.is_err()
+          return BatchResult(vector<ClientResult>[], conectado.error())
+        handle = conectado.handle()
+      abierto = h2_session_open(transporte, handle, cliente.max_header(), http2.max_concurrent_streams(), http2.initial_window_bytes(), cliente.timeout_ms())
+      if abierto.is_err()
+        mut stream = HttpStream(transporte == 1, handle, false)
+        mut cerrado = stream.close()
+        return BatchResult(vector<ClientResult>[], abierto.error())
+      sesion = abierto.handle()
+    mut handles = vector<int64_t>[]
+    mut urls = vector<Url>[]
+    mut jar = @_jar
+    for pedido in pedidos
+      mut extra = without_headers(pedido.headers(), vector<string>["cookie"])
+      manual = manual_cookie_header(cliente.headers(), pedido.headers())
+      combinada = combine_cookie_header(manual, jar.header_for(pedido.url()))
+      if not combinada.is_empty()
+        agregada = extra.set("cookie", combinada)
+        if agregada.is_err()
+          mut cerrado = h2_session_close(sesion)
+          @_jar = jar
+          return BatchResult(vector<ClientResult>[], agregada.error())
+      preparada = h2_prepare(pedido.method(), pedido.url(), without_headers(cliente.headers(), vector<string>["cookie"]), extra, pedido.body(), cliente.compression(), cliente.max_header())
+      if preparada.is_err()
+        mut cerrado = h2_session_close(sesion)
+        @_jar = jar
+        return BatchResult(vector<ClientResult>[], preparada.error())
+      enviado = h2_session_submit(sesion, pedido.method().name(), pedido.url().scheme(), h2_authority(pedido.url()), h2_path(pedido.url()), preparada.block(), preparada.body(), cliente.max_header(), cliente.max_body(), false)
+      if enviado.is_err()
+        mut cerrado = h2_session_close(sesion)
+        @_jar = jar
+        return BatchResult(vector<ClientResult>[], enviado.error())
+      handles.push(enviado.handle())
+      urls.push(pedido.url())
+    espera = h2_session_wait(sesion, 0, cliente.timeout_ms())
+    if espera.is_err()
+      mut cerrado = h2_session_close(sesion)
+      @_jar = jar
+      return BatchResult(vector<ClientResult>[], espera.error())
+    mut resultados = vector<ClientResult>[]
+    mut indice = 0
+    while indice < int::try_from(#handles).value_or(0)
+      handle_respuesta = handles[indice]
+      respuesta = h2_session_response(handle_respuesta)
+      mut liberado = h2_session_release(sesion, handle_respuesta)
+      mut cerrada = h2_close_response(handle_respuesta)
+      if respuesta.is_err()
+        resultados.push(ClientResult( none, respuesta.error()))
+      else
+        mapeada = h2_client_response(respuesta)
+        if mapeada.is_err()
+          resultados.push(mapeada)
+        else
+          jar.store_from_response(urls[indice], mapeada.value().headers())
+          resultados.push(decode_response_body(mapeada.value(), cliente.compression(), cliente.max_body()))
+      indice += 1
+    @_jar = jar
+    if h2_session_usable(sesion) and espera.pending() == 0 and opciones.enabled()
+      fallo_cierre = shared_pool_release_h2(@_pool, clave, sesion, time::monotonic_millis())
+      if fallo_cierre.is_some()
+        mut cerrado = h2_session_close(sesion)
+    else
+      mut cerrado = h2_session_close(sesion)
+    BatchResult(resultados, none)
+
   -- Abre una respuesta en streaming y devuelve tras las cabeceras. No sigue
   -- redirects: un 3xx se entrega como stream normal. Las cookies del jar se
   -- envían y las `Set-Cookie` de la respuesta se guardan al abrir.
   mut open_stream = (metodo: Method, target: string, cuerpo: Body) -> StreamOpenResult
     if @_client.value().is_closed()
       return stream_open_error(HttpErrorKind::Closed, "el cliente ya está cerrado", "")
-    if @_client.value().http2().is_enabled()
-      return stream_open_error(HttpErrorKind::Http2Unsupported, "el streaming HTTP/2 no está implementado en B.4a", "usa request() o HTTP/1.1 para open_stream")
     if @_client.value().last_error().is_some()
       return StreamOpenResult( none, @_client.value().last_error().value())
     opciones = @.pool_options()
@@ -409,7 +587,7 @@ enchanting ClientSession
       agregada = extra.set("cookie", combinada)
       if agregada.is_err()
         return StreamOpenResult( none, agregada.error())
-    resultado = client_open_stream_pooled(metodo, resuelta.value(), base, extra, cuerpo, @_client.value().timeout_ms(), @_client.value().max_body(), @_client.value().max_header(), @_client.value().tls(), @_pool, opciones.enabled(), @_client.value().proxy())
+    mut resultado = if @_client.value().http2().is_enabled() then client_open_stream_h2(metodo, resuelta.value(), base, extra, cuerpo, @_client.value().timeout_ms(), @_client.value().max_body(), @_client.value().max_header(), @_client.value().tls(), @_pool, opciones.enabled(), @_client.value().proxy(), @_client.value().http2()) else client_open_stream_pooled(metodo, resuelta.value(), base, extra, cuerpo, @_client.value().timeout_ms(), @_client.value().max_body(), @_client.value().max_header(), @_client.value().tls(), @_pool, opciones.enabled(), @_client.value().proxy())
     if resultado.is_ok()
       jar.store_from_response(resuelta.value(), resultado.value().headers())
     @_jar = jar

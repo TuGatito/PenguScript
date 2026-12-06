@@ -18,11 +18,41 @@ rune tinta_h2_result
   goaway_last_stream_id: int32_t
   goaway: int
   reset: int
+  refused: int
 
 rune tinta_h2_status
   ok: int
   kind: int
   needed: size_t
+
+rune tinta_h2_client_session_result
+  ok: int
+  kind: int
+  handle: int64_t
+  remote_max_concurrent_streams: int32_t
+
+rune tinta_h2_client_submit_result
+  ok: int
+  kind: int
+  handle: int64_t
+  stream_id: int32_t
+
+rune tinta_h2_client_wait_result
+  ok: int
+  kind: int
+  pending: int
+  done: int
+  headers_ready: int
+  goaway: int
+  reset: int
+  stream_id: int32_t
+  goaway_last_stream_id: int32_t
+
+rune tinta_h2_client_read_result
+  ok: int
+  kind: int
+  needed: size_t
+  eof: int
 
 rune tinta_h2_server_session_result
   ok: int
@@ -50,12 +80,24 @@ define TINTA_H2_TRANSPORT_TLS: int = 1
 
 define TINTA_H2_SERVER_ENABLED: int = 1
 
+define TINTA_H2_CLIENT_SESSION_ENABLED: int = 1
+
 extern "C"
   tinta_h2_request = (transport: int, stream_handle: int64_t, method: string, method_len: size_t, scheme: string, scheme_len: size_t, authority: string, authority_len: size_t, path: string, path_len: size_t, headers: string, headers_len: size_t, body: string, body_len: size_t, max_header: size_t, max_body: size_t, timeout_ms: int, max_concurrent_streams: int, initial_window_bytes: int) -> tinta_h2_result
   tinta_h2_headers = (handle: int64_t, mut out: ref<ffi::CString>, cap: size_t) -> tinta_h2_status
   tinta_h2_trailers = (handle: int64_t, mut out: ref<ffi::CString>, cap: size_t) -> tinta_h2_status
   tinta_h2_body = (handle: int64_t, mut out: ref<ffi::CString>, cap: size_t) -> tinta_h2_status
   tinta_h2_close = (handle: int64_t) -> tinta_h2_status
+  tinta_h2_client_new = (transport: int, transport_handle: int64_t, max_header: size_t, max_concurrent_streams: int, initial_window: int, idle_timeout_ms: int) -> tinta_h2_client_session_result
+  tinta_h2_client_submit = (session: int64_t, method: string, method_len: size_t, scheme: string, scheme_len: size_t, authority: string, authority_len: size_t, path: string, path_len: size_t, headers: string, headers_len: size_t, body: string, body_len: size_t, max_header: size_t, max_body: size_t, streaming: int) -> tinta_h2_client_submit_result
+  tinta_h2_client_wait = (session: int64_t, handle: int64_t, timeout_ms: int) -> tinta_h2_client_wait_result
+  tinta_h2_client_response = (handle: int64_t) -> tinta_h2_result
+  tinta_h2_client_read = (session: int64_t, handle: int64_t, max_bytes: size_t, timeout_ms: int, mut out: ref<ffi::CString>, cap: size_t) -> tinta_h2_client_read_result
+  tinta_h2_client_reset = (session: int64_t, handle: int64_t, error_code: uint32_t) -> tinta_h2_status
+  tinta_h2_client_release = (session: int64_t, handle: int64_t) -> tinta_h2_status
+  tinta_h2_client_usable = (session: int64_t) -> int
+  tinta_h2_client_remote_max_streams = (session: int64_t) -> int32_t
+  tinta_h2_client_close = (session: int64_t) -> tinta_h2_status
   tinta_h2_server_attach = (transport_handle: int64_t, max_header: size_t, max_body: size_t, max_concurrent_streams: int, initial_window: int, max_requests: int) -> tinta_h2_server_session_result
   tinta_h2_server_next = (session: int64_t, timeout_ms: int) -> tinta_h2_server_request_result
   tinta_h2_server_field = (session: int64_t, stream_id: int32_t, field: int, mut out: ref<ffi::CString>, cap: size_t) -> tinta_h2_status

@@ -44,6 +44,7 @@
 typedef struct tinta_h2_slot {
   int used;
   int closing;
+  int ready;
   uint32_t generation;
   size_t index;
   int status;
@@ -55,6 +56,9 @@ typedef struct tinta_h2_slot {
   size_t body_len;
   int goaway;
   int reset;
+  int refused;
+  int error_kind;
+  int32_t stream_id;
   int32_t goaway_last_stream_id;
 } tinta_h2_slot;
 
@@ -162,7 +166,11 @@ static int register_response(tinta_h2_slot *source, int64_t *handle) {
   slot->status = source->status;
   slot->goaway = source->goaway;
   slot->reset = source->reset;
+  slot->refused = source->refused;
+  slot->error_kind = source->error_kind;
+  slot->stream_id = source->stream_id;
   slot->goaway_last_stream_id = source->goaway_last_stream_id;
+  slot->ready = source->ready;
   slot->used = 1;
   slot->closing = 0;
   slot->generation = generation;
@@ -171,6 +179,132 @@ static int register_response(tinta_h2_slot *source, int64_t *handle) {
   source->headers = NULL;
   source->trailers = NULL;
   source->body = NULL;
+  pthread_mutex_unlock(&registry_lock);
+  return 1;
+}
+
+/* Reserva un slot de respuesta vacío. Se usa en F11.B.4d para que el stream
+ * tenga un handle desde el momento del submit, antes de que lleguen datos. */
+static int reserve_response(int64_t *handle) {
+  tinta_h2_slot *slot = NULL;
+  size_t index = 0;
+  uint32_t generation = 0;
+
+  pthread_mutex_lock(&registry_lock);
+  while (index < registry_count) {
+    tinta_h2_slot *candidate = registry_slots[index];
+    if (candidate == NULL || (!candidate->used && !candidate->closing)) {
+      slot = candidate;
+      break;
+    }
+    index += 1;
+  }
+  if (slot == NULL) {
+    if (registry_count == registry_capacity) {
+      size_t next = registry_capacity == 0 ? 8 : registry_capacity * 2;
+      tinta_h2_slot **grown =
+          (tinta_h2_slot **)realloc(registry_slots, next * sizeof(*grown));
+      if (grown == NULL) {
+        pthread_mutex_unlock(&registry_lock);
+        return 0;
+      }
+      registry_slots = grown;
+      registry_capacity = next;
+    }
+    index = registry_count;
+    slot = (tinta_h2_slot *)calloc(1, sizeof(*slot));
+    if (slot == NULL) {
+      pthread_mutex_unlock(&registry_lock);
+      return 0;
+    }
+    registry_slots[index] = slot;
+    registry_count += 1;
+  }
+  generation = registry_generation;
+  registry_generation += 1;
+  if (registry_generation == 0 || registry_generation > 0x7FFFFFFFu) {
+    registry_generation = 1;
+  }
+  slot->used = 1;
+  slot->closing = 0;
+  slot->ready = 0;
+  slot->generation = generation;
+  slot->index = index;
+  slot->status = 0;
+  slot->headers = NULL;
+  slot->headers_len = 0;
+  slot->trailers = NULL;
+  slot->trailers_len = 0;
+  slot->body = NULL;
+  slot->body_len = 0;
+  slot->goaway = 0;
+  slot->reset = 0;
+  slot->refused = 0;
+  slot->error_kind = 0;
+  slot->stream_id = 0;
+  slot->goaway_last_stream_id = 0;
+  *handle = (int64_t)(((uint64_t)generation << 32) | (uint64_t)index);
+  pthread_mutex_unlock(&registry_lock);
+  return 1;
+}
+
+/*
+ * Publica el estado de un stream en su slot. Las cabeceras y trailers se
+ * transfieren la primera vez; el cuerpo solo en modo bufferizado. `done`
+ * marca el final y `error_kind` el fallo. Devuelve 0 si el handle ya no existe.
+ */
+static int publish_response(int64_t handle, int status, int has_status,
+                            char **headers, size_t *headers_len,
+                            char **trailers, size_t *trailers_len,
+                            unsigned char **body, size_t *body_len,
+                            int goaway, int reset, int refused, int error_kind,
+                            int done, int32_t stream_id,
+                            int32_t goaway_last_stream_id) {
+  uint64_t bits = (uint64_t)handle;
+  uint32_t generation = (uint32_t)(bits >> 32);
+  uint32_t index = (uint32_t)bits;
+  tinta_h2_slot *slot = NULL;
+
+  if (handle <= 0 || generation == 0) return 0;
+  pthread_mutex_lock(&registry_lock);
+  if ((size_t)index < registry_count) {
+    slot = registry_slots[index];
+    if (slot == NULL || !slot->used || slot->generation != generation) {
+      slot = NULL;
+    }
+  }
+  if (slot == NULL) {
+    pthread_mutex_unlock(&registry_lock);
+    return 0;
+  }
+  if (has_status) {
+    slot->status = status;
+  }
+  if (stream_id != 0) slot->stream_id = stream_id;
+  if (headers != NULL && *headers != NULL && slot->headers == NULL) {
+    slot->headers = *headers;
+    slot->headers_len = *headers_len;
+    *headers = NULL;
+    *headers_len = 0;
+  }
+  if (trailers != NULL && *trailers != NULL && slot->trailers == NULL) {
+    slot->trailers = *trailers;
+    slot->trailers_len = *trailers_len;
+    *trailers = NULL;
+    *trailers_len = 0;
+  }
+  if (body != NULL && *body != NULL && slot->body == NULL) {
+    slot->body = *body;
+    slot->body_len = *body_len;
+    *body = NULL;
+    *body_len = 0;
+  }
+  slot->goaway = goaway;
+  slot->reset = reset;
+  slot->refused = refused;
+  if (error_kind != TINTA_H2_OK) slot->error_kind = error_kind;
+  slot->goaway_last_stream_id = goaway_last_stream_id;
+  if (done || slot->headers != NULL) slot->ready = 1;
   pthread_mutex_unlock(&registry_lock);
   return 1;
 }
@@ -1070,6 +1204,7 @@ tinta_h2_result tinta_h2_request(
     failure.stream_id = stream_id;
     failure.goaway = context.goaway;
     failure.reset = context.reset;
+    failure.refused = context.kind == TINTA_H2_REFUSED_STREAM ? 1 : 0;
     failure.goaway_last_stream_id = context.goaway_last_stream_id;
     nghttp2_session_del(session);
     free(context.headers.data);
@@ -1129,6 +1264,1084 @@ tinta_h2_result tinta_h2_request(
     failure.goaway_last_stream_id = slot.goaway_last_stream_id;
     return failure;
   }
+}
+
+/* ------------------------------------------------------------------ */
+/* Cliente HTTP/2 persistente y multiplexado (F11.B.4d)                */
+/* ------------------------------------------------------------------ */
+
+typedef struct h2c_stream {
+  int32_t id;
+  int64_t response;
+  int done;
+  int failed;
+  int error_kind;
+  int streaming;
+  int headers_done;
+  int has_status;
+  int status;
+  int end_stream;
+  int goaway;
+  int reset;
+  int refused;
+  int32_t goaway_last_stream_id;
+  size_t header_bytes;
+  size_t trailer_bytes;
+  size_t max_header;
+  size_t max_body;
+  size_t total_body;
+  h2_buffer headers;
+  h2_buffer trailers;
+  unsigned char *body;
+  size_t body_len;
+  size_t body_off;
+  size_t body_cap;
+  const unsigned char *request_body;
+  size_t request_body_len;
+  size_t request_body_offset;
+  struct h2c_stream *next;
+} h2c_stream;
+
+typedef struct h2c_session {
+  int used;
+  int closing;
+  int destroying;
+  uint32_t generation;
+  size_t index;
+  size_t refs;
+  int transport;
+  int64_t transport_handle;
+  nghttp2_session *session;
+  pthread_mutex_t lock;
+  size_t max_header;
+  int max_concurrent_streams;
+  int initial_window;
+  int idle_timeout_ms;
+  int active;
+  int goaway;
+  int closed;
+  int32_t goaway_last_stream_id;
+  h2c_stream *streams;
+} h2c_session;
+
+static pthread_mutex_t h2c_registry_lock = PTHREAD_MUTEX_INITIALIZER;
+static h2c_session **h2c_slots = NULL;
+static size_t h2c_count = 0;
+static size_t h2c_capacity = 0;
+static uint32_t h2c_generation = 1;
+
+static h2c_stream *h2c_find_stream(h2c_session *session, int32_t stream_id) {
+  h2c_stream *stream = session->streams;
+  while (stream != NULL) {
+    if (stream->id == stream_id) return stream;
+    stream = stream->next;
+  }
+  return NULL;
+}
+
+static h2c_stream *h2c_find_response(h2c_session *session, int64_t response) {
+  h2c_stream *stream = session->streams;
+  while (stream != NULL) {
+    if (stream->response == response) return stream;
+    stream = stream->next;
+  }
+  return NULL;
+}
+
+static void h2c_stream_free(h2c_stream *stream) {
+  if (stream == NULL) return;
+  free(stream->headers.data);
+  free(stream->trailers.data);
+  free(stream->body);
+  free((void *)stream->request_body);
+  free(stream);
+}
+
+static void h2c_fail(h2c_stream *stream, int kind) {
+  if (stream == NULL || stream->failed) return;
+  stream->failed = 1;
+  stream->error_kind = kind;
+}
+
+static void h2c_publish_headers(h2c_stream *stream) {
+  if (stream == NULL || stream->response == 0) return;
+  (void)publish_response(stream->response, stream->status, stream->has_status,
+                         &stream->headers.data, &stream->headers.len, NULL, NULL,
+                         NULL, NULL, stream->goaway, stream->reset,
+                         stream->refused, stream->error_kind, 0, stream->id,
+                         stream->goaway_last_stream_id);
+}
+
+static void h2c_publish_done(h2c_stream *stream) {
+  if (stream == NULL || stream->response == 0) return;
+  (void)publish_response(
+      stream->response, stream->status, stream->has_status,
+      &stream->headers.data, &stream->headers.len, &stream->trailers.data,
+      &stream->trailers.len, stream->streaming ? NULL : &stream->body,
+      stream->streaming ? NULL : &stream->body_len, stream->goaway,
+      stream->reset, stream->refused, stream->error_kind, 1, stream->id,
+      stream->goaway_last_stream_id);
+}
+
+static int h2c_on_header(nghttp2_session *session, const nghttp2_frame *frame,
+                         const uint8_t *name, size_t namelen,
+                         const uint8_t *value, size_t valuelen, uint8_t flags,
+                         void *user_data) {
+  h2c_session *context = (h2c_session *)user_data;
+  h2c_stream *stream;
+  int trailer;
+  size_t cost;
+
+  (void)session;
+  (void)flags;
+  if (frame->hd.type != NGHTTP2_HEADERS) return 0;
+  stream = h2c_find_stream(context, frame->hd.stream_id);
+  if (stream == NULL || stream->failed) return 0;
+  trailer = frame->headers.cat == NGHTTP2_HCAT_HEADERS;
+  if (namelen > SIZE_MAX - valuelen - 32) {
+    h2c_fail(stream, TINTA_H2_HEADER_TOO_LARGE);
+    return 0;
+  }
+  cost = namelen + valuelen + 32;
+  if (namelen == 7 && memcmp(name, ":status", 7) == 0) {
+    int index;
+    int status = 0;
+    if (trailer) {
+      h2c_fail(stream, TINTA_H2_PROTOCOL);
+      return 0;
+    }
+    if (valuelen != 3) {
+      h2c_fail(stream, TINTA_H2_PROTOCOL);
+      return 0;
+    }
+    for (index = 0; index < 3; ++index) {
+      if (value[index] < '0' || value[index] > '9') {
+        h2c_fail(stream, TINTA_H2_PROTOCOL);
+        return 0;
+      }
+      status = status * 10 + (value[index] - '0');
+    }
+    if (status < 100 || status > 599) {
+      h2c_fail(stream, TINTA_H2_PROTOCOL);
+      return 0;
+    }
+    if (status >= 100 && status < 200) return 0;
+    stream->status = status;
+    stream->has_status = 1;
+    return 0;
+  }
+  if (name[0] == ':') {
+    h2c_fail(stream, TINTA_H2_PROTOCOL);
+    return 0;
+  }
+  if (trailer) {
+    if (stream->trailer_bytes > stream->max_header ||
+        cost > stream->max_header - stream->trailer_bytes) {
+      h2c_fail(stream, TINTA_H2_HEADER_TOO_LARGE);
+      return 0;
+    }
+    stream->trailer_bytes += cost;
+  } else {
+    if (stream->header_bytes > stream->max_header ||
+        cost > stream->max_header - stream->header_bytes) {
+      h2c_fail(stream, TINTA_H2_HEADER_TOO_LARGE);
+      return 0;
+    }
+    stream->header_bytes += cost;
+  }
+  if (memchr(value, '\0', valuelen) != NULL ||
+      memchr(value, '\r', valuelen) != NULL ||
+      memchr(value, '\n', valuelen) != NULL) {
+    h2c_fail(stream, TINTA_H2_INVALID_HEADER);
+    return 0;
+  }
+  {
+    h2_buffer *target = trailer ? &stream->trailers : &stream->headers;
+    if (!buffer_append(target, (const char *)name, namelen) ||
+        !buffer_append(target, ": ", 2) ||
+        !buffer_append(target, (const char *)value, valuelen) ||
+        !buffer_append(target, "\n", 1)) {
+      h2c_fail(stream, TINTA_H2_BACKEND_FAILURE);
+    }
+  }
+  return 0;
+}
+
+static int h2c_on_data(nghttp2_session *session, uint8_t flags,
+                       int32_t stream_id, const uint8_t *data, size_t len,
+                       void *user_data) {
+  h2c_session *context = (h2c_session *)user_data;
+  h2c_stream *stream = h2c_find_stream(context, stream_id);
+  (void)flags;
+  if (stream == NULL) return 0;
+  if (stream->failed) {
+    if (nghttp2_session_consume(session, stream_id, len) != 0) {
+      return NGHTTP2_ERR_CALLBACK_FAILURE;
+    }
+    return 0;
+  }
+  if (stream->total_body > stream->max_body ||
+      len > stream->max_body - stream->total_body) {
+    h2c_fail(stream, TINTA_H2_BODY_TOO_LARGE);
+    if (nghttp2_session_consume(session, stream_id, len) != 0) {
+      return NGHTTP2_ERR_CALLBACK_FAILURE;
+    }
+    return 0;
+  }
+  if (len > 0) {
+    if (!body_reserve(&stream->body, &stream->body_cap,
+                      stream->body_len + len)) {
+      h2c_fail(stream, TINTA_H2_BACKEND_FAILURE);
+      if (nghttp2_session_consume(session, stream_id, len) != 0) {
+        return NGHTTP2_ERR_CALLBACK_FAILURE;
+      }
+      return 0;
+    }
+    memcpy(stream->body + stream->body_len, data, len);
+    stream->body_len += len;
+  }
+  stream->total_body += len;
+  /* En modo bufferizado los bytes se consumen al recibirlos. En streaming se
+   * consumen cuando `tinta_h2_client_read` los entrega al llamador. */
+  if (!stream->streaming && nghttp2_session_consume(session, stream_id, len) != 0) {
+    return NGHTTP2_ERR_CALLBACK_FAILURE;
+  }
+  return 0;
+}
+
+static int h2c_on_frame_recv(nghttp2_session *session,
+                             const nghttp2_frame *frame, void *user_data) {
+  h2c_session *context = (h2c_session *)user_data;
+  (void)session;
+  if (frame->hd.type == NGHTTP2_GOAWAY) {
+    context->goaway = 1;
+    context->goaway_last_stream_id = frame->goaway.last_stream_id;
+    {
+      h2c_stream *stream = context->streams;
+      while (stream != NULL) {
+        stream->goaway = 1;
+        stream->goaway_last_stream_id = frame->goaway.last_stream_id;
+        if (!stream->done) {
+          /* GOAWAY corta la sesión para streams nuevos. Un stream por encima
+           * de last_stream_id no se procesó y es reintentable; uno por debajo
+           * pudo procesarse y no se reintenta porque el servidor cerró. */
+          h2c_fail(stream, TINTA_H2_GOAWAY);
+          stream->done = 1;
+          if (context->active > 0) context->active -= 1;
+          h2c_publish_done(stream);
+        }
+        stream = stream->next;
+      }
+    }
+    return 0;
+  }
+  if (frame->hd.type == NGHTTP2_RST_STREAM) {
+    h2c_stream *stream = h2c_find_stream(context, frame->hd.stream_id);
+    if (stream != NULL) {
+      stream->reset = 1;
+      if (frame->rst_stream.error_code == NGHTTP2_REFUSED_STREAM) {
+        stream->refused = 1;
+      }
+      if (!stream->failed) {
+        h2c_fail(stream, frame->rst_stream.error_code == NGHTTP2_REFUSED_STREAM
+                             ? TINTA_H2_REFUSED_STREAM
+                             : TINTA_H2_STREAM_RESET);
+      }
+    }
+    return 0;
+  }
+  if (frame->hd.type == NGHTTP2_HEADERS) {
+    h2c_stream *stream = h2c_find_stream(context, frame->hd.stream_id);
+    if (stream == NULL) return 0;
+    if (frame->headers.cat != NGHTTP2_HCAT_HEADERS && stream->has_status) {
+      stream->headers_done = 1;
+      h2c_publish_headers(stream);
+    }
+    if ((frame->hd.flags & NGHTTP2_FLAG_END_STREAM) != 0) {
+      stream->end_stream = 1;
+    }
+  } else if (frame->hd.type == NGHTTP2_DATA) {
+    h2c_stream *stream = h2c_find_stream(context, frame->hd.stream_id);
+    if (stream != NULL &&
+        (frame->hd.flags & NGHTTP2_FLAG_END_STREAM) != 0) {
+      stream->end_stream = 1;
+    }
+  }
+  return 0;
+}
+
+static int h2c_on_stream_close(nghttp2_session *session, int32_t stream_id,
+                               uint32_t error_code, void *user_data) {
+  h2c_session *context = (h2c_session *)user_data;
+  h2c_stream *stream = h2c_find_stream(context, stream_id);
+  (void)session;
+  if (stream == NULL) return 0;
+  if (!stream->done) {
+    stream->done = 1;
+    if (context->active > 0) context->active -= 1;
+  }
+  if (error_code != NGHTTP2_NO_ERROR) {
+    stream->reset = 1;
+    if (error_code == NGHTTP2_REFUSED_STREAM) stream->refused = 1;
+    if (!stream->failed) {
+      h2c_fail(stream, error_code == NGHTTP2_REFUSED_STREAM
+                           ? TINTA_H2_REFUSED_STREAM
+                           : TINTA_H2_STREAM_RESET);
+    }
+  }
+  h2c_publish_done(stream);
+  return 0;
+}
+
+static nghttp2_ssize h2c_read_request_body(nghttp2_session *session,
+                                           int32_t stream_id, uint8_t *buf,
+                                           size_t length, uint32_t *data_flags,
+                                           nghttp2_data_source *source,
+                                           void *user_data) {
+  h2c_stream *stream = (h2c_stream *)source->ptr;
+  size_t left;
+  size_t take;
+  (void)session;
+  (void)stream_id;
+  (void)user_data;
+  if (stream == NULL) return NGHTTP2_ERR_CALLBACK_FAILURE;
+  left = stream->request_body_len - stream->request_body_offset;
+  take = length < left ? length : left;
+  if (take > 0) {
+    memcpy(buf, stream->request_body + stream->request_body_offset, take);
+    stream->request_body_offset += take;
+  }
+  if (stream->request_body_offset == stream->request_body_len) {
+    *data_flags |= NGHTTP2_DATA_FLAG_EOF;
+  }
+  return (nghttp2_ssize)take;
+}
+
+static void h2c_session_destroy(h2c_session *session) {
+  h2c_stream *stream;
+  if (session == NULL) return;
+  session->destroying = 1;
+  if (session->session != NULL) {
+    nghttp2_session_del(session->session);
+    session->session = NULL;
+  }
+  stream = session->streams;
+  while (stream != NULL) {
+    h2c_stream *next = stream->next;
+    if (stream->response > 0) {
+      (void)tinta_h2_close(stream->response);
+    }
+    h2c_stream_free(stream);
+    stream = next;
+  }
+  session->streams = NULL;
+  if (session->transport == TINTA_H2_TRANSPORT_TLS) {
+    if (session->transport_handle > 0) {
+      (void)tinta_tls_close(session->transport_handle);
+    }
+  } else if (session->transport_handle > 0) {
+    (void)tinta_tcp_close(session->transport_handle);
+  }
+  pthread_mutex_destroy(&session->lock);
+  free(session);
+}
+
+static void h2c_release(h2c_session *session) {
+  int destroy = 0;
+  if (session == NULL) return;
+  pthread_mutex_lock(&h2c_registry_lock);
+  if (session->refs > 0) session->refs -= 1;
+  if (session->closing && session->refs == 0) {
+    if (session->index < h2c_count && h2c_slots[session->index] == session) {
+      h2c_slots[session->index] = NULL;
+    }
+    destroy = 1;
+  }
+  pthread_mutex_unlock(&h2c_registry_lock);
+  if (destroy) h2c_session_destroy(session);
+}
+
+static h2c_session *h2c_acquire(int64_t handle) {
+  uint64_t bits = (uint64_t)handle;
+  uint32_t generation = (uint32_t)(bits >> 32);
+  uint32_t index = (uint32_t)bits;
+  h2c_session *session = NULL;
+
+  if (handle <= 0 || generation == 0) return NULL;
+  pthread_mutex_lock(&h2c_registry_lock);
+  if ((size_t)index < h2c_count) {
+    session = h2c_slots[index];
+    if (session != NULL && session->used && !session->closing &&
+        !session->destroying && session->generation == generation) {
+      session->refs += 1;
+    } else {
+      session = NULL;
+    }
+  }
+  pthread_mutex_unlock(&h2c_registry_lock);
+  return session;
+}
+
+static int h2c_flush_locked(h2c_session *session, long long deadline) {
+  for (;;) {
+    const uint8_t *data = NULL;
+    nghttp2_ssize produced = nghttp2_session_mem_send2(session->session, &data);
+    int kind = TINTA_H2_OK;
+    if (produced < 0) return TINTA_H2_PROTOCOL;
+    if (produced == 0) return TINTA_H2_OK;
+    if (!write_transport(session->transport, session->transport_handle, data,
+                         (size_t)produced, remaining_ms(deadline), &kind)) {
+      return kind;
+    }
+  }
+}
+
+static int h2c_drive_locked(h2c_session *session, h2c_stream *target,
+                            int until_headers, long long deadline) {
+  for (;;) {
+    size_t got = 0;
+    int eof = 0;
+    int kind = TINTA_H2_OK;
+    nghttp2_ssize used;
+    size_t offset;
+    unsigned char input[TINTA_H2_READ_CHUNK];
+
+    if (session->closed) return TINTA_H2_CLOSED;
+    if (target == NULL) {
+      if (session->active == 0) return TINTA_H2_OK;
+    } else {
+      if (target->failed) return target->error_kind;
+      if (until_headers && target->headers_done) return TINTA_H2_OK;
+      if (target->done) return TINTA_H2_OK;
+    }
+    kind = h2c_flush_locked(session, deadline);
+    if (kind != TINTA_H2_OK) return kind;
+    if (target == NULL) {
+      if (session->active == 0) return TINTA_H2_OK;
+    } else {
+      if (target->failed) return target->error_kind;
+      if (until_headers && target->headers_done) return TINTA_H2_OK;
+      if (target->done) return TINTA_H2_OK;
+    }
+    if (!nghttp2_session_want_read(session->session)) {
+      return TINTA_H2_PROTOCOL;
+    }
+    if (remaining_ms(deadline) <= 0) return TINTA_H2_TIMEOUT;
+    if (!read_transport(session->transport, session->transport_handle, input,
+                        sizeof(input), remaining_ms(deadline), &got, &eof,
+                        &kind)) {
+      return kind;
+    }
+    if (got == 0) {
+      if (eof) {
+        if (target != NULL && target->done) return TINTA_H2_OK;
+        if (target == NULL && session->active == 0) return TINTA_H2_OK;
+        return TINTA_H2_CLOSED;
+      }
+      continue;
+    }
+    used = nghttp2_session_mem_recv2(session->session, input, got);
+    if (used < 0) return TINTA_H2_PROTOCOL;
+    offset = (size_t)used;
+    while (offset < got) {
+      used = nghttp2_session_mem_recv2(session->session, input + offset,
+                                       got - offset);
+      if (used < 0) return TINTA_H2_PROTOCOL;
+      if (used == 0) return TINTA_H2_PROTOCOL;
+      offset += (size_t)used;
+    }
+  }
+}
+
+static int h2c_build_headers(h2c_session *session, const char *method,
+                             size_t method_len, const char *scheme,
+                             size_t scheme_len, const char *authority,
+                             size_t authority_len, const char *path,
+                             size_t path_len, const char *headers,
+                             size_t headers_len, size_t max_header,
+                             h2_nv_list *list) {
+  h2_context prep;
+  (void)session;
+  memset(&prep, 0, sizeof(prep));
+  prep.max_header = max_header;
+  prep.kind = TINTA_H2_OK;
+  if (!add_pseudo(list, ":method", method, method_len) ||
+      !add_pseudo(list, ":scheme", scheme, scheme_len) ||
+      !add_pseudo(list, ":authority", authority, authority_len) ||
+      !add_pseudo(list, ":path", path, path_len) ||
+      !parse_request_headers(&prep, headers, headers_len, list)) {
+    if (prep.kind != TINTA_H2_OK) return prep.kind;
+    return TINTA_H2_BACKEND_FAILURE;
+  }
+  return TINTA_H2_OK;
+}
+
+tinta_h2_client_session_result tinta_h2_client_new(
+    int transport, int64_t transport_handle, size_t max_header,
+    int max_concurrent_streams, int initial_window, int idle_timeout_ms) {
+  tinta_h2_client_session_result result;
+  h2c_session *session;
+  nghttp2_session_callbacks *callbacks = NULL;
+  nghttp2_option *option = NULL;
+  nghttp2_settings_entry settings[4];
+  int rv;
+
+  memset(&result, 0, sizeof(result));
+  if (transport != TINTA_H2_TRANSPORT_TCP &&
+      transport != TINTA_H2_TRANSPORT_TLS) {
+    result.kind = TINTA_H2_INVALID_ARGUMENT;
+    return result;
+  }
+  if (transport_handle <= 0 || max_header == 0 || max_concurrent_streams <= 0 ||
+      max_concurrent_streams > TINTA_H2_MAX_STREAMS ||
+      initial_window < 16384 || initial_window > TINTA_H2_MAX_WINDOW ||
+      idle_timeout_ms <= 0 || idle_timeout_ms > TINTA_H2_MAX_TIMEOUT) {
+    result.kind = TINTA_H2_INVALID_ARGUMENT;
+    return result;
+  }
+  session = (h2c_session *)calloc(1, sizeof(*session));
+  if (session == NULL) {
+    result.kind = TINTA_H2_BACKEND_FAILURE;
+    return result;
+  }
+  if (pthread_mutex_init(&session->lock, NULL) != 0) {
+    free(session);
+    result.kind = TINTA_H2_BACKEND_FAILURE;
+    return result;
+  }
+  session->transport = transport;
+  session->transport_handle = transport_handle;
+  session->max_header = max_header;
+  session->max_concurrent_streams = max_concurrent_streams;
+  session->initial_window = initial_window;
+  session->idle_timeout_ms = idle_timeout_ms;
+  if (nghttp2_session_callbacks_new(&callbacks) != 0) {
+    pthread_mutex_destroy(&session->lock);
+    free(session);
+    result.kind = TINTA_H2_BACKEND_FAILURE;
+    return result;
+  }
+  nghttp2_session_callbacks_set_on_header_callback(callbacks, h2c_on_header);
+  nghttp2_session_callbacks_set_on_data_chunk_recv_callback(callbacks,
+                                                            h2c_on_data);
+  nghttp2_session_callbacks_set_on_frame_recv_callback(callbacks,
+                                                       h2c_on_frame_recv);
+  nghttp2_session_callbacks_set_on_stream_close_callback(callbacks,
+                                                         h2c_on_stream_close);
+  if (nghttp2_option_new(&option) != 0) {
+    nghttp2_session_callbacks_del(callbacks);
+    pthread_mutex_destroy(&session->lock);
+    free(session);
+    result.kind = TINTA_H2_BACKEND_FAILURE;
+    return result;
+  }
+  nghttp2_option_set_no_auto_window_update(option, 1);
+  nghttp2_option_set_peer_max_concurrent_streams(option,
+                                                 (uint32_t)max_concurrent_streams);
+  rv = nghttp2_session_client_new2(&session->session, callbacks, session,
+                                   option);
+  nghttp2_option_del(option);
+  nghttp2_session_callbacks_del(callbacks);
+  if (rv != 0) {
+    pthread_mutex_destroy(&session->lock);
+    free(session);
+    result.kind = TINTA_H2_BACKEND_FAILURE;
+    return result;
+  }
+  settings[0].settings_id = NGHTTP2_SETTINGS_ENABLE_PUSH;
+  settings[0].value = 0;
+  settings[1].settings_id = NGHTTP2_SETTINGS_MAX_CONCURRENT_STREAMS;
+  settings[1].value = (uint32_t)max_concurrent_streams;
+  settings[2].settings_id = NGHTTP2_SETTINGS_INITIAL_WINDOW_SIZE;
+  settings[2].value = (uint32_t)initial_window;
+  settings[3].settings_id = NGHTTP2_SETTINGS_MAX_HEADER_LIST_SIZE;
+  settings[3].value =
+      (uint32_t)(max_header > UINT32_MAX ? UINT32_MAX : max_header);
+  if (nghttp2_submit_settings(session->session, NGHTTP2_FLAG_NONE, settings,
+                              sizeof(settings) / sizeof(settings[0])) != 0) {
+    nghttp2_session_del(session->session);
+    pthread_mutex_destroy(&session->lock);
+    free(session);
+    result.kind = TINTA_H2_BACKEND_FAILURE;
+    return result;
+  }
+  /* La ventana de conexión por defecto es 65535. Se amplía al máximo del
+   * shim para que un `open_stream` con ventanas de stream grandes no bloquee
+   * la conexión por un umbral de actualización; el límite real de memoria
+   * sigue siendo la ventana de cada stream y `max_body`. */
+  if (nghttp2_submit_window_update(session->session, NGHTTP2_FLAG_NONE, 0,
+                                   (int32_t)TINTA_H2_MAX_WINDOW - 65535) != 0) {
+    nghttp2_session_del(session->session);
+    pthread_mutex_destroy(&session->lock);
+    free(session);
+    result.kind = TINTA_H2_BACKEND_FAILURE;
+    return result;
+  }
+  pthread_mutex_lock(&h2c_registry_lock);
+  if (h2c_count == h2c_capacity) {
+    size_t next = h2c_capacity == 0 ? 8 : h2c_capacity * 2;
+    h2c_session **grown =
+        (h2c_session **)realloc(h2c_slots, next * sizeof(*grown));
+    if (grown == NULL) {
+      pthread_mutex_unlock(&h2c_registry_lock);
+      nghttp2_session_del(session->session);
+      pthread_mutex_destroy(&session->lock);
+      free(session);
+      result.kind = TINTA_H2_BACKEND_FAILURE;
+      return result;
+    }
+    h2c_slots = grown;
+    h2c_capacity = next;
+  }
+  session->used = 1;
+  session->closing = 0;
+  session->destroying = 0;
+  session->index = h2c_count;
+  session->refs = 0;
+  session->generation = h2c_generation;
+  h2c_generation += 1;
+  if (h2c_generation == 0 || h2c_generation > 0x7FFFFFFFu) {
+    h2c_generation = 1;
+  }
+  h2c_slots[h2c_count] = session;
+  h2c_count += 1;
+  result.handle = (int64_t)(((uint64_t)session->generation << 32) |
+                            (uint64_t)session->index);
+  pthread_mutex_unlock(&h2c_registry_lock);
+  result.ok = 1;
+  result.kind = TINTA_H2_OK;
+  return result;
+}
+
+tinta_h2_client_submit_result tinta_h2_client_submit(
+    int64_t handle, const char *method, size_t method_len, const char *scheme,
+    size_t scheme_len, const char *authority, size_t authority_len,
+    const char *path, size_t path_len, const char *headers, size_t headers_len,
+    const char *body, size_t body_len, size_t max_header, size_t max_body,
+    int streaming) {
+  tinta_h2_client_submit_result result;
+  h2c_session *session = h2c_acquire(handle);
+  h2_nv_list list;
+  h2c_stream *stream = NULL;
+  nghttp2_data_provider2 provider;
+  nghttp2_data_provider2 *provider_ptr = NULL;
+  int32_t stream_id;
+  int kind;
+
+  memset(&result, 0, sizeof(result));
+  memset(&list, 0, sizeof(list));
+  memset(&provider, 0, sizeof(provider));
+  if (session == NULL) {
+    result.kind = TINTA_H2_CLOSED;
+    return result;
+  }
+  if (method_len == 0 || method_len > 32 || scheme_len == 0 ||
+      scheme_len > 16 || authority_len == 0 || authority_len > 1024 ||
+      path_len == 0 || path_len > 65536 || max_header == 0 || max_body == 0 ||
+      max_body > TINTA_H2_MAX_IO) {
+    h2c_release(session);
+    result.kind = TINTA_H2_INVALID_ARGUMENT;
+    return result;
+  }
+  if ((body_len > 0 && body == NULL) ||
+      (headers_len > 0 && headers == NULL)) {
+    h2c_release(session);
+    result.kind = TINTA_H2_INVALID_ARGUMENT;
+    return result;
+  }
+
+  pthread_mutex_lock(&session->lock);
+  if (session->closed || session->goaway) {
+    pthread_mutex_unlock(&session->lock);
+    h2c_release(session);
+    result.kind = TINTA_H2_GOAWAY;
+    return result;
+  }
+  kind = h2c_build_headers(session, method, method_len, scheme, scheme_len,
+                           authority, authority_len, path, path_len, headers,
+                           headers_len, max_header, &list);
+  if (kind != TINTA_H2_OK) {
+    free_nv_list(&list);
+    pthread_mutex_unlock(&session->lock);
+    h2c_release(session);
+    result.kind = kind;
+    return result;
+  }
+  if (body_len > 0) {
+    char content_length[32];
+    int length = snprintf(content_length, sizeof(content_length), "%zu",
+                          body_len);
+    if (length <= 0 ||
+        !nv_push(&list, "content-length", strlen("content-length"),
+                 content_length, (size_t)length)) {
+      free_nv_list(&list);
+      pthread_mutex_unlock(&session->lock);
+      h2c_release(session);
+      result.kind = TINTA_H2_BACKEND_FAILURE;
+      return result;
+    }
+  }
+  stream = (h2c_stream *)calloc(1, sizeof(*stream));
+  if (stream == NULL) {
+    free_nv_list(&list);
+    pthread_mutex_unlock(&session->lock);
+    h2c_release(session);
+    result.kind = TINTA_H2_BACKEND_FAILURE;
+    return result;
+  }
+  stream->streaming = streaming != 0;
+  stream->max_header = max_header;
+  stream->max_body = max_body;
+  if (body_len > 0) {
+    unsigned char *copy = (unsigned char *)malloc(body_len);
+    if (copy == NULL) {
+      free(stream);
+      free_nv_list(&list);
+      pthread_mutex_unlock(&session->lock);
+      h2c_release(session);
+      result.kind = TINTA_H2_BACKEND_FAILURE;
+      return result;
+    }
+    memcpy(copy, body, body_len);
+    stream->request_body = copy;
+    stream->request_body_len = body_len;
+    provider.source.ptr = stream;
+    provider.read_callback = h2c_read_request_body;
+    provider_ptr = &provider;
+  }
+  if (!reserve_response(&stream->response)) {
+    h2c_stream_free(stream);
+    free_nv_list(&list);
+    pthread_mutex_unlock(&session->lock);
+    h2c_release(session);
+    result.kind = TINTA_H2_BACKEND_FAILURE;
+    return result;
+  }
+  stream_id = nghttp2_submit_request2(session->session, NULL, list.items,
+                                      list.count, provider_ptr, stream);
+  free_nv_list(&list);
+  if (stream_id < 0) {
+    (void)tinta_h2_close(stream->response);
+    h2c_stream_free(stream);
+    pthread_mutex_unlock(&session->lock);
+    h2c_release(session);
+    result.kind = TINTA_H2_PROTOCOL;
+    return result;
+  }
+  stream->id = stream_id;
+  stream->next = session->streams;
+  session->streams = stream;
+  session->active += 1;
+  pthread_mutex_unlock(&session->lock);
+  h2c_release(session);
+  result.ok = 1;
+  result.kind = TINTA_H2_OK;
+  result.handle = stream->response;
+  result.stream_id = stream_id;
+  return result;
+}
+
+tinta_h2_client_wait_result tinta_h2_client_wait(int64_t handle,
+                                                 int64_t response,
+                                                 int timeout_ms) {
+  tinta_h2_client_wait_result result;
+  h2c_session *session = h2c_acquire(handle);
+  h2c_stream *target = NULL;
+  long long deadline;
+  int kind;
+
+  memset(&result, 0, sizeof(result));
+  if (session == NULL) {
+    result.kind = TINTA_H2_CLOSED;
+    return result;
+  }
+  if (timeout_ms <= 0 || timeout_ms > TINTA_H2_MAX_TIMEOUT) {
+    h2c_release(session);
+    result.kind = TINTA_H2_INVALID_ARGUMENT;
+    return result;
+  }
+  pthread_mutex_lock(&session->lock);
+  if (response != 0) {
+    target = h2c_find_response(session, response);
+    if (target == NULL) {
+      pthread_mutex_unlock(&session->lock);
+      h2c_release(session);
+      result.kind = TINTA_H2_CLOSED;
+      return result;
+    }
+  }
+  deadline = monotonic_ms() + (long long)timeout_ms;
+  kind = h2c_drive_locked(session, target, response != 0, deadline);
+  result.pending = session->active;
+  result.goaway = session->goaway;
+  result.goaway_last_stream_id = session->goaway_last_stream_id;
+  if (target != NULL) {
+    result.stream_id = target->id;
+    result.done = target->done;
+    result.headers_ready = target->headers_done;
+    result.reset = target->reset;
+    if (kind == TINTA_H2_OK && target->failed) kind = target->error_kind;
+    if (kind == TINTA_H2_OK && target->done) result.done = 1;
+  } else {
+    result.done = session->active == 0;
+  }
+  pthread_mutex_unlock(&session->lock);
+  h2c_release(session);
+  if (kind != TINTA_H2_OK) {
+    result.kind = kind;
+    return result;
+  }
+  result.ok = 1;
+  result.kind = TINTA_H2_OK;
+  return result;
+}
+
+tinta_h2_result tinta_h2_client_response(int64_t handle) {
+  tinta_h2_result result;
+  tinta_h2_slot *slot = acquire_response(handle);
+  memset(&result, 0, sizeof(result));
+  if (slot == NULL) {
+    result.kind = TINTA_H2_CLOSED;
+    return result;
+  }
+  result.handle = handle;
+  result.status = slot->status;
+  result.stream_id = slot->stream_id;
+  result.goaway = slot->goaway;
+  result.reset = slot->reset;
+  result.refused = slot->refused;
+  result.goaway_last_stream_id = slot->goaway_last_stream_id;
+  if (slot->error_kind != TINTA_H2_OK) {
+    result.kind = slot->error_kind;
+    return result;
+  }
+  if (!slot->ready) {
+    result.kind = TINTA_H2_NOT_READY;
+    return result;
+  }
+  if (!hex_size(slot->headers_len, &result.headers_needed) ||
+      !hex_size(slot->trailers_len, &result.trailers_needed) ||
+      !hex_size(slot->body_len, &result.body_needed)) {
+    result.kind = TINTA_H2_BODY_TOO_LARGE;
+    return result;
+  }
+  result.ok = 1;
+  result.kind = TINTA_H2_OK;
+  return result;
+}
+
+tinta_h2_client_read_result tinta_h2_client_read(int64_t handle,
+                                                 int64_t response,
+                                                 size_t max_bytes,
+                                                 int timeout_ms, char *out,
+                                                 size_t cap) {
+  tinta_h2_client_read_result result;
+  h2c_session *session = h2c_acquire(handle);
+  h2c_stream *stream = NULL;
+  long long deadline;
+  int kind;
+  size_t available;
+  size_t take;
+  size_t needed;
+
+  memset(&result, 0, sizeof(result));
+  if (session == NULL) {
+    result.kind = TINTA_H2_CLOSED;
+    return result;
+  }
+  if (max_bytes == 0 || max_bytes > TINTA_H2_MAX_IO || timeout_ms <= 0 ||
+      timeout_ms > TINTA_H2_MAX_TIMEOUT) {
+    h2c_release(session);
+    result.kind = TINTA_H2_INVALID_ARGUMENT;
+    return result;
+  }
+  pthread_mutex_lock(&session->lock);
+  stream = h2c_find_response(session, response);
+  if (stream == NULL) {
+    pthread_mutex_unlock(&session->lock);
+    h2c_release(session);
+    result.kind = TINTA_H2_CLOSED;
+    return result;
+  }
+  deadline = monotonic_ms() + (long long)timeout_ms;
+  for (;;) {
+    available = stream->body_len - stream->body_off;
+    if (stream->failed) {
+      kind = stream->error_kind;
+      break;
+    }
+    if (available > 0) {
+      kind = TINTA_H2_OK;
+      break;
+    }
+    if (stream->done) {
+      kind = TINTA_H2_OK;
+      break;
+    }
+    kind = h2c_drive_locked(session, stream, 0, deadline);
+    if (kind != TINTA_H2_OK) break;
+  }
+  if (kind != TINTA_H2_OK) {
+    pthread_mutex_unlock(&session->lock);
+    h2c_release(session);
+    result.kind = kind;
+    return result;
+  }
+  available = stream->body_len - stream->body_off;
+  take = available < max_bytes ? available : max_bytes;
+  if (!hex_size(take, &needed) || out == NULL || cap < needed) {
+    pthread_mutex_unlock(&session->lock);
+    h2c_release(session);
+    result.kind = TINTA_H2_BACKEND_FAILURE;
+    return result;
+  }
+  if (!hex_write(stream->body + stream->body_off, take, out, cap)) {
+    pthread_mutex_unlock(&session->lock);
+    h2c_release(session);
+    result.kind = TINTA_H2_BACKEND_FAILURE;
+    return result;
+  }
+  if (take > 0) {
+    if (nghttp2_session_consume(session->session, stream->id, take) != 0) {
+      pthread_mutex_unlock(&session->lock);
+      h2c_release(session);
+      result.kind = TINTA_H2_BACKEND_FAILURE;
+      return result;
+    }
+    stream->body_off += take;
+    if (stream->body_off == stream->body_len) {
+      stream->body_off = 0;
+      stream->body_len = 0;
+    }
+  }
+  result.ok = 1;
+  result.kind = TINTA_H2_OK;
+  result.needed = needed;
+  result.eof = (stream->done && stream->body_off == stream->body_len) ? 1 : 0;
+  pthread_mutex_unlock(&session->lock);
+  h2c_release(session);
+  return result;
+}
+
+tinta_h2_status tinta_h2_client_reset(int64_t handle, int64_t response,
+                                      uint32_t error_code) {
+  tinta_h2_status result;
+  h2c_session *session = h2c_acquire(handle);
+  h2c_stream *stream = NULL;
+  if (session == NULL) return status_error(TINTA_H2_CLOSED);
+  pthread_mutex_lock(&session->lock);
+  stream = h2c_find_response(session, response);
+  if (stream == NULL) {
+    pthread_mutex_unlock(&session->lock);
+    h2c_release(session);
+    return status_error(TINTA_H2_CLOSED);
+  }
+  if (!stream->done) {
+    if (nghttp2_submit_rst_stream(session->session, NGHTTP2_FLAG_NONE,
+                                  stream->id, error_code) != 0) {
+      pthread_mutex_unlock(&session->lock);
+      h2c_release(session);
+      return status_error(TINTA_H2_PROTOCOL);
+    }
+  }
+  h2c_fail(stream, TINTA_H2_STREAM_RESET);
+  free(stream->body);
+  stream->body = NULL;
+  stream->body_len = 0;
+  stream->body_cap = 0;
+  pthread_mutex_unlock(&session->lock);
+  h2c_release(session);
+  result.ok = 1;
+  result.kind = TINTA_H2_OK;
+  result.needed = 0;
+  return result;
+}
+
+tinta_h2_status tinta_h2_client_release(int64_t handle, int64_t response) {
+  tinta_h2_status result;
+  h2c_session *session = h2c_acquire(handle);
+  h2c_stream *previous = NULL;
+  h2c_stream *stream = NULL;
+  if (session == NULL) return status_error(TINTA_H2_CLOSED);
+  pthread_mutex_lock(&session->lock);
+  stream = session->streams;
+  while (stream != NULL) {
+    if (stream->response == response) break;
+    previous = stream;
+    stream = stream->next;
+  }
+  if (stream == NULL) {
+    pthread_mutex_unlock(&session->lock);
+    h2c_release(session);
+    return status_error(TINTA_H2_CLOSED);
+  }
+  if (!stream->done) {
+    pthread_mutex_unlock(&session->lock);
+    h2c_release(session);
+    return status_error(TINTA_H2_PROTOCOL);
+  }
+  if (previous == NULL) {
+    session->streams = stream->next;
+  } else {
+    previous->next = stream->next;
+  }
+  pthread_mutex_unlock(&session->lock);
+  h2c_stream_free(stream);
+  h2c_release(session);
+  result.ok = 1;
+  result.kind = TINTA_H2_OK;
+  result.needed = 0;
+  return result;
+}
+
+int tinta_h2_client_usable(int64_t handle) {
+  h2c_session *session = h2c_acquire(handle);
+  int usable;
+  if (session == NULL) return 0;
+  pthread_mutex_lock(&session->lock);
+  usable = !session->closed && !session->goaway;
+  pthread_mutex_unlock(&session->lock);
+  h2c_release(session);
+  return usable;
+}
+
+int32_t tinta_h2_client_remote_max_streams(int64_t handle) {
+  h2c_session *session = h2c_acquire(handle);
+  int32_t value;
+  if (session == NULL) return 0;
+  pthread_mutex_lock(&session->lock);
+  value = (int32_t)nghttp2_session_get_remote_settings(
+      session->session, NGHTTP2_SETTINGS_MAX_CONCURRENT_STREAMS);
+  pthread_mutex_unlock(&session->lock);
+  h2c_release(session);
+  return value;
+}
+
+tinta_h2_status tinta_h2_client_close(int64_t handle) {
+  tinta_h2_status result;
+  h2c_session *session = h2c_acquire(handle);
+  if (session == NULL) return status_error(TINTA_H2_CLOSED);
+  pthread_mutex_lock(&h2c_registry_lock);
+  session->closing = 1;
+  session->used = 0;
+  pthread_mutex_unlock(&h2c_registry_lock);
+  pthread_mutex_lock(&session->lock);
+  if (!session->closed) {
+    if (session->session != NULL) {
+      (void)nghttp2_submit_goaway(
+          session->session, NGHTTP2_FLAG_NONE,
+          nghttp2_session_get_last_proc_stream_id(session->session),
+          NGHTTP2_NO_ERROR, NULL, 0);
+      (void)h2c_flush_locked(session, monotonic_ms() + 1000);
+    }
+    session->closed = 1;
+  }
+  pthread_mutex_unlock(&session->lock);
+  h2c_release(session);
+  result.ok = 1;
+  result.kind = TINTA_H2_OK;
+  result.needed = 0;
+  return result;
 }
 
 /* ------------------------------------------------------------------ */

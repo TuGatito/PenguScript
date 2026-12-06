@@ -38,6 +38,12 @@ convención.
 
 - main() -> void
 
+## `benchmarks/http2_multiplex_bench.pengu`
+
+### Funciones
+
+- main() -> void
+
 ## `benchmarks/pool_bench.pengu`
 
 ### Funciones
@@ -102,11 +108,16 @@ Realm: `tinta_native`.
 - define TINTA_H2_TRANSPORT_TCP: int
 - define TINTA_H2_TRANSPORT_TLS: int
 - define TINTA_H2_SERVER_ENABLED: int
+- define TINTA_H2_CLIENT_SESSION_ENABLED: int
 
 ### Runes
 
-- `rune tinta_h2_result` — campos: `ok: int`, `kind: int`, `handle: int64_t`, `status: int`, `headers_needed: size_t`, `trailers_needed: size_t`, `body_needed: size_t`, `stream_id: int32_t`, `goaway_last_stream_id: int32_t`, `goaway: int`, `reset: int`
+- `rune tinta_h2_result` — campos: `ok: int`, `kind: int`, `handle: int64_t`, `status: int`, `headers_needed: size_t`, `trailers_needed: size_t`, `body_needed: size_t`, `stream_id: int32_t`, `goaway_last_stream_id: int32_t`, `goaway: int`, `reset: int`, `refused: int`
 - `rune tinta_h2_status` — campos: `ok: int`, `kind: int`, `needed: size_t`
+- `rune tinta_h2_client_session_result` — campos: `ok: int`, `kind: int`, `handle: int64_t`, `remote_max_concurrent_streams: int32_t`
+- `rune tinta_h2_client_submit_result` — campos: `ok: int`, `kind: int`, `handle: int64_t`, `stream_id: int32_t`
+- `rune tinta_h2_client_wait_result` — campos: `ok: int`, `kind: int`, `pending: int`, `done: int`, `headers_ready: int`, `goaway: int`, `reset: int`, `stream_id: int32_t`, `goaway_last_stream_id: int32_t`
+- `rune tinta_h2_client_read_result` — campos: `ok: int`, `kind: int`, `needed: size_t`, `eof: int`
 - `rune tinta_h2_server_session_result` — campos: `ok: int`, `kind: int`, `handle: int64_t`
 - `rune tinta_h2_server_request_result` — campos: `ok: int`, `kind: int`, `stream_id: int32_t`, `method_needed: size_t`, `scheme_needed: size_t`, `authority_needed: size_t`, `path_needed: size_t`, `headers_needed: size_t`, `body_needed: size_t`, `trailers_needed: size_t`, `timed_out: int`, `closed: int`, `goaway: int`
 
@@ -186,6 +197,13 @@ Realm: `tinta_native`.
 
 ### Funciones
 
+- main() -> void
+
+## `examples/client_http2_multiplex.pengu`
+
+### Funciones
+
+- texto(datos: vector<uint8_t>) -> string
 - main() -> void
 
 ## `examples/client_pool.pengu`
@@ -333,13 +351,15 @@ Realm: `tinta`.
 
 ### Runes
 
+- `rune BatchResult` — campos: `_responses: vector<ClientResult>`, `_error: HttpError?`; constructor `BatchResult(responses: vector<ClientResult>, error: HttpError?)`
 - `rune Client` — campos: `_base: Url?`, `_headers: Headers`, `_timeout_ms: int`, `_max_body: size_t`, `_max_header: size_t`, `_tls: TlsOptions`, `_error: HttpError?`, `_closed: bool`, `_redirects: RedirectPolicy`, `_compression: bool`, `_proxy: Proxy`, `_http2: Http2Options`; constructor `Client(base: Url?, headers: Headers, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, error: HttpError?, closed: bool, redirects: RedirectPolicy = …, compression: bool = true, proxy: Proxy = …, http2: Http2Options = …)`
 - `rune ClientSession` — campos: `_client: Client?`, `_jar: CookieJar`, `_pool: shared<ClientPool>`; constructor `ClientSession(client: Client, jar: CookieJar, pool: ClientPool = …)`
 
 ### Métodos (enchantings)
 
+- `enchanting BatchResult` — `is_ok() -> bool`, `is_err() -> bool`, `responses() -> vector<ClientResult>`, `len() -> size_t`, `at(indice: int) -> ClientResult`, `error() -> HttpError`
 - `enchanting Client` — `base_url() -> string`, `timeout_ms() -> int`, `max_body() -> size_t`, `max_header() -> size_t`, `tls() -> TlsOptions`, `headers() -> Headers`, `last_error() -> HttpError?`, `redirects() -> RedirectPolicy`, `compression() -> bool`, `proxy() -> Proxy`, `http2() -> Http2Options`, `is_closed() -> bool`, `with_base_url(texto: string) -> Client`, `with_header(nombre: string, valor: string) -> Client`, `with_headers(cabeceras: Headers) -> Client`, `with_tls(opciones: TlsOptions) -> Client`, `with_redirects(politica: RedirectPolicy) -> Client`, `with_proxy(configuracion: Proxy) -> Client`, `with_http2(opciones: Http2Options) -> Client`, `with_compression(activa: bool) -> Client`, `with_timeout(milisegundos: int) -> Client`, `with_max_body(bytes: size_t) -> Client`, `with_max_header(bytes: size_t) -> Client`, `mut close() -> void`, `resolve_target(target: string) -> UrlResult`, `request(metodo: Method, target: string, cuerpo: Body) -> ClientResult`, `send(pedido: Request) -> ClientResult`, `open_stream(metodo: Method, target: string, cuerpo: Body) -> StreamOpenResult`, `get(target: string) -> ClientResult`, `post(target: string, cuerpo: Body) -> ClientResult`, `put(target: string, cuerpo: Body) -> ClientResult`, `patch(target: string, cuerpo: Body) -> ClientResult`, `delete(target: string) -> ClientResult`, `head(target: string) -> ClientResult`, `options(target: string) -> ClientResult`
-- `enchanting ClientSession` — `client() -> Client`, `jar() -> CookieJar`, `is_closed() -> bool`, `cookies() -> vector<Cookie>`, `pool_options() -> PoolOptions`, `is_pool_enabled() -> bool`, `idle_connections() -> size_t`, `cookie_header(target: string) -> string`, `mut with_client(cliente: Client) -> ClientSession`, `mut with_jar(jar: CookieJar) -> ClientSession`, `mut with_pool(opciones: PoolOptions) -> ClientSession`, `mut with_pool_enabled(activa: bool) -> ClientSession`, `mut add_cookie(cookie: Cookie) -> void`, `mut remove_cookie(nombre: string) -> bool`, `mut clear_cookies() -> void`, `mut close() -> void`, `mut request(metodo: Method, target: string, cuerpo: Body) -> ClientResult`, `mut send(pedido: Request) -> ClientResult`, `mut open_stream(metodo: Method, target: string, cuerpo: Body) -> StreamOpenResult`, `mut get(target: string) -> ClientResult`, `mut post(target: string, cuerpo: Body) -> ClientResult`, `mut put(target: string, cuerpo: Body) -> ClientResult`, `mut patch(target: string, cuerpo: Body) -> ClientResult`, `mut delete(target: string) -> ClientResult`, `mut head(target: string) -> ClientResult`, `mut options(target: string) -> ClientResult`
+- `enchanting ClientSession` — `client() -> Client`, `jar() -> CookieJar`, `is_closed() -> bool`, `cookies() -> vector<Cookie>`, `pool_options() -> PoolOptions`, `is_pool_enabled() -> bool`, `idle_connections() -> size_t`, `idle_http1_connections() -> size_t`, `idle_h2_connections() -> size_t`, `cookie_header(target: string) -> string`, `mut with_client(cliente: Client) -> ClientSession`, `mut with_jar(jar: CookieJar) -> ClientSession`, `mut with_pool(opciones: PoolOptions) -> ClientSession`, `mut with_pool_enabled(activa: bool) -> ClientSession`, `mut add_cookie(cookie: Cookie) -> void`, `mut remove_cookie(nombre: string) -> bool`, `mut clear_cookies() -> void`, `mut close() -> void`, `mut request(metodo: Method, target: string, cuerpo: Body) -> ClientResult`, `mut send(pedido: Request) -> ClientResult`, `mut send_batch(pedidos: vector<Request>) -> BatchResult`, `mut open_stream(metodo: Method, target: string, cuerpo: Body) -> StreamOpenResult`, `mut get(target: string) -> ClientResult`, `mut post(target: string, cuerpo: Body) -> ClientResult`, `mut put(target: string, cuerpo: Body) -> ClientResult`, `mut patch(target: string, cuerpo: Body) -> ClientResult`, `mut delete(target: string) -> ClientResult`, `mut head(target: string) -> ClientResult`, `mut options(target: string) -> ClientResult`
 
 ## `src/client_stream.pengu`
 
@@ -350,19 +370,20 @@ Realm: `tinta`.
 - read_stream_head(stream: HttpStream, max_header: size_t, timeout_ms: int) -> StreamHeadResult
 - stream_open_error(kind: HttpErrorKind, message: string, detail: string) -> StreamOpenResult
 - client_open_stream_pooled(metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, pool: shared<ClientPool>, usar_pool: bool, proxy: Proxy) -> StreamOpenResult
+- client_open_stream_h2(metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, pool: shared<ClientPool>, usar_pool: bool, proxy: Proxy, opciones: Http2Options) -> StreamOpenResult
 
 ### Runes
 
 - `rune StreamReadResult` — campos: `_data: vector<uint8_t>`, `_eof: bool`, `_error: HttpError?`, `_ok: bool`; constructor `StreamReadResult(data: vector<uint8_t>, eof: bool, error: HttpError?, ok: bool)`
 - `rune StreamHeadResult` — campos: `_status: int`, `_headers: Headers`, `_buffer: vector<uint8_t>`, `_error: HttpError?`, `_ok: bool`; constructor `StreamHeadResult(status: int, headers: Headers, buffer: vector<uint8_t>, error: HttpError?, ok: bool)`
-- `rune ResponseStream` — campos: `_status: int`, `_headers: Headers`, `_stream: HttpStream`, `_handle: int64_t`, `_pool: shared<ClientPool>`, `_pooled: bool`, `_pool_key: string`, `_mode: string`, `_remaining: int`, `_chunk_remaining: int`, `_chunk_state: int`, `_chunks: int`, `_trailer_bytes: int`, `_buffer: vector<uint8_t>`, `_total: size_t`, `_max_body: size_t`, `_max_header: size_t`, `_timeout_ms: int`, `_body_complete: bool`, `_reusable: bool`, `_finalized: bool`, `_error: HttpError?`, `_closed: bool`; constructor `ResponseStream(status: int, headers: Headers, stream: HttpStream, handle: int64_t, pool: shared<ClientPool>, pooled: bool, pool_key: string, mode: string, remaining: int, chunk_remaining: int, chunk_state: int, chunks: int, trailer_bytes: int, buffer: vector<uint8_t>, total: size_t, max_body: size_t, max_header: size_t, timeout_ms: int, body_complete: bool, reusable: bool, finalized: bool, error: HttpError?, closed: bool)`
+- `rune ResponseStream` — campos: `_status: int`, `_headers: Headers`, `_stream: HttpStream`, `_handle: int64_t`, `_pool: shared<ClientPool>`, `_pooled: bool`, `_pool_key: string`, `_mode: string`, `_remaining: int`, `_chunk_remaining: int`, `_chunk_state: int`, `_chunks: int`, `_trailer_bytes: int`, `_buffer: vector<uint8_t>`, `_total: size_t`, `_max_body: size_t`, `_max_header: size_t`, `_timeout_ms: int`, `_body_complete: bool`, `_reusable: bool`, `_finalized: bool`, `_error: HttpError?`, `_closed: bool`, `_h2_handle: int64_t`, `_h2_pool_key: string`, `_trailers: Headers`; constructor `ResponseStream(status: int, headers: Headers, stream: HttpStream, handle: int64_t, pool: shared<ClientPool>, pooled: bool, pool_key: string, mode: string, remaining: int, chunk_remaining: int, chunk_state: int, chunks: int, trailer_bytes: int, buffer: vector<uint8_t>, total: size_t, max_body: size_t, max_header: size_t, timeout_ms: int, body_complete: bool, reusable: bool, finalized: bool, error: HttpError?, closed: bool, h2_handle: int64_t = 0, h2_pool_key: string = "", trailers: Headers = …)`
 - `rune StreamOpenResult` — campos: `_stream: ResponseStream?`, `_error: HttpError?`; constructor `StreamOpenResult(stream: ResponseStream?, error: HttpError?)`
 
 ### Métodos (enchantings)
 
 - `enchanting StreamReadResult` — `is_ok() -> bool`, `is_err() -> bool`, `value() -> vector<uint8_t>`, `bytes() -> vector<uint8_t>`, `eof() -> bool`, `error() -> HttpError`
 - `enchanting StreamHeadResult` — `is_ok() -> bool`, `is_err() -> bool`, `status() -> int`, `headers() -> Headers`, `buffer() -> vector<uint8_t>`, `error() -> HttpError`
-- `enchanting ResponseStream` — `status() -> int`, `headers() -> Headers`, `is_closed() -> bool`, `is_eof() -> bool`, `last_error() -> HttpError?`, `mut read(max_bytes: int) -> StreamReadResult`, `mut close() -> void`, `mut _finalize() -> HttpError?`, `mut _finish_read() -> StreamReadResult`, `mut _fail(fallo: HttpError) -> StreamReadResult`, `mut _read_content_length(max_bytes: int) -> StreamReadResult`, `mut _read_until_close(max_bytes: int) -> StreamReadResult`, `mut _read_chunked(max_bytes: int) -> StreamReadResult`
+- `enchanting ResponseStream` — `status() -> int`, `headers() -> Headers`, `trailers() -> Headers`, `trailer(nombre: string) -> string?`, `is_closed() -> bool`, `is_eof() -> bool`, `last_error() -> HttpError?`, `mut read(max_bytes: int) -> StreamReadResult`, `mut close() -> void`, `mut _finalize() -> HttpError?`, `mut _finish_read() -> StreamReadResult`, `mut _fail(fallo: HttpError) -> StreamReadResult`, `mut _read_h2(max_bytes: int) -> StreamReadResult`, `mut _read_content_length(max_bytes: int) -> StreamReadResult`, `mut _read_until_close(max_bytes: int) -> StreamReadResult`, `mut _read_chunked(max_bytes: int) -> StreamReadResult`
 - `enchanting StreamOpenResult` — `is_ok() -> bool`, `is_err() -> bool`, `value() -> ResponseStream`, `error() -> HttpError`
 
 ## `src/client_support.pengu`
@@ -413,6 +434,11 @@ Realm: `tinta`.
 - connect_for_request(modo_proxy: string, url: Url, url_proxy: Url, tls: TlsOptions, timeout_ms: int, max_header: size_t) -> TcpConnectResult
 - connection_pool_key(modo_proxy: string, url_proxy: Url, url: Url, tls: TlsOptions) -> string
 - http_exchange(metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: bool, proxy: Proxy) -> ClientResult
+- h2_pool_key(url: Url, tls: TlsOptions, max_header: size_t, opciones: Http2Options) -> string
+- h2_error_response(error: HttpError) -> H2Response
+- h2_roundtrip(transport: int, handle: int64_t, sesion_previa: int64_t, key: string, usar_pool: bool, mut pool: ClientPool, metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, compresion: bool, timeout_ms: int, max_body: size_t, max_header: size_t, opciones: Http2Options) -> H2Response
+- h2_retry_tls(metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, compresion: bool, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, mut pool: ClientPool, usar_pool: bool, opciones: Http2Options) -> H2Response
+- h2_retry_h2c(metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, compresion: bool, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, mut pool: ClientPool, usar_pool: bool, opciones: Http2Options) -> H2Response
 - http_exchange_pooled(metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: bool, mut pool: ClientPool, usar_pool: bool, proxy: Proxy, http2: Http2Options) -> ClientResult
 - is_redirect_status(status: int) -> bool
 - redirect_location(respuesta: Response, actual: Url) -> UrlResult
@@ -546,6 +572,7 @@ Realm: `tinta`.
 - const H2_INVALID_HEADER
 - const H2_BACKEND_FAILURE
 - const H2_UNSUPPORTED
+- const H2_NOT_READY
 
 ### Funciones
 
@@ -559,14 +586,33 @@ Realm: `tinta`.
 - h2_read_trailers(handle: int64_t, needed: size_t) -> string
 - h2_read_body(handle: int64_t, needed: size_t) -> vector<uint8_t>
 - h2_request(transport: int, handle: int64_t, method: string, scheme: string, authority: string, path: string, header_block: string, body: vector<uint8_t>, max_header: size_t, max_body: size_t, timeout_ms: int, max_concurrent_streams: int, initial_window_bytes: int) -> H2Response
+- h2_session_open(transport: int, handle: int64_t, max_header: size_t, max_concurrent_streams: int, initial_window: int, idle_timeout_ms: int) -> H2SessionResult
+- h2_session_submit(session: int64_t, method: string, scheme: string, authority: string, path: string, header_block: string, body: vector<uint8_t>, max_header: size_t, max_body: size_t, streaming: bool) -> H2SubmitResult
+- h2_session_wait(session: int64_t, response: int64_t, timeout_ms: int) -> H2WaitResult
+- h2_session_response(handle: int64_t) -> H2Response
+- h2_session_read(session: int64_t, handle: int64_t, max_bytes: int, timeout_ms: int) -> H2Chunk
+- h2_close_response(handle: int64_t) -> HttpError?
+- h2_session_reset(session: int64_t, handle: int64_t) -> HttpError?
+- h2_session_release(session: int64_t, handle: int64_t) -> HttpError?
+- h2_session_usable(session: int64_t) -> bool
+- h2_session_remote_max(session: int64_t) -> int
+- h2_session_close(session: int64_t) -> HttpError?
 
 ### Runes
 
-- `rune H2Response` — campos: `_status: int`, `_headers: string`, `_trailers: string`, `_body: vector<uint8_t>`, `_error: HttpError?`; constructor `H2Response(status: int, headers: string, trailers: string, body: vector<uint8_t>, error: HttpError?)`
+- `rune H2Response` — campos: `_status: int`, `_headers: string`, `_trailers: string`, `_body: vector<uint8_t>`, `_error: HttpError?`, `_stream_id: int`, `_goaway: bool`, `_goaway_last_stream_id: int`, `_reset: bool`, `_refused: bool`; constructor `H2Response(status: int, headers: string, trailers: string, body: vector<uint8_t>, error: HttpError?, stream_id: int = 0, goaway: bool = false, goaway_last_stream_id: int = 0, reset: bool = false, refused: bool = false)`
+- `rune H2SessionResult` — campos: `_handle: int64_t`, `_remote_max: int`, `_error: HttpError?`; constructor `H2SessionResult(handle: int64_t, remote_max: int, error: HttpError?)`
+- `rune H2SubmitResult` — campos: `_handle: int64_t`, `_stream_id: int`, `_error: HttpError?`; constructor `H2SubmitResult(handle: int64_t, stream_id: int, error: HttpError?)`
+- `rune H2WaitResult` — campos: `_pending: int`, `_done: bool`, `_headers_ready: bool`, `_goaway: bool`, `_reset: bool`, `_stream_id: int`, `_goaway_last_stream_id: int`, `_error: HttpError?`; constructor `H2WaitResult(pending: int, done: bool, headers_ready: bool, goaway: bool, reset: bool, stream_id: int, goaway_last_stream_id: int, error: HttpError?)`
+- `rune H2Chunk` — campos: `_data: vector<uint8_t>`, `_eof: bool`, `_error: HttpError?`; constructor `H2Chunk(data: vector<uint8_t>, eof: bool, error: HttpError?)`
 
 ### Métodos (enchantings)
 
-- `enchanting H2Response` — `is_ok() -> bool`, `is_err() -> bool`, `status() -> int`, `headers() -> string`, `trailers() -> string`, `body() -> vector<uint8_t>`, `error() -> HttpError`
+- `enchanting H2Response` — `is_ok() -> bool`, `is_err() -> bool`, `status() -> int`, `headers() -> string`, `trailers() -> string`, `body() -> vector<uint8_t>`, `stream_id() -> int`, `goaway() -> bool`, `goaway_last_stream_id() -> int`, `reset() -> bool`, `refused() -> bool`, `retryable() -> bool`, `error() -> HttpError`
+- `enchanting H2SessionResult` — `is_ok() -> bool`, `is_err() -> bool`, `handle() -> int64_t`, `remote_max_streams() -> int`, `error() -> HttpError`
+- `enchanting H2SubmitResult` — `is_ok() -> bool`, `is_err() -> bool`, `handle() -> int64_t`, `stream_id() -> int`, `error() -> HttpError`
+- `enchanting H2WaitResult` — `is_ok() -> bool`, `is_err() -> bool`, `pending() -> int`, `done() -> bool`, `headers_ready() -> bool`, `goaway() -> bool`, `reset() -> bool`, `stream_id() -> int`, `goaway_last_stream_id() -> int`, `error() -> HttpError`
+- `enchanting H2Chunk` — `is_ok() -> bool`, `is_err() -> bool`, `bytes() -> vector<uint8_t>`, `eof() -> bool`, `error() -> HttpError`
 
 ## `src/headers.pengu`
 
@@ -601,15 +647,19 @@ Realm: `tinta`.
 - h2_header_block(cabeceras: Headers) -> string
 - h2_header_block_size(cabeceras: Headers) -> int
 - h2_parse_headers(texto: string) -> Headers?
+- h2_prepare(metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, compresion: bool, max_header: size_t) -> H2Prepared
+- h2_client_response(respuesta: H2Response) -> ClientResult
 - http2_exchange(transport: int, handle: int64_t, metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, compresion: bool, timeout_ms: int, max_body: size_t, max_header: size_t, opciones: Http2Options) -> ClientResult
 
 ### Runes
 
 - `rune H2PrepareResult` — campos: `_headers: Headers`, `_error: HttpError?`, `_ok: bool`; constructor `H2PrepareResult(headers: Headers, error: HttpError?, ok: bool)`
+- `rune H2Prepared` — campos: `_block: string`, `_body: vector<uint8_t>`, `_error: HttpError?`; constructor `H2Prepared(block: string, body: vector<uint8_t>, error: HttpError?)`
 
 ### Métodos (enchantings)
 
 - `enchanting H2PrepareResult` — `is_ok() -> bool`, `is_err() -> bool`, `headers() -> Headers`, `error() -> HttpError`
+- `enchanting H2Prepared` — `is_ok() -> bool`, `is_err() -> bool`, `block() -> string`, `body() -> vector<uint8_t>`, `error() -> HttpError`
 
 ## `src/http2_types.pengu`
 
@@ -765,19 +815,22 @@ Realm: `tinta`.
 - shared_pool_store(pool: shared<ClientPool>, valor: ClientPool) -> void
 - shared_pool_acquire(pool: shared<ClientPool>, key: string, tls: bool, ahora_ms: int64_t) -> PoolLease
 - shared_pool_release(pool: shared<ClientPool>, key: string, tls: bool, handle: int64_t, ahora_ms: int64_t) -> HttpError?
+- shared_pool_release_h2(pool: shared<ClientPool>, key: string, handle: int64_t, ahora_ms: int64_t) -> HttpError?
+- shared_pool_idle_h2(pool: shared<ClientPool>) -> size_t
+- shared_pool_idle_http1(pool: shared<ClientPool>) -> size_t
 - shared_pool_close(pool: shared<ClientPool>) -> HttpError?
 
 ### Runes
 
-- `rune PoolEntry` — campos: `_key: string`, `_handle: int64_t`, `_tls: bool`, `_idle_since_ms: int64_t`; constructor `PoolEntry(key: string, handle: int64_t, tls: bool, idle_since_ms: int64_t)`
-- `rune PoolLease` — campos: `_handle: int64_t`, `_tls: bool`, `_from_pool: bool`, `_error: HttpError?`; constructor `PoolLease(handle: int64_t, tls: bool, from_pool: bool, error: HttpError?)`
+- `rune PoolEntry` — campos: `_key: string`, `_handle: int64_t`, `_tls: bool`, `_idle_since_ms: int64_t`, `_h2: bool`; constructor `PoolEntry(key: string, handle: int64_t, tls: bool, idle_since_ms: int64_t, h2: bool = false)`
+- `rune PoolLease` — campos: `_handle: int64_t`, `_tls: bool`, `_from_pool: bool`, `_error: HttpError?`, `_h2: bool`; constructor `PoolLease(handle: int64_t, tls: bool, from_pool: bool, error: HttpError?, h2: bool = false)`
 - `rune ClientPool` — campos: `_options: PoolOptions`, `_entries: vector<PoolEntry>`, `_closed: bool`; constructor `ClientPool(options: PoolOptions = …, entries: vector<PoolEntry> = …, closed: bool = false)`
 
 ### Métodos (enchantings)
 
-- `enchanting PoolEntry` — `key() -> string`, `handle() -> int64_t`, `is_tls() -> bool`, `idle_since_ms() -> int64_t`, `mut close() -> HttpError?`
-- `enchanting PoolLease` — `is_ok() -> bool`, `is_err() -> bool`, `handle() -> int64_t`, `is_tls() -> bool`, `from_pool() -> bool`, `error() -> HttpError`
-- `enchanting ClientPool` — `options() -> PoolOptions`, `idle_connections() -> size_t`, `entries() -> vector<PoolEntry>`, `is_closed() -> bool`, `mut close_handle(tls: bool, handle: int64_t) -> HttpError?`, `mut prune(ahora_ms: int64_t) -> HttpError?`, `mut acquire(key: string, tls: bool, ahora_ms: int64_t) -> PoolLease`, `mut release(key: string, tls: bool, handle: int64_t, ahora_ms: int64_t) -> HttpError?`, `mut close() -> HttpError?`
+- `enchanting PoolEntry` — `key() -> string`, `handle() -> int64_t`, `is_tls() -> bool`, `idle_since_ms() -> int64_t`, `is_h2() -> bool`, `mut close() -> HttpError?`
+- `enchanting PoolLease` — `is_ok() -> bool`, `is_err() -> bool`, `handle() -> int64_t`, `is_tls() -> bool`, `from_pool() -> bool`, `is_h2() -> bool`, `error() -> HttpError`
+- `enchanting ClientPool` — `options() -> PoolOptions`, `idle_connections() -> size_t`, `idle_http1_connections() -> size_t`, `idle_h2_connections() -> size_t`, `entries() -> vector<PoolEntry>`, `is_closed() -> bool`, `mut close_handle(tls: bool, handle: int64_t) -> HttpError?`, `mut close_h2_handle(handle: int64_t) -> HttpError?`, `mut prune(ahora_ms: int64_t) -> HttpError?`, `mut acquire(key: string, tls: bool, ahora_ms: int64_t) -> PoolLease`, `mut release(key: string, tls: bool, handle: int64_t, ahora_ms: int64_t) -> HttpError?`, `mut release_h2(key: string, handle: int64_t, ahora_ms: int64_t) -> HttpError?`, `mut close() -> HttpError?`
 
 ## `src/pool_types.pengu`
 
@@ -1394,11 +1447,20 @@ Realm: `tinta`.
 
 - main() -> void
 
+## `tests/http2_goaway_retry.pengu`
+
+### Funciones
+
+- main() -> void
+
 ## `tests/http2_integration.pengu`
 
 ### Funciones
 
 - base_tls(puerto: int) -> string
+- cliente_h2(puerto: int, ca: string) -> tinta::Client
+- batch_get(base: string, camino: string, cantidad: int) -> vector<tinta::Request>
+- texto_de_bytes(datos: vector<uint8_t>) -> string
 - main() -> void
 
 ## `tests/http2_reset.pengu`

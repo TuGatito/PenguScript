@@ -33,6 +33,9 @@ extern "C" {
 /* F11.B.4c: el servidor HTTP/2 está compilado y enlazado en este shim. */
 #define TINTA_H2_SERVER_ENABLED 1
 
+/* F11.B.4d: sesión de cliente persistente con multiplexación. */
+#define TINTA_H2_CLIENT_SESSION_ENABLED 1
+
 typedef struct tinta_h2_result {
   int ok;
   int kind;
@@ -49,6 +52,8 @@ typedef struct tinta_h2_result {
   int32_t goaway_last_stream_id;
   int goaway;
   int reset;
+  /* 1 si el stream fue rechazado con REFUSED_STREAM (no procesado). */
+  int refused;
 } tinta_h2_result;
 
 typedef struct tinta_h2_status {
@@ -72,7 +77,8 @@ enum {
   TINTA_H2_HEADER_TOO_LARGE = 10,
   TINTA_H2_INVALID_HEADER = 11,
   TINTA_H2_BACKEND_FAILURE = 12,
-  TINTA_H2_UNSUPPORTED = 13
+  TINTA_H2_UNSUPPORTED = 13,
+  TINTA_H2_NOT_READY = 14
 };
 
 /*
@@ -104,6 +110,123 @@ tinta_h2_status tinta_h2_body(int64_t handle, char *out, size_t cap);
 
 /* Libera la respuesta. Un handle ya cerrado o inventado devuelve `closed`. */
 tinta_h2_status tinta_h2_close(int64_t handle);
+
+/* ------------------------------------------------------------------ */
+/* Cliente HTTP/2 persistente y multiplexado (F11.B.4d)               */
+/* ------------------------------------------------------------------ */
+
+typedef struct tinta_h2_client_session_result {
+  int ok;
+  int kind;
+  /* Handle opaco de la sesión; 0 si falló. */
+  int64_t handle;
+  /* Streams concurrentes máximos anunciados por el par (0 si aún no hay). */
+  int32_t remote_max_concurrent_streams;
+} tinta_h2_client_session_result;
+
+typedef struct tinta_h2_client_submit_result {
+  int ok;
+  int kind;
+  /* Handle opaco de respuesta; se lee con tinta_h2_client_response. */
+  int64_t handle;
+  int32_t stream_id;
+} tinta_h2_client_submit_result;
+
+typedef struct tinta_h2_client_wait_result {
+  int ok;
+  int kind;
+  /* Streams todavía pendientes al volver. */
+  int pending;
+  /* 1 si el stream objetivo (o todos, con handle 0) terminó. */
+  int done;
+  /* 1 si las cabeceras del stream objetivo ya están disponibles. */
+  int headers_ready;
+  int goaway;
+  int reset;
+  int32_t stream_id;
+  int32_t goaway_last_stream_id;
+} tinta_h2_client_wait_result;
+
+typedef struct tinta_h2_client_read_result {
+  int ok;
+  int kind;
+  /* Bytes necesarios para el hexadecimal de salida, incluido el NUL. */
+  size_t needed;
+  /* 1 si el stream terminó y no quedan bytes por entregar. */
+  int eof;
+} tinta_h2_client_read_result;
+
+/*
+ * Crea una sesión de cliente HTTP/2 persistente sobre un transporte ya
+ * conectado. La sesión **adopta** el handle del transporte: al cerrar la
+ * sesión también se cierra el socket/TLS. `max_header` acota las cabeceras de
+ * cada respuesta y se anuncia como `MAX_HEADER_LIST_SIZE`; `max_body` se pasa
+ * por petición. `max_concurrent_streams` e `initial_window` son los SETTINGS
+ * locales. El flow control es explícito (sin actualización automática): cada
+ * stream consume sus bytes al entregarlos, de modo que un `open_stream` lento
+ * frena al servidor con la ventana.
+ */
+tinta_h2_client_session_result tinta_h2_client_new(
+    int transport, int64_t transport_handle, size_t max_header,
+    int max_concurrent_streams, int initial_window, int idle_timeout_ms);
+
+/*
+ * Envía una petición en un stream nuevo. `streaming` distinto de cero deja el
+ * cuerpo en el stream para leerlo con `tinta_h2_client_read`; con cero se
+ * acumula en la respuesta. `max_header` y `max_body` se aplican a esta
+ * petición. No se admiten streams nuevos después de GOAWAY.
+ */
+tinta_h2_client_submit_result tinta_h2_client_submit(
+    int64_t session, const char *method, size_t method_len,
+    const char *scheme, size_t scheme_len, const char *authority,
+    size_t authority_len, const char *path, size_t path_len, const char *headers,
+    size_t headers_len, const char *body, size_t body_len, size_t max_header,
+    size_t max_body, int streaming);
+
+/*
+ * Avanza la sesión hasta que el stream `handle` tenga cabeceras o termine, o
+ * hasta que terminen todos si `handle` es 0 (modo lote). `timeout_ms` es el
+ * plazo de esta llamada, no el de una petición individual.
+ */
+tinta_h2_client_wait_result tinta_h2_client_wait(int64_t session,
+                                                 int64_t handle,
+                                                 int timeout_ms);
+
+/*
+ * Estado completo de una respuesta ya terminada o con cabeceras disponibles.
+ * `ok == 0` solo si el stream falló; `kind` identifica el fallo.
+ */
+tinta_h2_result tinta_h2_client_response(int64_t handle);
+
+/*
+ * Entrega hasta `max_bytes` bytes del cuerpo de un stream abierto con
+ * `streaming != 0`, avanzando la sesión y el flow control. En EOF devuelve
+ * `ok == 1` con `needed == 1` (cadena vacía) y `eof == 1`.
+ */
+tinta_h2_client_read_result tinta_h2_client_read(int64_t session,
+                                                 int64_t handle,
+                                                 size_t max_bytes,
+                                                 int timeout_ms, char *out,
+                                                 size_t cap);
+
+/* Envía RST_STREAM y descarta el cuerpo pendiente del stream. */
+tinta_h2_status tinta_h2_client_reset(int64_t session, int64_t handle,
+                                      uint32_t error_code);
+
+/* Libera el estado nativo del stream; el handle de respuesta debe cerrarse. */
+tinta_h2_status tinta_h2_client_release(int64_t session, int64_t handle);
+
+/* 1 si la sesión puede aceptar streams nuevos (sin GOAWAY ni cierre). */
+int tinta_h2_client_usable(int64_t session);
+
+/* Streams concurrentes máximos negociados con el par; 0 si no se conoce. */
+int32_t tinta_h2_client_remote_max_streams(int64_t session);
+
+/*
+ * Cierra la sesión, envía GOAWAY best-effort, libera nghttp2 y cierra el
+ * transporte adoptado. Es idempotente a nivel de handle.
+ */
+tinta_h2_status tinta_h2_client_close(int64_t session);
 
 /* ------------------------------------------------------------------ */
 /* Servidor HTTP/2 (F11.B.4c)                                         */

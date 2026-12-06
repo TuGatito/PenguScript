@@ -25,18 +25,21 @@ invoke "./tinta"
 invoke "./client_types"
 invoke "./tls_types"
 invoke "./stream"
+invoke "./h2_native"
 
 rune PoolEntry
   _key: string
   _handle: int64_t
   _tls: bool
   _idle_since_ms: int64_t
+  _h2: bool
 
-  constructor(key: string, handle: int64_t, tls: bool, idle_since_ms: int64_t)
+  constructor(key: string, handle: int64_t, tls: bool, idle_since_ms: int64_t, h2: bool = false)
     @_key = key
     @_handle = handle
     @_tls = tls
     @_idle_since_ms = idle_since_ms
+    @_h2 = h2
 
 enchanting PoolEntry
   key = -> string
@@ -51,9 +54,15 @@ enchanting PoolEntry
   idle_since_ms = -> int64_t
     @_idle_since_ms
 
+  is_h2 = -> bool
+    @_h2
+
   -- Cierra el handle de esta entrada. Un identificador ya cerrado no es un
-  -- error nuevo: el recurso ya está libre.
+  -- error nuevo: el recurso ya está libre. Una sesión HTTP/2 posee su
+  -- transporte y se cierra con su propio shim.
   mut close = -> HttpError?
+    if @_h2
+      return h2_session_close(@_handle)
     mut stream = HttpStream(@_tls, @_handle, false)
     cerrado = stream.close()
     if cerrado.is_ok()
@@ -67,12 +76,14 @@ rune PoolLease
   _tls: bool
   _from_pool: bool
   _error: HttpError?
+  _h2: bool
 
-  constructor(handle: int64_t, tls: bool, from_pool: bool, error: HttpError?)
+  constructor(handle: int64_t, tls: bool, from_pool: bool, error: HttpError?, h2: bool = false)
     @_handle = handle
     @_tls = tls
     @_from_pool = from_pool
     @_error = error
+    @_h2 = h2
 
 enchanting PoolLease
   is_ok = -> bool
@@ -90,6 +101,9 @@ enchanting PoolLease
 
   from_pool = -> bool
     @_from_pool
+
+  is_h2 = -> bool
+    @_h2
 
   error = -> HttpError
     if @_error.is_none()
@@ -141,6 +155,22 @@ enchanting ClientPool
   idle_connections = -> size_t
     #@_entries
 
+  -- Conexiones ociosas por protocolo, para observabilidad. Una sesión HTTP/2
+  -- cuenta como una conexión aunque haya multiplexado varios streams.
+  idle_http1_connections = -> size_t
+    mut total = 0
+    for entrada in @_entries
+      if not entrada.is_h2()
+        total += 1
+    size_t::from(total)
+
+  idle_h2_connections = -> size_t
+    mut total = 0
+    for entrada in @_entries
+      if entrada.is_h2()
+        total += 1
+    size_t::from(total)
+
   -- Copia de las entradas. El streaming la usa para clonar el estado del pool
   -- compartido sin exponer los handles a la API pública.
   entries = -> vector<PoolEntry>
@@ -158,6 +188,9 @@ enchanting ClientPool
     if cerrado.error().kind() == HttpErrorKind::Closed
       return none
     cerrado.error()
+
+  mut close_h2_handle = (handle: int64_t) -> HttpError?
+    h2_session_close(handle)
 
   -- Descarta las conexiones cuyo plazo idle venció. Devuelve el primer error
   -- de cierre, pero sigue cerrando y vaciando el resto: una entrada caducada
@@ -180,10 +213,10 @@ enchanting ClientPool
   -- una nueva. Se prefiere la entrada más reciente (LIFO).
   mut acquire = (key: string, tls: bool, ahora_ms: int64_t) -> PoolLease
     if @_closed
-      return PoolLease(0, tls, false, HttpError(HttpErrorKind::Closed, "el pool ya está cerrado", ""))
+      return PoolLease(0, tls, false, HttpError(HttpErrorKind::Closed, "el pool ya está cerrado", ""), false)
     fallo = @.prune(ahora_ms)
     if fallo.is_some()
-      return PoolLease(0, tls, false, fallo)
+      return PoolLease(0, tls, false, fallo, false)
     mut indice = -1
     mut i = 0
     while i < int::try_from(#@_entries).value_or(0)
@@ -191,7 +224,7 @@ enchanting ClientPool
         indice = i
       i += 1
     if indice < 0
-      return PoolLease(0, tls, false, none)
+      return PoolLease(0, tls, false, none, false)
     entrada = @_entries[indice]
     mut resto = vector<PoolEntry>[]
     i = 0
@@ -200,7 +233,7 @@ enchanting ClientPool
         resto.push(@_entries[i])
       i += 1
     @_entries = resto
-    PoolLease(entrada.handle(), entrada.is_tls(), true, none)
+    PoolLease(entrada.handle(), entrada.is_tls(), true, none, entrada.is_h2())
 
   -- Devuelve una conexión al pool si queda dentro de los límites y el plazo
   -- idle. Si no cabe, la cierra en el acto y devuelve el error de cierre.
@@ -222,7 +255,31 @@ enchanting ClientPool
     if por_origen >= @_options.max_idle_per_origin()
       return @.close_handle(tls, handle)
     mut nuevas = @_entries
-    nuevas.push(PoolEntry(key, handle, tls, ahora_ms))
+    nuevas.push(PoolEntry(key, handle, tls, ahora_ms, false))
+    @_entries = nuevas
+    none
+
+  -- Devuelve una sesión HTTP/2 al pool con la misma política de límites. La
+  -- sesión debe estar usable (sin GOAWAY y sin streams activos).
+  mut release_h2 = (key: string, handle: int64_t, ahora_ms: int64_t) -> HttpError?
+    if @_closed
+      return @.close_h2_handle(handle)
+    fallo = @.prune(ahora_ms)
+    if fallo.is_some()
+      error_nuevo = @.close_h2_handle(handle)
+      if error_nuevo.is_some()
+        return error_nuevo
+      return fallo
+    if int::try_from(#@_entries).value_or(0) >= @_options.max_total()
+      return @.close_h2_handle(handle)
+    mut por_origen = 0
+    for entrada in @_entries
+      if entrada.key() == key
+        por_origen += 1
+    if por_origen >= @_options.max_idle_per_origin()
+      return @.close_h2_handle(handle)
+    mut nuevas = @_entries
+    nuevas.push(PoolEntry(key, handle, false, ahora_ms, true))
     @_entries = nuevas
     none
 
@@ -272,6 +329,18 @@ shared_pool_release = (pool: shared<ClientPool>, key: string, tls: bool, handle:
   fallo = copia.release(key, tls, handle, ahora_ms)
   shared_pool_store(pool, copia)
   fallo
+
+shared_pool_release_h2 = (pool: shared<ClientPool>, key: string, handle: int64_t, ahora_ms: int64_t) -> HttpError?
+  mut copia = shared_pool_clone(pool)
+  fallo = copia.release_h2(key, handle, ahora_ms)
+  shared_pool_store(pool, copia)
+  fallo
+
+shared_pool_idle_h2 = (pool: shared<ClientPool>) -> size_t
+  pool.get().idle_h2_connections()
+
+shared_pool_idle_http1 = (pool: shared<ClientPool>) -> size_t
+  pool.get().idle_http1_connections()
 
 shared_pool_close = (pool: shared<ClientPool>) -> HttpError?
   mut copia = shared_pool_clone(pool)

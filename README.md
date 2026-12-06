@@ -121,8 +121,9 @@ y `scripts/bench_f10.sh` ejecuta los benchmarks reales de los ocho paquetes.
 La puerta de librerías 1.0, las licencias, la fijación de upstreams, el split
 puro/binding y los límites conocidos están en
 [docs/libraries.md](docs/libraries.md#910-puerta-de-librerías-10-para-f10).
-El TLS servidor de `tinta` se entrega en F11.B.4b y el servidor HTTP/2 en
-F11.B.4c; `tinta`, `umbral` y `faro` no forman parte de F10.
+El TLS servidor de `tinta` se entrega en F11.B.4b, el servidor HTTP/2 en
+F11.B.4c y el pool/multiplexación de cliente HTTP/2 en F11.B.4d; `tinta`,
+`umbral` y `faro` no forman parte de F10.
 
 F11.A está completada: `tinta` es el núcleo HTTP puro sin sockets ni TLS,
 `umbral` el router puro que depende de `tinta`, y `faro` la observabilidad
@@ -190,9 +191,12 @@ mTLS con CA de cliente explícita, rango TLS 1.2/1.3, timeout de handshake y ALP
 estable. F11.B.4c añade el servidor HTTP/2 sobre nghttp2: ALPN `h2`, h2c de
 conocimiento previo, HEADERS/DATA/trailers, SETTINGS, flow control, RST_STREAM,
 GOAWAY y routing con `umbral`; los streams de una conexión se atienden en
-secuencia y el handler no es concurrente. HTTP/1.1 sigue siendo el protocolo
-por defecto; no hay pool/multiplexación de cliente HTTP/2 ni HTTP/3. No hay
-autenticación de proxy, reactor libuv completo ni streaming de petición.
+secuencia y el handler no es concurrente. F11.B.4d añade el pool de sesiones
+HTTP/2 del cliente, multiplexación real de streams, `send_batch` bloqueante,
+`open_stream` con flow control y reintento acotado solo para métodos
+idempotentes. HTTP/1.1 sigue siendo el protocolo por defecto; no hay HTTP/3,
+autenticación de proxy, reactor libuv completo, streaming de petición ni
+handlers concurrentes.
 `tinta` declara `[binding.upstreams.openssl]` para el TLS nativo,
 `[binding.upstreams.zlib]` para la compresión,
 `[binding.upstreams.llhttp]` para el parser HTTP/1.1 y

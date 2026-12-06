@@ -6,9 +6,9 @@ invoke "std/time"
 invoke "../src/cpp"
 
 -- Benchmark del cliente HTTP/2 nativo contra un servidor local. No publica
--- cifras universales: mide el coste real de una petición de un solo stream en
--- la máquina que lo ejecuta. B.4a no multiplexa, así que cada petición abre y
--- cierra su conexión.
+-- cifras universales: mide el coste real de una petición secuencial en la
+-- máquina que lo ejecuta. `Client` no tiene pool, así que cada petición abre y
+-- cierra su sesión. Para el lote multiplexado usa http2_multiplex_bench.pengu.
 --
 -- Uso:
 --   pengu run benchmarks/http2_bench.pengu -- https://localhost:8443 ruta/a/ca.pem 100

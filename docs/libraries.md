@@ -20,9 +20,11 @@ fallback explícito a HTTP/1.1 y h2c de conocimiento previo; F11.B.4b completado
 TLS servidor sobre OpenSSL 3 con certificado, clave, mTLS y ALPN `http/1.1`;
 F11.B.4c completado: servidor HTTP/2 sobre nghttp2 1.71.0 con ALPN `h2`, h2c
 de conocimiento previo, streams secuenciales, trailers, flow control,
-SETTINGS, GOAWAY y drenaje. El pool/multiplexación de cliente HTTP/2 queda para
-F11.B.4d y HTTP/3 para F11.B.6. El reactor no bloqueante completo, el handler
-concurrente y el streaming de petición quedan explícitamente pendientes**.
+SETTINGS, GOAWAY y drenaje; F11.B.4d completado: pool de sesiones HTTP/2
+persistentes por origen, multiplexación real de streams, `send_batch` y
+streaming de respuesta con flow control en el cliente. HTTP/3 queda para
+F11.B.6. El reactor no bloqueante completo, el handler concurrente y el
+streaming de petición quedan explícitamente pendientes**.
 F8 fijó la constitución
 del ecosistema: qué es una librería pura, un binding y una capa híbrida. F10.0
 clasifica las familias oficiales de la fase 10, su inclusión condicional y el
@@ -1276,8 +1278,8 @@ F11.B deberá fijar versión/checksum si introduce un binding.
 
 Estado: **F11.B.0 completado; F11.B.1.2a, F11.B.1.2b, F11.B.1.2c,
 F11.B.1.2d, F11.B.2a, F11.B.2b, F11.B.2c, F11.B.2d, F11.B.2e, F11.B.2f,
-F11.B.2g, F11.B.2h, F11.B.3a, F11.B.3b, F11.B.4a, F11.B.4b y F11.B.4c
-implementados**.
+F11.B.2g, F11.B.2h, F11.B.3a, F11.B.3b, F11.B.4a, F11.B.4b, F11.B.4c y
+F11.B.4d implementados**.
 B.0 fija el
 contrato, la
 arquitectura,
@@ -1331,8 +1333,11 @@ tumbar el servidor. B.4c añade el servidor HTTP/2 sobre nghttp2 1.71.0: ALPN
 `h2` sobre TLS, h2c de conocimiento previo, una sesión nghttp2 por conexión,
 HEADERS/DATA/trailers, SETTINGS, flow control explícito, RST_STREAM, GOAWAY,
 drenaje y routing con `umbral`. Los streams de una conexión se atienden en
-secuencia; el handler no es concurrente. El pool y la multiplexación de cliente
-HTTP/2 siguen reservados a B.4d.
+secuencia; el handler no es concurrente. B.4d añade el pool de sesiones
+HTTP/2 del cliente, la multiplexación real de streams en una conexión, un
+`send_batch` bloqueante y `open_stream` HTTP/2 con flow control. El handler del
+servidor sigue siendo serializado; la concurrencia de B.4d es de streams de
+cliente, no de handlers.
 
 #### 10.11.1 Una sola `tinta`, ahora híbrida
 
@@ -1367,7 +1372,7 @@ ecosistema habitual (stdlib más la librería madura de facto), no una única AP
 | Capacidad | Node.js / undici | Python (stdlib / httpx) | Go (`net/http`) | Objetivo de `tinta` F11.B | Corte |
 | --- | --- | --- | --- | --- | --- |
 | HTTP/1.1 | `http`, `undici`: cliente y servidor | `http.client`/`http.server`; `httpx` para cliente moderno | Cliente y servidor | Cliente y servidor; `CONNECT` para proxy | B.2/B.3 |
-| HTTP/2 | `http2`: cliente y servidor, incluido h2c | `httpx[http2]`/`h2`; la stdlib no lo trae | `net/http` con TLS/ALPN; h2c con `x/net/http2` | Cliente de un stream sobre TLS con ALPN; h2c de conocimiento previo explícito; servidor h2/h2c con streams secuenciales; pool/multiplexación de cliente en B.4d | B.4a/B.4c |
+| HTTP/2 | `http2`: cliente y servidor, incluido h2c | `httpx[http2]`/`h2`; la stdlib no lo trae | `net/http` con TLS/ALPN; h2c con `x/net/http2` | Cliente persistente con multiplexación, pool, lotes y streaming; h2c de conocimiento previo explícito; servidor h2/h2c con streams secuenciales | B.4a/B.4c/B.4d |
 | HTTP/3 | Fuera de la stdlib; ecosistema QUIC | `aioquic`/`httpx` experimental | Fuera de la stdlib; `quic-go` | Cliente y servidor QUIC con ngtcp2 + nghttp3 | B.6 |
 | TLS 1.2/1.3 | `tls` | `ssl` | `crypto/tls` | OpenSSL 3, verificación de cadena y nombre siempre activa en el cliente; certificado, clave y bounds en el servidor | B.2/B.4b |
 | mTLS | `tls` con `requestCert`/`pfx` | `ssl` con `verify_mode` y cadena de cliente | `tls.Config.ClientAuth` | Certificado de cliente y CA de confianza explícitos; servidor con CA de cliente y handshake obligatorio | B.2/B.4b |
@@ -1422,7 +1427,7 @@ el cliente JS en un navegador—, `tinta` documenta la divergencia en
 | B.1 | Esqueleto híbrido de `tinta` y primer cliente HTTP/1.1: `kind = "hybrid"`, `[targets.cpp]`/`[targets.js]`, shim TCP POSIX, metadata multi-upstream cuando haya upstream | B.1.1 cierra la metadata; B.1.2a entrega cliente HTTP/1.1 en claro con tests locales; B.1.2b añade TLS cliente con OpenSSL 3, timeouts, SNI y verificación obligatoria; B.1.2c entrega un servidor HTTP/1.1 básico, una conexión por vez, sin TLS servidor ni pool; B.1.2d añade keep-alive secuencial, HTTP/1.0, timeout idle, límite de peticiones y chunked con extensiones y trailers. El núcleo F11.A sigue pasando en C++ y JS |
 | B.2 | Cliente HTTP/1.1 real: DNS, TCP, TLS, llhttp, redirects, cookies, proxy, pool, gzip/deflate y streaming de respuesta. B.2a entrega redirects; B.2b entrega gzip/deflate; B.2c entrega cookies; B.2d entrega el pool keep-alive de `ClientSession`; B.2e entrega streaming de respuesta; B.2f entrega proxy HTTP para `http://`; B.2g entrega `CONNECT` y TLS sobre el túnel para `https://`; B.2h adopta llhttp 9.5.0 para la línea inicial y las cabeceras de cliente y servidor; streaming de petición queda fuera de este corte | Pruebas locales de cliente, timeouts, certificados, proxy y límites; streaming de respuesta bloqueante; paridad JS documentada |
 | B.3 | Servidor HTTP/1.1: acceptor `poll`, pool acotado de workers de transporte, routing con `umbral`, límites y graceful shutdown. B.3a entrega acceptor/workers/límites/parada; B.3b entrega routing. El reactor libuv completo, el handler concurrente y el cuerpo por bloques quedan pendientes y documentados | Servidor local bajo carga, 404/405, drenaje, cancelación y ausencia de fugas; el keep-alive secuencial ya está en B.1.2d; E0812 en JS |
-| B.4 | HTTP/2 cliente y servidor con nghttp2: ALPN, multiplexación, flow control, trailers y h2c explícito. B.4a entrega el cliente de un stream; B.4b entrega TLS servidor; B.4c entrega el servidor HTTP/2 y deja el pool/multiplexación de cliente como B.4d | Interoperabilidad con un servidor/cliente de referencia, límites de streams y pruebas de flujo; B.4c cierra servidor h2/h2c, routing, límites, GOAWAY y drenaje |
+| B.4 | HTTP/2 cliente y servidor con nghttp2: ALPN, multiplexación, flow control, trailers y h2c explícito. B.4a entrega el cliente de un stream; B.4b entrega TLS servidor; B.4c el servidor HTTP/2; B.4d cierra el pool/multiplexación de cliente y el streaming | Interoperabilidad con un servidor/cliente de referencia, límites de streams y pruebas de flujo; B.4d cierra sesión persistente, lote, GOAWAY, RST_STREAM, reintento idempotente y flow control de streaming |
 | B.5 | WebSocket, SSE, multipart y streaming bidireccional con backpressure | Handshake, frames, fragmentación, cierre, reconexión SSE, multipart adversarial y límites |
 | B.6 | HTTP/3 con ngtcp2 + nghttp3, Brotli/Zstd opcionales, c-ares opcional, hooks de observabilidad y puerta final | Interoperabilidad QUIC, compresión opcional, auditoría multi-upstream, benchmarks, docs y CI |
 
@@ -1483,11 +1488,14 @@ libuv completo pendiente. El estado real de B.3 es:
   petición o agotar el plazo. El usuario puede usar un `Client` desde varios
   hilos solo si cada hilo tiene su propio cliente o si serializa el acceso; no
   hay estado compartido implícito.
-- **Cliente HTTP/2 (B.4a)**: cada llamada bloqueante usa un stream y una
-  conexión. nghttp2 gestiona SETTINGS y flow control, pero B.4a no multiplexa
-  peticiones concurrentes ni conserva una sesión HTTP/2 en el pool; eso queda
-  para B.4d. Los trailers se entregan en el `Response`; `open_stream` HTTP/2
-  devuelve `http2_unsupported`.
+- **Cliente HTTP/2 (B.4d)**: `ClientSession` conserva una sesión nghttp2 por
+  origen y configuración; `send_batch` abre varios streams en esa sesión y los
+  avanza hasta completarlos, devolviendo las respuestas en orden. La API es
+  bloqueante y un solo hilo avanza la sesión; no hay handler concurrente ni
+  promesa de callbacks paralelos. `open_stream` entrega bloques con flow
+  control real: solo consume los bytes que el llamador lee. `Client` sin pool
+  abre y cierra una sesión por petición, también multiplexable dentro de un
+  lote.
 - **Servidor C++ (B.3a)**: un acceptor basado en `poll` acepta conexiones y las
   encola en una cola acotada. Un pool acotado de workers de **transporte** toma
   una conexión, lee y parsea una petición y la entrega a una segunda cola. El
@@ -1525,7 +1533,7 @@ Límites por defecto del contrato (todos configurables; superarlos devuelve
 | Timeout idle | 60 s | Keep-alive y HTTP/2 |
 | Pool por origen | 16 idle | Total 128; idle 90 s |
 | Redirecciones | 10 | `Follow(n)` puede reducirlo |
-| Streams HTTP/2 concurrentes | 100 | Anunciado en SETTINGS; B.4a usa un stream por llamada |
+| Streams HTTP/2 concurrentes | 100 | Anunciado en SETTINGS; B.4d respeta el máximo negociado por el par |
 | Mensaje WebSocket | 16 MiB | 1 MiB por defecto en memoria |
 | Drenaje de shutdown | 10 s | Luego se fuerza el cierre |
 
@@ -1538,8 +1546,10 @@ Backpressure:
   a los cortes asíncronos posteriores, no a este cliente C++.
 - El servidor aplica agua alta y baja por conexión; si el cliente no lee, la
   conexión se pausa o se cierra por timeout, no se consume memoria sin límite.
-- HTTP/2 y HTTP/3 respetan el flow control del protocolo; el pool no reutiliza
-  una conexión con streams a medias.
+- HTTP/2 respeta el flow control del protocolo. B.4d desactiva la actualización
+  automática de ventana y consume cada bloque cuando lo entrega al llamador;
+  `open_stream` frena al servidor si el usuario no lee. El pool no reutiliza
+  una sesión con streams a medias ni después de GOAWAY.
 - `shutdown` pasa por `Running → Draining → Stopped`: deja de aceptar, termina
   las peticiones en curso, vence el plazo y cierra. Es idempotente.
 
@@ -2560,6 +2570,86 @@ SSE o multipart.
   `-Wall -Wextra -Werror`, ejecuta bindgen y `pengu audit`, y la API JS sigue
   respondiendo `E0812`. `pengu test .`, `pengu fmt --check` y la suite completa
   cierran la puerta.
+
+#### 10.11.27 F11.B.4d — pool y multiplexación HTTP/2 en el cliente
+
+B.4d cierra los huecos de cliente que B.4a dejó abiertos: sesión persistente
+por origen, pool, multiplexación real de streams, `send_batch` y streaming de
+respuesta con flow control. No añade HTTP/3, WebSocket, SSE, multipart,
+prioridades, push, handlers concurrentes ni streaming de petición.
+
+- **Sesión persistente:** `native/src/tinta_h2.c` expone
+  `tinta_h2_client_*`. Una sesión nghttp2 vive sobre un único transporte TCP o
+  TLS ya conectado, que **adopta** y cierra con ella. `ClientSession` la
+  conserva en su `ClientPool` con la misma política `PoolOptions` que HTTP/1.1
+  (`max_idle_per_origin`, `max_total`, `idle_timeout_ms`). La clave incluye
+  origen, CA, ALPN, modo y SETTINGS (streams/ventana/`max_header`); cambiar
+  cualquiera de ellos no reutiliza la sesión. `idle_connections()` cuenta
+  sesiones HTTP/2 y conexiones HTTP/1.1; `idle_h2_connections()` e
+  `idle_http1_connections()` dan el desglose. El pool HTTP/1.1 conserva su
+  comportamiento.
+- **Multiplexación real:** `ClientSession.send_batch(vector<Request>)` exige
+  el mismo origen, HTTP/2 explícito y conexión directa (sin proxy). Envía todas
+  las peticiones como streams de una sola sesión; nghttp2 respeta
+  `SETTINGS_MAX_CONCURRENT_STREAMS` del par y encola el resto. El método es
+  bloqueante: abre varios streams concurrentes, avanza la sesión hasta que
+  todos terminan y devuelve `BatchResult` con las respuestas en el orden de
+  entrada. No se promete un handler concurrente ni callbacks paralelos; el
+  shim usa un mutex real alrededor de la sesión, así que dos hilos no avanzan
+  la misma sesión a la vez. Las peticiones de más se abren en cuanto el
+  servidor libera streams.
+- **Flow control:** la sesión se crea con
+  `nghttp2_option_set_no_auto_window_update(…, 1)`. Las respuestas
+  bufferizadas consumen cada bloque al recibirlo; `open_stream` solo llama a
+  `nghttp2_session_consume` con los bytes que entrega al llamador, de modo que
+  un lector lento frena al servidor con `WINDOW_UPDATE`. El buffer de un
+  stream está acotado por su ventana (`initial_window`, 1 MiB por defecto) y por
+  `max_body`; la ventana de conexión se amplía a 16 MiB para que el umbral de
+  actualización de una sola conexión no bloquee a los demás streams.
+  `ResponseStream.read(max_bytes)` avanza la sesión y devuelve bytes, EOF o
+  error. Si se cierra antes del EOF, se envía RST_STREAM y se descarta la
+  sesión; al EOF vuelve al pool si sigue usable.
+- **Trailers, GOAWAY y RST_STREAM:** los trailers se publican al terminar el
+  stream y están disponibles en `Response.trailers()` y en
+  `ResponseStream.trailers()`. Tras GOAWAY no se envían streams nuevos en esa
+  sesión; los streams por encima de `last_stream_id` se marcan como no
+  procesados y los demás como fallo de sesión. RST_STREAM conserva su código
+  estable. Los errores reutilizan `http2_goaway`, `http2_stream_reset`,
+  `http2_unsupported`, `timeout`, `closed`, `io_failure`, `body_too_large`,
+  `header_too_large`, `invalid_response` y `alpn_mismatch`; no se añaden
+  diagnósticos del compilador.
+- **Reintento acotado:** solo se reintenta una vez y solo si el método es
+  idempotente (`GET`, `HEAD`, `OPTIONS`, `PUT`, `DELETE`) y el protocolo
+  garantiza que el stream no se procesó (`REFUSED_STREAM` o GOAWAY con
+  `last_stream_id` anterior al stream). `POST` nunca se reintenta en silencio.
+  El reintento abre una conexión nueva y estricta `h2`. Si el servidor envió
+  GOAWAY con un `last_stream_id` que cubre el stream, no se reintenta porque el
+  resultado es incierto.
+- **API y compatibilidad:** HTTP/1.1 sigue siendo el valor por defecto; HTTP/2
+  se activa con `Client.with_http2` (`Tls`, `TlsFallback`, `PriorKnowledge`).
+  TLS, SNI, CA, ALPN, hostname, cookies, redirects, compresión, proxy/CONNECT
+  y las APIs de servidor no cambian. `Client.open_stream` y
+  `ClientSession.open_stream` usan HTTP/2 cuando está activo; `open_stream`
+  HTTP/2 no sigue redirects, igual que HTTP/1.1. Un proxy sigue devolviendo
+  `http2_unsupported`.
+- **JavaScript:** el cliente y el servidor nativos siguen siendo solo C++.
+  `send_batch`, el pool HTTP/2 y `open_stream` HTTP/2 responden `E0812` con
+  `--target js`; el núcleo portable solo conserva tipos y nombres de error.
+- **Upstream:** no hay upstream nuevo. Se conserva nghttp2 1.71.0 vendorizado,
+  con el mismo checksum y licencia MIT, y OpenSSL 3 para TLS. El shim compila
+  con `-Wall -Wextra -Werror`.
+- **Cierre:** `tests/packages/tinta_http2.test.ts` levanta servidores h2 TLS y
+  h2c con `node:http2`, y comprueba una sola sesión TLS/nghttp2 para
+  peticiones secuenciales, lote y streaming; más de un stream activo antes de
+  responder; `SETTINGS_MAX_CONCURRENT_STREAMS=2` respetado con seis peticiones;
+  cuerpos de 300 KB con flow control; trailers; GOAWAY; RST_STREAM y
+  `REFUSED_STREAM` con reintento solo idempotente y POST sin duplicar;
+  `open_stream`; idle timeout y cierre del pool; h2c; fallback; CA/hostname;
+  timeout y límites; símbolos nativos `tinta_h2_client_*`,
+  `nghttp2_session_consume` y `nghttp2_option_set_no_auto_window_update`.
+  `pengu audit`, `pengu bindgen --check`, `pengu test .`,
+  `pengu fmt --check`, `-Wall -Wextra -Werror` y la suite completa cierran la
+  puerta.
 
 ## 11. Roadmap
 

@@ -4,6 +4,54 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 11.B.4d: pool y multiplexación HTTP/2 en el cliente
+
+- **Sesión persistente:** el cliente HTTP/2 conserva una sesión nghttp2 por
+  origen y configuración en el `ClientPool` de `ClientSession`, con
+  `max_idle_per_origin`, `max_total` e `idle_timeout_ms`. La clave incluye
+  origen, CA, ALPN, modo y SETTINGS; un cambio de cualquiera de ellos no
+  reutiliza la sesión. `idle_connections()` cuenta HTTP/1.1 y HTTP/2 y se
+  añaden `idle_h2_connections()` e `idle_http1_connections()`. El pool
+  HTTP/1.1 no cambia.
+- **Multiplexación real:** `ClientSession.send_batch(vector<Request>)` exige el
+  mismo origen, HTTP/2 explícito y conexión directa. Abre varios streams en una
+  sola sesión, respeta `SETTINGS_MAX_CONCURRENT_STREAMS` del servidor y
+  devuelve `BatchResult` con las respuestas en orden. La API es bloqueante y
+  serializa el avance de la sesión con un mutex nativo; no promete handlers ni
+  callbacks concurrentes.
+- **Flow control y streaming:** el shim crea la sesión con
+  `nghttp2_option_set_no_auto_window_update` y consume los bloques con
+  `nghttp2_session_consume` cuando los entrega. `open_stream` HTTP/2 devuelve
+  tras las cabeceras, entrega el cuerpo por bloques, recoge trailers al EOF y
+  devuelve la sesión al pool si sigue usable. Un cierre anticipado envía
+  RST_STREAM y descarta la sesión. El cuerpo no se bufferiza completo: el
+  buffer de cada stream queda acotado por su ventana (1 MiB por defecto) y
+  `max_body`, y la ventana de conexión se amplía a 16 MiB para evitar que el
+  umbral de actualización de una conexión bloquee a los demás streams.
+- **GOAWAY y RST_STREAM:** después de GOAWAY no se envían streams nuevos. Un
+  `REFUSED_STREAM` o un GOAWAY con `last_stream_id` anterior al stream se
+  reintenta una sola vez y solo para métodos idempotentes (`GET`, `HEAD`,
+  `OPTIONS`, `PUT`, `DELETE`). `POST` nunca se duplica en silencio. Los errores
+  reutilizan `http2_goaway`, `http2_stream_reset`, `http2_unsupported`,
+  `timeout`, `closed`, `io_failure`, `body_too_large`, `header_too_large`,
+  `invalid_response` y `alpn_mismatch`; no hay diagnósticos nuevos del
+  compilador.
+- **Compatibilidad:** HTTP/1.1 sigue siendo el protocolo por defecto. TLS, SNI,
+  CA, ALPN, hostname, cookies, redirects, compresión, proxy/CONNECT y las APIs
+  de servidor conservan su contrato. La capa JavaScript sigue respondiendo
+  `E0812` para `send_batch`, pool HTTP/2 y streaming HTTP/2.
+- **Tests y documentación:** `tests/packages/tinta_http2.test.ts` comprueba una
+  sola sesión TLS/nghttp2 para peticiones secuenciales, lote y streaming; más
+  de un stream activo antes de responder; `MAX_CONCURRENT_STREAMS=2` con seis
+  peticiones; cuerpos de 300 KB con flow control; trailers; GOAWAY; RST_STREAM
+  y `REFUSED_STREAM` con reintento solo idempotente y POST sin duplicar;
+  `open_stream`; idle timeout y cierre del pool; h2c, fallback, CA/hostname,
+  timeout y límites; y símbolos `tinta_h2_client_*`,
+  `nghttp2_session_consume` y `nghttp2_option_set_no_auto_window_update`.
+  Añade `examples/client_http2_multiplex.pengu` y
+  `benchmarks/http2_multiplex_bench.pengu`, sin cifras inventadas. No hay
+  upstream nuevo: se conserva nghttp2 1.71.0 vendorizado y OpenSSL 3.
+
 ## Fase 11.B.4c: servidor HTTP/2 sobre nghttp2
 
 - **Servidor h2:** `ServerTlsOptions.with_alpn("h2")` o

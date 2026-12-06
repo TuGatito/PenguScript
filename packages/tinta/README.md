@@ -9,7 +9,7 @@ HTTP en **PenguScript**. `tinta` es una sola librería con dos capas explícitas
   TLS, zlib, llhttp y nghttp2 POSIX, y servidor HTTP/1.1 y HTTP/2 sobre un shim
   POSIX propio. Solo C++.
 
-Este corte es **F11.B.4c**. Implementa HTTP/1.1 en claro, TLS cliente, un
+Este corte es **F11.B.4d**. Implementa HTTP/1.1 en claro, TLS cliente, un
 servidor HTTP/1.1 con acceptor `poll`, pool acotado de workers de transporte,
 handler serializado, keep-alive, HTTP/1.0 mínimo, `Connection: close`, timeout
 idle, límite de peticiones por conexión, chunked de entrada/salida con
@@ -34,12 +34,16 @@ handshake y ALPN `http/1.1`/`h2`; un handshake fallido cierra la conexión con
 un error estable sin tumbar el servidor. F11.B.4c añade el **servidor HTTP/2**
 sobre nghttp2: ALPN `h2`, h2c de conocimiento previo, HEADERS/DATA/trailers,
 SETTINGS, flow control, RST_STREAM, GOAWAY y routing con `umbral`; los streams
-de una conexión se atienden en secuencia. No hay TLS contra el proxy
-(`Https`), autenticación de proxy, pool/multiplexación de cliente HTTP/2,
-HTTP/3, streaming de petición, cookies globales, pool global, compresión de
-servidor ni compresión de peticiones. El cliente JavaScript con
-`fetch`/`Promise` llega en un corte posterior; las APIs de servidor,
-`open_stream` nativo y HTTP/2 nativo no existen en JavaScript (`E0812`).
+de una conexión se atienden en secuencia. F11.B.4d añade el **pool y la
+multiplexación de cliente HTTP/2**: una sesión persistente por origen, un lote
+bloqueante `send_batch` con varios streams concurrentes, `open_stream` HTTP/2
+con flow control real, trailers, GOAWAY/RST_STREAM y reintento acotado solo
+para métodos idempotentes. No hay TLS contra el proxy (`Https`),
+autenticación de proxy, HTTP/3, streaming de petición, handlers concurrentes,
+cookies globales, pool global, compresión de servidor ni compresión de
+peticiones. El cliente JavaScript con `fetch`/`Promise` llega en un corte
+posterior; las APIs de servidor, `open_stream` nativo, `send_batch` y HTTP/2
+nativo no existen en JavaScript (`E0812`).
 
 ## Problema
 
@@ -144,17 +148,51 @@ Modos de `Http2Options`:
 - `http2_prior_knowledge()` habla h2c en claro solo sobre `http://`, sin
   upgrade por cabecera. No hay h2c implícito ni upgrade.
 - `with_max_concurrent_streams(n)` (1..1000) y `with_initial_window(bytes)`
-  (16 KiB..16 MiB) fijan los SETTINGS locales. La petición sigue usando un solo
-  stream: la multiplexación y el pool de cliente quedan para B.4d.
+  (16 KiB..16 MiB) fijan los SETTINGS locales. La sesión respeta además el
+  `SETTINGS_MAX_CONCURRENT_STREAMS` que anuncia el servidor.
 
 `Response.trailers()` y `Response.trailer(name)` exponen los trailers de
 respuesta. `max_header`, `max_body`, timeouts y la verificación de certificado
 y hostname tienen la misma semántica que en HTTP/1.1. La compresión
 gzip/deflate, cookies, redirects y la verificación TLS se aplican también a
-HTTP/2. `open_stream` y el pool de `ClientSession` son solo HTTP/1.1 en B.4a:
-con HTTP/2 activo, `open_stream` devuelve `http2_unsupported` y cada petición
-abre y cierra su conexión (`idle_connections()` sigue en cero). HTTP/2 a través
-de proxy no está implementado y devuelve `http2_unsupported`.
+HTTP/2. Una `ClientSession` conserva una sesión nghttp2 por origen y la
+reutiliza; `idle_connections()` cuenta conexiones HTTP/1.1 y sesiones HTTP/2 y
+`idle_h2_connections()` da el desglose. `Client` sin pool sigue abriendo una
+sesión por petición. HTTP/2 a través de proxy no está implementado y devuelve
+`http2_unsupported`.
+
+### Lote multiplexado
+
+`ClientSession.send_batch(vector<Request>)` exige el mismo origen, HTTP/2
+explícito y conexión directa. Abre un stream por petición en una sola sesión,
+respeta el máximo negociado por el servidor y devuelve `BatchResult` con las
+respuestas en el orden de entrada. Es bloqueante: no hay `async/await` ni
+handlers concurrentes, pero los streams sí se abren a la vez. No sigue
+redirects ni reintenta; un fallo de stream vive en su `ClientResult`.
+
+```pengu
+invoke "std/io"
+invoke "std/vector"
+invoke "tinta/cpp"
+
+main = ->
+  cliente = tinta::client().with_base_url("https://localhost:8443").with_tls(tinta::tls_options("ruta/a/ca.pem")).with_http2(tinta::http2_tls())
+  mut sesion = tinta::client_session(cliente)
+  mut pedidos = vector<tinta::Request>[]
+  mut i = 0
+  while i < 4
+    url = tinta::url_parse("https://localhost:8443/get").value()
+    pedidos.push(tinta::Request(tinta::Method::Get, url, tinta::headers_new(), tinta::empty_body(), "HTTP/1.1"))
+    i += 1
+  lote = sesion.send_batch(pedidos)
+  if lote.is_err()
+    io::println("error=#{lote.error().kind().name()}")
+  else
+    for respuesta in lote.responses()
+      if respuesta.is_ok()
+        io::println("status=#{respuesta.value().status()}")
+  sesion.close()
+```
 
 ## Streaming de respuesta
 
@@ -199,9 +237,14 @@ EOF la conexión vuelve al pool si el framing es reutilizable; un error o un
 `close` anticipado la cierran. La sesión aplica las `Set-Cookie` de las
 cabeceras al abrir y envía las cookies del jar. El stream es un valor
 explícito: hay que consumirlo o cerrarlo, igual que `HttpStream`; copiarlo
-comparte el handle y no se admite como patrón de uso. En JavaScript esta API
-nativa responde `E0812`; la alternativa es `fetch`/`Promise` del host, sin
-`ResponseStream`.
+comparte el handle y no se admite como patrón de uso. En HTTP/2, `read` avanza
+la sesión y consume solo los bytes entregados: si el lector se detiene, el
+flow control frena al servidor. El buffer de un stream queda acotado por su
+ventana (`initial_window`, 1 MiB por defecto) y por `max_body`; la ventana de
+conexión se amplía a 16 MiB para no bloquear la conexión por umbrales. Los
+trailers se recogen al EOF en `trailers()`/`trailer(nombre)`. En JavaScript
+esta API nativa responde
+`E0812`; la alternativa es `fetch`/`Promise` del host, sin `ResponseStream`.
 
 ## Proxy HTTP y CONNECT
 
@@ -281,9 +324,12 @@ con el origen.
 
 ## Pool de conexiones de sesión
 
-`ClientSession` conserva conexiones HTTP/1.1 ociosas y las reutiliza dentro de
-la misma sesión. El pool no es global: dos sesiones no comparten conexiones.
-`Client` sigue abriendo y cerrando una conexión por petición.
+`ClientSession` conserva conexiones HTTP/1.1 ociosas y sesiones HTTP/2 y las
+reutiliza dentro de la misma sesión. El pool no es global: dos sesiones no
+comparten conexiones. `Client` sigue abriendo y cerrando una conexión o sesión
+por petición. Para HTTP/2, una sesión del pool puede multiplexar varios
+streams (`send_batch`) y se devuelve al pool solo si no recibió GOAWAY y no
+quedan streams activos.
 
 ```pengu
 invoke "std/io"
@@ -307,8 +353,10 @@ el cuerpo quedó completo (`Content-Length`, chunked o sin cuerpo). Un error de
 escritura, lectura o parseo la descarta. `max_idle_per_origin` (4 por defecto),
 `max_total` (8 por defecto) e `idle_timeout_ms` (30 s por defecto) acotan el
 pool. `with_pool_enabled(false)` desactiva la reutilización y vuelve al
-comportamiento de una conexión por petición. Cambiar de cliente, de jar o de
-política cierra el pool anterior antes de devolver la sesión nueva.
+comportamiento de una conexión por petición. `idle_connections()` cuenta ambos
+protocolos; `idle_h2_connections()` e `idle_http1_connections()` dan el
+desglose. Cambiar de cliente, de jar o de política cierra el pool anterior
+antes de devolver la sesión nueva.
 
 ## Uso del servidor nativo
 
@@ -524,6 +572,7 @@ pengu run examples/client.pengu -- https://localhost:8443 ruta/a/ca.pem
 pengu run examples/client_pool.pengu -- http://127.0.0.1:8080
 pengu run examples/client_stream.pengu -- http://127.0.0.1:8080
 pengu run examples/client_http2.pengu -- https://localhost:8443 ruta/a/ca.pem
+pengu run examples/client_http2_multiplex.pengu -- https://localhost:8443 ruta/a/ca.pem 4
 pengu run examples/client_proxy.pengu -- http://127.0.0.1:8080 http://127.0.0.1:3128
 pengu run examples/server.pengu -- 8080 8
 pengu run examples/server.pengu -- 0 8          # puerto efímero impreso
@@ -539,6 +588,7 @@ pengu run benchmarks/server_tls_bench.pengu -- cert.pem key.pem - 0 500 4
 pengu run benchmarks/server_h2_bench.pengu -- h2c - - 0 500 4
 pengu run benchmarks/tls_bench.pengu -- https://localhost:8443 ruta/a/ca.pem 25
 pengu run benchmarks/http2_bench.pengu -- https://localhost:8443 ruta/a/ca.pem 100
+pengu run benchmarks/http2_multiplex_bench.pengu -- https://localhost:8443 ruta/a/ca.pem 20 8
 ```
 
 El ejemplo completo sin red está en
@@ -599,7 +649,8 @@ de F11.B en
   desactivada), `proxy_connect_failed` (el proxy rechaza el túnel `CONNECT` o
   responde con un protocolo inválido), `proxy_tls_unsupported` (configuración
   `Https`, es decir TLS contra el proxy), `http2_unsupported` (HTTP/2 a través
-  de proxy, `open_stream`, esquema incompatible o capacidad no implementada),
+  de proxy, `send_batch` sin HTTP/2, esquema o modo incompatible, o capacidad
+  no implementada),
   `http2_goaway` (el servidor cerró la conexión con GOAWAY antes de completar
   la respuesta), `http2_stream_reset` (RST_STREAM o `REFUSED_STREAM`),
   `tls_certificate_invalid` (certificado o clave PEM del servidor inválidos) y
@@ -646,8 +697,9 @@ de F11.B en
   jar)` crean una sesión con un `CookieJar` y un pool propios. Sus peticiones
   son `mut` porque guardan `Set-Cookie` y el pool; expone `cookies()`,
   `cookie_header(target)`, `pool_options()`, `is_pool_enabled()`,
-  `idle_connections()`, `with_pool`, `with_pool_enabled`, `with_client`,
-  `with_jar`, `add_cookie`, `remove_cookie`, `clear_cookies` y `close`. Dos
+  `idle_connections()`, `idle_h2_connections()`, `idle_http1_connections()`,
+  `send_batch`, `with_pool`, `with_pool_enabled`, `with_client`, `with_jar`,
+  `add_cookie`, `remove_cookie`, `clear_cookies` y `close`. Dos
   sesiones no comparten cookies ni conexiones. No hay jar ni pool globales.
   `with_client`, `with_jar`, `with_pool` y `with_pool_enabled` son `mut` y
   cierran el pool anterior.
@@ -936,6 +988,7 @@ pengu run benchmarks/server_tls_bench.pengu -- cert.pem key.pem - 0 500 4
 pengu run benchmarks/server_h2_bench.pengu -- h2c - - 0 500 4
 pengu run benchmarks/tls_bench.pengu -- https://localhost:8443 ruta/a/ca.pem 25
 pengu run benchmarks/http2_bench.pengu -- https://localhost:8443 ruta/a/ca.pem 100
+pengu run benchmarks/http2_multiplex_bench.pengu -- https://localhost:8443 ruta/a/ca.pem 20 8
 pengu audit
 ```
 

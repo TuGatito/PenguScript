@@ -1,0 +1,74 @@
+invoke "std/int"
+invoke "std/io"
+invoke "std/os"
+invoke "std/string"
+invoke "std/time"
+invoke "../src/cpp"
+
+-- Benchmark del lote multiplexado de `ClientSession` sobre HTTP/2. No publica
+-- cifras universales: compara peticiones secuenciales con el mismo número de
+-- peticiones agrupadas en lotes que comparten una sesión TLS/nghttp2.
+--
+-- Uso:
+--   pengu run benchmarks/http2_multiplex_bench.pengu -- https://localhost:8443 ruta/a/ca.pem 20 8
+--   pengu run benchmarks/http2_multiplex_bench.pengu -- http://127.0.0.1:8080 "" 20 8
+
+main = -> void
+  argumentos = os::args()
+  mut base = "https://localhost:8443"
+  if argumentos.size() >= 2
+    base = argumentos[1]
+  mut ca = ""
+  if argumentos.size() >= 3
+    ca = argumentos[2]
+  mut rondas = 20
+  if argumentos.size() >= 4
+    rondas = argumentos[3].to_int().value_or(20)
+  if rondas <= 0
+    rondas = 1
+  mut tamano_lote = 8
+  if argumentos.size() >= 5
+    tamano_lote = argumentos[4].to_int().value_or(8)
+  if tamano_lote <= 0
+    tamano_lote = 1
+
+  mut tls = tinta::tls_system_roots()
+  if not ca.is_empty()
+    tls = tinta::tls_options(ca)
+  mut opciones = tinta::http2_tls()
+  if base.starts_with("http://")
+    opciones = tinta::http2_prior_knowledge()
+  cliente = tinta::client().with_base_url(base).with_tls(tls).with_http2(opciones)
+  mut sesion = tinta::client_session(cliente)
+  calentamiento = sesion.get("/get")
+  if calentamiento.is_err()
+    io::println("error=#{calentamiento.error().kind().name()} #{calentamiento.error().to_string()}")
+    sesion.close()
+    return
+
+  mut pedidos = vector<tinta::Request>[]
+  mut indice = 0
+  while indice < tamano_lote
+    url = tinta::url_parse("#{base}/get").value()
+    pedidos.push(tinta::Request(tinta::Method::Get, url, tinta::headers_new(), tinta::empty_body(), "HTTP/1.1"))
+    indice += 1
+
+  inicio = time::monotonic_millis()
+  mut total = 0
+  mut errores = 0
+  mut ronda = 0
+  while ronda < rondas
+    lote = sesion.send_batch(pedidos)
+    if lote.is_err()
+      errores += tamano_lote
+    else
+      for respuesta in lote.responses()
+        if respuesta.is_err()
+          errores += 1
+        else
+          total += respuesta.value().status()
+    ronda += 1
+  fin = time::monotonic_millis()
+  peticiones = rondas * tamano_lote
+  io::println("http2-lote: #{peticiones} peticiones en #{fin - inicio} ms; lote=#{tamano_lote}; status=#{total}; errores=#{errores}; idle_h2=#{sesion.idle_h2_connections()}")
+  sesion.close()

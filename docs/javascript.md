@@ -307,6 +307,17 @@ streams en JavaScript: los programas que pidan `invoke "tinta/cpp"` con
 conserva los nombres de error `http2_goaway`, `http2_stream_reset` y
 `http2_unsupported`, pero no implementa transporte.
 
+**F11.B.4d** añade pool y multiplexación HTTP/2 de cliente, también solo a la
+capa C++. Una sesión persistente por origen, `ClientSession.send_batch`, el
+streaming HTTP/2 con flow control y los reintentos acotados no existen en
+JavaScript. `idle_h2_connections`, `idle_http1_connections`, `BatchResult` y
+`ResponseStream.trailers` son APIs C++; un programa que pida
+`invoke "tinta/cpp"` con `--target js` sigue respondiendo `E0812` antes del
+codegen. El núcleo portable conserva los nombres de error
+`http2_unsupported`, `http2_goaway` y `http2_stream_reset`, pero no implementa
+transporte ni multiplexación. La alternativa documentada es `fetch`/`Promise`,
+que negocia lo que permita el host y no expone lotes ni trailers de `tinta`.
+
 El servidor HTTP no existe en JavaScript. Las APIs de servidor (`server`,
 `ServerConfig`, `Server`, `accept_request`, `serve`, `serve_until`, `shutdown`
 y `umbral::serve_router`) responderán `E0812` con una nota que indica que el

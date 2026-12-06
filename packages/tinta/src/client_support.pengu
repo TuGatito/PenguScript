@@ -37,6 +37,7 @@ invoke "./proxy"
 invoke "./http_native"
 invoke "./http2"
 invoke "./http2_types"
+invoke "./h2_native"
 
 const READ_CHUNK = 8192
 const CHUNK_LINE_LIMIT = 8192
@@ -633,6 +634,78 @@ http_exchange = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo
   mut pool = pool_new(pool_options())
   http_exchange_pooled(metodo, url, base, extra, cuerpo, timeout_ms, max_body, max_header, tls, compresion, mut pool, false, proxy, http2_disabled())
 
+-- Clave de una sesión HTTP/2 persistente. Incluye origen, CA y ALPN, además
+-- del modo y los SETTINGS que afectan al protocolo; un cambio de cualquiera de
+-- ellos impide reutilizar una sesión con otra configuración.
+h2_pool_key = (url: Url, tls: TlsOptions, max_header: size_t, opciones: Http2Options) -> string
+  ca = tls.ca_file()
+  alpn = tls.alpn()
+  "h2|#{url.host_name()}|#{url.port()}|#{#ca}:#{ca}|#{#alpn}:#{alpn}|#{opciones.mode().name()}|#{opciones.max_concurrent_streams()}|#{opciones.initial_window_bytes()}|#{int::try_from(max_header).value_or(0)}"
+
+h2_error_response = (error: HttpError) -> H2Response
+  H2Response(0, "", "", vector<uint8_t>[], error, 0, false, 0, false, false)
+
+-- Ejecuta un único intercambio HTTP/2 sobre `handle`. La sesión se toma del
+-- pool si `usar_pool`; si no hay, `handle` se entrega a `h2_session_open` (la
+-- sesión adopta el transporte). Al terminar, la sesión vuelve al pool solo si
+-- sigue usable y no quedan streams; en cualquier error se cierra. Nunca se
+-- finge multiplexación: el lote usa una sola sesión con varios streams.
+h2_roundtrip = (transport: int, handle: int64_t, sesion_previa: int64_t, key: string, usar_pool: bool, mut pool: ClientPool, metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, compresion: bool, timeout_ms: int, max_body: size_t, max_header: size_t, opciones: Http2Options) -> H2Response
+  mut sesion = sesion_previa
+  if sesion == 0
+    abierto = h2_session_open(transport, handle, max_header, opciones.max_concurrent_streams(), opciones.initial_window_bytes(), timeout_ms)
+    if abierto.is_err()
+      mut stream = HttpStream(transport == 1, handle, false)
+      mut cerrado = stream.close()
+      return h2_error_response(abierto.error())
+    sesion = abierto.handle()
+  preparada = h2_prepare(metodo, url, base, extra, cuerpo, compresion, max_header)
+  if preparada.is_err()
+    mut cerrado = h2_session_close(sesion)
+    return h2_error_response(preparada.error())
+  enviado = h2_session_submit(sesion, metodo.name(), url.scheme(), h2_authority(url), h2_path(url), preparada.block(), preparada.body(), max_header, max_body, false)
+  if enviado.is_err()
+    mut cerrado = h2_session_close(sesion)
+    return h2_error_response(enviado.error())
+  espera = h2_session_wait(sesion, 0, timeout_ms)
+  if espera.is_err()
+    mut cerrado = h2_session_close(sesion)
+    return h2_error_response(espera.error())
+  respuesta = h2_session_response(enviado.handle())
+  mut liberado = h2_session_release(sesion, enviado.handle())
+  mut cerrada_respuesta = h2_close_response(enviado.handle())
+  if h2_session_usable(sesion) and espera.pending() == 0
+    if usar_pool
+      fallo = pool.release_h2(key, sesion, time::monotonic_millis())
+      if fallo.is_some()
+        return h2_error_response(fallo.value())
+    else
+      mut cerrado = h2_session_close(sesion)
+  else
+    mut cerrado = h2_session_close(sesion)
+  respuesta
+
+-- Reintento acotado (uno) con una conexión nueva y estricta. Solo se invoca
+-- para métodos idempotentes y fallos que el protocolo garantiza no
+-- procesados: REFUSED_STREAM o GOAWAY con `last_stream_id` anterior al stream.
+h2_retry_tls = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, compresion: bool, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, mut pool: ClientPool, usar_pool: bool, opciones: Http2Options) -> H2Response
+  conectado = connect_tls_negotiated(connect_host(url), url.port(), tls.ca_file(), "h2", "h2", false, timeout_ms)
+  if conectado.is_err()
+    return h2_error_response(conectado.error())
+  if conectado.protocol() != TLS_ALPN_H2
+    mut stream = HttpStream( true, conectado.handle(), false)
+    mut cerrado = stream.close()
+    return h2_error_response(HttpError(HttpErrorKind::AlpnMismatch, "el servidor no negoció h2 en el reintento", "ALPN"))
+  clave = h2_pool_key(url, tls, max_header, opciones)
+  h2_roundtrip(1, conectado.handle(), 0, clave, usar_pool, mut pool, metodo, url, base, extra, cuerpo, compresion, timeout_ms, max_body, max_header, opciones)
+
+h2_retry_h2c = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, compresion: bool, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, mut pool: ClientPool, usar_pool: bool, opciones: Http2Options) -> H2Response
+  conectado = connect_stream(connect_host(url), url.port(), timeout_ms)
+  if conectado.is_err()
+    return h2_error_response(conectado.error())
+  clave = h2_pool_key(url, tls, max_header, opciones)
+  h2_roundtrip(0, conectado.handle(), 0, clave, usar_pool, mut pool, metodo, url, base, extra, cuerpo, compresion, timeout_ms, max_body, max_header, opciones)
+
 -- Intercambio con pool opcional. La conexión se toma del pool si hay una
 -- compatible; si no, se conecta. Al terminar se devuelve al pool solo cuando
 -- la respuesta no pide cerrar y el cuerpo quedó completo; en cualquier error
@@ -665,14 +738,27 @@ http_exchange_pooled = (metodo: Method, url: Url, base: Headers, extra: Headers,
   if url_proxy.is_some()
     proxy_efectivo = url_proxy.value()
 
-  -- F11.B.4a: HTTP/2 explícito y directo. Un proxy no se combina con HTTP/2 en
-  -- este corte; no se degrada el protocolo en silencio.
+  -- F11.B.4d: HTTP/2 explícito, directo y persistente. Un proxy no se combina
+  -- con HTTP/2; no se degrada el protocolo en silencio.
   if http2.is_enabled()
     if modo_proxy != "direct"
-      return client_error(HttpErrorKind::Http2Unsupported, "HTTP/2 a través de proxy no está implementado en B.4a", "usa una conexión directa o HTTP/1.1")
+      return client_error(HttpErrorKind::Http2Unsupported, "HTTP/2 a través de proxy no está implementado", "usa una conexión directa o HTTP/1.1")
+    clave_h2 = h2_pool_key(url, tls, max_header, http2)
+    mut sesion_h2: int64_t = 0
+    if usar_pool
+      arrendada_h2 = pool.acquire(clave_h2, url.scheme() == "https", time::monotonic_millis())
+      if arrendada_h2.is_err()
+        return ClientResult( none, arrendada_h2.error())
+      if arrendada_h2.from_pool()
+        sesion_h2 = arrendada_h2.handle()
     if url.scheme() == "https"
       if http2.mode() == Http2Mode::PriorKnowledge
         return client_error(HttpErrorKind::Http2Unsupported, "h2c con conocimiento previo no se admite sobre https", url.scheme())
+      if sesion_h2 != 0
+        mut salida_pool = h2_roundtrip(1, 0, sesion_h2, clave_h2, usar_pool, mut pool, metodo, url, base, extra, cuerpo, compresion, timeout_ms, max_body, max_header, http2)
+        if salida_pool.is_err() and salida_pool.retryable() and metodo.is_idempotent()
+          salida_pool = h2_retry_tls(metodo, url, base, extra, cuerpo, compresion, timeout_ms, max_body, max_header, tls, mut pool, usar_pool, http2)
+        return h2_client_response(salida_pool)
       mut alpn = "h2"
       mut aceptar = "h2"
       mut permitir_sin_alpn = false
@@ -684,12 +770,12 @@ http_exchange_pooled = (metodo: Method, url: Url, base: Headers, extra: Headers,
       if negociado.is_err()
         return ClientResult( none, negociado.error())
       if negociado.protocol() == TLS_ALPN_H2
-        resultado = http2_exchange(1, negociado.handle(), metodo, url, base, extra, cuerpo, compresion, timeout_ms, max_body, max_header, http2)
-        mut stream_h2 = HttpStream( true, negociado.handle(), false)
-        mut cerrado_h2 = stream_h2.close()
-        return resultado
+        mut salida = h2_roundtrip(1, negociado.handle(), 0, clave_h2, usar_pool, mut pool, metodo, url, base, extra, cuerpo, compresion, timeout_ms, max_body, max_header, http2)
+        if salida.is_err() and salida.retryable() and metodo.is_idempotent()
+          salida = h2_retry_tls(metodo, url, base, extra, cuerpo, compresion, timeout_ms, max_body, max_header, tls, mut pool, usar_pool, http2)
+        return h2_client_response(salida)
       -- TlsFallback: el servidor eligió HTTP/1.1 (o no eligió ALPN) en la
-      -- misma conexión TLS. No se reintenta con otra conexión y no se usa pool.
+      -- misma conexión TLS. No se usa el pool HTTP/2.
       if http2.mode() == Http2Mode::Tls
         mut stream_error = HttpStream( true, negociado.handle(), false)
         mut cerrado_error = stream_error.close()
@@ -709,13 +795,18 @@ http_exchange_pooled = (metodo: Method, url: Url, base: Headers, extra: Headers,
       return resultado_h1
     if url.scheme() == "http"
       if http2.mode() == Http2Mode::PriorKnowledge
+        if sesion_h2 != 0
+          mut salida_pool_h2c = h2_roundtrip(0, 0, sesion_h2, clave_h2, usar_pool, mut pool, metodo, url, base, extra, cuerpo, compresion, timeout_ms, max_body, max_header, http2)
+          if salida_pool_h2c.is_err() and salida_pool_h2c.retryable() and metodo.is_idempotent()
+            salida_pool_h2c = h2_retry_h2c(metodo, url, base, extra, cuerpo, compresion, timeout_ms, max_body, max_header, tls, mut pool, usar_pool, http2)
+          return h2_client_response(salida_pool_h2c)
         conectado = connect_stream(connect_host(url), url.port(), timeout_ms)
         if conectado.is_err()
           return ClientResult( none, conectado.error())
-        resultado = http2_exchange(0, conectado.handle(), metodo, url, base, extra, cuerpo, compresion, timeout_ms, max_body, max_header, http2)
-        mut stream_h2c = HttpStream( false, conectado.handle(), false)
-        mut cerrado_h2c = stream_h2c.close()
-        return resultado
+        mut salida = h2_roundtrip(0, conectado.handle(), 0, clave_h2, usar_pool, mut pool, metodo, url, base, extra, cuerpo, compresion, timeout_ms, max_body, max_header, http2)
+        if salida.is_err() and salida.retryable() and metodo.is_idempotent()
+          salida = h2_retry_h2c(metodo, url, base, extra, cuerpo, compresion, timeout_ms, max_body, max_header, tls, mut pool, usar_pool, http2)
+        return h2_client_response(salida)
       if http2.mode() == Http2Mode::Tls
         return client_error(HttpErrorKind::Http2Unsupported, "HTTP/2 sobre TLS requiere https", url.scheme())
       -- TlsFallback con http:// conserva HTTP/1.1: no hay h2c implícito.
