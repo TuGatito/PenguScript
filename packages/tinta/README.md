@@ -9,7 +9,7 @@ HTTP en **PenguScript**. `tinta` es una sola librería con dos capas explícitas
   TLS, zlib, llhttp y nghttp2 POSIX, y servidor HTTP/1.1 y HTTP/2 sobre un shim
   POSIX propio. Solo C++.
 
-Este corte es **F11.B.5d3**. Implementa HTTP/1.1 en claro, TLS cliente, un
+Este corte es **F11.B.5d4**. Implementa HTTP/1.1 en claro, TLS cliente, un
 servidor HTTP/1.1 con acceptor `poll`, pool acotado de workers de transporte,
 handler serializado, keep-alive, HTTP/1.0 mínimo, `Connection: close`, timeout
 idle, límite de peticiones por conexión, chunked de entrada/salida con
@@ -18,7 +18,8 @@ en el cliente (`RedirectPolicy`), compresión de respuesta gzip/deflate con
 zlib, cookies de cliente con `Cookie`, `CookieJar`, `SameSite` y
 `ClientSession`, un pool de conexiones keep-alive propio de cada sesión
 (`PoolOptions`), streaming de respuesta con `ResponseStream`, streaming de
-petición con `RequestWriter` sobre HTTP/1.1 chunked o longitud fija, proxy HTTP
+petición con `RequestWriter` sobre HTTP/1.1 chunked/longitud fija y HTTP/2
+incremental, proxy HTTP
 para
 peticiones `http://` y túneles `CONNECT` con TLS de extremo a extremo para
 `https://` (`Proxy`). La línea inicial y las cabeceras de cliente y servidor
@@ -77,14 +78,17 @@ exige exactamente `n` bytes; un cuerpo corto o largo devuelve `invalid_request`
 sin truncar ni enviar el sobrante. Cada escritura bloquea en el socket hasta el
 timeout o hasta que el par acepta los bytes, sin cola de aplicación. Las
 peticiones streamed no siguen redirects ni se reintentan: un 3xx se entrega
-como respuesta y el cuerpo no se reproduce. El streaming de petición sobre
-HTTP/2 se rechaza con `http2_unsupported` y queda para B.5d4. No hay
-permessage-deflate, subprotocolos, extensiones, proxy WebSocket,
+como respuesta y el cuerpo no se reproduce. F11.B.5d4 extiende el mismo
+`RequestWriter` a **HTTP/2**: HEADERS sin END_STREAM, DATA incremental sujeto a
+la ventana del par y a `SETTINGS_MAX_FRAME_SIZE`, WINDOW_UPDATE, END_STREAM,
+RST_STREAM/GOAWAY, timeout, abort y sesiones persistentes que solo vuelven al
+pool cuando el cuerpo y la respuesta están completamente enmarcados. HTTP/2
+sobre proxy sigue devolviendo `http2_unsupported`; no se degrada el protocolo.
+No hay permessage-deflate, subprotocolos, extensiones, proxy WebSocket,
 HTTP/2 extended CONNECT ni reconexión automática de WebSocket. Tampoco hay TLS
-contra el proxy (`Https`), autenticación de proxy, HTTP/3, streaming de
-petición HTTP/2, handlers concurrentes, cookies globales, pool global,
-compresión de
-servidor ni compresión de peticiones. El cliente JavaScript con
+contra el proxy (`Https`), autenticación de proxy, HTTP/3, handlers
+concurrentes, cookies globales, pool global, compresión de servidor ni
+compresión de peticiones. El cliente JavaScript con
 `fetch`/`Promise` llega en un corte posterior; las APIs de servidor,
 `open_stream` nativo, `open_request`, `send_batch`, HTTP/2, WebSocket y
 `EventStream` nativos no
@@ -401,8 +405,9 @@ gzip/deflate, cookies, redirects y la verificación TLS se aplican también a
 HTTP/2. Una `ClientSession` conserva una sesión nghttp2 por origen y la
 reutiliza; `idle_connections()` cuenta conexiones HTTP/1.1 y sesiones HTTP/2 y
 `idle_h2_connections()` da el desglose. `Client` sin pool sigue abriendo una
-sesión por petición. HTTP/2 a través de proxy no está implementado y devuelve
-`http2_unsupported`.
+sesión por petición. `open_request` reutiliza esa misma sesión para enviar el
+cuerpo por bloques (F11.B.5d4). HTTP/2 a través de proxy no está implementado y
+devuelve `http2_unsupported`.
 
 ### Lote multiplexado
 
@@ -535,17 +540,69 @@ main = ->
   io::println("body=#{respuesta.value().text().value_or("")}")
 ```
 
-La petición usa el mismo transporte que una petición bufferizada: directo,
-proxy HTTP con request-target absoluto o túnel `CONNECT` con TLS de extremo a
-extremo. `Proxy::Https` sigue devolviendo `proxy_tls_unsupported` antes de abrir
-red. Una petición streamed **no sigue redirects** y no tiene reintentos
-automáticos: un 3xx se entrega en `finish` y el cuerpo nunca se reproduce. Con
-`Client.with_http2` activo, `open_request` devuelve `http2_unsupported`; el
-streaming de petición sobre DATA/flow control queda para B.5d4 y no se degrada
-el protocolo en silencio. En `ClientSession`, `open_request` envía las cookies
-del jar y `finish_request(writer)` guarda las `Set-Cookie` de la respuesta en
-el jar; llamar directamente a `writer.finish()` no actualiza el jar de la
-sesión. En JavaScript esta API nativa responde `E0812`.
+La petición HTTP/1.1 usa el mismo transporte que una petición bufferizada:
+directo, proxy HTTP con request-target absoluto o túnel `CONNECT` con TLS de
+extremo a extremo. `Proxy::Https` sigue devolviendo `proxy_tls_unsupported`
+antes de abrir red. Una petición streamed **no sigue redirects** y no tiene
+reintentos automáticos: un 3xx se entrega en `finish` y el cuerpo nunca se
+reproduce. En `ClientSession`, `open_request` envía las cookies del jar y
+`finish_request(writer)` guarda las `Set-Cookie` de la respuesta en el jar;
+llamar directamente a `writer.finish()` no actualiza el jar de la sesión. En
+JavaScript esta API nativa responde `E0812`.
+
+### Petición por bloques sobre HTTP/2
+
+Con `Client.with_http2` activo, `open_request` usa una sesión nghttp2 real, no
+una conexión de un solo uso disfrazada. El shim envía HEADERS sin END_STREAM y
+un único proveedor DATA diferido: cada `write` entrega el bloque del llamador
+hasta que nghttp2 lo acepta en el transporte, respetando la ventana de stream y
+de conexión y `SETTINGS_MAX_FRAME_SIZE`. Si el servidor no lee, no hay cola de
+aplicación: el productor se frena y un `WINDOW_UPDATE` lo despierta. `finish`
+envía END_STREAM, espera las cabeceras, consume el cuerpo de la respuesta con
+flow control y devuelve el mismo `ClientResult`; `abort` emite RST_STREAM y
+descarta la sesión.
+
+`BodyFraming::Chunked` significa longitud desconocida: no se inventa
+`Content-Length`. `BodyFraming::Fixed(n)` envía `content-length: n` y exige
+exactamente `n` bytes, sin truncar ni mandar el sobrante. Un `Content-Length`
+manual contradictorio devuelve `invalid_request` antes de abrir red. RST_STREAM
+y GOAWAY se devuelven como `http2_stream_reset` y `http2_goaway`; un plazo
+vencido, como `timeout`. Las peticiones streamed no se reintentan ni siguen
+redirects, tampoco ante `REFUSED_STREAM`.
+
+Cada bloque de escritura se limita al máximo del shim (16 MiB); uno mayor
+devuelve `invalid_request` sin truncarse. La respuesta se lee después de
+END_STREAM, no en paralelo con la escritura: un servidor que responda con un
+cuerpo grande mientras aún se sube el cuerpo puede llenar la ventana de
+respuesta hasta el timeout. No hay `WouldBlock` ni lectura concurrente.
+
+HTTP/2 sobre proxy devuelve `http2_unsupported`; el camino directo h2c con
+conocimiento previo y TLS con ALPN `h2` es el admitido. En modo
+`http2_tls_fallback`, `open_request` exige que el servidor negocie `h2`: como el
+cuerpo aún no se ha enviado, se devuelve `alpn_mismatch` en vez de cambiar de
+protocolo en silencio. La sesión vuelve al pool de `ClientSession` solo después
+de leer la respuesta completa; `abort`, error o timeout la descartan.
+
+```pengu
+invoke "std/io"
+invoke "tinta/cpp"
+
+main = ->
+  cliente = tinta::client().with_base_url("http://127.0.0.1:8080").with_http2(tinta::http2_prior_knowledge())
+  abierto = cliente.open_request(tinta::Method::Post, "/eco", tinta::BodyFraming::Chunked)
+  if abierto.is_err()
+    io::println("error=#{abierto.error().kind().name()}")
+    return
+  mut escritor = abierto.value()
+  escritor.write_text("hola ")
+  escritor.write_text("http/2")
+  respuesta = escritor.finish()
+  if respuesta.is_err()
+    io::println("error=#{respuesta.error().kind().name()}")
+  else
+    io::println("status=#{respuesta.value().status()}")
+    io::println("body=#{respuesta.value().text().value_or("")}")
+```
 
 ## Proxy HTTP y CONNECT
 
@@ -873,6 +930,7 @@ pengu run examples/client.pengu -- https://localhost:8443 ruta/a/ca.pem
 pengu run examples/client_pool.pengu -- http://127.0.0.1:8080
 pengu run examples/client_stream.pengu -- http://127.0.0.1:8080
 pengu run examples/client_request_stream.pengu -- http://127.0.0.1:8080
+pengu run examples/client_request_h2_stream.pengu -- http://127.0.0.1:8080
 pengu run examples/client_http2.pengu -- https://localhost:8443 ruta/a/ca.pem
 pengu run examples/client_http2_multiplex.pengu -- https://localhost:8443 ruta/a/ca.pem 4
 pengu run examples/client_proxy.pengu -- http://127.0.0.1:8080 http://127.0.0.1:3128
@@ -885,6 +943,7 @@ pengu run benchmarks/client_bench.pengu -- http://127.0.0.1:8080 100
 pengu run benchmarks/pool_bench.pengu -- http://127.0.0.1:8080 100
 pengu run benchmarks/stream_bench.pengu -- http://127.0.0.1:8080 100
 pengu run benchmarks/client_request_stream_bench.pengu -- http://127.0.0.1:8080 50
+pengu run benchmarks/client_request_h2_stream_bench.pengu -- http://127.0.0.1:8080 "" 20
 pengu run benchmarks/server_bench.pengu -- 0 500
 pengu run benchmarks/server_loop_bench.pengu -- 0 500 4
 pengu run benchmarks/server_tls_bench.pengu -- cert.pem key.pem - 0 500 4
@@ -1307,9 +1366,10 @@ librería criptográfica o fingir que `sello-tls` aplica plazos que no tiene.
   partes anidadas `multipart/mixed` se rechazan con `invalid_request`. El
   streaming de servidor en vivo cubre HTTP/1.1, TLS y HTTP/2 (B.5d1/B.5d2) con
   backpressure bloqueante y flow control h2. El streaming de petición del
-  cliente cubre HTTP/1.1 chunked y longitud fija (B.5d3) con escritura
-  bloqueante; sobre HTTP/2 queda para B.5d4 y `open_request` devuelve
-  `http2_unsupported` sin degradar el protocolo. El streaming de respuesta es
+  cliente cubre HTTP/1.1 chunked y longitud fija (B.5d3) y HTTP/2 con DATA
+  incremental y flow control de envío (B.5d4); HTTP/2 sobre proxy sigue
+  devolviendo `http2_unsupported` sin degradar el protocolo. El streaming de
+  respuesta es
   bloqueante y
   explícito: `read(max_bytes)` no devuelve `WouldBlock`; el hilo espera al
   socket hasta el timeout o hasta que haya bytes. Las cookies solo existen en
@@ -1338,6 +1398,7 @@ pengu run examples/client.pengu -- http://127.0.0.1:8080
 pengu run examples/client.pengu -- https://localhost:8443 ruta/a/ca.pem
 pengu run examples/client_stream.pengu -- http://127.0.0.1:8080
 pengu run examples/client_request_stream.pengu -- http://127.0.0.1:8080
+pengu run examples/client_request_h2_stream.pengu -- http://127.0.0.1:8080
 pengu run examples/client_http2.pengu -- https://localhost:8443 ruta/a/ca.pem
 pengu run examples/server.pengu -- 8080 8
 pengu run examples/server.pengu -- 0 8
@@ -1349,6 +1410,7 @@ pengu run benchmarks/client_bench.pengu -- http://127.0.0.1:8080 100
 pengu run benchmarks/pool_bench.pengu -- http://127.0.0.1:8080 100
 pengu run benchmarks/stream_bench.pengu -- http://127.0.0.1:8080 100
 pengu run benchmarks/client_request_stream_bench.pengu -- http://127.0.0.1:8080 50
+pengu run benchmarks/client_request_h2_stream_bench.pengu -- http://127.0.0.1:8080 "" 20
 pengu run benchmarks/server_tls_bench.pengu -- cert.pem key.pem - 0 500 4
 pengu run benchmarks/server_h2_bench.pengu -- h2c - - 0 500 4
 pengu run benchmarks/tls_bench.pengu -- https://localhost:8443 ruta/a/ca.pem 25

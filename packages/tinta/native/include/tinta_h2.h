@@ -39,6 +39,9 @@ extern "C" {
 /* F11.B.5d2: respuesta de servidor por bloques sobre HTTP/2. */
 #define TINTA_H2_SERVER_STREAMING_ENABLED 1
 
+/* F11.B.5d4: petición de cliente por bloques sobre HTTP/2. */
+#define TINTA_H2_CLIENT_REQUEST_STREAMING_ENABLED 1
+
 typedef struct tinta_h2_result {
   int ok;
   int kind;
@@ -185,6 +188,49 @@ tinta_h2_client_submit_result tinta_h2_client_submit(
     size_t authority_len, const char *path, size_t path_len, const char *headers,
     size_t headers_len, const char *body, size_t body_len, size_t max_header,
     size_t max_body, int streaming);
+
+/*
+ * F11.B.5d4: abre un stream de petición con cuerpo incremental.
+ *
+ * Envía HEADERS sin END_STREAM y deja un único proveedor DATA diferido en el
+ * stream. `declared_length` es el Content-Length ya validado por el llamador;
+ * -1 significa longitud desconocida y no se envía la cabecera. El cuerpo se
+ * entrega con `tinta_h2_client_write_stream` y se cierra con
+ * `tinta_h2_client_end_stream`. `max_header` y `max_body` se aplican a la
+ * respuesta de este stream. El stream se lee con `tinta_h2_client_wait`,
+ * `tinta_h2_client_read` y `tinta_h2_client_response`, igual que uno abierto
+ * con `streaming != 0`.
+ */
+tinta_h2_client_submit_result tinta_h2_client_submit_stream(
+    int64_t session, const char *method, size_t method_len,
+    const char *scheme, size_t scheme_len, const char *authority,
+    size_t authority_len, const char *path, size_t path_len, const char *headers,
+    size_t headers_len, int64_t declared_length, size_t max_header,
+    size_t max_body);
+
+/*
+ * Escribe un bloque del cuerpo de un stream abierto con
+ * `tinta_h2_client_submit_stream`. Bloquea hasta que todo el bloque se ha
+ * entregado al transporte o vence `timeout_ms`, respetando la ventana remota
+ * y `SETTINGS_MAX_FRAME_SIZE` (nghttp2 trocea los DATA). No hay cola de
+ * aplicación: el proveedor solo apunta al bloque del llamador durante esta
+ * llamada. Un RST_STREAM/GOAWAY devuelve el error del stream; un plazo
+ * vencido, `TINTA_H2_TIMEOUT`. Tras un error el llamador debe reiniciar y
+ * cerrar la sesión.
+ */
+tinta_h2_status tinta_h2_client_write_stream(int64_t session, int64_t handle,
+                                             const char *body,
+                                             size_t body_len,
+                                             int timeout_ms);
+
+/*
+ * Cierra el cuerpo de un stream abierto con
+ * `tinta_h2_client_submit_stream`: envía END_STREAM y vacía la salida hasta
+ * que nghttp2 lo ha entregado o vence `timeout_ms`. Un segundo cierre no
+ * reenvía nada.
+ */
+tinta_h2_status tinta_h2_client_end_stream(int64_t session, int64_t handle,
+                                           int timeout_ms);
 
 /*
  * Avanza la sesión hasta que el stream `handle` tenga cabeceras o termine, o

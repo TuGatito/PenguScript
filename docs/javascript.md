@@ -372,13 +372,13 @@ JavaScript no se finge un servidor `text/event-stream` con `fetch` ni un
 
 **F11.B.5d3** añade `open_request`, `BodyFraming`, `RequestWriter` y
 `finish_request` al cliente C++ para enviar el cuerpo de una petición HTTP/1.1
-por bloques. Son APIs exclusivas de C++: no existen en `src/js.pengu` ni se
+por bloques. **F11.B.5d4** extiende el mismo `RequestWriter` a HTTP/2 (DATA
+incremental, flow control de envío, END_STREAM, RST_STREAM/GOAWAY y sesiones
+persistentes). Son APIs exclusivas de C++: no existen en `src/js.pengu` ni se
 simulan con `fetch`. Un programa que pida `invoke "tinta/cpp"` con
-`--target js` responde `E0812` antes del codegen. El streaming de petición
-sobre HTTP/2 tampoco existe: `open_request` con `with_http2` devuelve
-`http2_unsupported` y queda para B.5d4. La alternativa JavaScript documentada
-es el cuerpo de `fetch`/`Request` del host, sin `RequestWriter` ni framing
-controlado por `tinta`.
+`--target js` responde `E0812` antes del codegen. La alternativa JavaScript
+documentada es el cuerpo de `fetch`/`Request` del host, sin `RequestWriter` ni
+framing controlado por `tinta`; `is_http2()` tampoco existe en JS.
 
 El cliente C++ es bloqueante; `Client` abre una conexión por petición y
 `ClientSession` puede reutilizarla con un pool de sesión. `open_stream` entrega

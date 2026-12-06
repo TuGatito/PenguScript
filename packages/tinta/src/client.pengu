@@ -11,8 +11,9 @@ realm tinta
 -- de entorno. F11.B.2g añade `CONNECT` para `https://` sobre un proxy HTTP con
 -- TLS de extremo a extremo dentro del túnel; `Https(proxy)` sigue fuera de este
 -- corte. F11.B.5d3 añade `open_request`/`RequestWriter` para enviar el cuerpo de
--- la petición por bloques sobre HTTP/1.1 chunked o longitud fija. No hay
--- streaming de petición HTTP/2 (B.5d4), servidor TLS, cookies globales ni pool
+-- la petición por bloques sobre HTTP/1.1 chunked o longitud fija; F11.B.5d4
+-- extiende el mismo escritor a HTTP/2 con DATA incremental y flow control. No
+-- hay servidor TLS, cookies globales ni pool
 -- global. `Client` sigue siendo el cliente sin
 -- estado: cada petición abre una conexión y envía `Connection: close`. Una
 -- `ClientSession` reutiliza conexiones HTTP/1.1 si el servidor no pide
@@ -281,24 +282,24 @@ enchanting Client
       return client_open_stream_h2(metodo, resuelta.value(), @_headers, headers_new(), cuerpo, @_timeout_ms, @_max_body, @_max_header, @_tls, pool, false, @_proxy, @_http2)
     client_open_stream_pooled(metodo, resuelta.value(), @_headers, headers_new(), cuerpo, @_timeout_ms, @_max_body, @_max_header, @_tls, pool, false, @_proxy)
 
-  -- Abre una petición con cuerpo en streaming HTTP/1.1 y devuelve un
-  -- `RequestWriter`. El framing lo decide `BodyFraming`: `Chunked` no declara
-  -- longitud y `Fixed(n)` exige exactamente `n` bytes. No sigue redirects ni
-  -- reintenta: un 3xx se devuelve como respuesta normal. `Client` no tiene
-  -- pool y cierra la conexión al terminar o abortar. Con HTTP/2 activo
-  -- devuelve `http2_unsupported`: el streaming de petición h2 queda para
-  -- F11.B.5d4 y no se degrada el protocolo en silencio.
+  -- Abre una petición con cuerpo incremental y devuelve un `RequestWriter`.
+  -- El framing lo decide `BodyFraming`: `Chunked` no declara longitud y
+  -- `Fixed(n)` exige exactamente `n` bytes. No sigue redirects ni reintenta:
+  -- un 3xx se devuelve como respuesta normal. `Client` no tiene pool y cierra
+  -- la conexión o sesión al terminar o abortar. Con HTTP/2 activo usa una
+  -- sesión nghttp2 real y el mismo escritor; no se degrada el protocolo en
+  -- silencio.
   open_request = (metodo: Method, target: string, framing: BodyFraming) -> RequestOpenResult
     if @_closed
       return request_open_error(HttpErrorKind::Closed, "el cliente ya está cerrado", "")
     if @_error.is_some()
       return RequestOpenResult( none, @_error.value())
-    if @_http2.is_enabled()
-      return request_open_error(HttpErrorKind::Http2Unsupported, "el streaming de petición sobre HTTP/2 no está implementado", "usa HTTP/1.1; h2 llega en F11.B.5d4")
     resuelta = @.resolve_target(target)
     if resuelta.is_err()
       return RequestOpenResult( none, resuelta.error())
     pool = shared_pool_new(default_pool_options().with_enabled( false))
+    if @_http2.is_enabled()
+      return client_open_request_h2(metodo, resuelta.value(), @_headers, headers_new(), framing, @_compression, @_timeout_ms, @_max_body, @_max_header, @_tls, pool, false, @_proxy, @_http2, false, cookie_jar_new())
     client_open_request_pooled(metodo, resuelta.value(), @_headers, headers_new(), framing, @_compression, @_timeout_ms, @_max_body, @_max_header, @_tls, pool, false, @_proxy, false, cookie_jar_new())
 
   get = (target: string) -> ClientResult
@@ -616,10 +617,12 @@ enchanting ClientSession
     @_jar = jar
     resultado
 
-  -- Abre una petición con cuerpo en streaming HTTP/1.1 y devuelve un
-  -- `RequestWriter`. Las cookies del jar se envían al abrir; usa
-  -- `finish_request` para terminar y guardar las `Set-Cookie` de la respuesta
-  -- en el jar de la sesión. No sigue redirects ni reintenta.
+  -- Abre una petición con cuerpo incremental y devuelve un `RequestWriter`.
+  -- Las cookies del jar se envían al abrir; usa `finish_request` para terminar
+  -- y guardar las `Set-Cookie` de la respuesta en el jar de la sesión. No
+  -- sigue redirects ni reintenta. HTTP/1.1 y HTTP/2 comparten el mismo
+  -- escritor; en HTTP/2 la sesión persistente vuelve al pool solo con el
+  -- cuerpo y la respuesta completamente enmarcados.
   mut open_request = (metodo: Method, target: string, framing: BodyFraming) -> RequestOpenResult
     if @_client.value().is_closed()
       return request_open_error(HttpErrorKind::Closed, "el cliente ya está cerrado", "")
@@ -630,8 +633,6 @@ enchanting ClientSession
       fallo_pool = validate_pool_options(opciones)
       if fallo_pool.is_some()
         return RequestOpenResult( none, fallo_pool.value())
-    if @_client.value().http2().is_enabled()
-      return request_open_error(HttpErrorKind::Http2Unsupported, "el streaming de petición sobre HTTP/2 no está implementado", "usa HTTP/1.1; h2 llega en F11.B.5d4")
     resuelta = @_client.value().resolve_target(target)
     if resuelta.is_err()
       return RequestOpenResult( none, resuelta.error())
@@ -644,6 +645,8 @@ enchanting ClientSession
       agregada = extra.set("cookie", combinada)
       if agregada.is_err()
         return RequestOpenResult( none, agregada.error())
+    if @_client.value().http2().is_enabled()
+      return client_open_request_h2(metodo, resuelta.value(), base, extra, framing, @_client.value().compression(), @_client.value().timeout_ms(), @_client.value().max_body(), @_client.value().max_header(), @_client.value().tls(), @_pool, opciones.enabled(), @_client.value().proxy(), @_client.value().http2(), true, jar)
     client_open_request_pooled(metodo, resuelta.value(), base, extra, framing, @_client.value().compression(), @_client.value().timeout_ms(), @_client.value().max_body(), @_client.value().max_header(), @_client.value().tls(), @_pool, opciones.enabled(), @_client.value().proxy(), true, jar)
 
   -- Termina el `RequestWriter` de esta sesión y guarda las `Set-Cookie` de la

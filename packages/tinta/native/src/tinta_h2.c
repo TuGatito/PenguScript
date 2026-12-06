@@ -1302,6 +1302,15 @@ typedef struct h2c_stream {
   const unsigned char *request_body;
   size_t request_body_len;
   size_t request_body_offset;
+  /* F11.B.5d4: un único proveedor DATA diferido para el cuerpo incremental.
+   * `data` solo es válido durante una llamada síncrona de escritura. */
+  int upload_mode;
+  int upload_failed;
+  const unsigned char *upload_data;
+  size_t upload_len;
+  size_t upload_off;
+  int upload_end;
+  int upload_finished;
   struct h2c_stream *next;
 } h2c_stream;
 
@@ -1620,6 +1629,38 @@ static nghttp2_ssize h2c_read_request_body(nghttp2_session *session,
   return (nghttp2_ssize)take;
 }
 
+/* Proveedor DATA de una petición por bloques. El llamador mantiene el bloque
+ * vivo durante la escritura síncrona; entre escrituras no hay datos y el
+ * proveedor queda diferido, así que nghttp2 no acumula cuerpo ni hay cola de
+ * aplicación. */
+static nghttp2_ssize h2c_read_upload(nghttp2_session *session,
+                                     int32_t stream_id, uint8_t *buf,
+                                     size_t length, uint32_t *data_flags,
+                                     nghttp2_data_source *source,
+                                     void *user_data) {
+  h2c_stream *stream = (h2c_stream *)source->ptr;
+  size_t take;
+  (void)session;
+  (void)stream_id;
+  (void)user_data;
+  if (stream == NULL) return NGHTTP2_ERR_CALLBACK_FAILURE;
+  if (stream->upload_failed) return NGHTTP2_ERR_DEFERRED;
+  if (stream->upload_off < stream->upload_len) {
+    take = stream->upload_len - stream->upload_off;
+    if (take > length) take = length;
+    if (take == 0) return NGHTTP2_ERR_DEFERRED;
+    memcpy(buf, stream->upload_data + stream->upload_off, take);
+    stream->upload_off += take;
+    return (nghttp2_ssize)take;
+  }
+  if (stream->upload_end) {
+    *data_flags |= NGHTTP2_DATA_FLAG_EOF;
+    stream->upload_finished = 1;
+    return 0;
+  }
+  return NGHTTP2_ERR_DEFERRED;
+}
+
 static void h2c_session_destroy(h2c_session *session) {
   h2c_stream *stream;
   if (session == NULL) return;
@@ -1916,12 +1957,12 @@ tinta_h2_client_session_result tinta_h2_client_new(
   return result;
 }
 
-tinta_h2_client_submit_result tinta_h2_client_submit(
+static tinta_h2_client_submit_result h2c_client_submit(
     int64_t handle, const char *method, size_t method_len, const char *scheme,
     size_t scheme_len, const char *authority, size_t authority_len,
     const char *path, size_t path_len, const char *headers, size_t headers_len,
-    const char *body, size_t body_len, size_t max_header, size_t max_body,
-    int streaming) {
+    const char *body, size_t body_len, int64_t declared_length,
+    size_t max_header, size_t max_body, int streaming, int upload_mode) {
   tinta_h2_client_submit_result result;
   h2c_session *session = h2c_acquire(handle);
   h2_nv_list list;
@@ -1930,6 +1971,8 @@ tinta_h2_client_submit_result tinta_h2_client_submit(
   nghttp2_data_provider2 *provider_ptr = NULL;
   int32_t stream_id;
   int kind;
+  int has_content_length = 0;
+  size_t content_length_value = 0;
 
   memset(&result, 0, sizeof(result));
   memset(&list, 0, sizeof(list));
@@ -1941,7 +1984,7 @@ tinta_h2_client_submit_result tinta_h2_client_submit(
   if (method_len == 0 || method_len > 32 || scheme_len == 0 ||
       scheme_len > 16 || authority_len == 0 || authority_len > 1024 ||
       path_len == 0 || path_len > 65536 || max_header == 0 || max_body == 0 ||
-      max_body > TINTA_H2_MAX_IO) {
+      max_body > TINTA_H2_MAX_IO || declared_length < -1) {
     h2c_release(session);
     result.kind = TINTA_H2_INVALID_ARGUMENT;
     return result;
@@ -1951,6 +1994,15 @@ tinta_h2_client_submit_result tinta_h2_client_submit(
     h2c_release(session);
     result.kind = TINTA_H2_INVALID_ARGUMENT;
     return result;
+  }
+  if (upload_mode) {
+    if (declared_length >= 0) {
+      has_content_length = 1;
+      content_length_value = (size_t)declared_length;
+    }
+  } else if (body_len > 0) {
+    has_content_length = 1;
+    content_length_value = body_len;
   }
 
   pthread_mutex_lock(&session->lock);
@@ -1970,10 +2022,10 @@ tinta_h2_client_submit_result tinta_h2_client_submit(
     result.kind = kind;
     return result;
   }
-  if (body_len > 0) {
+  if (has_content_length) {
     char content_length[32];
-    int length = snprintf(content_length, sizeof(content_length), "%zu",
-                          body_len);
+    int length = snprintf(content_length, sizeof(content_length), "%lld",
+                          (long long)content_length_value);
     if (length <= 0 ||
         !nv_push(&list, "content-length", strlen("content-length"),
                  content_length, (size_t)length)) {
@@ -1995,7 +2047,13 @@ tinta_h2_client_submit_result tinta_h2_client_submit(
   stream->streaming = streaming != 0;
   stream->max_header = max_header;
   stream->max_body = max_body;
-  if (body_len > 0) {
+  if (upload_mode) {
+    stream->upload_mode = 1;
+    stream->upload_end = 0;
+    provider.source.ptr = stream;
+    provider.read_callback = h2c_read_upload;
+    provider_ptr = &provider;
+  } else if (body_len > 0) {
     unsigned char *copy = (unsigned char *)malloc(body_len);
     if (copy == NULL) {
       free(stream);
@@ -2042,6 +2100,29 @@ tinta_h2_client_submit_result tinta_h2_client_submit(
   result.handle = stream->response;
   result.stream_id = stream_id;
   return result;
+}
+
+tinta_h2_client_submit_result tinta_h2_client_submit(
+    int64_t handle, const char *method, size_t method_len, const char *scheme,
+    size_t scheme_len, const char *authority, size_t authority_len,
+    const char *path, size_t path_len, const char *headers, size_t headers_len,
+    const char *body, size_t body_len, size_t max_header, size_t max_body,
+    int streaming) {
+  return h2c_client_submit(handle, method, method_len, scheme, scheme_len,
+                           authority, authority_len, path, path_len, headers,
+                           headers_len, body, body_len, -1, max_header,
+                           max_body, streaming, 0);
+}
+
+tinta_h2_client_submit_result tinta_h2_client_submit_stream(
+    int64_t handle, const char *method, size_t method_len, const char *scheme,
+    size_t scheme_len, const char *authority, size_t authority_len,
+    const char *path, size_t path_len, const char *headers, size_t headers_len,
+    int64_t declared_length, size_t max_header, size_t max_body) {
+  return h2c_client_submit(handle, method, method_len, scheme, scheme_len,
+                           authority, authority_len, path, path_len, headers,
+                           headers_len, NULL, 0, declared_length, max_header,
+                           max_body, 1, 1);
 }
 
 tinta_h2_client_wait_result tinta_h2_client_wait(int64_t handle,
@@ -2223,6 +2304,195 @@ tinta_h2_client_read_result tinta_h2_client_read(int64_t handle,
   result.eof = (stream->done && stream->body_off == stream->body_len) ? 1 : 0;
   pthread_mutex_unlock(&session->lock);
   h2c_release(session);
+  return result;
+}
+
+/* Lee y procesa un bloque del transporte. La usa el upload para consumir
+ * WINDOW_UPDATE/SETTINGS mientras el proveedor DATA está frenado. */
+static int h2c_pump_read_locked(h2c_session *session, long long deadline) {
+  size_t got = 0;
+  int eof = 0;
+  int kind = TINTA_H2_OK;
+  nghttp2_ssize used;
+  size_t offset;
+  unsigned char input[TINTA_H2_READ_CHUNK];
+
+  if (session->closed) return TINTA_H2_CLOSED;
+  if (remaining_ms(deadline) <= 0) return TINTA_H2_TIMEOUT;
+  if (!read_transport(session->transport, session->transport_handle, input,
+                      sizeof(input), remaining_ms(deadline), &got, &eof,
+                      &kind)) {
+    return kind;
+  }
+  if (got == 0) {
+    if (eof) return TINTA_H2_CLOSED;
+    return TINTA_H2_TIMEOUT;
+  }
+  used = nghttp2_session_mem_recv2(session->session, input, got);
+  if (used < 0) return TINTA_H2_PROTOCOL;
+  offset = (size_t)used;
+  while (offset < got) {
+    used = nghttp2_session_mem_recv2(session->session, input + offset,
+                                     got - offset);
+    if (used < 0) return TINTA_H2_PROTOCOL;
+    if (used == 0) return TINTA_H2_PROTOCOL;
+    offset += (size_t)used;
+  }
+  return TINTA_H2_OK;
+}
+
+tinta_h2_status tinta_h2_client_write_stream(int64_t handle, int64_t response,
+                                             const char *body, size_t body_len,
+                                             int timeout_ms) {
+  tinta_h2_status result;
+  h2c_session *session = h2c_acquire(handle);
+  h2c_stream *stream = NULL;
+  long long deadline;
+  int kind = TINTA_H2_OK;
+
+  memset(&result, 0, sizeof(result));
+  if (session == NULL) return status_error(TINTA_H2_CLOSED);
+  if (timeout_ms <= 0 || timeout_ms > TINTA_H2_MAX_TIMEOUT ||
+      (body_len > 0 && body == NULL) || body_len > TINTA_H2_MAX_IO) {
+    h2c_release(session);
+    return status_error(TINTA_H2_INVALID_ARGUMENT);
+  }
+  if (body_len == 0) {
+    h2c_release(session);
+    return status_ok(0);
+  }
+  pthread_mutex_lock(&session->lock);
+  stream = h2c_find_response(session, response);
+  if (stream == NULL) {
+    pthread_mutex_unlock(&session->lock);
+    h2c_release(session);
+    return status_error(TINTA_H2_CLOSED);
+  }
+  if (!stream->upload_mode || stream->upload_end || stream->upload_finished ||
+      stream->upload_failed || stream->done) {
+    pthread_mutex_unlock(&session->lock);
+    h2c_release(session);
+    return status_error(TINTA_H2_STREAM_RESET);
+  }
+  if (stream->upload_off < stream->upload_len) {
+    pthread_mutex_unlock(&session->lock);
+    h2c_release(session);
+    return status_error(TINTA_H2_PROTOCOL);
+  }
+  stream->upload_data = (const unsigned char *)body;
+  stream->upload_len = body_len;
+  stream->upload_off = 0;
+  stream->upload_end = 0;
+  stream->upload_finished = 0;
+  /* Si el DATA item está diferido, lo devuelve a la cola; si aún no se ha
+   * enviado el HEADERS, el primer flush lo recogerá igualmente. */
+  (void)nghttp2_session_resume_data(session->session, stream->id);
+  deadline = monotonic_ms() + (long long)timeout_ms;
+  for (;;) {
+    if (remaining_ms(deadline) <= 0) {
+      kind = TINTA_H2_TIMEOUT;
+      break;
+    }
+    kind = h2c_flush_locked(session, deadline);
+    if (kind != TINTA_H2_OK) break;
+    if (stream->failed) {
+      kind = stream->error_kind;
+      break;
+    }
+    if (stream->upload_off >= stream->upload_len) break;
+    if (stream->done) {
+      kind = TINTA_H2_STREAM_RESET;
+      break;
+    }
+    kind = h2c_pump_read_locked(session, deadline);
+    if (kind != TINTA_H2_OK) break;
+  }
+  /* El puntero del llamador nunca sobrevive a esta llamada, ni siquiera en un
+   * error: el proveedor queda diferido o la sesión se descarta. */
+  stream->upload_data = NULL;
+  stream->upload_len = 0;
+  stream->upload_off = 0;
+  if (kind != TINTA_H2_OK) stream->upload_failed = 1;
+  pthread_mutex_unlock(&session->lock);
+  h2c_release(session);
+  if (kind != TINTA_H2_OK) return status_error(kind);
+  result.ok = 1;
+  result.kind = TINTA_H2_OK;
+  result.needed = body_len;
+  return result;
+}
+
+tinta_h2_status tinta_h2_client_end_stream(int64_t handle, int64_t response,
+                                           int timeout_ms) {
+  tinta_h2_status result;
+  h2c_session *session = h2c_acquire(handle);
+  h2c_stream *stream = NULL;
+  long long deadline;
+  int kind = TINTA_H2_OK;
+
+  memset(&result, 0, sizeof(result));
+  if (session == NULL) return status_error(TINTA_H2_CLOSED);
+  if (timeout_ms <= 0 || timeout_ms > TINTA_H2_MAX_TIMEOUT) {
+    h2c_release(session);
+    return status_error(TINTA_H2_INVALID_ARGUMENT);
+  }
+  pthread_mutex_lock(&session->lock);
+  stream = h2c_find_response(session, response);
+  if (stream == NULL) {
+    pthread_mutex_unlock(&session->lock);
+    h2c_release(session);
+    return status_error(TINTA_H2_CLOSED);
+  }
+  if (!stream->upload_mode) {
+    pthread_mutex_unlock(&session->lock);
+    h2c_release(session);
+    return status_error(TINTA_H2_PROTOCOL);
+  }
+  if (stream->upload_end) {
+    /* Idempotente: un END_STREAM ya enviado no se repite. */
+    int finished = stream->upload_finished;
+    pthread_mutex_unlock(&session->lock);
+    h2c_release(session);
+    if (finished) return status_ok(0);
+    return status_error(TINTA_H2_STREAM_RESET);
+  }
+  if (stream->upload_off < stream->upload_len) {
+    pthread_mutex_unlock(&session->lock);
+    h2c_release(session);
+    return status_error(TINTA_H2_PROTOCOL);
+  }
+  stream->upload_end = 1;
+  stream->upload_data = NULL;
+  stream->upload_len = 0;
+  stream->upload_off = 0;
+  (void)nghttp2_session_resume_data(session->session, stream->id);
+  deadline = monotonic_ms() + (long long)timeout_ms;
+  for (;;) {
+    if (remaining_ms(deadline) <= 0) {
+      kind = TINTA_H2_TIMEOUT;
+      break;
+    }
+    kind = h2c_flush_locked(session, deadline);
+    if (kind != TINTA_H2_OK) break;
+    if (stream->failed) {
+      kind = stream->error_kind;
+      break;
+    }
+    if (stream->upload_finished) break;
+    if (stream->done) {
+      kind = TINTA_H2_STREAM_RESET;
+      break;
+    }
+    kind = h2c_pump_read_locked(session, deadline);
+    if (kind != TINTA_H2_OK) break;
+  }
+  if (kind != TINTA_H2_OK) stream->upload_failed = 1;
+  pthread_mutex_unlock(&session->lock);
+  h2c_release(session);
+  if (kind != TINTA_H2_OK) return status_error(kind);
+  result.ok = 1;
+  result.kind = TINTA_H2_OK;
+  result.needed = 0;
   return result;
 }
 

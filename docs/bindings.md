@@ -362,10 +362,18 @@ no añade funciones al shim: la escritura incremental HTTP/1.1 usa
 mantiene en PenguScript. F11.B.5d2 sí amplía `tinta_h2.h` con el proveedor DATA
 diferido y las tres operaciones de respuesta por bloques; `tinta_h2.d.pengu`
 se regenera con `pengu bindgen` y su SHA-256 se actualiza en
-`[binding.generated]`. El shim compila con `-Wall -Wextra -Werror`; el
-streaming h2 se ejecuta contra nghttp2 y no se simula. La API
-pública no expone punteros, `raw<T>`, `unsafe` ni `extern`; el handle de
-respuesta se valida por generación y se libera con `tinta_h2_close`.
+`[binding.generated]`. F11.B.5d4 amplía la misma cabecera con
+`tinta_h2_client_submit_stream`, `tinta_h2_client_write_stream` y
+`tinta_h2_client_end_stream`, y declara
+`TINTA_H2_CLIENT_REQUEST_STREAMING_ENABLED = 1`. La petición usa un único
+proveedor DATA diferido por stream: el bloque del llamador solo vive durante la
+llamada síncrona, no hay cola de aplicación y nghttp2 aplica flow control y
+`SETTINGS_MAX_FRAME_SIZE`. `tinta_h2.d.pengu` se regenera con
+`pengu bindgen` y su SHA-256 se actualiza en `[binding.generated]`. El shim
+compila con `-Wall -Wextra -Werror`; el streaming h2 de respuesta y de petición
+se ejecuta contra nghttp2 y no se simula. La API pública no expone punteros,
+`raw<T>`, `unsafe` ni `extern`; los handles se validan por generación y se
+liberan con `tinta_h2_close`/`tinta_h2_client_close`.
 
 ## 3. `.d.pengu` reproducible y `bindgen --check`
 

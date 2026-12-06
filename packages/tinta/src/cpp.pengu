@@ -21,7 +21,8 @@ realm tinta
 -- F11.B.5d2 extiende el mismo escritor a HTTP/2 con HEADERS/DATA incrementales,
 -- flow control, END_STREAM, RST_STREAM/GOAWAY y SSE; F11.B.5d3 añade
 -- `open_request`/`RequestWriter` para el cuerpo de petición HTTP/1.1 chunked o
--- fijo. El streaming de petición HTTP/2 queda para B.5d4. Hay proxy HTTP para
+-- fijo y F11.B.5d4 lo extiende a HTTP/2 con HEADERS/DATA incrementales, flow
+-- control de envío, WINDOW_UPDATE y END_STREAM. Hay proxy HTTP para
 -- `http://` y túneles
 -- `CONNECT` con TLS de extremo a extremo para `https://`; el cliente HTTP/2
 -- tiene pool y multiplexación desde B.4d. No hay TLS contra el proxy

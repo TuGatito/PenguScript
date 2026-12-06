@@ -32,6 +32,12 @@ convención.
 
 - main() -> void
 
+## `benchmarks/client_request_h2_stream_bench.pengu`
+
+### Funciones
+
+- main() -> void
+
 ## `benchmarks/client_request_stream_bench.pengu`
 
 ### Funciones
@@ -149,6 +155,7 @@ Realm: `tinta_native`.
 - define TINTA_H2_SERVER_ENABLED: int
 - define TINTA_H2_CLIENT_SESSION_ENABLED: int
 - define TINTA_H2_SERVER_STREAMING_ENABLED: int
+- define TINTA_H2_CLIENT_REQUEST_STREAMING_ENABLED: int
 
 ### Runes
 
@@ -270,6 +277,12 @@ Realm: `tinta_native`.
 - main() -> void
 
 ## `examples/client_proxy_connect.pengu`
+
+### Funciones
+
+- main() -> void
+
+## `examples/client_request_h2_stream.pengu`
 
 ### Funciones
 
@@ -472,10 +485,11 @@ Realm: `tinta`.
 - request_open_error(kind: HttpErrorKind, message: string, detail: string) -> RequestOpenResult
 - request_stream_headers(base: Headers, extra: Headers, url: Url, compression: bool, keep_alive: bool) -> Headers
 - client_open_request_pooled(metodo: Method, url: Url, base: Headers, extra: Headers, framing: BodyFraming, compression: bool, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, pool: shared<ClientPool>, usar_pool: bool, proxy: Proxy, use_jar: bool, jar: CookieJar) -> RequestOpenResult
+- client_open_request_h2(metodo: Method, url: Url, base: Headers, extra: Headers, framing: BodyFraming, compression: bool, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, pool: shared<ClientPool>, usar_pool: bool, proxy: Proxy, opciones: Http2Options, use_jar: bool, jar: CookieJar) -> RequestOpenResult
 
 ### Runes
 
-- `rune RequestWriter` — campos: `_stream: HttpStream`, `_handle: int64_t`, `_pool: shared<ClientPool>`, `_pooled: bool`, `_pool_key: string`, `_tls: bool`, `_chunked: bool`, `_declared: int`, `_written: int`, `_timeout_ms: int`, `_max_body: size_t`, `_max_header: size_t`, `_compression: bool`, `_metodo: Method`, `_url: Url`, `_request_close: bool`, `_jar: CookieJar`, `_use_jar: bool`, `_finished: bool`, `_aborted: bool`, `_failed: bool`, `_error: HttpError?`, `_result: ClientResult?`; constructor `RequestWriter(stream: HttpStream, handle: int64_t, pool: shared<ClientPool>, pooled: bool, pool_key: string, tls: bool, chunked: bool, declared: int, timeout_ms: int, max_body: size_t, max_header: size_t, compression: bool, metodo: Method, url: Url, request_close: bool, jar: CookieJar, use_jar: bool)`
+- `rune RequestWriter` — campos: `_stream: HttpStream`, `_handle: int64_t`, `_pool: shared<ClientPool>`, `_pooled: bool`, `_pool_key: string`, `_tls: bool`, `_chunked: bool`, `_declared: int`, `_written: int`, `_timeout_ms: int`, `_max_body: size_t`, `_max_header: size_t`, `_compression: bool`, `_metodo: Method`, `_url: Url`, `_request_close: bool`, `_jar: CookieJar`, `_use_jar: bool`, `_finished: bool`, `_aborted: bool`, `_failed: bool`, `_error: HttpError?`, `_result: ClientResult?`, `_h2: bool`, `_h2_session: int64_t`, `_h2_handle: int64_t`, `_h2_pool_key: string`; constructor `RequestWriter(stream: HttpStream, handle: int64_t, pool: shared<ClientPool>, pooled: bool, pool_key: string, tls: bool, chunked: bool, declared: int, timeout_ms: int, max_body: size_t, max_header: size_t, compression: bool, metodo: Method, url: Url, request_close: bool, jar: CookieJar, use_jar: bool, h2: bool = false, h2_session: int64_t = 0, h2_handle: int64_t = 0, h2_pool_key: string = "")`
 - `rune RequestOpenResult` — campos: `_writer: RequestWriter?`, `_error: HttpError?`; constructor `RequestOpenResult(writer: RequestWriter?, error: HttpError?)`
 
 ### Omens
@@ -484,7 +498,7 @@ Realm: `tinta`.
 
 ### Métodos (enchantings)
 
-- `enchanting RequestWriter` — `url() -> Url`, `framing() -> BodyFraming`, `is_chunked() -> bool`, `declared_length() -> int`, `bytes_written() -> int`, `is_open() -> bool`, `is_finished() -> bool`, `is_aborted() -> bool`, `is_failed() -> bool`, `last_error() -> HttpError?`, `jar() -> CookieJar`, `mut write(datos: vector<uint8_t>) -> HttpError?`, `mut write_text(texto: string) -> HttpError?`, `mut finish() -> ClientResult`, `mut abort() -> void`, `mut _write_bytes(datos: vector<uint8_t>) -> HttpError?`, `mut _write_text(texto: string) -> HttpError?`, `mut _close_stream() -> void`, `mut _fail(fallo: HttpError) -> HttpError`, `mut _finish_error(fallo: HttpError) -> ClientResult`
+- `enchanting RequestWriter` — `url() -> Url`, `framing() -> BodyFraming`, `is_chunked() -> bool`, `is_http2() -> bool`, `declared_length() -> int`, `bytes_written() -> int`, `is_open() -> bool`, `is_finished() -> bool`, `is_aborted() -> bool`, `is_failed() -> bool`, `last_error() -> HttpError?`, `jar() -> CookieJar`, `mut write(datos: vector<uint8_t>) -> HttpError?`, `mut write_text(texto: string) -> HttpError?`, `mut finish() -> ClientResult`, `mut _finish_h2() -> ClientResult`, `mut abort() -> void`, `mut _write_bytes(datos: vector<uint8_t>) -> HttpError?`, `mut _write_text(texto: string) -> HttpError?`, `mut _close_stream() -> void`, `mut _fail(fallo: HttpError) -> HttpError`, `mut _finish_error(fallo: HttpError) -> ClientResult`
 - `enchanting RequestOpenResult` — `is_ok() -> bool`, `is_err() -> bool`, `value() -> RequestWriter`, `error() -> HttpError`
 
 ## `src/client_stream.pengu`
@@ -716,6 +730,9 @@ Realm: `tinta`.
 - h2_request(transport: int, handle: int64_t, method: string, scheme: string, authority: string, path: string, header_block: string, body: vector<uint8_t>, max_header: size_t, max_body: size_t, timeout_ms: int, max_concurrent_streams: int, initial_window_bytes: int) -> H2Response
 - h2_session_open(transport: int, handle: int64_t, max_header: size_t, max_concurrent_streams: int, initial_window: int, idle_timeout_ms: int) -> H2SessionResult
 - h2_session_submit(session: int64_t, method: string, scheme: string, authority: string, path: string, header_block: string, body: vector<uint8_t>, max_header: size_t, max_body: size_t, streaming: bool) -> H2SubmitResult
+- h2_session_submit_stream(session: int64_t, method: string, scheme: string, authority: string, path: string, header_block: string, declared_length: int, max_header: size_t, max_body: size_t) -> H2SubmitResult
+- h2_session_write_stream(session: int64_t, handle: int64_t, datos: vector<uint8_t>, timeout_ms: int) -> HttpError?
+- h2_session_end_stream(session: int64_t, handle: int64_t, timeout_ms: int) -> HttpError?
 - h2_session_wait(session: int64_t, response: int64_t, timeout_ms: int) -> H2WaitResult
 - h2_session_response(handle: int64_t) -> H2Response
 - h2_session_read(session: int64_t, handle: int64_t, max_bytes: int, timeout_ms: int) -> H2Chunk
@@ -1886,6 +1903,14 @@ Realm: `tinta`.
 ### Métodos (enchantings)
 
 - `enchanting DecompressedResult` — `is_ok() -> bool`, `is_err() -> bool`, `value() -> vector<uint8_t>`, `error() -> HttpError`
+
+## `tests/client_request_h2_integration.pengu`
+
+### Funciones
+
+- bytes_de(texto: string) -> vector<uint8_t>
+- escribir_bloques(mut writer: tinta::RequestWriter, bloque: vector<uint8_t>, veces: int) -> tinta::HttpError?
+- main() -> void
 
 ## `tests/client_request_integration.pengu`
 

@@ -28,10 +28,12 @@ main = ->
   test::is_true(ftp.is_err())
   test::equal<string>(ftp.error().kind().name(), "unsupported_scheme")
 
-  -- HTTP/2 explícito no se degrada a HTTP/1.1 en silencio.
+  -- HTTP/2 explícito abre una sesión real; un puerto cerrado devuelve un
+  -- error de transporte, no `http2_unsupported`.
   h2 = base.with_http2(tinta::http2_prior_knowledge()).open_request(tinta::Method::Post, "http://127.0.0.1:1/x", tinta::BodyFraming::Chunked)
   test::is_true(h2.is_err())
-  test::equal<string>(h2.error().kind().name(), "http2_unsupported")
+  nombre_h2 = h2.error().kind().name()
+  test::is_true(nombre_h2 == "connection_refused" or nombre_h2 == "closed" or nombre_h2 == "io_failure" or nombre_h2 == "timeout", "error HTTP/2 inesperado: #{nombre_h2}")
 
   -- Un proxy TLS no se ignora: responde el error estable antes de conectar.
   proxy_url = tinta::url_parse("http://127.0.0.1:1").value()
@@ -60,7 +62,7 @@ main = ->
   -- Un `RequestWriter` sobre un handle inventado no desreferencia nada: la
   -- escritura devuelve `closed` y `abort`/`finish` no fingen una respuesta.
   mut pool = tinta::shared_pool_new(tinta::pool_options().with_enabled( false))
-  mut escritor = tinta::RequestWriter(tinta::HttpStream( false, 1, false), 1, pool, false, "", false, true, -1, 1000, size_t::from(16777216), size_t::from(65536), true, tinta::Method::Post, tinta::url_parse("http://127.0.0.1:1/x").value(), false, tinta::cookie_jar_new(), false)
+  mut escritor = tinta::RequestWriter(tinta::HttpStream( false, 1, false), 1, pool, false, "", false, true, -1, 1000, size_t::from(16777216), size_t::from(65536), true, tinta::Method::Post, tinta::url_parse("http://127.0.0.1:1/x").value(), false, tinta::cookie_jar_new(), false, false, 0, 0, "")
   test::is_true(escritor.is_open())
   test::is_true(escritor.is_chunked())
   test::equal<int>(escritor.declared_length(), -1)
@@ -73,3 +75,12 @@ main = ->
   repetido = escritor.finish()
   test::is_true(repetido.is_err())
   test::equal<string>(repetido.error().kind().name(), "closed")
+
+  -- Un escritor HTTP/2 con sesión inventada tampoco desreferencia nada: el
+  -- shim valida el handle y devuelve `closed`.
+  mut escritor_h2 = tinta::RequestWriter(tinta::HttpStream( false, 0, true), 0, pool, false, "", false, true, -1, 1000, size_t::from(16777216), size_t::from(65536), true, tinta::Method::Post, tinta::url_parse("http://127.0.0.1:1/x").value(), false, tinta::cookie_jar_new(), false, true, 0, 1, "")
+  test::is_true(escritor_h2.is_http2())
+  fallo_h2 = escritor_h2.write(vector<uint8_t>[uint8_t::try_from(66).value()])
+  test::is_true(fallo_h2.is_some())
+  test::equal<string>(fallo_h2.value().kind().name(), "closed")
+  test::is_true(escritor_h2.is_failed())

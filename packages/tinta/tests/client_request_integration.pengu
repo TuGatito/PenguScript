@@ -226,10 +226,11 @@ main = ->
   test::equal<int>(respuesta_proxy.value().status(), 200)
   test::equal<string>(respuesta_proxy.value().text().value_or(""), "proxy:hola proxy")
 
-  -- HTTP/2 no se finge ni se degrada en silencio.
-  h2 = cliente.with_http2(tinta::http2_prior_knowledge()).open_request(tinta::Method::Post, "/stream/echo", tinta::BodyFraming::Chunked)
-  test::is_true(h2.is_err(), "HTTP/2 debe rechazarse en B.5d3")
-  test::equal<string>(h2.error().kind().name(), "http2_unsupported")
+  -- HTTP/2 sobre proxy sigue rechazado sin degradar en silencio. El streaming
+  -- HTTP/2 directo se prueba en client_request_h2_integration.pengu.
+  h2_proxy = cliente.with_http2(tinta::http2_prior_knowledge()).with_proxy(tinta::proxy_http(proxy_url)).open_request(tinta::Method::Post, "/stream/echo", tinta::BodyFraming::Chunked)
+  test::is_true(h2_proxy.is_err(), "HTTP/2 con proxy debe rechazarse")
+  test::equal<string>(h2_proxy.error().kind().name(), "http2_unsupported")
 
   -- Proxy TLS explícito.
   proxy_tls = cliente.with_proxy(tinta::Proxy::Https(proxy_url)).open_request(tinta::Method::Post, "/stream/echo", tinta::BodyFraming::Chunked)

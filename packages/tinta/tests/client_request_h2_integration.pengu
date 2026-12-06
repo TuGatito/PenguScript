@@ -1,0 +1,263 @@
+invoke "std/int"
+invoke "std/os"
+invoke "std/string"
+invoke "std/test"
+invoke "std/time"
+invoke "std/vector"
+invoke "../src/cpp"
+
+-- Integración real del streaming de petición HTTP/2 (F11.B.5d4).
+--
+-- Argumentos después de `--`:
+--   <h2c> <reuse> <reset> <goaway> <tls> <ca>
+--
+-- El fixture de `tests/packages/tinta_client_request_h2.test.ts` levanta
+-- servidores HTTP/2 locales: un servidor h2c principal, otro para contar
+-- sesiones reutilizadas, dos procesos Node para RST_STREAM y GOAWAY, y un
+-- servidor TLS con ALPN `h2`. Se ejercitan longitud desconocida y fija, cuerpo
+-- grande, lector lento/flow control, END_STREAM, WINDOW_UPDATE, redirect sin
+-- replay, cookies, pool, 204, respuesta grande, timeout, abort y errores de
+-- stream/sesión. Ninguna petición streamed se reintenta.
+
+bytes_de = (texto: string) -> vector<uint8_t>
+  tinta::body_as_bytes(tinta::text_body(texto)).value_or(vector<uint8_t>[])
+
+escribir_bloques = ( mut writer: tinta::RequestWriter, bloque: vector<uint8_t>, veces: int) -> tinta::HttpError?
+  mut i = 0
+  while i < veces
+    fallo = writer.write(bloque)
+    if fallo.is_some()
+      return fallo
+    i += 1
+  none
+
+main = ->
+  argumentos = os::args()
+  if argumentos.size() < size_t::from(7)
+    test::is_true( false, "faltan argumentos: <h2c> <reuse> <reset> <goaway> <tls> <ca>")
+  puerto = argumentos[1].to_int().value_or(0)
+  puerto_reuse = argumentos[2].to_int().value_or(0)
+  puerto_reset = argumentos[3].to_int().value_or(0)
+  puerto_goaway = argumentos[4].to_int().value_or(0)
+  puerto_tls = argumentos[5].to_int().value_or(0)
+  ca = argumentos[6]
+  test::is_true(puerto > 0, "el puerto h2c debe ser válido")
+  test::is_true(puerto_reuse > 0, "el puerto de reutilización debe ser válido")
+  test::is_true(puerto_reset > 0, "el puerto de RST_STREAM debe ser válido")
+  test::is_true(puerto_goaway > 0, "el puerto de GOAWAY debe ser válido")
+  test::is_true(puerto_tls > 0, "el puerto TLS debe ser válido")
+  base = "http://127.0.0.1:#{puerto}"
+  cliente = tinta::client().with_base_url(base).with_timeout(10000).with_http2(tinta::http2_prior_knowledge())
+  bloque = bytes_de("x".repeat(65536))
+
+  -- Longitud desconocida: sin Content-Length, DATA incremental y END_STREAM.
+  abierto = cliente.open_request(tinta::Method::Post, "/upload/echo", tinta::BodyFraming::Chunked)
+  test::is_true(abierto.is_ok(), "abrir h2 chunked")
+  mut escritor = abierto.value()
+  test::is_true(escritor.is_http2(), "el escritor debe usar HTTP/2")
+  test::is_true(escritor.is_chunked(), "el framing debe ser de longitud desconocida")
+  test::equal<int>(escritor.declared_length(), -1)
+  test::is_none(escritor.write_text("hola "), "primer bloque h2")
+  test::is_none(escritor.write_text("h2"), "segundo bloque h2")
+  test::equal<int>(escritor.bytes_written(), 7)
+  eco = escritor.finish()
+  test::is_true(eco.is_ok(), "finish h2 chunked")
+  test::equal<int>(eco.value().status(), 200)
+  test::equal<string>(eco.value().text().value_or(""), "hola h2")
+  otra = escritor.finish()
+  test::equal<int>(otra.value().status(), 200, "finish h2 es idempotente")
+
+  -- Longitud fija: Content-Length honesto y cuerpo exacto.
+  exacto = cliente.open_request(tinta::Method::Post, "/upload/fixed", tinta::BodyFraming::Fixed(11))
+  test::is_true(exacto.is_ok(), "abrir h2 fijo")
+  mut escritor_exacto = exacto.value()
+  test::is_false(escritor_exacto.is_chunked(), "el framing debe ser fijo")
+  test::equal<int>(escritor_exacto.declared_length(), 11)
+  test::is_none(escritor_exacto.write_text("hola "), "bloque fijo 1")
+  test::is_none(escritor_exacto.write_text("exacto"), "bloque fijo 2")
+  test::equal<int>(escritor_exacto.bytes_written(), 11)
+  respuesta_exacta = escritor_exacto.finish()
+  test::is_true(respuesta_exacta.is_ok(), "finish h2 fijo")
+  test::equal<string>(respuesta_exacta.value().text().value_or(""), "exact:11")
+
+  -- Exceso y defecto no envían bytes de más ni truncan en silencio.
+  exceso = cliente.open_request(tinta::Method::Post, "/upload/overrun", tinta::BodyFraming::Fixed(5))
+  test::is_true(exceso.is_ok(), "abrir h2 exceso")
+  mut escritor_exceso = exceso.value()
+  test::is_none(escritor_exceso.write_text("12345"), "llenar longitud h2")
+  demasiado = escritor_exceso.write_text("6")
+  test::is_true(demasiado.is_some(), "el exceso h2 debe fallar")
+  test::equal<string>(demasiado.value().kind().name(), "invalid_request")
+  test::is_true(escritor_exceso.is_failed())
+  escritor_exceso.abort()
+
+  corto = cliente.open_request(tinta::Method::Post, "/upload/underrun", tinta::BodyFraming::Fixed(10))
+  test::is_true(corto.is_ok(), "abrir h2 defecto")
+  mut escritor_corto = corto.value()
+  test::is_none(escritor_corto.write_text("12345"), "bloque corto h2")
+  respuesta_corta = escritor_corto.finish()
+  test::is_true(respuesta_corta.is_err(), "el defecto h2 debe fallar")
+  test::equal<string>(respuesta_corta.error().kind().name(), "invalid_request")
+
+  -- Cuerpo grande: 8 MiB en bloques de 64 KiB sobre una ventana de 1 MiB.
+  grande = cliente.open_request(tinta::Method::Post, "/upload/count", tinta::BodyFraming::Chunked)
+  test::is_true(grande.is_ok(), "abrir cuerpo grande h2")
+  mut escritor_grande = grande.value()
+  fallo_grande = escribir_bloques( mut escritor_grande, bloque, 128)
+  test::is_none(fallo_grande, "escribir 8 MiB h2")
+  total_grande = escritor_grande.finish()
+  test::is_true(total_grande.is_ok(), "finish cuerpo grande h2")
+  test::equal<string>(total_grande.value().text().value_or(""), "bytes=8388608")
+
+  -- Lector lento: el servidor pausa 800 ms. La ventana HTTP/2 debe frenar al
+  -- productor; no hay cola de aplicación.
+  lento = cliente.open_request(tinta::Method::Post, "/upload/slow", tinta::BodyFraming::Chunked)
+  test::is_true(lento.is_ok(), "abrir lector lento h2")
+  mut escritor_lento = lento.value()
+  inicio = time::monotonic_millis()
+  fallo_lento = escribir_bloques( mut escritor_lento, bloque, 128)
+  test::is_none(fallo_lento, "escribir 8 MiB con lector lento h2")
+  total_lento = escritor_lento.finish()
+  test::is_true(total_lento.is_ok(), "finish lector lento h2")
+  test::equal<string>(total_lento.value().text().value_or(""), "bytes=8388608")
+  transcurrido = time::monotonic_millis() - inicio
+  test::is_true(transcurrido >= 400, "la ventana h2 debe frenar al productor; transcurrido=#{transcurrido} ms")
+
+  -- Redirect: se entrega el 3xx y no se reproduce el cuerpo.
+  redir = cliente.open_request(tinta::Method::Post, "/upload/redirect", tinta::BodyFraming::Chunked)
+  test::is_true(redir.is_ok(), "abrir redirect h2")
+  mut escritor_redir = redir.value()
+  test::is_none(escritor_redir.write_text("cuerpo"), "bloque del redirect h2")
+  respuesta_redir = escritor_redir.finish()
+  test::is_true(respuesta_redir.is_ok(), "finish redirect h2")
+  test::equal<int>(respuesta_redir.value().status(), 302)
+  test::equal<string>(respuesta_redir.value().header("location").value_or(""), "/upload/redirect-target")
+
+  -- Cookies y pool: la sesión conserva la cookie y reutiliza una sola sesión.
+  mut sesion = tinta::client_session(cliente)
+  cookie = sesion.open_request(tinta::Method::Post, "/upload/cookie", tinta::BodyFraming::Chunked)
+  test::is_true(cookie.is_ok(), "abrir cookie h2")
+  mut escritor_cookie = cookie.value()
+  test::is_none(escritor_cookie.write_text("cookie"), "bloque de cookie h2")
+  respuesta_cookie = sesion.finish_request( mut escritor_cookie)
+  test::is_true(respuesta_cookie.is_ok(), "finish cookie h2")
+  test::equal<string>(respuesta_cookie.value().text().value_or(""), "cookie")
+  verificacion = sesion.get("/upload/cookie-check")
+  test::is_true(verificacion.is_ok(), "leer cookie h2")
+  test::equal<string>(verificacion.value().text().value_or(""), "session=h2streamed")
+  sesion.close()
+
+  -- Respuesta 204 sin cuerpo y respuesta grande con flow control de lectura.
+  sin_cuerpo = cliente.open_request(tinta::Method::Post, "/upload/no-content", tinta::BodyFraming::Chunked)
+  test::is_true(sin_cuerpo.is_ok(), "abrir 204 h2")
+  mut escritor_204 = sin_cuerpo.value()
+  test::is_none(escritor_204.write_text("x"), "bloque 204")
+  respuesta_204 = escritor_204.finish()
+  test::is_true(respuesta_204.is_ok(), "finish 204 h2")
+  test::equal<int>(respuesta_204.value().status(), 204)
+  test::equal<int>(int::try_from(#respuesta_204.value().bytes()).value_or(-1), 0)
+
+  respuesta_grande = cliente.open_request(tinta::Method::Post, "/upload/large-response", tinta::BodyFraming::Chunked)
+  test::is_true(respuesta_grande.is_ok(), "abrir respuesta grande h2")
+  mut escritor_respuesta = respuesta_grande.value()
+  test::is_none(escritor_respuesta.write_text("x"), "bloque respuesta grande")
+  leida = escritor_respuesta.finish()
+  test::is_true(leida.is_ok(), "finish respuesta grande h2")
+  test::equal<int>(int::try_from(#leida.value().bytes()).value_or(-1), 300000)
+
+  -- Abort: reinicia el stream y descarta la sesión.
+  abortado = cliente.open_request(tinta::Method::Post, "/upload/abort", tinta::BodyFraming::Chunked)
+  test::is_true(abortado.is_ok(), "abrir abort h2")
+  mut escritor_abort = abortado.value()
+  test::is_none(escritor_abort.write_text("parcial"), "bloque parcial h2")
+  escritor_abort.abort()
+  test::is_true(escritor_abort.is_aborted())
+  test::is_true(escritor_abort.is_finished())
+  final_abort = escritor_abort.finish()
+  test::is_true(final_abort.is_err())
+  test::equal<string>(final_abort.error().kind().name(), "invalid_request")
+
+  -- Timeout de escritura con un servidor que no lee ni actualiza la ventana.
+  timeout_cliente = cliente.with_timeout(200)
+  nunca = timeout_cliente.open_request(tinta::Method::Post, "/upload/never", tinta::BodyFraming::Chunked)
+  test::is_true(nunca.is_ok(), "abrir timeout h2")
+  mut escritor_nunca = nunca.value()
+  mut fallo_timeout: tinta::HttpError? = none
+  mut j = 0
+  while j < 256 and fallo_timeout.is_none()
+    fallo_timeout = escritor_nunca.write(bloque)
+    j += 1
+  if fallo_timeout.is_none()
+    final_timeout = escritor_nunca.finish()
+    if final_timeout.is_err()
+      fallo_timeout = final_timeout.error()
+  test::is_true(fallo_timeout.is_some(), "el timeout h2 debe devolver error")
+  test::equal<string>(fallo_timeout.value().kind().name(), "timeout")
+
+  -- RST_STREAM: error estable y sin reintento.
+  reset_cliente = tinta::client().with_base_url("http://127.0.0.1:#{puerto_reset}").with_timeout(5000).with_http2(tinta::http2_prior_knowledge())
+  reinicio = reset_cliente.open_request(tinta::Method::Post, "/reset", tinta::BodyFraming::Chunked)
+  test::is_true(reinicio.is_ok(), "abrir RST_STREAM h2")
+  mut escritor_reset = reinicio.value()
+  mut fallo_reset: tinta::HttpError? = none
+  mut r = 0
+  while r < 256 and fallo_reset.is_none()
+    fallo_reset = escritor_reset.write(bloque)
+    r += 1
+  if fallo_reset.is_none()
+    final_reset = escritor_reset.finish()
+    if final_reset.is_err()
+      fallo_reset = final_reset.error()
+  test::is_true(fallo_reset.is_some(), "RST_STREAM debe devolver error")
+  test::equal<string>(fallo_reset.value().kind().name(), "http2_stream_reset")
+
+  -- GOAWAY: error estable y sin reintento.
+  goaway_cliente = tinta::client().with_base_url("http://127.0.0.1:#{puerto_goaway}").with_timeout(5000).with_http2(tinta::http2_prior_knowledge())
+  adios = goaway_cliente.open_request(tinta::Method::Post, "/goaway", tinta::BodyFraming::Chunked)
+  test::is_true(adios.is_ok(), "abrir GOAWAY h2")
+  mut escritor_goaway = adios.value()
+  mut fallo_goaway: tinta::HttpError? = none
+  mut g = 0
+  while g < 256 and fallo_goaway.is_none()
+    fallo_goaway = escritor_goaway.write(bloque)
+    g += 1
+  if fallo_goaway.is_none()
+    final_goaway = escritor_goaway.finish()
+    if final_goaway.is_err()
+      fallo_goaway = final_goaway.error()
+  test::is_true(fallo_goaway.is_some(), "GOAWAY debe devolver error")
+  test::equal<string>(fallo_goaway.value().kind().name(), "http2_goaway")
+
+  -- HTTP/2 sobre proxy no se degrada en silencio.
+  proxy_url = tinta::url_parse(base).value()
+  con_proxy = cliente.with_proxy(tinta::proxy_http(proxy_url)).open_request(tinta::Method::Post, "/upload/echo", tinta::BodyFraming::Chunked)
+  test::is_true(con_proxy.is_err(), "HTTP/2 con proxy debe rechazarse")
+  test::equal<string>(con_proxy.error().kind().name(), "http2_unsupported")
+
+  -- h2 sobre TLS con ALPN: mismo escritor y sesión nghttp2.
+  tls_cliente = tinta::client().with_base_url("https://localhost:#{puerto_tls}").with_tls(tinta::tls_options(ca)).with_timeout(10000).with_http2(tinta::http2_tls())
+  tls_abierto = tls_cliente.open_request(tinta::Method::Post, "/upload/echo", tinta::BodyFraming::Fixed(6))
+  test::is_true(tls_abierto.is_ok(), "abrir h2 TLS")
+  mut escritor_tls = tls_abierto.value()
+  test::is_true(escritor_tls.is_http2(), "el escritor TLS debe usar HTTP/2")
+  test::is_none(escritor_tls.write_text("hola t"), "bloque TLS")
+  respuesta_tls = escritor_tls.finish()
+  test::is_true(respuesta_tls.is_ok(), "finish h2 TLS")
+  test::equal<string>(respuesta_tls.value().text().value_or(""), "hola t")
+
+  -- Reutilización: dos peticiones streamed reutilizan una sola sesión.
+  reuse_cliente = tinta::client().with_base_url("http://127.0.0.1:#{puerto_reuse}").with_timeout(10000).with_http2(tinta::http2_prior_knowledge())
+  mut sesion_reuse = tinta::client_session(reuse_cliente)
+  mut vuelta = 0
+  while vuelta < 2
+    pedido = sesion_reuse.open_request(tinta::Method::Post, "/upload/pool", tinta::BodyFraming::Chunked)
+    test::is_true(pedido.is_ok(), "abrir pool h2")
+    mut escritor_pool = pedido.value()
+    test::is_none(escritor_pool.write_text("pool"), "bloque de pool h2")
+    respuesta_pool = sesion_reuse.finish_request( mut escritor_pool)
+    test::is_true(respuesta_pool.is_ok(), "finish pool h2")
+    test::equal<string>(respuesta_pool.value().text().value_or(""), "pool")
+    vuelta += 1
+  test::equal<int>(int::try_from(sesion_reuse.idle_h2_connections()).value_or(-1), 1, "una sesión ociosa HTTP/2")
+  sesion_reuse.close()
+  test::equal<int>(int::try_from(sesion_reuse.idle_h2_connections()).value_or(-1), 0, "el cierre vacía el pool HTTP/2")

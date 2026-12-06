@@ -4,6 +4,62 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 11.B.5d4: streaming de petición HTTP/2 en `tinta`
+
+- **Mismo `RequestWriter` sobre h2:** `Client.open_request` y
+  `ClientSession.open_request` dejan de devolver `http2_unsupported` cuando
+  `with_http2` está activo. El shim envía HEADERS sin END_STREAM y un único
+  proveedor DATA diferido por stream; `write`/`write_text` entregan bloques
+  incrementales y `finish` envía END_STREAM, espera la respuesta y devuelve el
+  mismo `ClientResult`. `abort` emite RST_STREAM y descarta la sesión.
+  `RequestWriter.is_http2()` expone el camino elegido.
+- **Flow control de envío real:** `tinta_h2_client_write_stream` bloquea hasta
+  que nghttp2 entrega el bloque al transporte o vence el timeout. Respeta la
+  ventana de stream y de conexión y `SETTINGS_MAX_FRAME_SIZE`; procesa
+  WINDOW_UPDATE mientras espera. No hay cola de aplicación: el bloque del
+  llamador solo vive durante la llamada síncrona y el proveedor queda diferido
+  entre escrituras. Un lector lento frena al productor.
+- **Longitudes honestas:** `BodyFraming::Chunked` significa longitud
+  desconocida y no envía `content-length`; `Fixed(n)` envía
+  `content-length: n` y exige exactamente `n` bytes. El exceso se rechaza antes
+  de enviarlo y el defecto falla en `finish`; no hay truncación ni bytes
+  extra. Un `Content-Length` manual contradictorio devuelve `invalid_request`
+  antes de abrir red.
+- **Ciclo de vida y pool:** la sesión h2 vuelve al pool de `ClientSession` solo
+  después de END_STREAM y de leer la respuesta completa con flow control.
+  `abort`, timeout, RST_STREAM, GOAWAY o cualquier error reinician el stream y
+  descartan la sesión; no se reutiliza una sesión con un stream a medias.
+  Cookies y `finish_request` conservan su comportamiento.
+- **Errores y sin replay:** RST_STREAM/REFUSED_STREAM devuelven
+  `http2_stream_reset`, GOAWAY `http2_goaway`, un plazo vencido `timeout` y una
+  desconexión `closed`/`io_failure`. Las peticiones streamed no siguen
+  redirects ni se reintentan; un 3xx se entrega como respuesta normal y el
+  cuerpo no se reproduce.
+- **Límites explícitos:** HTTP/2 sobre proxy sigue devolviendo
+  `http2_unsupported`; no se conecta directo ni se degrada a HTTP/1.1. En
+  `TlsFallback`, `open_request` exige que el servidor negocie `h2` y devuelve
+  `alpn_mismatch` en caso contrario, porque el cuerpo aún no se ha enviado.
+  HTTP/3, WebSocket sobre HTTP/2, `WouldBlock`, reactor no bloqueante y
+  handlers concurrentes siguen fuera de este corte.
+- **Nativo y bindings:** `tinta_h2.h` añade
+  `tinta_h2_client_submit_stream`, `tinta_h2_client_write_stream`,
+  `tinta_h2_client_end_stream` y
+  `TINTA_H2_CLIENT_REQUEST_STREAMING_ENABLED`. `tinta_h2.d.pengu` se regenera
+  con `pengu bindgen`, su SHA-256 se actualiza en `[binding.generated]` y el
+  shim compila con `-Wall -Wextra -Werror`.
+- **Tests y documentación:** `tests/packages/tinta_client_request_h2.test.ts`
+  levanta servidores h2c y TLS/ALPN `h2` reales con `node:http2`, un servidor de
+  reutilización y procesos Node para RST_STREAM/GOAWAY. Cubre longitud
+  desconocida/fija, 8 MiB, lector lento con flow control, WINDOW_UPDATE,
+  END_STREAM, 204, respuesta grande, timeout, abort, redirect sin replay,
+  cookies, pool, ausencia de replay en RST/GOAWAY, ausencia de sesiones vivas,
+  `nm` de los símbolos h2 y compilación nativa. Se añaden
+  `examples/client_request_h2_stream.pengu` y
+  `benchmarks/client_request_h2_stream_bench.pengu`, sin cifras inventadas. Se
+  actualizan `docs/libraries.md`, `docs/bindings.md`, `docs/javascript.md`, el
+  README y la API generada; no se añaden diagnósticos nuevos. JavaScript sigue
+  respondiendo `E0812` para `open_request`/`RequestWriter`.
+
 ## Fase 11.B.5d3: streaming de petición en `tinta`
 
 - **API de petición por bloques:** `Client.open_request(metodo, target,
@@ -38,7 +94,8 @@ sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 - **HTTP/2 y JavaScript:** con `with_http2` activo, `open_request` devuelve
   `http2_unsupported`; el streaming de petición HTTP/2 con HEADERS/DATA,
   flow control, SETTINGS_MAX_FRAME_SIZE, WINDOW_UPDATE, END_STREAM y
-  RST_STREAM/GOAWAY queda para B.5d4. `RequestWriter`, `BodyFraming`,
+  RST_STREAM/GOAWAY queda para B.5d4 (cerrado en la fase siguiente).
+  `RequestWriter`, `BodyFraming`,
   `open_request` y `finish_request` son solo C++ y responden `E0812` en
   `--target js`; no se añade un writer falso.
 - **Tests y documentación:** `tests/packages/tinta_client_request.test.ts`

@@ -1,10 +1,11 @@
 realm tinta
 
--- Puente entre el cliente HTTP/2 nativo y PenguScript (F11.B.4a).
+-- Puente entre el cliente HTTP/2 nativo y PenguScript (F11.B.4a/B.5d4).
 --
--- El shim `native/src/tinta_h2.c` usa nghttp2 1.71.0, ejecuta un solo stream
--- por llamada y guarda la respuesta en un handle opaco. Aquí solo se traducen
--- códigos estables, se copian buffers hexadecimales y se cierra el handle. La
+-- El shim `native/src/tinta_h2.c` usa nghttp2 1.71.0. B.4a ejecuta un solo
+-- stream por llamada; B.4d añade sesiones persistentes y B.5d4 el cuerpo de
+-- petición incremental con un proveedor DATA diferido. Aquí solo se traducen
+-- códigos estables, se copian buffers hexadecimales y se cierran handles. La
 -- API pública no expone punteros, `raw<T>`, `unsafe` ni `extern`.
 
 invoke "std/assert"
@@ -382,6 +383,29 @@ h2_session_submit = (session: int64_t, method: string, scheme: string, authority
   if resultado.ok == 0
     return H2SubmitResult(0, 0, HttpError(h2_error_kind(resultado.kind), h2_error_message(resultado.kind), "submit HTTP/2"))
   H2SubmitResult(resultado.handle, int::try_from(resultado.stream_id).value_or(0), none)
+
+-- F11.B.5d4: abre un stream de petición con cuerpo incremental. `declared_length`
+-- es el Content-Length ya validado (-1 para longitud desconocida). El cuerpo se
+-- entrega con `h2_session_write_stream` y se cierra con `h2_session_end_stream`.
+h2_session_submit_stream = (session: int64_t, method: string, scheme: string, authority: string, path: string, header_block: string, declared_length: int, max_header: size_t, max_body: size_t) -> H2SubmitResult
+  declarado = int64_t::try_from(declared_length).value_or(-1)
+  resultado = tinta_native::tinta_h2_client_submit_stream(session, method, #method, scheme, #scheme, authority, #authority, path, #path, header_block, #header_block, declarado, max_header, max_body)
+  if resultado.ok == 0
+    return H2SubmitResult(0, 0, HttpError(h2_error_kind(resultado.kind), h2_error_message(resultado.kind), "submit HTTP/2 con cuerpo incremental"))
+  H2SubmitResult(resultado.handle, int::try_from(resultado.stream_id).value_or(0), none)
+
+h2_session_write_stream = (session: int64_t, handle: int64_t, datos: vector<uint8_t>, timeout_ms: int) -> HttpError?
+  texto = encoding::bytes_text_raw(h2_uint8_to_bytes(datos))
+  resultado = tinta_native::tinta_h2_client_write_stream(session, handle, texto, #texto, timeout_ms)
+  if resultado.ok != 0
+    return none
+  HttpError(h2_error_kind(resultado.kind), h2_error_message(resultado.kind), "escritura HTTP/2 incremental")
+
+h2_session_end_stream = (session: int64_t, handle: int64_t, timeout_ms: int) -> HttpError?
+  resultado = tinta_native::tinta_h2_client_end_stream(session, handle, timeout_ms)
+  if resultado.ok != 0
+    return none
+  HttpError(h2_error_kind(resultado.kind), h2_error_message(resultado.kind), "END_STREAM HTTP/2")
 
 -- `response` distinto de 0 espera a las cabeceras de ese stream; 0 espera a
 -- que terminen todos los streams enviados en el lote.
