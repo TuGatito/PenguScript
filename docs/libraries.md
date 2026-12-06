@@ -30,11 +30,12 @@ parser y formateador SSE portables, cliente nativo bloqueante con
 bufferizado; F11.B.5c completado: parser y constructor `multipart/form-data`
 portables, helper de servidor y envío de formularios por el cliente nativo;
 F11.B.5d1 completado: respuesta de servidor en vivo HTTP/1.1/TLS con
-backpressure bloqueante y SSE en vivo; el streaming DATA sobre HTTP/2 queda para
-B.5d2. HTTP/3 queda para F11.B.6. WebSocket sobre HTTP/2, el streaming h2 de
-servidor, la backpressure bidireccional completa (streaming de petición), el
-reactor no bloqueante completo y el handler concurrente quedan explícitamente
-pendientes**.
+backpressure bloqueante y SSE en vivo; F11.B.5d2 completado: respuesta de
+servidor en vivo sobre HTTP/2 con DATA incremental, flow control y SSE, y
+streaming de petición trasladado a B.5d3. HTTP/3 queda para F11.B.6. WebSocket
+sobre HTTP/2, el streaming de petición del cliente, la backpressure
+bidireccional completa, el reactor no bloqueante completo y el handler
+concurrente quedan explícitamente pendientes**.
 F8 fijó la constitución
 del ecosistema: qué es una librería pura, un binding y una capa híbrida. F10.0
 clasifica las familias oficiales de la fase 10, su inclusión condicional y el
@@ -1288,8 +1289,9 @@ F11.B deberá fijar versión/checksum si introduce un binding.
 
 Estado: **F11.B.0 completado; F11.B.1.2a, F11.B.1.2b, F11.B.1.2c,
 F11.B.1.2d, F11.B.2a, F11.B.2b, F11.B.2c, F11.B.2d, F11.B.2e, F11.B.2f,
-F11.B.2g, F11.B.2h, F11.B.3a, F11.B.3b, F11.B.4a, F11.B.4b, F11.B.4c y
-F11.B.4d implementados**.
+F11.B.2g, F11.B.2h, F11.B.3a, F11.B.3b, F11.B.4a, F11.B.4b, F11.B.4c,
+F11.B.4d, F11.B.5a, F11.B.5b, F11.B.5c, F11.B.5d1 y F11.B.5d2
+implementados**.
 B.0 fija el
 contrato, la
 arquitectura,
@@ -1347,7 +1349,9 @@ secuencia; el handler no es concurrente. B.4d añade el pool de sesiones
 HTTP/2 del cliente, la multiplexación real de streams en una conexión, un
 `send_batch` bloqueante y `open_stream` HTTP/2 con flow control. El handler del
 servidor sigue siendo serializado; la concurrencia de B.4d es de streams de
-cliente, no de handlers.
+cliente, no de handlers. B.5d2 extiende `serve_stream` a HTTP/2 con DATA
+incremental, flow control, END_STREAM, RST_STREAM, GOAWAY y SSE; el cuerpo de
+la petición sigue bufferizado y el streaming de petición pasa a B.5d3.
 
 #### 10.11.1 Una sola `tinta`, ahora híbrida
 
@@ -1388,8 +1392,8 @@ ecosistema habitual (stdlib más la librería madura de facto), no una única AP
 | mTLS | `tls` con `requestCert`/`pfx` | `ssl` con `verify_mode` y cadena de cliente | `tls.Config.ClientAuth` | Certificado de cliente y CA de confianza explícitos; servidor con CA de cliente y handshake obligatorio | B.2/B.4b |
 | WebSocket | `ws`, `undici` | `websockets` | `gorilla/websocket`, `coder/websocket` | Cliente y servidor RFC 6455 | B.5 |
 | SSE | `EventSource`/lectura manual | `sseclient`, lectura manual | Lectura manual de `text/event-stream` | Parser y formateador portables, cliente bloqueante con reconexión acotada, helper de respuesta y servidor en vivo con `ResponseWriter` | B.5b/B.5d1 |
-| Streaming | `Readable`/`Writable` y `fetch` streams | `io`/async iterables | `io.Reader`/`io.Writer` | Cuerpos de respuesta de cliente y servidor por bloques; petición por bloques queda pendiente | B.2/B.5d1 |
-| Backpressure | Streams con `highWaterMark` | `asyncio` y `io` | `io.Reader`/`Writer`; el bloqueo es explícito | Escritura de servidor bloqueante con timeout, sin cola de aplicación; `WouldBlock` en cliente aún pendiente | B.5d1 |
+| Streaming | `Readable`/`Writable` y `fetch` streams | `io`/async iterables | `io.Reader`/`io.Writer` | Cuerpos de respuesta de cliente y servidor por bloques en HTTP/1.1, TLS y HTTP/2; petición por bloques queda pendiente para B.5d3 | B.2/B.5d1/B.5d2 |
+| Backpressure | Streams con `highWaterMark` | `asyncio` y `io` | `io.Reader`/`Writer`; el bloqueo es explícito | Escritura de servidor bloqueante con timeout y flow control HTTP/2 real, sin cola de aplicación; `WouldBlock` en cliente aún pendiente | B.5d1/B.5d2 |
 | Cookies | `undici`/`tough-cookie` | `http.cookiejar`, `httpx` | `net/http/cookiejar` | `Cookie`, `CookieJar` y política explícita | B.2c |
 | Redirects | `undici`/`fetch` con `redirect` | `urllib` y `httpx` | `Client.CheckRedirect` | Política configurable, límite y método preservado según 301/302/303/307/308 | B.2a |
 | Proxy | `ProxyAgent` de undici | `httpx`/`urllib` | `http.Transport.Proxy` | Proxy HTTP para `http://` y túnel `CONNECT`; `NoProxy` explícito, sin variables de entorno | B.2f/B.2g |
@@ -1438,7 +1442,7 @@ el cliente JS en un navegador—, `tinta` documenta la divergencia en
 | B.2 | Cliente HTTP/1.1 real: DNS, TCP, TLS, llhttp, redirects, cookies, proxy, pool, gzip/deflate y streaming de respuesta. B.2a entrega redirects; B.2b entrega gzip/deflate; B.2c entrega cookies; B.2d entrega el pool keep-alive de `ClientSession`; B.2e entrega streaming de respuesta; B.2f entrega proxy HTTP para `http://`; B.2g entrega `CONNECT` y TLS sobre el túnel para `https://`; B.2h adopta llhttp 9.5.0 para la línea inicial y las cabeceras de cliente y servidor; streaming de petición queda fuera de este corte | Pruebas locales de cliente, timeouts, certificados, proxy y límites; streaming de respuesta bloqueante; paridad JS documentada |
 | B.3 | Servidor HTTP/1.1: acceptor `poll`, pool acotado de workers de transporte, routing con `umbral`, límites y graceful shutdown. B.3a entrega acceptor/workers/límites/parada; B.3b entrega routing. El reactor libuv completo, el handler concurrente y el cuerpo por bloques quedan pendientes y documentados | Servidor local bajo carga, 404/405, drenaje, cancelación y ausencia de fugas; el keep-alive secuencial ya está en B.1.2d; E0812 en JS |
 | B.4 | HTTP/2 cliente y servidor con nghttp2: ALPN, multiplexación, flow control, trailers y h2c explícito. B.4a entrega el cliente de un stream; B.4b entrega TLS servidor; B.4c el servidor HTTP/2; B.4d cierra el pool/multiplexación de cliente y el streaming | Interoperabilidad con un servidor/cliente de referencia, límites de streams y pruebas de flujo; B.4d cierra sesión persistente, lote, GOAWAY, RST_STREAM, reintento idempotente y flow control de streaming |
-| B.5 | WebSocket, SSE, multipart y streaming bidireccional con backpressure. B.5a entrega WebSocket RFC 6455 cliente y servidor sobre HTTP/1.1 y TLS; B.5b entrega SSE portable y cliente nativo; B.5c entrega multipart portable, constructor y helpers de cliente/servidor; B.5d1 entrega respuesta de servidor en vivo HTTP/1.1/TLS con backpressure bloqueante y SSE en vivo; B.5d2 reserva streaming DATA sobre HTTP/2 y streaming de petición | Handshake, frames, fragmentación, cierre, límites y pruebas adversariales; B.5a cierra `ws`/`wss`, masking, ping/pong, close, UTF-8, timeout y servidor secuencial; B.5b cierra parser, formateador, cliente SSE, reconexión acotada y límites; B.5c cierra parser, constructor, límites, inyección CRLF, binario, duplicados y roundtrip C++/JS; B.5d1 cierra chunked, longitud fija, HEAD/204/304, TLS, keep-alive, desconexión, timeout, lector lento, SSE real y 501 h2 honesto |
+| B.5 | WebSocket, SSE, multipart y streaming bidireccional con backpressure. B.5a entrega WebSocket RFC 6455 cliente y servidor sobre HTTP/1.1 y TLS; B.5b entrega SSE portable y cliente nativo; B.5c entrega multipart portable, constructor y helpers de cliente/servidor; B.5d1 entrega respuesta de servidor en vivo HTTP/1.1/TLS con backpressure bloqueante y SSE en vivo; B.5d2 entrega la misma respuesta en vivo sobre HTTP/2 con DATA, flow control, HEAD/204/304, RST_STREAM, GOAWAY, timeout y SSE, y traslada el streaming de petición a B.5d3 | Handshake, frames, fragmentación, cierre, límites y pruebas adversariales; B.5a cierra `ws`/`wss`, masking, ping/pong, close, UTF-8, timeout y servidor secuencial; B.5b cierra parser, formateador, cliente SSE, reconexión acotada y límites; B.5c cierra parser, constructor, límites, inyección CRLF, binario, duplicados y roundtrip C++/JS; B.5d1 cierra chunked, longitud fija, HEAD/204/304, TLS, keep-alive, desconexión, timeout, lector lento y SSE real; B.5d2 cierra h2/h2c/TLS, DATA incremental, WINDOW_UPDATE, lector lento, RST_STREAM, GOAWAY, timeout, longitudes y SSE sobre h2 |
 | B.6 | HTTP/3 con ngtcp2 + nghttp3, Brotli/Zstd opcionales, c-ares opcional, hooks de observabilidad y puerta final | Interoperabilidad QUIC, compresión opcional, auditoría multi-upstream, benchmarks, docs y CI |
 
 No se empieza un corte si el anterior no ha cerrado su puerta. Una fase no se
@@ -1562,10 +1566,18 @@ Backpressure:
   se frena y, al vencer el plazo, la conexión se cierra con `timeout`. El único
   búfer es el del núcleo, acotado por el sistema operativo. Una desconexión se
   detecta como `closed`. No se consume memoria sin límite.
-- HTTP/2 respeta el flow control del protocolo. B.4d desactiva la actualización
-  automática de ventana y consume cada bloque cuando lo entrega al llamador;
-  `open_stream` frena al servidor si el usuario no lee. El pool no reutiliza
-  una sesión con streams a medias ni después de GOAWAY.
+- B.5d2 aplica el mismo modelo sobre HTTP/2: `tinta_h2_server_write` bloquea
+  hasta que nghttp2 entrega todos los bytes al transporte o vence el plazo.
+  Respeta la ventana remota; si el par no envía WINDOW_UPDATE, el productor se
+  frena. El proveedor DATA devuelve `NGHTTP2_ERR_DEFERRED` cuando no hay datos,
+  así que nghttp2 no acumula un cuerpo no escrito. Un RST_STREAM se devuelve
+  como `http2_stream_reset`; una desconexión, como `closed`. No se promete
+  `WouldBlock` ni un reactor no bloqueante.
+- HTTP/2 respeta el flow control del protocolo en cliente y servidor. B.4d
+  desactiva la actualización automática de ventana en el cliente y consume cada
+  bloque cuando lo entrega al llamador; `open_stream` frena al servidor si el
+  usuario no lee. El pool no reutiliza una sesión con streams a medias ni
+  después de GOAWAY.
 - `shutdown` pasa por `Running → Draining → Stopped`: deja de aceptar, termina
   las peticiones en curso, vence el plazo y cierra. Es idempotente.
 
@@ -2879,8 +2891,9 @@ HTTP/2, HTTP/3 ni backpressure bidireccional; eso queda en B.5d/B.6.
 #### 10.11.31 F11.B.5d1 — respuesta de servidor en vivo y SSE real
 
 B.5d1 añade escritura incremental de respuestas al servidor HTTP/1.1/TLS y un
-camino SSE real. No añade streaming DATA sobre HTTP/2 ni streaming de petición;
-esos son B.5d2. No hay callback C hacia closures: el handler es una
+camino SSE real. No añade streaming DATA sobre HTTP/2 ni streaming de petición:
+el primero llega en B.5d2 (10.11.32) y el segundo se traslada a B.5d3. No hay
+callback C hacia closures: el handler es una
 `function<(Request, ResponseWriter) -> ResponseWriter>` que el despachador
 serializado llama y cuyo resultado vuelve a usar para terminar la respuesta.
 
@@ -2925,10 +2938,10 @@ serializado llama y cuyo resultado vuelve a usar para terminar la respuesta.
   `write_sse_event` y `write_sse_comment` formatean y escriben sin bufferizar
   el cuerpo. El servidor en vivo se valida con el `EventStream` de B.5b por
   HTTP/1.1 y TLS, además de sockets crudos para framing y desconexión.
-- **HTTP/2:** no se finge streaming. `serve_stream` sobre un stream h2 responde
-  501 con un cuerpo estable `HTTP2_UNSUPPORTED` y cierra la conexión; el
-  servidor h2 bufferizado de B.4c sigue intacto. El streaming DATA con
-  flow control, WINDOW_UPDATE, END_STREAM y RST_STREAM queda para B.5d2.
+- **HTTP/2 (histórico en B.5d1):** en B.5d1 no se fingía streaming: un stream
+  h2 recibía 501 con un cuerpo estable `HTTP2_UNSUPPORTED` y la conexión se
+  cerraba. B.5d2 sustituye ese 501 por HEADERS y DATA incrementales; el
+  servidor h2 bufferizado de B.4c sigue intacto para `serve_until`.
 - **JavaScript:** las APIs de servidor siguen siendo solo C++ y responden
   `E0812`; no se añade un `ResponseWriter` falso. El parser/formateador SSE y
   el núcleo portable conservan su paridad C++/JS.
@@ -2941,6 +2954,70 @@ serializado llama y cuyo resultado vuelve a usar para terminar la respuesta.
   `pengu bindgen --check`, `pengu test .`, `pengu fmt --check` y la suite
   completa cierran la puerta. `examples/server_stream.pengu` y
   `benchmarks/server_stream_bench.pengu` no publican cifras universales.
+
+#### 10.11.32 F11.B.5d2 — respuesta de servidor en vivo sobre HTTP/2
+
+B.5d2 completa la mitad de servidor del streaming pendiente: el mismo
+`serve_stream_until`/`serve_stream` y el mismo `ResponseWriter` funcionan sobre
+HTTP/2 (h2c de conocimiento previo y TLS con ALPN `h2`) además de HTTP/1.1/TLS.
+El streaming de petición del cliente se traslada explícitamente a B.5d3; no se
+publica un stub ni se finge una API.
+
+- **Referencias:** se contrastó RFC 9113 (junio de 2022) §4.1/§4.2 (formato y
+  `SETTINGS_MAX_FRAME_SIZE`, mínimo 16 384 octetos), §5.1 (estados de stream y
+  END_STREAM), §5.2 (flow control), §6.1 (DATA y flags), §6.4 (RST_STREAM),
+  §6.8 (GOAWAY) y §6.9 (WINDOW_UPDATE). El comportamiento del proveedor se
+  verificó en la cabecera vendorizada de nghttp2 1.71.0:
+  `NGHTTP2_ERR_DEFERRED` + `nghttp2_session_resume_data` para no acumular
+  DATA, `NGHTTP2_DATA_FLAG_EOF`/`NO_END_STREAM` para trailers y
+  `nghttp2_session_get_stream_local_close` para saber que END_STREAM salió. No
+  se consultó Context7 para una API nueva: el shim ya fija nghttp2 1.71.0 y la
+  verificación se hizo contra su cabecera vendorizada.
+- **API:** `ResponseWriter` conserva su superficie. `serve_stream` detecta un
+  stream h2 y entrega `response_writer_h2(sesión, stream_id, config, HEAD,
+  keep_alive)`; el handler no ve handles nativos. El nativo añade
+  `tinta_h2_server_begin`, `tinta_h2_server_write` y `tinta_h2_server_end`.
+  `serve_until` (respuesta bufferizada) no cambia.
+- **Framing h2:** `start`/la primera escritura envían HEADERS con `:status` y
+  las cabeceras validadas; `Content-Length` se declara una sola vez y
+  `finish` exige que el total coincida. Sin longitud, el cuerpo es DATA hasta
+  END_STREAM. `HEAD`, `204` y `304` no abren DATA y mandan END_STREAM en
+  HEADERS; `HEAD` conserva el `Content-Length` declarado. `Transfer-Encoding`
+  y `Connection` se rechazan o eliminan: no existen en HTTP/2. Los trailers
+  nativos están soportados por el shim (`NO_END_STREAM` + `nghttp2_submit_trailer`),
+  pero la API de `ResponseWriter` de este corte no los expone.
+- **Backpressure:** `tinta_h2_server_write` copia solo los bytes que caben en
+  la llamada al proveedor y vacía la salida; si la ventana remota se agota,
+  lee frames (WINDOW_UPDATE, PING, RST_STREAM, GOAWAY) hasta avanzar o vencer
+  `ServerConfig.timeout_ms`. El proveedor devuelve `NGHTTP2_ERR_DEFERRED` cuando
+  el productor no ha escrito nada, de modo que nghttp2 no guarda un cuerpo
+  futuro. No hay cola de aplicación. Un RST_STREAM se reporta como
+  `http2_stream_reset`; una desconexión, como `closed`; un plazo vencido, como
+  `timeout`; el despachador cierra la conexión en los tres casos.
+- **Ciclo de vida:** la sesión h2 vuelve al worker con `SERVER_FLAG_H2_RESUME`
+  tras cada respuesta completa. Un stream cerrado por el par se descuenta de
+  `context->delivered`; una operación de escritura en curso conserva su puntero
+  y libera el stream al terminar, sin use-after-free. GOAWAY del cliente no
+  interrumpe el stream ya abierto; GOAWAY del servidor se envía al agotar
+  `max_requests`, al drenar o cuando `keep_alive` no aplica.
+- **SSE en vivo:** `start_sse`, `write_sse_event` y `write_sse_comment` usan el
+  mismo camino DATA; el evento y los comentarios salen sin bufferizar. Se
+  prueba con un cliente `node:http2` real, no solo con sockets.
+- **JavaScript:** el servidor y `ResponseWriter` siguen siendo solo C++ y
+  responden `E0812`. No se añade paridad falsa; el parser/formateador SSE y el
+  núcleo portable no cambian.
+- **Cierre de B.5d2:** `tests/packages/tinta_server_stream.test.ts` cubre h2c y
+  TLS ALPN `h2`, DATA incremental con marcas de tiempo, longitud fija,
+  HEAD/204/304, reutilización de sesión, SSE, lector lento que frena al
+  productor, desconexión, RST_STREAM, GOAWAY, timeout de escritura y
+  longitudes incorrectas sin truncación silenciosa; `pengu test .`,
+  `pengu audit`, `pengu bindgen --check`, `pengu fmt --check`, la compilación
+  nativa `-Wall -Wextra -Werror` y la suite completa cierran la puerta.
+  `examples/server_stream.pengu` y `benchmarks/server_stream_bench.pengu`
+  admiten `h2c` sin publicar cifras universales.
+- **Pendiente (B.5d3):** streaming de cuerpo de petición del cliente sobre
+  HTTP/1.1 chunked y HTTP/2 DATA, con backpressure, timeouts, política de
+  redirect/retry sin replay silencioso y proxy/CONNECT explícitos.
 
 ## 11. Roadmap
 

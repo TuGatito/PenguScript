@@ -35,10 +35,13 @@ nativo nuevo: parser, constructor y helpers de `Request` son PenguScript puro y
 se ejecutan en C++ y JavaScript; el transporte sigue siendo el existente.
 F11.B.5d1 añade respuesta de servidor en vivo HTTP/1.1/TLS sin código nativo
 nuevo: `ResponseWriter` usa `tinta_server_write` (que ya bloquea con timeout y
-detecta `EPIPE`/`ECONNRESET`) y el framing chunked/fijo vive en PenguScript. El
-shim no gana funciones ni upstreams. El streaming DATA sobre HTTP/2 sigue
-pendiente para B.5d2 y responde 501 explícito; el reactor libuv completo,
-WebSocket sobre HTTP/2 y el streaming de petición siguen pendientes.**
+detecta `EPIPE`/`ECONNRESET`) y el framing chunked/fijo vive en PenguScript.
+F11.B.5d2 añade streaming de respuesta sobre HTTP/2 en el shim nghttp2
+existente: `tinta_h2_server_begin`, `tinta_h2_server_write` y
+`tinta_h2_server_end` envían HEADERS y DATA con flow control real, sin upstream
+nuevo, y regeneran `tinta_h2.d.pengu`. El streaming de petición del cliente se
+traslada a B.5d3; el reactor libuv completo y WebSocket sobre HTTP/2 siguen
+pendientes.**
 Este documento define qué debe demostrar un binding de PenguScript antes de
 considerarse confiable. No sustituye a `docs/ffi.md`, que explica la mecánica
 de `.d.pengu`, `pengu bindgen` y el codegen; aquí se fija qué se puede
@@ -352,11 +355,13 @@ oficial de nghttp2 espera un `config.h` generado; `third_party/nghttp2/nghttp2_p
 es un envoltorio de build de este paquete que declara las funciones POSIX de
 red que ese `config.h` habría activado, sin modificar las fuentes de `lib/`.
 `licenses/nghttp2.txt`, `COPYING` y `NOTICE` conservan la atribución. F11.B.5d1
-no añade funciones al shim: la escritura incremental usa
+no añade funciones al shim: la escritura incremental HTTP/1.1 usa
 `tinta_server_write` con el handle de la conexión y el estado/framing se
-mantiene en PenguScript. Por eso no hay `.d.pengu` nuevo que auditar y el shim
-sigue compilando con `-Wall -Wextra -Werror`; el streaming h2 no se simula y
-queda para B.5d2. La API
+mantiene en PenguScript. F11.B.5d2 sí amplía `tinta_h2.h` con el proveedor DATA
+diferido y las tres operaciones de respuesta por bloques; `tinta_h2.d.pengu`
+se regenera con `pengu bindgen` y su SHA-256 se actualiza en
+`[binding.generated]`. El shim compila con `-Wall -Wextra -Werror`; el
+streaming h2 se ejecuta contra nghttp2 y no se simula. La API
 pública no expone punteros, `raw<T>`, `unsafe` ni `extern`; el handle de
 respuesta se valida por generación y se libera con `tinta_h2_close`.
 

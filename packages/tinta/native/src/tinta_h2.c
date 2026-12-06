@@ -1,12 +1,15 @@
 /* SPDX-License-Identifier: MIT */
 
 /*
- * tinta_h2.c — cliente HTTP/2 bloqueante sobre nghttp2 1.71.0.
+ * tinta_h2.c — cliente y servidor HTTP/2 bloqueantes sobre nghttp2 1.71.0.
  *
- * Una petición ocupa exactamente un stream. El transporte TCP o TLS ya está
- * abierto por `tinta_tcp.c`/`tinta_tls.c`; este shim solo mueve frames y
- * conserva la respuesta en un registro con generación. No hay multiplexación
- * entre llamadas, event loop persistente ni servidor HTTP/2.
+ * El cliente conserva respuestas en un registro con generación y, desde
+ * B.4d, mantiene sesiones persistentes multiplexadas. El servidor (B.4c)
+ * asocia una sesión nghttp2 a cada conexión aceptada y entrega los streams en
+ * secuencia; desde B.5d2 la respuesta puede escribirse por bloques con flow
+ * control real. El transporte TCP o TLS ya está abierto por
+ * `tinta_tcp.c`/`tinta_tls.c`; este shim solo mueve frames y no esconde
+ * punteros nativos.
  *
  * Es código nativo: no promete seguridad sobre nghttp2 ni sobre el transporte.
  * Los límites, el plazo y el cierre se aplican aquí; el llamador sigue siendo
@@ -2379,6 +2382,23 @@ typedef struct h2s_stream {
   int has_length;
   int length_invalid;
   size_t declared_length;
+  /* F11.B.5d2: respuesta por bloques. */
+  int streaming;
+  int response_started;
+  int response_eof;
+  int response_done;
+  int response_deferred;
+  int has_response_length;
+  size_t response_length;
+  size_t response_written;
+  const unsigned char *write_ptr;
+  size_t write_len;
+  size_t write_off;
+  int response_has_trailers;
+  int trailer_submitted;
+  int peer_closed;
+  int peer_rst;
+  int active_op;
   struct h2s_stream *next;
 } h2s_stream;
 
@@ -2819,19 +2839,30 @@ static int h2s_on_frame_recv(nghttp2_session *session,
   return 0;
 }
 
+static void h2s_stream_end_op(h2s_stream *stream) {
+  if (stream == NULL) return;
+  if (stream->active_op > 0) stream->active_op -= 1;
+  if (stream->active_op == 0 && stream->peer_closed) {
+    h2s_stream_release(stream);
+  }
+}
+
 static int h2s_on_stream_close(nghttp2_session *session, int32_t stream_id,
                                uint32_t error_code, void *user_data) {
   h2s_session *context = (h2s_session *)user_data;
   h2s_stream **link = &context->streams;
   h2s_stream *stream;
   (void)session;
-  (void)error_code;
   while (*link != NULL) {
     if ((*link)->id == stream_id) {
       stream = *link;
       *link = stream->next;
       if (context->delivered == stream_id) context->delivered = 0;
-      h2s_stream_release(stream);
+      stream->peer_closed = 1;
+      if (error_code != NGHTTP2_NO_ERROR) stream->peer_rst = 1;
+      /* Una operación de escritura en curso conserva el puntero; se libera al
+       * terminar para no dejar dangling pointers en el proveedor. */
+      if (stream->active_op == 0) h2s_stream_release(stream);
       break;
     }
     link = &(*link)->next;
@@ -2953,6 +2984,170 @@ static int h2s_flush_response_locked(h2s_session *context, int32_t stream_id,
       }
     }
   }
+}
+
+/* F11.B.5d2: el proveedor de DATA solo copia lo que el llamador entregó en la
+ * escritura en curso. Si no hay datos y el cuerpo no terminó, se marca
+ * diferido: nghttp2 no acumula nada y el productor queda frenado hasta el
+ * siguiente `tinta_h2_server_write`. */
+static nghttp2_ssize h2s_stream_response_read(nghttp2_session *session,
+                                              int32_t stream_id, uint8_t *buf,
+                                              size_t length,
+                                              uint32_t *data_flags,
+                                              nghttp2_data_source *source,
+                                              void *user_data) {
+  h2s_stream *stream = (h2s_stream *)source->ptr;
+  size_t left;
+  size_t take;
+  (void)session;
+  (void)stream_id;
+  (void)user_data;
+  if (stream == NULL) return NGHTTP2_ERR_CALLBACK_FAILURE;
+  if (stream->peer_closed) return NGHTTP2_ERR_DEFERRED;
+  left = stream->write_len - stream->write_off;
+  take = left < length ? left : length;
+  if (take > 0) {
+    memcpy(buf, stream->write_ptr + stream->write_off, take);
+    stream->write_off += take;
+    left -= take;
+  }
+  if (left == 0 && stream->response_eof) {
+    *data_flags |= NGHTTP2_DATA_FLAG_EOF;
+    if (stream->response_has_trailers) {
+      *data_flags |= NGHTTP2_DATA_FLAG_NO_END_STREAM;
+    }
+    return (nghttp2_ssize)take;
+  }
+  if (take == 0) {
+    stream->response_deferred = 1;
+    return NGHTTP2_ERR_DEFERRED;
+  }
+  return (nghttp2_ssize)take;
+}
+
+/* Lee y procesa exactamente un bloque del transporte, sin tocar la ventana de
+ * recepción. Los WINDOW_UPDATE del par se aplican al avanzar la sesión. */
+static int h2s_recv_frames_locked(h2s_session *context, long long deadline) {
+  unsigned char input[TINTA_H2_READ_CHUNK];
+  size_t got = 0;
+  int eof = 0;
+  int kind = TINTA_H2_OK;
+  int remaining = remaining_ms(deadline);
+
+  if (remaining <= 0) return TINTA_H2_TIMEOUT;
+  if (!h2s_read_transport(context, input, sizeof(input), remaining, &got, &eof,
+                          &kind)) {
+    return kind;
+  }
+  if (got == 0 && eof) return TINTA_H2_CLOSED;
+  if (got > 0) {
+    size_t offset = 0;
+    while (offset < got) {
+      nghttp2_ssize used = nghttp2_session_mem_recv2(
+          context->session, input + offset, got - offset);
+      if (used <= 0) return TINTA_H2_PROTOCOL;
+      offset += (size_t)used;
+    }
+    h2s_submit_failed(context);
+  }
+  return TINTA_H2_OK;
+}
+
+static int h2s_stream_resume_locked(h2s_session *context, h2s_stream *stream) {
+  if (!stream->response_deferred) return TINTA_H2_OK;
+  stream->response_deferred = 0;
+  if (nghttp2_session_resume_data(context->session, stream->id) != 0) {
+    return TINTA_H2_PROTOCOL;
+  }
+  return TINTA_H2_OK;
+}
+
+/* Escritura bloqueante con flow control: el bucle vacía la salida y, si aún
+ * quedan bytes del llamador, lee frames hasta que el par abra ventana, cierre
+ * el stream o venza el plazo. No hay búfer de aplicación. */
+static int h2s_stream_write_locked(h2s_session *context, h2s_stream *stream,
+                                   const unsigned char *data, size_t len,
+                                   long long deadline) {
+  int result = TINTA_H2_OK;
+
+  stream->write_ptr = data;
+  stream->write_len = len;
+  stream->write_off = 0;
+  stream->active_op += 1;
+  result = h2s_stream_resume_locked(context, stream);
+  while (result == TINTA_H2_OK) {
+    int kind = h2s_flush_locked(context, deadline);
+    if (kind != TINTA_H2_OK) {
+      result = kind;
+      break;
+    }
+    if (stream->peer_rst) {
+      result = TINTA_H2_STREAM_RESET;
+      break;
+    }
+    if (stream->peer_closed) {
+      result = stream->write_off == stream->write_len ? TINTA_H2_OK
+                                                      : TINTA_H2_CLOSED;
+      break;
+    }
+    if (stream->write_off >= stream->write_len) break;
+    kind = h2s_recv_frames_locked(context, deadline);
+    if (kind != TINTA_H2_OK) {
+      result = kind;
+      break;
+    }
+    kind = h2s_stream_resume_locked(context, stream);
+    if (kind != TINTA_H2_OK) {
+      result = kind;
+      break;
+    }
+  }
+  stream->write_ptr = NULL;
+  stream->write_len = 0;
+  stream->write_off = 0;
+  h2s_stream_end_op(stream);
+  return result;
+}
+
+/* Marca EOF y vacía hasta que END_STREAM salga o el stream se cierre. Los
+ * trailers ya se enviaron desde `end`; aquí solo se recuerda al proveedor que
+ * no debe poner END_STREAM en el último DATA. */
+static int h2s_stream_end_locked(h2s_session *context, h2s_stream *stream,
+                                 long long deadline) {
+  int result = TINTA_H2_OK;
+
+  stream->active_op += 1;
+  stream->response_eof = 1;
+  result = h2s_stream_resume_locked(context, stream);
+  while (result == TINTA_H2_OK) {
+    int kind = h2s_flush_locked(context, deadline);
+    if (kind != TINTA_H2_OK) {
+      result = kind;
+      break;
+    }
+    if (stream->peer_rst) {
+      result = TINTA_H2_STREAM_RESET;
+      break;
+    }
+    if (stream->peer_closed ||
+        nghttp2_session_get_stream_local_close(context->session, stream->id) !=
+            0) {
+      result = TINTA_H2_OK;
+      break;
+    }
+    kind = h2s_recv_frames_locked(context, deadline);
+    if (kind != TINTA_H2_OK) {
+      result = kind;
+      break;
+    }
+    kind = h2s_stream_resume_locked(context, stream);
+    if (kind != TINTA_H2_OK) {
+      result = kind;
+      break;
+    }
+  }
+  h2s_stream_end_op(stream);
+  return result;
 }
 
 static int h2s_find_ready(h2s_session *context, h2s_stream **out) {
@@ -3418,6 +3613,249 @@ static int h2s_parse_nv_block(const char *block, size_t length, int trailers,
     position = end + 1;
   }
   return 1;
+}
+
+tinta_h2_status tinta_h2_server_begin(int64_t handle, int32_t stream_id,
+                                     int status, const char *headers,
+                                     size_t headers_len,
+                                     int64_t declared_length, int send_body,
+                                     int timeout_ms) {
+  tinta_h2_status result;
+  h2s_session *context;
+  h2s_stream *stream;
+  h2_nv_list list;
+  nghttp2_data_provider2 provider;
+  nghttp2_data_provider2 *provider_ptr = NULL;
+  char content_length[32];
+  int length;
+  int rv;
+  long long deadline;
+  int kind;
+
+  memset(&list, 0, sizeof(list));
+  memset(&provider, 0, sizeof(provider));
+  context = h2s_acquire(handle);
+  if (context == NULL) return status_error(TINTA_H2_CLOSED);
+  if (stream_id <= 0 || status < 200 || status > 599 ||
+      (headers_len > 0 && headers == NULL) || declared_length < -1 ||
+      (declared_length >= 0 && (uint64_t)declared_length > (uint64_t)SIZE_MAX) ||
+      (send_body != 0 && send_body != 1) || timeout_ms <= 0 ||
+      timeout_ms > TINTA_H2_MAX_TIMEOUT) {
+    h2s_release(context);
+    return status_error(TINTA_H2_INVALID_ARGUMENT);
+  }
+  deadline = monotonic_ms() + (long long)timeout_ms;
+  pthread_mutex_lock(&context->lock);
+  stream = h2s_find_stream(context, stream_id);
+  if (context->closing || stream == NULL || !stream->delivered ||
+      stream->responded || stream->failed) {
+    pthread_mutex_unlock(&context->lock);
+    h2s_release(context);
+    return status_error(stream != NULL && stream->failed
+                            ? TINTA_H2_STREAM_RESET
+                            : TINTA_H2_CLOSED);
+  }
+  {
+    char status_text[4];
+    snprintf(status_text, sizeof(status_text), "%d", status);
+    if (!add_pseudo(&list, ":status", status_text, 3)) {
+      free_nv_list(&list);
+      pthread_mutex_unlock(&context->lock);
+      h2s_release(context);
+      return status_error(TINTA_H2_BACKEND_FAILURE);
+    }
+  }
+  if (!h2s_parse_nv_block(headers, headers_len, 0, &list)) {
+    free_nv_list(&list);
+    pthread_mutex_unlock(&context->lock);
+    h2s_release(context);
+    return status_error(TINTA_H2_INVALID_HEADER);
+  }
+  if (declared_length >= 0) {
+    length = snprintf(content_length, sizeof(content_length), "%lld",
+                      (long long)declared_length);
+    if (length <= 0 ||
+        !nv_push(&list, "content-length", strlen("content-length"),
+                 content_length, (size_t)length)) {
+      free_nv_list(&list);
+      pthread_mutex_unlock(&context->lock);
+      h2s_release(context);
+      return status_error(TINTA_H2_BACKEND_FAILURE);
+    }
+  }
+  stream->streaming = 1;
+  stream->response_started = 1;
+  stream->has_response_length = declared_length >= 0;
+  stream->response_length =
+      declared_length >= 0 ? (size_t)declared_length : 0;
+  stream->response_written = 0;
+  stream->response_eof = 0;
+  stream->response_done = 0;
+  stream->peer_closed = 0;
+  stream->peer_rst = 0;
+  /* Mantiene vivo el stream aunque el par lo cierre durante el primer flush;
+   * sin esto, `send_body == 0` podría liberarlo y el `end_op` leería memoria
+   * liberada. */
+  stream->active_op += 1;
+  if (send_body != 0 && declared_length != 0) {
+    provider.source.ptr = stream;
+    provider.read_callback = h2s_stream_response_read;
+    provider_ptr = &provider;
+    stream->response_deferred = 0;
+  } else {
+    stream->response_done = 1;
+  }
+  rv = nghttp2_submit_response2(context->session, stream_id, list.items,
+                                list.count, provider_ptr);
+  free_nv_list(&list);
+  if (rv != 0) {
+    stream->active_op -= 1;
+    stream->response_deferred = 0;
+    pthread_mutex_unlock(&context->lock);
+    h2s_release(context);
+    return status_error(TINTA_H2_PROTOCOL);
+  }
+  stream->responded = 1;
+  context->delivered = 0;
+  kind = h2s_flush_locked(context, deadline);
+  h2s_stream_end_op(stream);
+  pthread_mutex_unlock(&context->lock);
+  h2s_release(context);
+  if (kind != TINTA_H2_OK) return status_error(kind);
+  result.ok = 1;
+  result.kind = TINTA_H2_OK;
+  result.needed = 0;
+  return result;
+}
+
+tinta_h2_status tinta_h2_server_write(int64_t handle, int32_t stream_id,
+                                      const char *body, size_t body_len,
+                                      int timeout_ms) {
+  tinta_h2_status result;
+  h2s_session *context;
+  h2s_stream *stream;
+  long long deadline;
+  int kind;
+
+  context = h2s_acquire(handle);
+  if (context == NULL) return status_error(TINTA_H2_CLOSED);
+  if (stream_id <= 0 || (body_len > 0 && body == NULL) ||
+      body_len > TINTA_H2_MAX_IO || timeout_ms <= 0 ||
+      timeout_ms > TINTA_H2_MAX_TIMEOUT) {
+    h2s_release(context);
+    return status_error(TINTA_H2_INVALID_ARGUMENT);
+  }
+  if (body_len == 0) {
+    h2s_release(context);
+    result.ok = 1;
+    result.kind = TINTA_H2_OK;
+    result.needed = 0;
+    return result;
+  }
+  deadline = monotonic_ms() + (long long)timeout_ms;
+  pthread_mutex_lock(&context->lock);
+  stream = h2s_find_stream(context, stream_id);
+  if (context->closing || stream == NULL || !stream->response_started ||
+      stream->response_eof || stream->response_done || stream->peer_closed) {
+    pthread_mutex_unlock(&context->lock);
+    h2s_release(context);
+    return status_error(stream != NULL && stream->peer_rst
+                            ? TINTA_H2_STREAM_RESET
+                            : TINTA_H2_CLOSED);
+  }
+  if (stream->has_response_length &&
+      stream->response_written + body_len > stream->response_length) {
+    pthread_mutex_unlock(&context->lock);
+    h2s_release(context);
+    return status_error(TINTA_H2_INVALID_ARGUMENT);
+  }
+  stream->response_written += body_len;
+  kind = h2s_stream_write_locked(context, stream, (const unsigned char *)body,
+                                 body_len, deadline);
+  pthread_mutex_unlock(&context->lock);
+  h2s_release(context);
+  if (kind != TINTA_H2_OK) return status_error(kind);
+  result.ok = 1;
+  result.kind = TINTA_H2_OK;
+  result.needed = 0;
+  return result;
+}
+
+tinta_h2_status tinta_h2_server_end(int64_t handle, int32_t stream_id,
+                                    const char *trailers,
+                                    size_t trailers_len, int timeout_ms) {
+  tinta_h2_status result;
+  h2s_session *context;
+  h2s_stream *stream;
+  h2_nv_list trailer_list;
+  long long deadline;
+  int kind;
+
+  memset(&trailer_list, 0, sizeof(trailer_list));
+  context = h2s_acquire(handle);
+  if (context == NULL) return status_error(TINTA_H2_CLOSED);
+  if (stream_id <= 0 || (trailers_len > 0 && trailers == NULL) ||
+      timeout_ms <= 0 || timeout_ms > TINTA_H2_MAX_TIMEOUT) {
+    h2s_release(context);
+    return status_error(TINTA_H2_INVALID_ARGUMENT);
+  }
+  deadline = monotonic_ms() + (long long)timeout_ms;
+  pthread_mutex_lock(&context->lock);
+  stream = h2s_find_stream(context, stream_id);
+  if (context->closing || stream == NULL) {
+    pthread_mutex_unlock(&context->lock);
+    h2s_release(context);
+    return status_error(TINTA_H2_CLOSED);
+  }
+  if (stream->response_done) {
+    pthread_mutex_unlock(&context->lock);
+    h2s_release(context);
+    result.ok = 1;
+    result.kind = TINTA_H2_OK;
+    result.needed = 0;
+    return result;
+  }
+  if (!stream->response_started || stream->response_eof ||
+      stream->peer_closed) {
+    pthread_mutex_unlock(&context->lock);
+    h2s_release(context);
+    return status_error(stream->peer_rst ? TINTA_H2_STREAM_RESET
+                                         : TINTA_H2_CLOSED);
+  }
+  if (stream->has_response_length &&
+      stream->response_written != stream->response_length) {
+    pthread_mutex_unlock(&context->lock);
+    h2s_release(context);
+    return status_error(TINTA_H2_INVALID_ARGUMENT);
+  }
+  if (trailers_len > 0 &&
+      !h2s_parse_nv_block(trailers, trailers_len, 1, &trailer_list)) {
+    free_nv_list(&trailer_list);
+    pthread_mutex_unlock(&context->lock);
+    h2s_release(context);
+    return status_error(TINTA_H2_INVALID_HEADER);
+  }
+  if (trailer_list.count > 0) {
+    if (nghttp2_submit_trailer(context->session, stream_id, trailer_list.items,
+                               trailer_list.count) != 0) {
+      free_nv_list(&trailer_list);
+      pthread_mutex_unlock(&context->lock);
+      h2s_release(context);
+      return status_error(TINTA_H2_PROTOCOL);
+    }
+    stream->response_has_trailers = 1;
+    stream->trailer_submitted = 1;
+  }
+  stream->response_done = 1;
+  kind = h2s_stream_end_locked(context, stream, deadline);
+  free_nv_list(&trailer_list);
+  pthread_mutex_unlock(&context->lock);
+  h2s_release(context);
+  if (kind != TINTA_H2_OK) return status_error(kind);
+  result.ok = 1;
+  result.kind = TINTA_H2_OK;
+  result.needed = 0;
+  return result;
 }
 
 struct h2s_response_source {

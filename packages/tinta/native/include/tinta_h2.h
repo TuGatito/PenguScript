@@ -36,6 +36,9 @@ extern "C" {
 /* F11.B.4d: sesión de cliente persistente con multiplexación. */
 #define TINTA_H2_CLIENT_SESSION_ENABLED 1
 
+/* F11.B.5d2: respuesta de servidor por bloques sobre HTTP/2. */
+#define TINTA_H2_SERVER_STREAMING_ENABLED 1
+
 typedef struct tinta_h2_result {
   int ok;
   int kind;
@@ -311,6 +314,41 @@ tinta_h2_status tinta_h2_server_respond(
 
 /* Envía GOAWAY de parada ordenada y vacía la salida pendiente. */
 tinta_h2_status tinta_h2_server_goaway(int64_t session, int timeout_ms);
+
+/*
+ * F11.B.5d2: responde por bloques.
+ *
+ * `tinta_h2_server_begin` envía HEADERS y, si `send_body` es distinto de cero
+ * y la longitud no es cero, deja abierto un DATA provider que no produce nada
+ * hasta que el llamador escriba. `declared_length` es el Content-Length ya
+ * validado por el llamador; -1 significa longitud desconocida. Con `send_body`
+ * en cero (HEAD, 204, 304) se envía END_STREAM en HEADERS y no se admite
+ * escritura. El proveedor se marca diferido cuando no hay datos, así que no se
+ * acumula nada en nghttp2 ni en una cola de aplicación.
+ *
+ * `tinta_h2_server_write` bloquea hasta entregar todos los bytes al transporte
+ * o agotar `timeout_ms`. Respeta la ventana remota: si el par no lee, lee
+ * WINDOW_UPDATE/otros frames hasta que avance o venza el plazo. Un
+ * RST_STREAM del par devuelve `TINTA_H2_STREAM_RESET`; una desconexión,
+ * `TINTA_H2_CLOSED`; un plazo vencido, `TINTA_H2_TIMEOUT`.
+ *
+ * `tinta_h2_server_end` marca el final del cuerpo, envía los trailers
+ * opcionales y vacía la salida hasta el cierre del stream o el plazo. Es
+ * idempotente solo en el sentido de que un segundo `end` devuelve error; el
+ * llamador no debe repetirlo.
+ */
+tinta_h2_status tinta_h2_server_begin(
+    int64_t session, int32_t stream_id, int status, const char *headers,
+    size_t headers_len, int64_t declared_length, int send_body,
+    int timeout_ms);
+
+tinta_h2_status tinta_h2_server_write(int64_t session, int32_t stream_id,
+                                      const char *body, size_t body_len,
+                                      int timeout_ms);
+
+tinta_h2_status tinta_h2_server_end(int64_t session, int32_t stream_id,
+                                    const char *trailers, size_t trailers_len,
+                                    int timeout_ms);
 
 /*
  * Marca la sesión de una conexión como cerrada por el shim de transporte.

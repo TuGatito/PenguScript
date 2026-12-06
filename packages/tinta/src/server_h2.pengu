@@ -7,7 +7,9 @@ realm tinta
 -- petición completa al despachador serializado; el despachador ejecuta el
 -- handler y responde antes de devolver la conexión al trabajador. Los streams
 -- de una misma conexión se atienden en secuencia: no se finge concurrencia de
--- handlers. El cuerpo completo se bufferiza con los límites del servidor.
+-- handlers. El cuerpo de la petición se bufferiza con los límites del
+-- servidor; la respuesta puede escribirse por bloques (F11.B.5d2) sin
+-- bufferizar el cuerpo completo.
 
 invoke "std/assert"
 invoke "std/encoding"
@@ -448,6 +450,34 @@ server_h2_respond = (session: int64_t, stream_id: int32_t, metodo: Method, respu
 
 server_h2_goaway = (session: int64_t, timeout_ms: int) -> HttpError?
   resultado = tinta_native::tinta_h2_server_goaway(session, timeout_ms)
+  if resultado.ok == 0
+    return server_h2_error(resultado.kind)
+  none
+
+-- F11.B.5d2: respuesta por bloques sobre la sesión h2. `declared` es -1 para
+-- longitud desconocida; en otro caso el nativo añade `content-length` y valida
+-- que el total coincida. `send_body` en falso cubre HEAD, 204 y 304: HEADERS
+-- sale con END_STREAM y no se admite escritura.
+server_h2_begin = (session: int64_t, stream_id: int32_t, status: int, cabeceras: Headers, declared: int, send_body: bool, timeout_ms: int) -> HttpError?
+  bloque = server_h2_header_block(cabeceras)
+  declarado = int64_t::try_from(declared).value_or(-1)
+  mut bandera = 0
+  if send_body
+    bandera = 1
+  resultado = tinta_native::tinta_h2_server_begin(session, stream_id, status, bloque, #bloque, declarado, bandera, timeout_ms)
+  if resultado.ok == 0
+    return server_h2_error(resultado.kind)
+  none
+
+server_h2_write = (session: int64_t, stream_id: int32_t, datos: vector<uint8_t>, timeout_ms: int) -> HttpError?
+  texto = encoding::bytes_text_raw(server_uint8_to_byte_vector(datos))
+  resultado = tinta_native::tinta_h2_server_write(session, stream_id, texto, #texto, timeout_ms)
+  if resultado.ok == 0
+    return server_h2_error(resultado.kind)
+  none
+
+server_h2_end = (session: int64_t, stream_id: int32_t, trailers: string, timeout_ms: int) -> HttpError?
+  resultado = tinta_native::tinta_h2_server_end(session, stream_id, trailers, #trailers, timeout_ms)
   if resultado.ok == 0
     return server_h2_error(resultado.kind)
   none

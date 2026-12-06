@@ -4,6 +4,43 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 11.B.5d2: streaming de servidor sobre HTTP/2 en `tinta`
+
+- **Respuesta h2 incremental:** `serve_stream_until`/`serve_stream` y el mismo
+  `ResponseWriter` funcionan sobre HTTP/2 sin cambiar la API del handler. El
+  primer `start`/`write` envía HEADERS; cada `write` se entrega como DATA con
+  el flow control de nghttp2 y `finish` emite END_STREAM. `Content-Length` se
+  valida una sola vez; sin longitud no hay cuerpo bufferizado. `HEAD`, `204` y
+  `304` no abren DATA y mandan END_STREAM en HEADERS; `HEAD` conserva el
+  `Content-Length` declarado. `Transfer-Encoding` y `Connection` se rechazan o
+  eliminan.
+- **Flow control y backpressure:** `tinta_h2_server_begin`,
+  `tinta_h2_server_write` y `tinta_h2_server_end` usan un proveedor DATA
+  diferido (`NGHTTP2_ERR_DEFERRED`/`resume_data`): si el productor no escribe,
+  nghttp2 no acumula cuerpo. `write` bloquea hasta entregar los bytes o vencer
+  `ServerConfig.timeout_ms`, leyendo WINDOW_UPDATE, PING, RST_STREAM y GOAWAY.
+  Un lector lento frena al productor; RST_STREAM se reporta como
+  `http2_stream_reset`, la desconexión como `closed` y el plazo como `timeout`.
+  No hay cola de aplicación ni memoria sin cota.
+- **Ciclo de vida:** la sesión h2 vuelve al worker con `SERVER_FLAG_H2_RESUME`
+  tras cada respuesta; un stream cerrado por el par se descuenta de la cola y
+  una operación en curso libera su estado al terminar. GOAWAY del cliente no
+  corta el stream abierto; el servidor envía GOAWAY al drenar o al agotar el
+  keep-alive. SSE en vivo usa el mismo camino DATA.
+- **Alcance:** h2c de conocimiento previo y TLS con ALPN `h2`. El streaming de
+  petición del cliente se traslada a B.5d3; no se entrega un stub. El servidor
+  h2 bufferizado (`serve_until`) no cambia.
+- **JavaScript:** las APIs de servidor y `ResponseWriter` siguen siendo solo
+  C++ y responden `E0812`; el parser/formateador SSE y el núcleo portable
+  conservan su paridad.
+- **Tests y documentación:** `tests/packages/tinta_server_stream.test.ts`
+  cubre h2c y TLS ALPN `h2`, DATA incremental con marcas de tiempo, longitud
+  fija, HEAD/204/304, reutilización de sesión, SSE, lector lento, desconexión,
+  RST_STREAM, GOAWAY, timeout y longitudes incorrectas; compila los shims con
+  `-Wall -Wextra -Werror` y ejecuta `pengu audit`. Se actualizan
+  `docs/libraries.md`, `docs/bindings.md`, `docs/javascript.md`, el README y la
+  API generada, y los ejemplos/benchmark aceptan `h2c` sin cifras inventadas.
+
 ## Fase 11.B.5d1: streaming de servidor y SSE en vivo en `tinta`
 
 - **API de escritura:** `Server::serve_stream_until(handler, max_requests)` y

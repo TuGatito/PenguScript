@@ -13,8 +13,10 @@ realm tinta
 --     handler recibe un `ResponseWriter` y devuelve el escritor actualizado
 --     tras fijar estado/cabeceras y escribir bloques. No hay callback C ni se
 --     bufferiza el cuerpo completo; cada escritura bloquea con el timeout de
---     E/S del servidor. HTTP/1.1 y TLS comparten el camino. HTTP/2 responde
---     501 explícito en este corte; el streaming h2 queda para B.5d2.
+--     E/S del servidor. HTTP/1.1 y TLS comparten el camino. F11.B.5d2 añade el
+--     mismo escritor sobre HTTP/2: HEADERS al empezar, DATA por bloques con
+--     flow control del protocolo y END_STREAM al terminar; un lector lento
+--     frena al productor sin cola de aplicación.
 -- `send_response` decide `Connection`, `Content-Length` o
 -- `Transfer-Encoding: chunked`. F11.B.4b añade TLS servidor sobre OpenSSL 3 en
 -- el acceptor y en los workers: certificado, clave, mTLS opcional, rango TLS
@@ -467,8 +469,9 @@ enchanting Server
   -- hilo, igual que `serve_until`; los workers solo leen y parsean. HTTP/1.1 y
   -- TLS comparten el mismo camino de escritura, así que el streaming funciona
   -- sobre TLS sin cambios. Un `HEAD`, `1xx`, `204` o `304` descarta el cuerpo.
-  -- HTTP/2 no se finge: un stream h2 recibe un 501 real y la conexión se
-  -- cierra; el streaming h2 queda para B.5d2.
+  -- Sobre HTTP/2 se envían HEADERS y DATA incrementales con el flow control
+  -- del protocolo; `finish` emite END_STREAM. La sesión h2 vuelve al worker
+  -- tras cada respuesta si el keep-alive sigue vigente.
   mut serve_stream_until = (accion: function<(Request, ResponseWriter) -> ResponseWriter>, max_requests: int) -> HttpError?
     if @_closed
       return HttpError(HttpErrorKind::Closed, "el servidor ya está cerrado", "")
@@ -550,17 +553,43 @@ enchanting Server
           close_server_stream(conexion)
           continue
         sesion_h2 = sesion_h2_resultado.handle()
-        mut metodo_h2 = Method::Get
         pedido_h2 = server_h2_request_from_envelope(datos_h2)
-        if pedido_h2.is_some()
-          metodo_h2 = pedido_h2.value().method()
-        no_soportado = server_stream_h2_unsupported_response()
-        fallo_h2 = server_h2_respond(sesion_h2, datos_h2.stream_id(), metodo_h2, no_soportado, true, config.timeout_ms())
-        if fallo_h2.is_some()
+        peticiones_h2 = server_counter_bump( mut contadores, conexion)
+        mut sigue_h2 = config.keep_alive()
+        if parada
+          sigue_h2 = false
+        if max_requests > 0 and atendidas + 1 >= max_requests
+          sigue_h2 = false
+        if peticiones_h2 >= config.max_requests()
+          sigue_h2 = false
+        if pedido_h2.is_none()
+          error_h2 = server_error_response(HttpError(HttpErrorKind::InvalidRequest, "la petición HTTP/2 no se pudo reconstruir", ""))
+          fallo_h2 = server_h2_respond(sesion_h2, datos_h2.stream_id(), Method::Get, error_h2, not sigue_h2, config.timeout_ms())
+          atendidas += 1
+          if fallo_h2.is_some()
+            close_server_stream(conexion)
+          else if sigue_h2
+            fallo_cola_h2 = server_queue_push(cola_conexiones, SERVER_MESSAGE_CONNECTION, conexion, 0, SERVER_FLAG_H2_RESUME, vector<uint8_t>[], 1000)
+            if fallo_cola_h2.is_some()
+              close_server_stream(conexion)
+          else
+            close_server_stream(conexion)
+          continue
+        pedido_valor = pedido_h2.value()
+        mut escritor_h2 = response_writer_h2(sesion_h2, datos_h2.stream_id(), config, pedido_valor.method() == Method::Head, sigue_h2)
+        escritor_h2 = accion(pedido_valor, escritor_h2)
+        fallo_escritura_h2 = escritor_h2.finish()
+        atendidas += 1
+        if fallo_escritura_h2.is_some() or escritor_h2.is_failed() or escritor_h2.is_aborted()
           close_server_stream(conexion)
           continue
-        atendidas += 1
-        close_server_stream(conexion)
+        if sigue_h2 and escritor_h2.keep_alive()
+          fallo_cola_h2 = server_queue_push(cola_conexiones, SERVER_MESSAGE_CONNECTION, conexion, 0, SERVER_FLAG_H2_RESUME, vector<uint8_t>[], 1000)
+          if fallo_cola_h2.is_some()
+            close_server_stream(conexion)
+        else
+          sin_uso_goaway = server_h2_goaway(sesion_h2, 1000)
+          close_server_stream(conexion)
         continue
       if mensaje.kind() == SERVER_MESSAGE_REQUEST
         contenido = server_decode_envelope(server_bytes_text(mensaje.payload()))

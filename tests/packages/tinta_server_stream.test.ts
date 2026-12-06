@@ -85,11 +85,12 @@ interface Running {
   readonly port: number;
 }
 
-async function start(mode: "plain" | "tls" | "h2c", timeout_ms = 30000, max_requests = 0): Promise<Running> {
+async function start(mode: "plain" | "tls" | "h2tls" | "h2c", timeout_ms = 30000, max_requests = 0): Promise<Running> {
+  const with_tls = mode === "tls" || mode === "h2tls";
   const args = [
     mode,
-    mode === "tls" ? server_cert : "-",
-    mode === "tls" ? server_key : "-",
+    with_tls ? server_cert : "-",
+    with_tls ? server_key : "-",
     String(timeout_ms),
     String(max_requests),
   ];
@@ -182,25 +183,75 @@ function read_head(port: number, path: string): Promise<string> {
   });
 }
 
-function connect_h2(port: number): Promise<ClientHttp2Session> {
+function connect_h2(port: number, tls = false): Promise<ClientHttp2Session> {
   return new Promise((resolve, reject) => {
-    const client = http2.connect(`http://127.0.0.1:${port}`);
+    const client = tls
+      ? http2.connect(`https://localhost:${port}`, { ca, servername: "localhost" })
+      : http2.connect(`http://127.0.0.1:${port}`);
     client.once("remoteSettings", () => resolve(client));
     client.once("error", reject);
   });
 }
 
-function h2_call(client: ClientHttp2Session, path: string): Promise<{ status: number; body: Buffer }> {
+interface H2Reply {
+  readonly status: number;
+  readonly headers: http2.IncomingHttpHeaders;
+  readonly body: Buffer;
+  readonly started_at: number;
+  readonly first_data_at: number;
+  readonly ended_at: number;
+}
+
+function h2_request(client: ClientHttp2Session, path: string, method = "GET"): Promise<H2Reply> {
   return new Promise((resolve, reject) => {
-    const request = client.request({ ":method": "GET", ":path": path });
+    const started_at = Date.now();
+    const request = client.request({ ":method": method, ":path": path });
     let status = -1;
+    let headers: http2.IncomingHttpHeaders = {};
+    let first_data_at = 0;
     const chunks: Buffer[] = [];
-    request.on("response", (headers) => {
-      status = Number(headers[":status"] ?? -1);
+    request.on("response", (value) => {
+      headers = value;
+      status = Number(value[":status"] ?? -1);
     });
-    request.on("data", (chunk: Buffer) => chunks.push(chunk));
-    request.on("end", () => resolve({ status, body: Buffer.concat(chunks) }));
+    request.on("data", (chunk: Buffer) => {
+      if (first_data_at === 0) first_data_at = Date.now();
+      chunks.push(chunk);
+    });
+    request.on("end", () =>
+      resolve({ status, headers, body: Buffer.concat(chunks), started_at, first_data_at, ended_at: Date.now() }),
+    );
     request.on("error", reject);
+  });
+}
+
+function h2_call(client: ClientHttp2Session, path: string, method = "GET"): Promise<H2Reply> {
+  return h2_request(client, path, method);
+}
+
+function h2_stream(port: number, path: string, mode: "pause" | "rst"): Promise<ClientHttp2Session> {
+  return new Promise((resolve, reject) => {
+    const client = http2.connect(`http://127.0.0.1:${port}`);
+    client.once("error", reject);
+    client.once("connect", () => {
+      const request = client.request({ ":path": path });
+      let acted = false;
+      request.on("response", () => {});
+      request.on("data", () => {
+        if (acted) return;
+        acted = true;
+        if (mode === "pause") {
+          request.pause();
+          setTimeout(() => client.destroy(), 800);
+        } else {
+          request.close(http2.constants.NGHTTP2_CANCEL);
+          setTimeout(() => client.destroy(), 300);
+        }
+      });
+      request.on("error", () => {});
+      request.end();
+      resolve(client);
+    });
   });
 }
 
@@ -466,14 +517,54 @@ describe("streaming de servidor en tinta (F11.B.5d1)", () => {
     }
   }, 180000);
 
-  test("h2 no finge streaming: responde 501 explícito y cierra el stream", async () => {
-    const running = await start("h2c", 30000, 1);
+  test("h2c envía HEADERS y DATA incrementales, respeta longitud y HEAD/204/304", async () => {
+    const running = await start("h2c", 30000, 0);
     let client: ClientHttp2Session | null = null;
     try {
       client = await connect_h2(running.port);
-      const reply = await h2_call(client, "/chunked");
-      expect(reply.status).toBe(501);
-      expect(reply.body.toString()).toContain("HTTP2_UNSUPPORTED");
+      const chunked = await h2_call(client, "/chunked");
+      expect(chunked.status).toBe(200);
+      expect(chunked.body.toString()).toBe("unodostres");
+      expect(chunked.headers["content-length"]).toBeUndefined();
+      expect(chunked.headers["transfer-encoding"]).toBeUndefined();
+
+      const fixed = await h2_call(client, "/fixed");
+      expect(fixed.status).toBe(200);
+      expect(fixed.headers["content-length"]).toBe("10");
+      expect(fixed.body.toString()).toBe("1234567890");
+
+      const head = await h2_call(client, "/head-length", "HEAD");
+      expect(head.status).toBe(200);
+      expect(head.body.length).toBe(0);
+      expect(head.headers["content-length"]).toBe("11");
+
+      const empty = await h2_call(client, "/empty204");
+      expect(empty.status).toBe(204);
+      expect(empty.body.length).toBe(0);
+      expect(empty.headers["content-length"]).toBeUndefined();
+
+      const not_modified = await h2_call(client, "/notmod");
+      expect(not_modified.status).toBe(304);
+      expect(not_modified.body.length).toBe(0);
+      expect(not_modified.headers["content-length"]).toBeUndefined();
+
+      const paced = await h2_call(client, "/paced");
+      expect(paced.status).toBe(200);
+      expect(paced.body.toString()).toBe("abc");
+      expect(paced.first_data_at).toBeGreaterThan(0);
+      expect(paced.first_data_at - paced.started_at).toBeLessThan(200);
+      expect(paced.ended_at - paced.first_data_at).toBeGreaterThanOrEqual(200);
+
+      const events = await h2_call(client, "/events");
+      expect(events.status).toBe(200);
+      expect(String(events.headers["content-type"])).toContain("text/event-stream");
+      expect(events.body.toString()).toContain("data: hola");
+      expect(events.body.toString()).toContain("data: mundo");
+
+      for (let index = 0; index < 3; index += 1) {
+        const again = await h2_call(client, "/chunked");
+        expect(again.body.toString()).toBe("unodostres");
+      }
     } finally {
       if (client !== null) {
         client.removeAllListeners("error");
@@ -483,7 +574,205 @@ describe("streaming de servidor en tinta (F11.B.5d1)", () => {
       expect(code).toBe(0);
       expect(running.captured.stderr()).toBe("");
     }
+  }, 180000);
+
+  test("h2 sobre TLS con ALPN h2 mantiene el streaming incremental", async () => {
+    const running = await start("h2tls", 30000, 0);
+    let client: ClientHttp2Session | null = null;
+    try {
+      client = await connect_h2(running.port, true);
+      expect(client.alpnProtocol).toBe("h2");
+      const chunked = await h2_call(client, "/chunked");
+      expect(chunked.status).toBe(200);
+      expect(chunked.body.toString()).toBe("unodostres");
+      const fixed = await h2_call(client, "/fixed");
+      expect(fixed.headers["content-length"]).toBe("10");
+      expect(fixed.body.toString()).toBe("1234567890");
+    } finally {
+      if (client !== null) {
+        client.removeAllListeners("error");
+        client.destroy();
+      }
+      const code = await stop(running);
+      expect(code).toBe(0);
+      expect(running.captured.stderr()).toBe("");
+    }
+  }, 180000);
+
+  test("un lector h2 lento frena al productor y una desconexión lo libera", async () => {
+    const running = await start("h2c", 30000, 0);
+    try {
+      const client = await h2_stream(running.port, "/slow-read", "pause");
+      await sleep(700);
+      const output = running.captured.stdout();
+      expect(output).not.toContain("progress=done");
+      expect(output).not.toContain("slow_read_error");
+      client.removeAllListeners("error");
+      client.destroy();
+      await wait_for(
+        () => /slow_read_error=(closed|http2_stream_reset)/.test(running.captured.stdout()),
+        5000,
+        () => `productor h2 liberado (stdout=${JSON.stringify(running.captured.stdout())})`,
+      );
+      expect(running.captured.stdout()).not.toContain("progress=done");
+
+      const after = await connect_h2(running.port);
+      try {
+        const reply = await h2_call(after, "/chunked");
+        expect(reply.status).toBe(200);
+        expect(reply.body.toString()).toBe("unodostres");
+      } finally {
+        after.removeAllListeners("error");
+        after.destroy();
+      }
+    } finally {
+      const code = await stop(running);
+      expect(code).toBe(0);
+      expect(running.captured.stderr()).toBe("");
+    }
   }, 120000);
+
+  test("RST_STREAM y GOAWAY se manejan sin tumbar el servidor", async () => {
+    const running = await start("h2c", 30000, 0);
+    try {
+      const rst = await h2_stream(running.port, "/slow-read", "rst");
+      await wait_for(
+        () => /slow_read_error=(http2_stream_reset|closed)/.test(running.captured.stdout()),
+        5000,
+        () => `RST_STREAM detectado (stdout=${JSON.stringify(running.captured.stdout())})`,
+      );
+      rst.removeAllListeners("error");
+      rst.destroy();
+
+      const goaway = await connect_h2(running.port);
+      try {
+        const reply = await new Promise<H2Reply>((resolve, reject) => {
+          const started_at = Date.now();
+          const request = goaway.request({ ":path": "/chunked" });
+          let status = -1;
+          const chunks: Buffer[] = [];
+          request.on("response", (headers) => {
+            status = Number(headers[":status"] ?? -1);
+            goaway.goaway(http2.constants.NGHTTP2_NO_ERROR, 0, Buffer.from("bye"));
+          });
+          request.on("data", (chunk: Buffer) => chunks.push(chunk));
+          request.on("end", () =>
+            resolve({
+              status,
+              headers: {},
+              body: Buffer.concat(chunks),
+              started_at,
+              first_data_at: started_at,
+              ended_at: Date.now(),
+            }),
+          );
+          request.on("error", reject);
+          request.end();
+        });
+        expect(reply.status).toBe(200);
+        expect(reply.body.toString()).toBe("unodostres");
+      } finally {
+        goaway.removeAllListeners("error");
+        goaway.destroy();
+      }
+
+      const after = await connect_h2(running.port);
+      try {
+        const reply = await h2_call(after, "/fixed");
+        expect(reply.status).toBe(200);
+        expect(reply.body.toString()).toBe("1234567890");
+      } finally {
+        after.removeAllListeners("error");
+        after.destroy();
+      }
+    } finally {
+      const code = await stop(running);
+      expect(code).toBe(0);
+      expect(running.captured.stderr()).toBe("");
+    }
+  }, 120000);
+
+  test("el timeout de escritura h2 corta a un cliente que no lee", async () => {
+    const running = await start("h2c", 200, 0);
+    try {
+      const client = await h2_stream(running.port, "/slow-write", "pause");
+      await wait_for(
+        () => running.captured.stdout().includes("slow_write_error=timeout"),
+        5000,
+        () => `timeout h2 (stdout=${JSON.stringify(running.captured.stdout())})`,
+      );
+      client.removeAllListeners("error");
+      client.destroy();
+      const after = await connect_h2(running.port);
+      try {
+        const reply = await h2_call(after, "/chunked");
+        expect(reply.status).toBe(200);
+        expect(reply.body.toString()).toBe("unodostres");
+      } finally {
+        after.removeAllListeners("error");
+        after.destroy();
+      }
+    } finally {
+      const code = await stop(running);
+      expect(code).toBe(0);
+      expect(running.captured.stderr()).toBe("");
+    }
+  }, 120000);
+
+  test("una longitud h2 incorrecta falla sin truncar en silencio", async () => {
+    const running = await start("h2c", 30000, 0);
+    try {
+      const short = await connect_h2(running.port);
+      try {
+        const reply = await h2_call(short, "/fixed-short");
+        expect(reply.status).toBe(200);
+        expect(reply.headers["content-length"]).toBe("10");
+        expect(reply.body.length).not.toBe(10);
+      } catch {
+        // El cliente también puede ver un cierre de sesión; eso no es una
+        // respuesta completa y válida.
+      }
+      short.removeAllListeners("error");
+      short.destroy();
+      await wait_for(
+        () => running.captured.stdout().includes("fixed_short_error=invalid_response"),
+        5000,
+        () => `longitud corta h2 (stdout=${JSON.stringify(running.captured.stdout())})`,
+      );
+
+      const long = await connect_h2(running.port);
+      try {
+        const reply = await h2_call(long, "/fixed-long");
+        expect(reply.status).toBe(200);
+        expect(reply.headers["content-length"]).toBe("5");
+        expect(reply.body.length).not.toBe(5);
+      } catch {
+        // Igual que arriba: el cierre abrupto es un fallo visible, nunca una
+        // respuesta truncada que parezca completa.
+      }
+      long.removeAllListeners("error");
+      long.destroy();
+      await wait_for(
+        () => running.captured.stdout().includes("fixed_long_error=invalid_response"),
+        5000,
+        () => `longitud larga h2 (stdout=${JSON.stringify(running.captured.stdout())})`,
+      );
+
+      const after = await connect_h2(running.port);
+      try {
+        const reply = await h2_call(after, "/fixed");
+        expect(reply.status).toBe(200);
+        expect(reply.body.toString()).toBe("1234567890");
+      } finally {
+        after.removeAllListeners("error");
+        after.destroy();
+      }
+    } finally {
+      const code = await stop(running);
+      expect(code).toBe(0);
+      expect(running.captured.stderr()).toBe("");
+    }
+  }, 180000);
 
   test("el shim nativo compila con -Wall -Wextra -Werror y la auditoría sigue limpia", () => {
     const compiler = c_compiler();

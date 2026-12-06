@@ -10,12 +10,13 @@ invoke "../../src/cpp"
 -- Fixture de streaming de servidor (F11.B.5d1).
 --
 -- Uso:
---   serve_stream <modo: plain|tls> <cert> <key> <timeout_ms> <max_requests>
+--   serve_stream <modo: plain|tls|h2tls|h2c> <cert> <key> <timeout_ms> <max_requests>
 --
 -- El handler devuelve el mismo `ResponseWriter` que recibe, ya actualizado.
 -- Los endpoints cubren chunked, longitud fija, HEAD, 204/304, keep-alive,
 -- SSE en vivo, backpressure con lector lento, timeout de escritura y
--- desconexión a mitad de flujo.
+-- desconexión a mitad de flujo. `h2tls` usa ALPN h2,http/1.1; `h2c` usa
+-- conocimiento previo de HTTP/2 sin TLS.
 
 leer_pem = (ruta: string) -> string
   contenido = fs::read_to_string(ruta)
@@ -88,6 +89,15 @@ atender = (pedido: tinta::Request, escritor: tinta::ResponseWriter) -> tinta::Re
   if ruta == "/keepalive"
     ignorado_tipo = salida.set_header("Content-Type", "text/plain; charset=utf-8")
     ignorado_uno = salida.write_text("ka")
+    ignorado_fin = salida.finish()
+    return salida
+  if ruta == "/paced"
+    ignorado_tipo = salida.set_header("Content-Type", "text/plain; charset=utf-8")
+    ignorado_uno = salida.write_text("a")
+    time::sleep_millis(150)
+    ignorado_dos = salida.write_text("b")
+    time::sleep_millis(150)
+    ignorado_tres = salida.write_text("c")
     ignorado_fin = salida.finish()
     return salida
   if ruta == "/events"
@@ -168,14 +178,17 @@ main = -> void
   timeout_ms = argumentos[4].to_int().value_or(30000)
   limite = argumentos[5].to_int().value_or(0)
   mut config = tinta::server_config().with_port(0).with_workers(4).with_timeout(timeout_ms).with_idle_timeout(3000).with_drain_timeout(300).with_max_connections(128)
-  if modo == "tls"
+  if modo == "tls" or modo == "h2tls"
     cert = leer_pem(argumentos[2])
     clave = leer_pem(argumentos[3])
     if cert.is_empty() or clave.is_empty()
       io::println("pem_error")
       io::flush()
       return
-    config = config.with_tls(tinta::server_tls(cert, clave))
+    mut opciones_tls = tinta::server_tls(cert, clave)
+    if modo == "h2tls"
+      opciones_tls = opciones_tls.with_alpn("h2,http/1.1")
+    config = config.with_tls(opciones_tls)
   else if modo == "h2c"
     config = config.with_http2_prior_knowledge( true)
   mut servidor = tinta::server(config)

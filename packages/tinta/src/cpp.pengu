@@ -17,11 +17,13 @@ realm tinta
 -- sobre TLS, h2c de conocimiento previo, streams secuenciales y respuesta con
 -- trailers. F11.B.5d1 añade `serve_stream_until`/`serve_stream` y
 -- `ResponseWriter`: escritura incremental chunked o de longitud fija sobre
--- HTTP/1.1/TLS, backpressure bloqueante con timeout y SSE en vivo. El
--- streaming DATA sobre HTTP/2 queda para B.5d2 y responde 501 explícito. Hay
--- proxy HTTP para `http://` y túneles `CONNECT` con TLS de extremo a extremo
--- para `https://`; no hay TLS contra el proxy (`Https`), pool/multiplexación
--- de cliente HTTP/2, HTTP/3, ni cookie jar o pool globales.
+-- HTTP/1.1/TLS, backpressure bloqueante con timeout y SSE en vivo.
+-- F11.B.5d2 extiende el mismo escritor a HTTP/2 con HEADERS/DATA incrementales,
+-- flow control, END_STREAM, RST_STREAM/GOAWAY y SSE; el streaming de petición
+-- del cliente queda para B.5d3. Hay proxy HTTP para `http://` y túneles
+-- `CONNECT` con TLS de extremo a extremo para `https://`; el cliente HTTP/2
+-- tiene pool y multiplexación desde B.4d. No hay TLS contra el proxy
+-- (`Https`), HTTP/3, ni cookie jar o pool globales.
 
 invoke "./tinta"
 invoke "./client_types"

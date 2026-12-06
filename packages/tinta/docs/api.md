@@ -142,6 +142,7 @@ Realm: `tinta_native`.
 - define TINTA_H2_TRANSPORT_TLS: int
 - define TINTA_H2_SERVER_ENABLED: int
 - define TINTA_H2_CLIENT_SESSION_ENABLED: int
+- define TINTA_H2_SERVER_STREAMING_ENABLED: int
 
 ### Runes
 
@@ -1147,6 +1148,9 @@ Realm: `tinta`.
 - server_h2_header_block(cabeceras: Headers) -> string
 - server_h2_respond(session: int64_t, stream_id: int32_t, metodo: Method, respuesta: Response, goaway: bool, timeout_ms: int) -> HttpError?
 - server_h2_goaway(session: int64_t, timeout_ms: int) -> HttpError?
+- server_h2_begin(session: int64_t, stream_id: int32_t, status: int, cabeceras: Headers, declared: int, send_body: bool, timeout_ms: int) -> HttpError?
+- server_h2_write(session: int64_t, stream_id: int32_t, datos: vector<uint8_t>, timeout_ms: int) -> HttpError?
+- server_h2_end(session: int64_t, stream_id: int32_t, trailers: string, timeout_ms: int) -> HttpError?
 
 ### Runes
 
@@ -1316,7 +1320,6 @@ Realm: `tinta`.
 - write_server_all(handle: int64_t, datos: vector<uint8_t>, timeout_ms: int) -> TcpWriteResult
 - write_server_text(handle: int64_t, texto: string, timeout_ms: int) -> TcpWriteResult
 - server_writer_reason(status: int) -> string
-- server_stream_h2_unsupported_response() -> Response
 - server_response_has_body(status: int) -> bool
 - server_chunked_body(cuerpo: Body) -> vector<uint8_t>
 - server_response_head(respuesta: Response, version: string, keep_alive: bool, chunked: bool) -> string
@@ -1407,14 +1410,15 @@ Realm: `tinta`.
 ### Funciones
 
 - response_writer(handle: int64_t, config: ServerConfig, version: string, head_request: bool, keep_alive: bool) -> ResponseWriter
+- response_writer_h2(handle: int64_t, stream_id: int32_t, config: ServerConfig, head_request: bool, keep_alive: bool) -> ResponseWriter
 
 ### Runes
 
-- `rune ResponseWriter` — campos: `_handle: int64_t`, `_config: ServerConfig`, `_version: string`, `_head_request: bool`, `_keep_alive: bool`, `_status: int`, `_headers: Headers`, `_declared: int`, `_mode: int`, `_started: bool`, `_finished: bool`, `_aborted: bool`, `_failed: bool`, `_written: int`, `_error: HttpError?`; constructor `ResponseWriter(handle: int64_t, config: ServerConfig, version: string, head_request: bool, keep_alive: bool)`
+- `rune ResponseWriter` — campos: `_handle: int64_t`, `_config: ServerConfig`, `_version: string`, `_head_request: bool`, `_keep_alive: bool`, `_status: int`, `_headers: Headers`, `_declared: int`, `_mode: int`, `_started: bool`, `_finished: bool`, `_aborted: bool`, `_failed: bool`, `_written: int`, `_error: HttpError?`, `_h2: bool`, `_stream_id: int32_t`; constructor `ResponseWriter(handle: int64_t, config: ServerConfig, version: string, head_request: bool, keep_alive: bool, h2: bool = false, stream_id: int32_t = 0)`
 
 ### Métodos (enchantings)
 
-- `enchanting ResponseWriter` — `status() -> int`, `headers() -> Headers`, `bytes_written() -> int`, `declared_length() -> int`, `is_started() -> bool`, `is_finished() -> bool`, `is_aborted() -> bool`, `is_failed() -> bool`, `keep_alive() -> bool`, `last_error() -> HttpError?`, `mut set_status(codigo: int) -> HttpError?`, `mut set_header(nombre: string, valor: string) -> HttpError?`, `mut add_header(nombre: string, valor: string) -> HttpError?`, `mut remove_header(nombre: string) -> HttpError?`, `mut set_headers(cabeceras: Headers) -> HttpError?`, `mut declare_length(bytes: int) -> HttpError?`, `mut start() -> HttpError?`, `mut write(datos: vector<uint8_t>) -> HttpError?`, `mut write_text(texto: string) -> HttpError?`, `mut start_sse() -> HttpError?`, `mut write_sse_event(evento: SseEvent) -> HttpError?`, `mut write_sse_comment(texto: string) -> HttpError?`, `mut flush() -> HttpError?`, `mut finish() -> HttpError?`, `mut abort() -> void`, `mut _fail(fallo: HttpError) -> HttpError?`, `mut _commit() -> HttpError?`
+- `enchanting ResponseWriter` — `status() -> int`, `headers() -> Headers`, `bytes_written() -> int`, `declared_length() -> int`, `is_started() -> bool`, `is_finished() -> bool`, `is_aborted() -> bool`, `is_failed() -> bool`, `keep_alive() -> bool`, `last_error() -> HttpError?`, `mut set_status(codigo: int) -> HttpError?`, `mut set_header(nombre: string, valor: string) -> HttpError?`, `mut add_header(nombre: string, valor: string) -> HttpError?`, `mut remove_header(nombre: string) -> HttpError?`, `mut set_headers(cabeceras: Headers) -> HttpError?`, `mut declare_length(bytes: int) -> HttpError?`, `mut start() -> HttpError?`, `mut write(datos: vector<uint8_t>) -> HttpError?`, `mut write_text(texto: string) -> HttpError?`, `mut start_sse() -> HttpError?`, `mut write_sse_event(evento: SseEvent) -> HttpError?`, `mut write_sse_comment(texto: string) -> HttpError?`, `mut flush() -> HttpError?`, `mut finish() -> HttpError?`, `mut abort() -> void`, `mut _fail(fallo: HttpError) -> HttpError?`, `mut _commit() -> HttpError?`, `mut _commit_h2() -> HttpError?`
 
 ## `src/sse.pengu`
 

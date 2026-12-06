@@ -593,14 +593,6 @@ server_writer_reason = (status: int) -> string
     return "Network Authentication Required"
   "Unknown"
 
--- Respuesta explícita para un stream HTTP/2 atendido por `serve_stream`.
--- B.5d1 entrega streaming HTTP/1.1/TLS; no se simula un DATA incremental sobre
--- la sesión nghttp2. El cliente recibe 501 y la conexión se cierra.
-server_stream_h2_unsupported_response = -> Response
-  base = response_new(501).value()
-  con_tipo = response_with_header(base, "Content-Type", "text/plain; charset=utf-8").value()
-  con_tipo.with_body(text_body("HTTP2_UNSUPPORTED: streaming de servidor h2 no implementado en F11.B.5d1"))
-
 server_response_has_body = (status: int) -> bool
   if status < 200
     return false

@@ -36,6 +36,7 @@ invoke "./headers"
 invoke "./server_types"
 invoke "./server_native"
 invoke "./server_support"
+invoke "./server_h2"
 invoke "./sse"
 
 -- Resultado de las operaciones del escritor. Los errores no se lanzan: se
@@ -57,8 +58,10 @@ rune ResponseWriter
   _failed: bool
   _written: int
   _error: HttpError?
+  _h2: bool
+  _stream_id: int32_t
 
-  constructor(handle: int64_t, config: ServerConfig, version: string, head_request: bool, keep_alive: bool)
+  constructor(handle: int64_t, config: ServerConfig, version: string, head_request: bool, keep_alive: bool, h2: bool = false, stream_id: int32_t = 0)
     @_handle = handle
     @_config = config
     @_version = version
@@ -74,6 +77,8 @@ rune ResponseWriter
     @_failed = false
     @_written = 0
     @_error = none
+    @_h2 = h2
+    @_stream_id = stream_id
 
 enchanting ResponseWriter
   status = -> int
@@ -204,7 +209,11 @@ enchanting ResponseWriter
     cantidad = int::try_from(#datos).value_or(0)
     if @_mode == 2 and @_written + cantidad > @_declared
       return @._fail(HttpError(HttpErrorKind::InvalidResponse, "el cuerpo supera el Content-Length declarado", "#{@_written + cantidad} > #{@_declared}"))
-    if @_mode == 1
+    if @_h2
+      cuerpo = server_h2_write(@_handle, @_stream_id, datos, @_config.timeout_ms())
+      if cuerpo.is_some()
+        return @._fail(cuerpo.value())
+    else if @_mode == 1
       linea = server_hex_text(cantidad) + "\r\n"
       cabecera = write_server_text(@_handle, linea, @_config.timeout_ms())
       if cabecera.is_err()
@@ -284,6 +293,15 @@ enchanting ResponseWriter
     inicio = @.start()
     if inicio.is_some()
       return inicio
+    if @_h2
+      if @_mode == 2 and @_written != @_declared
+        return @._fail(HttpError(HttpErrorKind::InvalidResponse, "el cuerpo no coincide con el Content-Length declarado", "#{@_written} != #{@_declared}"))
+      if @_mode != 4
+        cierre = server_h2_end(@_handle, @_stream_id, "", @_config.timeout_ms())
+        if cierre.is_some()
+          return @._fail(cierre.value())
+      @_finished = true
+      return none
     if @_mode == 1
       cierre = write_server_text(@_handle, "0\r\n\r\n", @_config.timeout_ms())
       if cierre.is_err()
@@ -311,6 +329,10 @@ enchanting ResponseWriter
   mut _commit = -> HttpError?
     if @_status < 100 or @_status > 599
       return @._fail(HttpError(HttpErrorKind::InvalidStatus, "el estado HTTP debe estar entre 100 y 599", "#{@_status}"))
+    if @_h2
+      if @_status < 200
+        return @._fail(HttpError(HttpErrorKind::InvalidResponse, "las respuestas 1xx no se emiten por HTTP/2", "#{@_status}"))
+      return @._commit_h2()
     mut cabeceras = @_headers
     modo_te = server_transfer_mode(cabeceras)
     if modo_te == "invalid"
@@ -367,8 +389,53 @@ enchanting ResponseWriter
     @_started = true
     none
 
+  -- Compromiso de respuesta HTTP/2: no hay línea de estado, ni chunked, ni
+  -- `Connection`. El estado y las cabeceras van en HEADERS; el cuerpo queda
+  -- abierto como DATA provider hasta `finish`. `Content-Length` declarado se
+  -- valida aquí y no se duplica: el nativo lo añade desde `declare_length`.
+  mut _commit_h2 = -> HttpError?
+    mut cabeceras = @_headers
+    modo_te = server_transfer_mode(cabeceras)
+    if modo_te != "" and modo_te != "identity"
+      return @._fail(HttpError(HttpErrorKind::InvalidResponse, "Transfer-Encoding no se admite en HTTP/2", "quita Transfer-Encoding"))
+    mut largo = server_content_length(cabeceras)
+    if largo == -2
+      return @._fail(HttpError(HttpErrorKind::InvalidResponse, "Content-Length no es un entero no negativo válido", ""))
+    if @_declared >= 0
+      if largo >= 0 and largo != @_declared
+        return @._fail(HttpError(HttpErrorKind::InvalidResponse, "Content-Length y declare_length no coinciden", "#{largo} != #{@_declared}"))
+      largo = @_declared
+    else
+      @_declared = largo
+    envia_cuerpo = server_response_has_body(@_status) and not @_head_request
+    mut declarado_nativo = -1
+    if not envia_cuerpo
+      @_mode = 4
+      -- HEAD conserva el Content-Length que tendría el GET.
+      if @_head_request and @_declared >= 0 and server_response_has_body(@_status)
+        declarado_nativo = @_declared
+    else if @_declared >= 0
+      @_mode = 2
+      declarado_nativo = @_declared
+    else
+      @_mode = 5
+    ignorado_te = cabeceras.remove("transfer-encoding")
+    ignorado_conexion = cabeceras.remove("connection")
+    ignorado_largo = cabeceras.remove("content-length")
+    fallo = server_h2_begin(@_handle, @_stream_id, @_status, cabeceras, declarado_nativo, envia_cuerpo, @_config.timeout_ms())
+    if fallo.is_some()
+      return @._fail(fallo.value())
+    @_started = true
+    none
+
 -- Construye el escritor de una petición ya aceptada. Es interno del
 -- despachador; el handler recibe el valor y devuelve el escritor actualizado,
 -- nunca el handle nativo.
 response_writer = (handle: int64_t, config: ServerConfig, version: string, head_request: bool, keep_alive: bool) -> ResponseWriter
-  ResponseWriter(handle, config, version, head_request, keep_alive)
+  ResponseWriter(handle, config, version, head_request, keep_alive, false, 0)
+
+-- Escritor de un stream HTTP/2 ya entregado. `handle` es la sesión, no el
+-- socket; `stream_id` identifica el stream. El resto de la semántica
+-- (timeout, HEAD/204/304, `declare_length`) es la misma que en HTTP/1.1.
+response_writer_h2 = (handle: int64_t, stream_id: int32_t, config: ServerConfig, head_request: bool, keep_alive: bool) -> ResponseWriter
+  ResponseWriter(handle, config, "HTTP/2", head_request, keep_alive, true, stream_id)

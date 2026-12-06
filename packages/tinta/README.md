@@ -9,7 +9,7 @@ HTTP en **PenguScript**. `tinta` es una sola librería con dos capas explícitas
   TLS, zlib, llhttp y nghttp2 POSIX, y servidor HTTP/1.1 y HTTP/2 sobre un shim
   POSIX propio. Solo C++.
 
-Este corte es **F11.B.5d1**. Implementa HTTP/1.1 en claro, TLS cliente, un
+Este corte es **F11.B.5d2**. Implementa HTTP/1.1 en claro, TLS cliente, un
 servidor HTTP/1.1 con acceptor `poll`, pool acotado de workers de transporte,
 handler serializado, keep-alive, HTTP/1.0 mínimo, `Connection: close`, timeout
 idle, límite de peticiones por conexión, chunked de entrada/salida con
@@ -62,15 +62,20 @@ que fija estado y cabeceras y escribe bloques sin bufferizar el cuerpo completo.
 Chunked, longitud fija, HEAD/204/304, keep-alive tras el stream, TLS, detección
 de desconexión y timeout de escritura comparten el mismo camino; no hay cola de
 aplicación y un cliente lento frena al productor. `start_sse` y
-`write_sse_event`/`write_sse_comment` sirven SSE en vivo. HTTP/2 responde 501
-explícito en este corte: el streaming h2 queda para B.5d2. No hay
-permessage-deflate, subprotocolos, extensiones, proxy WebSocket, HTTP/2 extended
-CONNECT ni reconexión automática de WebSocket. Tampoco hay TLS contra el proxy
-(`Https`), autenticación de proxy, HTTP/3, streaming de petición, handlers
-concurrentes, cookies globales, pool global, compresión de servidor ni
-compresión de peticiones. El cliente JavaScript con `fetch`/`Promise` llega en
-un corte posterior; las APIs de servidor, `open_stream` nativo, `send_batch`,
-HTTP/2, WebSocket y `EventStream` nativos no existen en JavaScript (`E0812`).
+`write_sse_event`/`write_sse_comment` sirven SSE en vivo. F11.B.5d2 extiende el
+mismo escritor a **HTTP/2**: HEADERS y DATA incrementales, `Content-Length`
+validado, HEAD/204/304 sin cuerpo, END_STREAM, trailers en el shim,
+WINDOW_UPDATE/flow control real, RST_STREAM, GOAWAY, timeout de escritura y SSE
+sobre h2c y TLS ALPN `h2`. Un lector lento frena al productor sin cola de
+aplicación. El streaming de petición del cliente queda explícitamente para
+B.5d3. No hay permessage-deflate, subprotocolos, extensiones, proxy WebSocket,
+HTTP/2 extended CONNECT ni reconexión automática de WebSocket. Tampoco hay TLS
+contra el proxy (`Https`), autenticación de proxy, HTTP/3, streaming de
+petición, handlers concurrentes, cookies globales, pool global, compresión de
+servidor ni compresión de peticiones. El cliente JavaScript con
+`fetch`/`Promise` llega en un corte posterior; las APIs de servidor,
+`open_stream` nativo, `send_batch`, HTTP/2, WebSocket y `EventStream` nativos no
+existen en JavaScript (`E0812`).
 
 ## Uso de WebSocket
 
@@ -176,10 +181,11 @@ sección de streaming de servidor.
 `serve_stream_until` usa el mismo acceptor, workers y despachador serializado
 que `serve_until`, pero el handler recibe un `ResponseWriter` por valor y
 devuelve el mismo escritor actualizado. Si no se declara `Content-Length`, en
-HTTP/1.1 se usa `Transfer-Encoding: chunked`; con longitud declarada se usa
-framing fijo y `finish` exige haber escrito exactamente esa cantidad. Un
-`HEAD`, `1xx`, `204` o `304` descarta el cuerpo. La conexión se reutiliza si el
-stream terminó limpiamente y el keep-alive sigue vigente.
+HTTP/1.1 se usa `Transfer-Encoding: chunked` y en HTTP/2 DATA hasta END_STREAM;
+con longitud declarada se usa framing fijo (en h2, la cabecera se envía una
+vez) y `finish` exige haber escrito exactamente esa cantidad. Un `HEAD`, `1xx`,
+`204` o `304` descarta el cuerpo. La conexión HTTP/1.1 o la sesión h2 se
+reutiliza si el stream terminó limpiamente y el keep-alive sigue vigente.
 
 ```pengu
 invoke "std/io"
@@ -213,17 +219,24 @@ main = ->
 ```
 
 Backpressure es bloqueante y explícita: no hay una cola de aplicación. Cada
-`write` llama a `tinta_server_write` con el `timeout_ms` del servidor; si el
+`write` llama a `tinta_server_write` (HTTP/1.1/TLS) o a
+`tinta_h2_server_write` (HTTP/2) con el `timeout_ms` del servidor; si el
 cliente no lee, el productor se detiene y, al vencer el plazo, la respuesta
-falla con `timeout` y la conexión se cierra. Una desconexión se detecta como
-`closed`. `flush` no vacía ninguna cola propia: los bytes ya están en el socket.
-Un cuerpo fijo que no coincide con `Content-Length`, o que lo supera, falla con
+falla con `timeout` y la conexión se cierra. En HTTP/2 se respeta la ventana
+remota: el escritor lee WINDOW_UPDATE, y el proveedor DATA queda diferido
+mientras el handler no escribe, sin acumular el cuerpo. Una desconexión se
+detecta como `closed`; un RST_STREAM, como `http2_stream_reset`. `flush` no
+vacía ninguna cola propia: los bytes ya están en el socket. Un cuerpo fijo que
+no coincide con `Content-Length`, o que lo supera, falla con
 `invalid_response`; nunca se trunca en silencio.
 
-HTTP/2 no se simula: un handler de streaming sobre un stream h2 recibe un 501
-explícito y la conexión se cierra. El streaming de DATA con flow control sobre
-nghttp2 queda para B.5d2. En JavaScript las APIs de servidor siguen siendo solo
-C++ y responden `E0812`; no hay un `ResponseWriter` falso.
+`serve_stream` funciona sin cambios sobre h2c de conocimiento previo y sobre
+TLS con ALPN `h2`; el servidor h2 anuncia SETTINGS y respeta
+`SETTINGS_MAX_FRAME_SIZE` mediante nghttp2. GOAWAY del cliente no corta el
+stream ya abierto; el servidor envía GOAWAY al agotar peticiones o al drenar.
+En JavaScript las APIs de servidor siguen siendo solo C++ y responden
+`E0812`; no hay un `ResponseWriter` falso. El streaming de petición del cliente
+se entregará en B.5d3.
 
 ## Uso de `multipart/form-data`
 
@@ -1190,9 +1203,11 @@ librería criptográfica o fingir que `sello-tls` aplica plazos que no tiene.
   `invalid_alpn`. mTLS de servidor exige una CA de cliente; el cliente de
   `tinta` todavía no presenta certificado propio.
 - HTTP/2 servidor acepta varios streams por conexión, pero los atiende en
-  secuencia: no hay handler concurrente ni multiplexación de respuesta. Los
-  trailers de petición se validan pero `Request` no los expone. El cliente
-  HTTP/2 tiene pool y multiplexación (B.4d). No hay prioridades, push, HTTP/3,
+  secuencia: no hay handler concurrente ni multiplexación de respuesta. La
+  respuesta puede escribirse por bloques (B.5d2) con flow control y END_STREAM;
+  el cuerpo de la petición se bufferiza con límites. Los trailers de petición
+  se validan pero `Request` no los expone. El cliente HTTP/2 tiene pool y
+  multiplexación (B.4d). No hay prioridades, push, HTTP/3,
   WebSocket sobre HTTP/2, proxy WebSocket, reconexión automática de WebSocket,
   TLS contra el proxy, compresión de servidor, compresión de peticiones ni
   pool de workers. SSE exige `200` y `Content-Type: text/event-stream`, no
@@ -1200,9 +1215,9 @@ librería criptográfica o fingir que `sello-tls` aplica plazos que no tiene.
   funciona con cuerpos completos en memoria y límites explícitos: no hay
   streaming incremental de partes ni escritura automática de ficheros. Las
   partes anidadas `multipart/mixed` se rechazan con `invalid_request`. El
-  streaming de servidor en vivo de B.5d1 cubre HTTP/1.1 y TLS con backpressure
-  bloqueante; el streaming DATA sobre HTTP/2 queda para B.5d2 y responde 501
-  explícito. El streaming de respuesta es bloqueante y
+  streaming de servidor en vivo cubre HTTP/1.1, TLS y HTTP/2 (B.5d1/B.5d2) con
+  backpressure bloqueante y flow control h2. El streaming de petición del
+  cliente queda para B.5d3. El streaming de respuesta es bloqueante y
   explícito: `read(max_bytes)` no devuelve `WouldBlock`; el hilo espera al
   socket hasta el timeout o hasta que haya bytes. Las cookies solo existen en
   `CookieJar`/`ClientSession`; no hay jar global ni persistencia en disco. No se
