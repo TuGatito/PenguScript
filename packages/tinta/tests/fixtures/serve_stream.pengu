@@ -1,0 +1,195 @@
+invoke "std/fs"
+invoke "std/int"
+invoke "std/io"
+invoke "std/os"
+invoke "std/string"
+invoke "std/time"
+invoke "std/vector"
+invoke "../../src/cpp"
+
+-- Fixture de streaming de servidor (F11.B.5d1).
+--
+-- Uso:
+--   serve_stream <modo: plain|tls> <cert> <key> <timeout_ms> <max_requests>
+--
+-- El handler devuelve el mismo `ResponseWriter` que recibe, ya actualizado.
+-- Los endpoints cubren chunked, longitud fija, HEAD, 204/304, keep-alive,
+-- SSE en vivo, backpressure con lector lento, timeout de escritura y
+-- desconexión a mitad de flujo.
+
+leer_pem = (ruta: string) -> string
+  contenido = fs::read_to_string(ruta)
+  if contenido.is_none()
+    return ""
+  contenido.value()
+
+cuerpo_bloque = -> vector<uint8_t>
+  mut datos = vector<uint8_t>[]
+  mut i = 0
+  while i < 65536
+    datos.push(uint8_t::try_from(65 + (i % 26)).value_or(65))
+    i += 1
+  datos
+
+atender = (pedido: tinta::Request, escritor: tinta::ResponseWriter) -> tinta::ResponseWriter
+  mut salida = escritor
+  ruta = pedido.path()
+  if ruta == "/chunked"
+    ignorado_tipo = salida.set_header("Content-Type", "text/plain; charset=utf-8")
+    ignorado_uno = salida.write_text("uno")
+    time::sleep_millis(5)
+    ignorado_dos = salida.write_text("dos")
+    time::sleep_millis(5)
+    ignorado_tres = salida.write_text("tres")
+    ignorado_fin = salida.finish()
+    return salida
+  if ruta == "/fixed"
+    ignorado_tipo = salida.set_header("Content-Type", "text/plain; charset=utf-8")
+    ignorado_largo = salida.declare_length(10)
+    ignorado_uno = salida.write_text("12345")
+    ignorado_dos = salida.write_text("67890")
+    ignorado_fin = salida.finish()
+    return salida
+  if ruta == "/fixed-short"
+    ignorado_largo = salida.declare_length(10)
+    ignorado_uno = salida.write_text("12345")
+    fallo = salida.finish()
+    if fallo.is_some()
+      io::println("fixed_short_error=#{fallo.value().kind().name()}")
+      io::flush()
+    return salida
+  if ruta == "/fixed-long"
+    ignorado_largo = salida.declare_length(5)
+    fallo = salida.write_text("1234567890")
+    if fallo.is_some()
+      io::println("fixed_long_error=#{fallo.value().kind().name()}")
+      io::flush()
+    return salida
+  if ruta == "/head"
+    ignorado_tipo = salida.set_header("Content-Type", "text/plain; charset=utf-8")
+    ignorado_uno = salida.write_text("cuerpo-que-no-va")
+    ignorado_fin = salida.finish()
+    return salida
+  if ruta == "/head-length"
+    ignorado_largo = salida.declare_length(11)
+    ignorado_uno = salida.write_text("no-se-envia")
+    ignorado_fin = salida.finish()
+    return salida
+  if ruta == "/empty204"
+    ignorado_estado = salida.set_status(204)
+    ignorado_uno = salida.write_text("no-se-envia")
+    ignorado_fin = salida.finish()
+    return salida
+  if ruta == "/notmod"
+    ignorado_estado = salida.set_status(304)
+    ignorado_uno = salida.write_text("no-se-envia")
+    ignorado_fin = salida.finish()
+    return salida
+  if ruta == "/keepalive"
+    ignorado_tipo = salida.set_header("Content-Type", "text/plain; charset=utf-8")
+    ignorado_uno = salida.write_text("ka")
+    ignorado_fin = salida.finish()
+    return salida
+  if ruta == "/events"
+    ignorado_sse = salida.start_sse()
+    ignorado_comentario = salida.write_sse_comment("keep-alive")
+    primero = tinta::SseEvent("hola", "saludo", "1", true, none, "1")
+    ignorado_evento = salida.write_sse_event(primero)
+    time::sleep_millis(10)
+    ignorado_ping = salida.write_sse_comment("ping")
+    segundo = tinta::sse_event("mundo")
+    ignorado_segundo = salida.write_sse_event(segundo)
+    ignorado_fin_sse = salida.finish()
+    return salida
+  if ruta == "/slow-read"
+    ignorado_tipo = salida.set_header("Content-Type", "application/octet-stream")
+    datos = cuerpo_bloque()
+    mut enviados = 0
+    while enviados < 2048
+      fallo = salida.write(datos)
+      if fallo.is_some()
+        io::println("slow_read_error=#{fallo.value().kind().name()}")
+        io::flush()
+        return salida
+      enviados += 1
+      if enviados % 16 == 0
+        io::println("progress=#{enviados}")
+        io::flush()
+    ignorado_fin = salida.finish()
+    io::println("progress=done")
+    io::flush()
+    return salida
+  if ruta == "/slow-write"
+    ignorado_tipo = salida.set_header("Content-Type", "application/octet-stream")
+    datos = cuerpo_bloque()
+    mut enviados = 0
+    while enviados < 256
+      fallo = salida.write(datos)
+      if fallo.is_some()
+        io::println("slow_write_error=#{fallo.value().kind().name()}")
+        io::flush()
+        return salida
+      enviados += 1
+    ignorado_fin = salida.finish()
+    io::println("slow_write_done=#{enviados}")
+    io::flush()
+    return salida
+  if ruta == "/disconnect"
+    ignorado_tipo = salida.set_header("Content-Type", "application/octet-stream")
+    mut datos = vector<uint8_t>[]
+    mut i = 0
+    while i < 8192
+      datos.push(uint8_t::try_from(65 + (i % 26)).value_or(65))
+      i += 1
+    mut enviados = 0
+    while enviados < 500
+      fallo = salida.write(datos)
+      if fallo.is_some()
+        io::println("disconnect_error=#{fallo.value().kind().name()}")
+        io::flush()
+        return salida
+      enviados += 1
+      time::sleep_millis(5)
+    ignorado_fin = salida.finish()
+    return salida
+  ignorado_estado = salida.set_status(200)
+  ignorado_tipo = salida.set_header("Content-Type", "text/plain; charset=utf-8")
+  ignorado_uno = salida.write_text("ok")
+  ignorado_fin = salida.finish()
+  salida
+
+main = -> void
+  argumentos = os::args()
+  if argumentos.size() < 6
+    io::println("uso=serve_stream modo(tls|plain) cert key timeout_ms max_requests")
+    io::flush()
+    return
+  modo = argumentos[1]
+  timeout_ms = argumentos[4].to_int().value_or(30000)
+  limite = argumentos[5].to_int().value_or(0)
+  mut config = tinta::server_config().with_port(0).with_workers(4).with_timeout(timeout_ms).with_idle_timeout(3000).with_drain_timeout(300).with_max_connections(128)
+  if modo == "tls"
+    cert = leer_pem(argumentos[2])
+    clave = leer_pem(argumentos[3])
+    if cert.is_empty() or clave.is_empty()
+      io::println("pem_error")
+      io::flush()
+      return
+    config = config.with_tls(tinta::server_tls(cert, clave))
+  else if modo == "h2c"
+    config = config.with_http2_prior_knowledge( true)
+  mut servidor = tinta::server(config)
+  fallo = servidor.bind()
+  if fallo.is_some()
+    io::println("bind_error=#{fallo.value().kind().name()}")
+    io::flush()
+    return
+  io::println("puerto=#{servidor.local_port()}")
+  io::flush()
+  error = servidor.serve_stream_until(atender, limite)
+  if error.is_some()
+    io::println("serve_error=#{error.value().kind().name()}")
+  activas = servidor.active_connections()
+  cierre = servidor.shutdown(1000)
+  io::println("atendidas=#{servidor.served_requests()} forzadas=#{cierre.forced()} activas=#{activas}")
+  io::flush()

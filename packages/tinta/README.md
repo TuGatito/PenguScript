@@ -9,7 +9,7 @@ HTTP en **PenguScript**. `tinta` es una sola librería con dos capas explícitas
   TLS, zlib, llhttp y nghttp2 POSIX, y servidor HTTP/1.1 y HTTP/2 sobre un shim
   POSIX propio. Solo C++.
 
-Este corte es **F11.B.5b**. Implementa HTTP/1.1 en claro, TLS cliente, un
+Este corte es **F11.B.5d1**. Implementa HTTP/1.1 en claro, TLS cliente, un
 servidor HTTP/1.1 con acceptor `poll`, pool acotado de workers de transporte,
 handler serializado, keep-alive, HTTP/1.0 mínimo, `Connection: close`, timeout
 idle, límite de peticiones por conexión, chunked de entrada/salida con
@@ -56,16 +56,21 @@ preámbulo/epílogo, partes, cabeceras, `Content-Disposition`, binario, duplicad
 y límites; `multipart_new`/`multipart_with_boundary` construyen un cuerpo
 determinista o con frontera aleatoria del sistema; `multipart_from_request`,
 `multipart_request` y `multipart_attach` integran servidor y cliente sin tocar
-el transporte. No hay permessage-deflate, subprotocolos, extensiones, proxy
-WebSocket, HTTP/2 extended CONNECT ni reconexión automática de WebSocket.
-Tampoco hay TLS contra el proxy (`Https`), autenticación de proxy, HTTP/3,
-streaming de petición, handlers concurrentes, cookies globales, pool global,
-compresión de servidor ni compresión de peticiones. El cliente JavaScript con
-`fetch`/`Promise` llega en un corte posterior; las APIs de servidor,
-`open_stream` nativo, `send_batch`, HTTP/2, WebSocket y `EventStream` nativos
-no existen en JavaScript (`E0812`). El servidor sigue siendo bufferizado: el
-helper SSE construye cabeceras y cuerpos finitos, pero el streaming incremental
-en vivo con backpressure queda para B.5d.
+el transporte. F11.B.5d1 añade **respuesta de servidor en vivo**:
+`serve_stream_until`/`serve_stream` entregan un `ResponseWriter` al handler,
+que fija estado y cabeceras y escribe bloques sin bufferizar el cuerpo completo.
+Chunked, longitud fija, HEAD/204/304, keep-alive tras el stream, TLS, detección
+de desconexión y timeout de escritura comparten el mismo camino; no hay cola de
+aplicación y un cliente lento frena al productor. `start_sse` y
+`write_sse_event`/`write_sse_comment` sirven SSE en vivo. HTTP/2 responde 501
+explícito en este corte: el streaming h2 queda para B.5d2. No hay
+permessage-deflate, subprotocolos, extensiones, proxy WebSocket, HTTP/2 extended
+CONNECT ni reconexión automática de WebSocket. Tampoco hay TLS contra el proxy
+(`Https`), autenticación de proxy, HTTP/3, streaming de petición, handlers
+concurrentes, cookies globales, pool global, compresión de servidor ni
+compresión de peticiones. El cliente JavaScript con `fetch`/`Promise` llega en
+un corte posterior; las APIs de servidor, `open_stream` nativo, `send_batch`,
+HTTP/2, WebSocket y `EventStream` nativos no existen en JavaScript (`E0812`).
 
 ## Uso de WebSocket
 
@@ -162,9 +167,63 @@ explícito. Sobre HTTP/2 `max_total` se limita a 16 MiB. El parser descarta el
 evento incompleto al llegar al EOF, como manda el estándar.
 
 Para el servidor, `sse_response_headers` devuelve `Content-Type` y
-`Cache-Control: no-cache`, y `sse_format_events` construye un cuerpo finito. El
-servidor actual es bufferizado: no hay streaming incremental en vivo ni
-callbacks C hacia closures; ese trabajo queda para B.5d/backpressure.
+`Cache-Control: no-cache` para cuerpos finitos. El streaming SSE en vivo usa
+`ResponseWriter.start_sse()` y `write_sse_event`/`write_sse_comment`; ver la
+sección de streaming de servidor.
+
+## Uso del streaming de servidor
+
+`serve_stream_until` usa el mismo acceptor, workers y despachador serializado
+que `serve_until`, pero el handler recibe un `ResponseWriter` por valor y
+devuelve el mismo escritor actualizado. Si no se declara `Content-Length`, en
+HTTP/1.1 se usa `Transfer-Encoding: chunked`; con longitud declarada se usa
+framing fijo y `finish` exige haber escrito exactamente esa cantidad. Un
+`HEAD`, `1xx`, `204` o `304` descarta el cuerpo. La conexión se reutiliza si el
+stream terminó limpiamente y el keep-alive sigue vigente.
+
+```pengu
+invoke "std/io"
+invoke "std/time"
+invoke "tinta/cpp"
+
+atender = (pedido: tinta::Request, escritor: tinta::ResponseWriter) -> tinta::ResponseWriter
+  mut salida = escritor
+  if pedido.path() == "/eventos"
+    ignorado = salida.start_sse()
+    mut i = 0
+    while i < 3
+      evento = tinta::SseEvent("linea #{i}", "dato", "#{i}", true, none, "#{i}")
+      ignorado_evento = salida.write_sse_event(evento)
+      time::sleep_millis(200)
+      i += 1
+    ignorado_fin = salida.finish()
+    return salida
+  ignorado_tipo = salida.set_header("Content-Type", "text/plain; charset=utf-8")
+  ignorado_cuerpo = salida.write_text("bloque\n")
+  ignorado_fin = salida.finish()
+  salida
+
+main = ->
+  mut servidor = tinta::server(tinta::server_config().with_port(8080))
+  if servidor.bind().is_some()
+    return
+  error = servidor.serve_stream(atender)
+  if error.is_some()
+    io::println("error=#{error.value().kind().name()}")
+```
+
+Backpressure es bloqueante y explícita: no hay una cola de aplicación. Cada
+`write` llama a `tinta_server_write` con el `timeout_ms` del servidor; si el
+cliente no lee, el productor se detiene y, al vencer el plazo, la respuesta
+falla con `timeout` y la conexión se cierra. Una desconexión se detecta como
+`closed`. `flush` no vacía ninguna cola propia: los bytes ya están en el socket.
+Un cuerpo fijo que no coincide con `Content-Length`, o que lo supera, falla con
+`invalid_response`; nunca se trunca en silencio.
+
+HTTP/2 no se simula: un handler de streaming sobre un stream h2 recibe un 501
+explícito y la conexión se cierra. El streaming de DATA con flow control sobre
+nghttp2 queda para B.5d2. En JavaScript las APIs de servidor siguen siendo solo
+C++ y responden `E0812`; no hay un `ResponseWriter` falso.
 
 ## Uso de `multipart/form-data`
 
@@ -1141,8 +1200,9 @@ librería criptográfica o fingir que `sello-tls` aplica plazos que no tiene.
   funciona con cuerpos completos en memoria y límites explícitos: no hay
   streaming incremental de partes ni escritura automática de ficheros. Las
   partes anidadas `multipart/mixed` se rechazan con `invalid_request`. El
-  streaming de servidor en vivo con backpressure queda para B.5d. El streaming
-  de respuesta es bloqueante y
+  streaming de servidor en vivo de B.5d1 cubre HTTP/1.1 y TLS con backpressure
+  bloqueante; el streaming DATA sobre HTTP/2 queda para B.5d2 y responde 501
+  explícito. El streaming de respuesta es bloqueante y
   explícito: `read(max_bytes)` no devuelve `WouldBlock`; el hilo espera al
   socket hasta el timeout o hasta que haya bytes. Las cookies solo existen en
   `CookieJar`/`ClientSession`; no hay jar global ni persistencia en disco. No se

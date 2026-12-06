@@ -1,0 +1,374 @@
+realm tinta
+
+-- Escritor de respuesta en vivo del servidor HTTP/1.1 (F11.B.5d1).
+--
+-- `ResponseWriter` es un valor explícito que el despachador de `serve_stream`
+-- pasa al handler. El handler fija estado y cabeceras, escribe el cuerpo por
+-- bloques y devuelve el mismo escritor actualizado. Cada bloque se envía al
+-- socket en el mismo hilo, sin callbacks C hacia closures y sin acumular la
+-- respuesta completa en memoria.
+--
+-- Modos de framing, decididos al empezar la respuesta:
+--   * `content-length` declarado por el handler: longitud fija; el cierre exige
+--     haber escrito exactamente esa cantidad o falla con `invalid_response`.
+--   * HTTP/1.1 sin longitud: `Transfer-Encoding: chunked`, con un chunk por
+--     escritura no vacía y el chunk final `0\r\n\r\n` en `finish`.
+--   * HTTP/1.0 sin longitud: cuerpo delimitado por el cierre; fuerza
+--     `Connection: close` porque HTTP/1.0 no entiende chunked.
+--   * `HEAD`, 1xx, 204 y 304: no se envía cuerpo; las escrituras se descartan.
+--
+-- Backpressure: no existe una cola de aplicación. Cada `write` bloquea en
+-- `tinta_server_write` hasta que el socket acepta los bytes o vence el timeout
+-- de E/S del servidor (`ServerConfig.timeout_ms`). Un cliente lento frena al
+-- productor; el búfer del núcleo es el único búfer y está acotado por el SO. Un
+-- timeout o una desconexión del par se devuelven como error estable y el
+-- despachador cierra la conexión. `flush` no vacía ninguna cola propia: los
+-- bytes ya están en el socket.
+
+invoke "std/assert"
+invoke "std/int"
+invoke "std/string"
+invoke "std/vector"
+invoke "./tinta"
+invoke "./message"
+invoke "./body"
+invoke "./headers"
+invoke "./server_types"
+invoke "./server_native"
+invoke "./server_support"
+invoke "./sse"
+
+-- Resultado de las operaciones del escritor. Los errores no se lanzan: se
+-- devuelven y se recuerdan en `last_error`.
+rune ResponseWriter
+  _handle: int64_t
+  _config: ServerConfig
+  _version: string
+  _head_request: bool
+  _keep_alive: bool
+  _status: int
+  _headers: Headers
+  _declared: int
+  -- 0 pendiente, 1 chunked, 2 longitud fija, 3 cierre, 4 sin cuerpo.
+  _mode: int
+  _started: bool
+  _finished: bool
+  _aborted: bool
+  _failed: bool
+  _written: int
+  _error: HttpError?
+
+  constructor(handle: int64_t, config: ServerConfig, version: string, head_request: bool, keep_alive: bool)
+    @_handle = handle
+    @_config = config
+    @_version = version
+    @_head_request = head_request
+    @_keep_alive = keep_alive
+    @_status = 200
+    @_headers = headers_new()
+    @_declared = -1
+    @_mode = 0
+    @_started = false
+    @_finished = false
+    @_aborted = false
+    @_failed = false
+    @_written = 0
+    @_error = none
+
+enchanting ResponseWriter
+  status = -> int
+    @_status
+
+  headers = -> Headers
+    @_headers
+
+  -- Bytes de cuerpo que se han entregado al socket (sin contar el framing
+  -- chunked). No es el tamaño de la respuesta en memoria: no hay tal memoria.
+  bytes_written = -> int
+    @_written
+
+  declared_length = -> int
+    @_declared
+
+  is_started = -> bool
+    @_started
+
+  is_finished = -> bool
+    @_finished
+
+  is_aborted = -> bool
+    @_aborted
+
+  is_failed = -> bool
+    @_failed
+
+  -- Indica si la conexión se puede reutilizar tras `finish`. Un cuerpo
+  -- delimitado por cierre, un fallo o un `abort` la desactivan.
+  keep_alive = -> bool
+    @_keep_alive and not @_failed and not @_aborted
+
+  last_error = -> HttpError?
+    @_error
+
+  -- Fija el estado antes de empezar. Un estado fuera de 100..599 o un cambio
+  -- después de enviar cabeceras devuelve `invalid_response`.
+  mut set_status = (codigo: int) -> HttpError?
+    if @_failed
+      return @_error
+    if @_started
+      return @._fail(HttpError(HttpErrorKind::InvalidResponse, "el estado ya se envió; no se puede cambiar", "#{@_status}"))
+    if codigo < 100 or codigo > 599
+      return @._fail(HttpError(HttpErrorKind::InvalidStatus, "el estado HTTP debe estar entre 100 y 599", "#{codigo}"))
+    @_status = codigo
+    none
+
+  -- Reemplaza o añade una cabecera antes de empezar. Se valida como cualquier
+  -- cabecera HTTP. `Transfer-Encoding` y `Content-Length` se reconcilian al
+  -- empezar; no se permite inyectar líneas.
+  mut set_header = (nombre: string, valor: string) -> HttpError?
+    if @_failed
+      return @_error
+    if @_started
+      return @._fail(HttpError(HttpErrorKind::InvalidResponse, "las cabeceras ya se enviaron; no se pueden cambiar", nombre))
+    resultado = @_headers.set(nombre, valor)
+    if resultado.is_err()
+      return @._fail(resultado.error())
+    none
+
+  mut add_header = (nombre: string, valor: string) -> HttpError?
+    if @_failed
+      return @_error
+    if @_started
+      return @._fail(HttpError(HttpErrorKind::InvalidResponse, "las cabeceras ya se enviaron; no se pueden cambiar", nombre))
+    resultado = @_headers.add(nombre, valor)
+    if resultado.is_err()
+      return @._fail(resultado.error())
+    none
+
+  mut remove_header = (nombre: string) -> HttpError?
+    if @_failed
+      return @_error
+    if @_started
+      return @._fail(HttpError(HttpErrorKind::InvalidResponse, "las cabeceras ya se enviaron; no se pueden cambiar", nombre))
+    ignorado = @_headers.remove(nombre)
+    none
+
+  mut set_headers = (cabeceras: Headers) -> HttpError?
+    if @_failed
+      return @_error
+    if @_started
+      return @._fail(HttpError(HttpErrorKind::InvalidResponse, "las cabeceras ya se enviaron; no se pueden cambiar", ""))
+    @_headers = cabeceras
+    none
+
+  -- Declara una longitud fija. Es equivalente a fijar `Content-Length`, pero
+  -- además obliga a que `finish` compruebe que se escribió exactamente esa
+  -- cantidad. Un cuerpo más corto o más largo es `invalid_response`, nunca una
+  -- truncación silenciosa.
+  mut declare_length = (bytes: int) -> HttpError?
+    if @_failed
+      return @_error
+    if @_started
+      return @._fail(HttpError(HttpErrorKind::InvalidResponse, "la longitud ya se decidió al empezar la respuesta", "#{@_declared}"))
+    if bytes < 0
+      return @._fail(HttpError(HttpErrorKind::InvalidLimit, "Content-Length no puede ser negativo", "#{bytes}"))
+    resultado = @_headers.set("content-length", "#{bytes}")
+    if resultado.is_err()
+      return @._fail(resultado.error())
+    @_declared = bytes
+    none
+
+  -- Envía la línea de estado y las cabeceras sin escribir cuerpo. Es útil para
+  -- SSE y para detectar pronto una desconexión. Es idempotente.
+  mut start = -> HttpError?
+    if @_failed
+      return @_error
+    if @_started
+      return none
+    @._commit()
+
+  -- Escribe un bloque de cuerpo. Bloquea hasta que el socket acepta los bytes
+  -- o vence el timeout de E/S. Un bloque vacío es una operación nula.
+  mut write = (datos: vector<uint8_t>) -> HttpError?
+    if @_failed
+      return @_error
+    if @_finished or @_aborted
+      return @._fail(HttpError(HttpErrorKind::InvalidResponse, "la respuesta ya terminó", ""))
+    if #datos == 0
+      return none
+    inicio = @.start()
+    if inicio.is_some()
+      return inicio
+    if @_mode == 4
+      return none
+    cantidad = int::try_from(#datos).value_or(0)
+    if @_mode == 2 and @_written + cantidad > @_declared
+      return @._fail(HttpError(HttpErrorKind::InvalidResponse, "el cuerpo supera el Content-Length declarado", "#{@_written + cantidad} > #{@_declared}"))
+    if @_mode == 1
+      linea = server_hex_text(cantidad) + "\r\n"
+      cabecera = write_server_text(@_handle, linea, @_config.timeout_ms())
+      if cabecera.is_err()
+        return @._fail(cabecera.error())
+      cuerpo = write_server_all(@_handle, datos, @_config.timeout_ms())
+      if cuerpo.is_err()
+        return @._fail(cuerpo.error())
+      cierre = write_server_text(@_handle, "\r\n", @_config.timeout_ms())
+      if cierre.is_err()
+        return @._fail(cierre.error())
+    else
+      cuerpo = write_server_all(@_handle, datos, @_config.timeout_ms())
+      if cuerpo.is_err()
+        return @._fail(cuerpo.error())
+    @_written += cantidad
+    none
+
+  -- Atajo para texto UTF-8. No fija `Content-Type` automáticamente.
+  mut write_text = (texto: string) -> HttpError?
+    datos = body_as_bytes(Body::Text(texto)).value_or(vector<uint8_t>[])
+    @.write(datos)
+
+  -- Prepara una respuesta `text/event-stream` y envía las cabeceras. No
+  -- acumula eventos: cada `write_sse_event` sale al socket. El keep-alive de
+  -- HTTP/1.1 y el chunked se deciden como en cualquier otra respuesta.
+  mut start_sse = -> HttpError?
+    if @_failed
+      return @_error
+    if @_started
+      return none
+    if not @_headers.has("content-type")
+      fallo_tipo = @.set_header("content-type", "text/event-stream; charset=utf-8")
+      if fallo_tipo.is_some()
+        return fallo_tipo
+    if not @_headers.has("cache-control")
+      fallo_cache = @.set_header("cache-control", "no-cache")
+      if fallo_cache.is_some()
+        return fallo_cache
+    @.start()
+
+  -- Formatea y escribe un evento SSE completo (`data:`, `event:`, `id:`,
+  -- `retry:` y la línea en blanco). Un evento con CR/LF/NUL inyectable devuelve
+  -- `invalid_response`.
+  mut write_sse_event = (evento: SseEvent) -> HttpError?
+    formateado = sse_format_event(evento)
+    if formateado.is_none()
+      return @._fail(HttpError(HttpErrorKind::InvalidResponse, "el evento SSE contiene un campo no seguro", ""))
+    @.write_text(formateado.value())
+
+  -- Escribe un comentario SSE (`: texto\n`), útil para keep-alive. No despacha
+  -- ningún evento.
+  mut write_sse_comment = (texto: string) -> HttpError?
+    formateado = sse_format_comment(texto)
+    if formateado.is_none()
+      return @._fail(HttpError(HttpErrorKind::InvalidResponse, "el comentario SSE contiene CR, LF o NUL", ""))
+    @.write_text(formateado.value())
+
+  -- Con el modelo bloqueante no hay una cola propia que vaciar: los bytes ya
+  -- están en el socket. Se conserva para que el handler exprese la intención y
+  -- para una futura capa con búfer de aplicación.
+  mut flush = -> HttpError?
+    if @_failed
+      return @_error
+    none
+
+  -- Termina la respuesta: emite el chunk final o valida la longitud fija. Si
+  -- el handler no escribió nada, produce una respuesta vacía válida. Es
+  -- idempotente.
+  mut finish = -> HttpError?
+    if @_failed
+      return @_error
+    if @_finished
+      return none
+    if @_aborted
+      @_finished = true
+      return none
+    inicio = @.start()
+    if inicio.is_some()
+      return inicio
+    if @_mode == 1
+      cierre = write_server_text(@_handle, "0\r\n\r\n", @_config.timeout_ms())
+      if cierre.is_err()
+        return @._fail(cierre.error())
+    else if @_mode == 2
+      if @_written != @_declared
+        return @._fail(HttpError(HttpErrorKind::InvalidResponse, "el cuerpo no coincide con el Content-Length declarado", "#{@_written} != #{@_declared}"))
+    @_finished = true
+    none
+
+  -- Aborta sin terminar el framing y fuerza el cierre de la conexión. El
+  -- despachador no intentará reutilizarla.
+  mut abort = -> void
+    @_aborted = true
+    @_finished = true
+    @_keep_alive = false
+
+  mut _fail = (fallo: HttpError) -> HttpError?
+    if @_error.is_none()
+      @_error = fallo
+    @_failed = true
+    @_keep_alive = false
+    fallo
+
+  mut _commit = -> HttpError?
+    if @_status < 100 or @_status > 599
+      return @._fail(HttpError(HttpErrorKind::InvalidStatus, "el estado HTTP debe estar entre 100 y 599", "#{@_status}"))
+    mut cabeceras = @_headers
+    modo_te = server_transfer_mode(cabeceras)
+    if modo_te == "invalid"
+      return @._fail(HttpError(HttpErrorKind::InvalidResponse, "Transfer-Encoding no soportado en una respuesta", "solo se admite chunked o identity"))
+    mut largo = server_content_length(cabeceras)
+    if largo == -2
+      return @._fail(HttpError(HttpErrorKind::InvalidResponse, "Content-Length no es un entero no negativo válido", ""))
+    if @_declared >= 0
+      if largo >= 0 and largo != @_declared
+        return @._fail(HttpError(HttpErrorKind::InvalidResponse, "Content-Length y declare_length no coinciden", "#{largo} != #{@_declared}"))
+      largo = @_declared
+    else
+      @_declared = largo
+    if modo_te == "chunked" and largo >= 0
+      return @._fail(HttpError(HttpErrorKind::InvalidResponse, "no se admite Transfer-Encoding junto con Content-Length", ""))
+    if not server_response_has_body(@_status) or @_head_request
+      @_mode = 4
+    else if modo_te == "chunked"
+      if @_version == "HTTP/1.0"
+        @_mode = 3
+        @_keep_alive = false
+      else
+        @_mode = 1
+    else if largo >= 0
+      @_mode = 2
+    else if @_version == "HTTP/1.0"
+      @_mode = 3
+      @_keep_alive = false
+    else
+      @_mode = 1
+    ignorado_te = cabeceras.remove("transfer-encoding")
+    if @_mode == 1
+      ignorado_largo = cabeceras.remove("content-length")
+      puesto_te = cabeceras.set("transfer-encoding", "chunked")
+    else if @_mode == 2
+      puesto_largo = cabeceras.set("content-length", "#{@_declared}")
+    else if @_mode == 4 and @_head_request and @_declared >= 0 and server_response_has_body(@_status)
+      -- HEAD conserva el Content-Length que tendría el GET, pero no envía cuerpo.
+      puesto_largo_head = cabeceras.set("content-length", "#{@_declared}")
+    else
+      ignorado_largo_otro = cabeceras.remove("content-length")
+    if @_keep_alive
+      puesto_conexion = cabeceras.set("connection", "keep-alive")
+    else
+      puesto_conexion = cabeceras.set("connection", "close")
+    razon = server_writer_reason(@_status)
+    mut cabeza = "#{@_version} #{@_status} #{razon}\r\n"
+    for entrada in cabeceras.entries()
+      cabeza += "#{entrada.name()}: #{entrada.value()}\r\n"
+    cabeza += "\r\n"
+    escrito = write_server_text(@_handle, cabeza, @_config.timeout_ms())
+    if escrito.is_err()
+      return @._fail(escrito.error())
+    @_started = true
+    none
+
+-- Construye el escritor de una petición ya aceptada. Es interno del
+-- despachador; el handler recibe el valor y devuelve el escritor actualizado,
+-- nunca el handle nativo.
+response_writer = (handle: int64_t, config: ServerConfig, version: string, head_request: bool, keep_alive: bool) -> ResponseWriter
+  ResponseWriter(handle, config, version, head_request, keep_alive)

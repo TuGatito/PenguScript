@@ -15,9 +15,13 @@ realm tinta
 -- `native/src/tinta_server.c`, el mismo parser llhttp y `server_support.pengu`.
 -- F11.B.4c añade el servidor HTTP/2 sobre la misma sesión nghttp2: ALPN `h2`
 -- sobre TLS, h2c de conocimiento previo, streams secuenciales y respuesta con
--- trailers. Hay proxy HTTP para `http://` y túneles `CONNECT` con TLS de
--- extremo a extremo para `https://`; no hay TLS contra el proxy (`Https`),
--- pool/multiplexación de cliente HTTP/2, HTTP/3, ni cookie jar o pool globales.
+-- trailers. F11.B.5d1 añade `serve_stream_until`/`serve_stream` y
+-- `ResponseWriter`: escritura incremental chunked o de longitud fija sobre
+-- HTTP/1.1/TLS, backpressure bloqueante con timeout y SSE en vivo. El
+-- streaming DATA sobre HTTP/2 queda para B.5d2 y responde 501 explícito. Hay
+-- proxy HTTP para `http://` y túneles `CONNECT` con TLS de extremo a extremo
+-- para `https://`; no hay TLS contra el proxy (`Https`), pool/multiplexación
+-- de cliente HTTP/2, HTTP/3, ni cookie jar o pool globales.
 
 invoke "./tinta"
 invoke "./client_types"

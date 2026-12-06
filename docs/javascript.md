@@ -358,12 +358,16 @@ la API WebSocket del host (navegador, Node o Bun), que no comparte el parser ni
 los límites de `tinta`.
 
 El servidor HTTP no existe en JavaScript. Las APIs de servidor (`server`,
-`ServerConfig`, `Server`, `accept_request`, `serve`, `serve_until`, `shutdown`
-y `umbral::serve_router`) responderán `E0812` con una nota que indica que el
+`ServerConfig`, `Server`, `accept_request`, `serve`, `serve_until`,
+`serve_stream`, `serve_stream_until`, `ResponseWriter`, `shutdown` y
+`umbral::serve_router`) responderán `E0812` con una nota que indica que el
 servidor es exclusivo de C++. Cualquier programa que pida
 `invoke "tinta/cpp"` con `--target js` falla con `E0812` antes del codegen. No
-hay stubs que acepten peticiones falsas ni una emulación de sockets en el
-navegador.
+hay stubs que acepten peticiones falsas, un `ResponseWriter` simulado ni una
+emulación de sockets en el navegador. El streaming de servidor de F11.B.5d1 y
+el SSE en vivo usan `tinta_server_write` en C++; en JavaScript no se finge un
+servidor `text/event-stream` con `fetch`. El parser y el formateador SSE siguen
+siendo portables.
 
 El cliente C++ es bloqueante; `Client` abre una conexión por petición y
 `ClientSession` puede reutilizarla con un pool de sesión. `open_stream` entrega

@@ -160,6 +160,31 @@ comprobar_limite_evento = (url: string, opciones: tinta::SseOptions) -> void
   if resultado.is_err()
     test::equal<string>(resultado.error().kind().name(), "body_too_large")
 
+-- Servidor SSE en vivo de F11.B.5d1: dos eventos, comentarios de keep-alive y
+-- cierre limpio con el chunk final. El cliente solo ve eventos completos.
+comprobar_vivo = (url: string, opciones: tinta::SseOptions) -> void
+  abierto = conectar(url, opciones)
+  test::is_true(abierto.is_ok(), "el connect SSE en vivo debe funcionar")
+  if abierto.is_err()
+    test::is_true( false, "connect vivo: #{abierto.error().to_string()}")
+    return
+  mut stream = abierto.value()
+  test::equal<int>(stream.status(), 200)
+  test::is_true(stream.headers().get("content-type").value().starts_with("text/event-stream"))
+  primero = esperar_evento(stream.next_event())
+  test::equal<string>(primero.data(), "hola")
+  test::equal<string>(primero.event(), "saludo")
+  test::equal<string>(primero.id(), "1")
+  test::is_true(primero.has_id())
+  test::equal<string>(primero.last_event_id(), "1")
+  segundo = esperar_evento(stream.next_event())
+  test::equal<string>(segundo.data(), "mundo")
+  test::equal<string>(segundo.event(), "message")
+  fin = stream.next_event()
+  test::is_true(fin.is_eof(), "tras el cierre limpio del servidor se espera EOF")
+  test::is_false(fin.is_err())
+  stream.close()
+
 comprobar_cierre = (url: string, opciones: tinta::SseOptions) -> void
   abierto = conectar(url, opciones)
   test::is_true(abierto.is_ok(), "el connect de close debe funcionar")
@@ -222,5 +247,7 @@ main = -> void
     comprobar_basico("#{base}/plain", opciones)
   else if modo == "h2-plain"
     comprobar_basico("#{base}/plain", opciones.with_http2(tinta::http2_prior_knowledge()).with_max_total(size_t::from(16777216)))
+  else if modo == "live"
+    comprobar_vivo("#{base}/events", opciones)
   else
     test::is_true( false, "modo desconocido: #{modo}")

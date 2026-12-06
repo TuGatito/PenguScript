@@ -9,6 +9,12 @@ realm tinta
 --     workers de transporte. El handler se ejecuta serializado en el hilo que
 --     llama a `serve`; los workers solo leen y parsean. No se promete un pool
 --     de handlers.
+--   * `serve_stream_until` / `serve_stream`: el mismo despachador, pero el
+--     handler recibe un `ResponseWriter` y devuelve el escritor actualizado
+--     tras fijar estado/cabeceras y escribir bloques. No hay callback C ni se
+--     bufferiza el cuerpo completo; cada escritura bloquea con el timeout de
+--     E/S del servidor. HTTP/1.1 y TLS comparten el camino. HTTP/2 responde
+--     501 explícito en este corte; el streaming h2 queda para B.5d2.
 -- `send_response` decide `Connection`, `Content-Length` o
 -- `Transfer-Encoding: chunked`. F11.B.4b añade TLS servidor sobre OpenSSL 3 en
 -- el acceptor y en los workers: certificado, clave, mTLS opcional, rango TLS
@@ -27,6 +33,7 @@ invoke "./tinta"
 invoke "./server_types"
 invoke "./server_native"
 invoke "./server_support"
+invoke "./server_writer"
 invoke "./server_loop"
 invoke "./server_h2"
 invoke "./websocket"
@@ -452,6 +459,164 @@ enchanting Server
   -- Sirve indefinidamente salvo señal de parada o `shutdown`.
   mut serve = (accion: function<(Request) -> Response>) -> HttpError?
     @.serve_until(accion, 0)
+
+  -- Sirve con respuesta en vivo. El handler recibe la petición y un
+  -- `ResponseWriter` por valor; puede fijar estado/cabeceras y escribir
+  -- bloques sin que `tinta` acumule el cuerpo completo, y debe devolver el
+  -- mismo escritor ya actualizado. El handler se ejecuta serializado en este
+  -- hilo, igual que `serve_until`; los workers solo leen y parsean. HTTP/1.1 y
+  -- TLS comparten el mismo camino de escritura, así que el streaming funciona
+  -- sobre TLS sin cambios. Un `HEAD`, `1xx`, `204` o `304` descarta el cuerpo.
+  -- HTTP/2 no se finge: un stream h2 recibe un 501 real y la conexión se
+  -- cierra; el streaming h2 queda para B.5d2.
+  mut serve_stream_until = (accion: function<(Request, ResponseWriter) -> ResponseWriter>, max_requests: int) -> HttpError?
+    if @_closed
+      return HttpError(HttpErrorKind::Closed, "el servidor ya está cerrado", "")
+    if @_serving
+      return HttpError(HttpErrorKind::Closed, "el servidor ya está sirviendo", "")
+    if @_handle == 0
+      fallo_bind = @.bind()
+      if fallo_bind.is_some()
+        return fallo_bind
+    @_serving = true
+    @_served = 0
+    @_forced = 0
+    senales = server_install_stop_signals()
+    if senales.is_some()
+      @_serving = false
+      return senales
+    cola_conexiones = server_queue_new(1024)
+    cola_peticiones = server_queue_new(1024)
+    if cola_conexiones == 0 or cola_peticiones == 0
+      if cola_conexiones != 0
+        server_queue_close(cola_conexiones)
+      if cola_peticiones != 0
+        server_queue_close(cola_peticiones)
+      @_serving = false
+      return HttpError(HttpErrorKind::IoFailure, "no se pudo crear la cola acotada del servidor", "")
+    arranque = server_accept_loop_start(@_handle, cola_conexiones, @_config.max_connections())
+    if arranque.is_some()
+      server_queue_close(cola_peticiones)
+      server_queue_close(cola_conexiones)
+      @_serving = false
+      return arranque
+    escucha = @_handle
+    config = @_config
+    mut creados = 0
+    while creados < config.workers()
+      mut hilo = thread(() -> void server_worker_loop(config, escucha, cola_conexiones, cola_peticiones))
+      hilo.detach()
+      creados += 1
+    mut contadores = vector<ServerConnectionCount>[]
+    mut atendidas = 0
+    mut drenando = false
+    mut inicio_drenaje: int64_t = 0
+    mut forzadas = 0
+    mut ultimo_error: HttpError? = none
+    while true
+      estado = server_loop_state(escucha)
+      if estado.is_err()
+        ultimo_error = estado.error()
+        break
+      parada = estado.is_stopped() or(max_requests > 0 and atendidas >= max_requests)
+      if parada and not drenando
+        drenando = true
+        server_loop_stop(escucha)
+        inicio_drenaje = time::monotonic_millis()
+      if drenando
+        if time::monotonic_millis() - inicio_drenaje > int64_t::try_from(config.drain_timeout_ms()).value_or(10000)
+          cerradas = server_close_connections(escucha)
+          forzadas = int::try_from(cerradas.active_connections()).value_or(0)
+          break
+      mensaje = server_queue_pop(cola_peticiones, 50)
+      if mensaje.is_err()
+        ultimo_error = mensaje.error()
+        break
+      if mensaje.is_closed()
+        break
+      if mensaje.is_timed_out()
+        if drenando and server_queue_state(cola_conexiones).active_workers() == size_t::from(0)
+          break
+        continue
+      conexion = mensaje.handle()
+      if mensaje.kind() == SERVER_MESSAGE_REQUEST and mensaje.flags_bits() == SERVER_FLAG_H2_REQUEST
+        sobre_h2 = server_h2_decode_envelope(server_bytes_text(mensaje.payload()))
+        if sobre_h2.is_none()
+          close_server_stream(conexion)
+          continue
+        datos_h2 = sobre_h2.value()
+        sesion_h2_resultado = server_h2_attach(conexion, config)
+        if sesion_h2_resultado.is_err()
+          close_server_stream(conexion)
+          continue
+        sesion_h2 = sesion_h2_resultado.handle()
+        mut metodo_h2 = Method::Get
+        pedido_h2 = server_h2_request_from_envelope(datos_h2)
+        if pedido_h2.is_some()
+          metodo_h2 = pedido_h2.value().method()
+        no_soportado = server_stream_h2_unsupported_response()
+        fallo_h2 = server_h2_respond(sesion_h2, datos_h2.stream_id(), metodo_h2, no_soportado, true, config.timeout_ms())
+        if fallo_h2.is_some()
+          close_server_stream(conexion)
+          continue
+        atendidas += 1
+        close_server_stream(conexion)
+        continue
+      if mensaje.kind() == SERVER_MESSAGE_REQUEST
+        contenido = server_decode_envelope(server_bytes_text(mensaje.payload()))
+        if contenido.is_none()
+          fallo_escritura = server_write_response(conexion, config, "HTTP/1.1", false, false, server_error_response(HttpError(HttpErrorKind::InvalidRequest, "el worker entregó una petición ilegible", "")))
+          close_server_stream(conexion)
+          continue
+        sobre = contenido.value()
+        pedido = server_request_from_parts(sobre.head(), sobre.body(), config.max_header_bytes())
+        if pedido.is_none()
+          fallo_escritura = server_write_response(conexion, config, "HTTP/1.1", false, false, server_error_response(HttpError(HttpErrorKind::InvalidRequest, "la petición no se pudo reconstruir", "")))
+          close_server_stream(conexion)
+          continue
+        peticiones = server_counter_bump( mut contadores, conexion)
+        mut sigue = server_request_keep_alive(config, pedido.value(), peticiones)
+        if parada
+          sigue = false
+        if max_requests > 0 and atendidas + 1 >= max_requests
+          sigue = false
+        mut escritor = response_writer(conexion, config, pedido.value().version(), pedido.value().method() == Method::Head, sigue)
+        escritor = accion(pedido.value(), escritor)
+        fallo_escritura = escritor.finish()
+        atendidas += 1
+        if fallo_escritura.is_some() or escritor.is_failed() or escritor.is_aborted()
+          close_server_stream(conexion)
+          continue
+        if escritor.keep_alive()
+          fallo_cola = server_queue_push(cola_conexiones, SERVER_MESSAGE_CONNECTION, conexion, 0, 1, sobre.leftover(), 1000)
+          if fallo_cola.is_some()
+            close_server_stream(conexion)
+        else
+          close_server_stream(conexion)
+      else if mensaje.kind() == SERVER_MESSAGE_ERROR
+        fallo = server_error_from_code(mensaje.code())
+        fallo_escritura = server_write_response(conexion, config, "HTTP/1.1", false, false, server_error_response(fallo))
+        close_server_stream(conexion)
+      else
+        close_server_stream(conexion)
+    server_accept_loop_stop(escucha)
+    cerradas = server_close_connections(escucha)
+    if forzadas == 0
+      forzadas = int::try_from(cerradas.active_connections()).value_or(0)
+    mut espera = 0
+    while server_queue_state(cola_conexiones).active_workers() > size_t::from(0) and espera < 1000
+      time::sleep_millis(10)
+      espera += 10
+    server_queue_close(cola_peticiones)
+    server_queue_close(cola_conexiones)
+    @_serving = false
+    @_served = atendidas
+    @_forced = forzadas
+    ultimo_error
+
+  -- Sirve en vivo indefinidamente salvo señal de parada o `shutdown`.
+  mut serve_stream = (accion: function<(Request, ResponseWriter) -> ResponseWriter>) -> HttpError?
+    @.serve_stream_until(accion, 0)
 
   -- Parada idempotente fuera del bucle: deja de aceptar, cierra las
   -- conexiones que sigan abiertas y reporta cuántas se forzaron. Para una

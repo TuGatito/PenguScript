@@ -4,6 +4,52 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 11.B.5d1: streaming de servidor y SSE en vivo en `tinta`
+
+- **API de escritura:** `Server::serve_stream_until(handler, max_requests)` y
+  `Server::serve_stream(handler)` usan el mismo acceptor `poll`, colas
+  acotadas, workers de transporte y despachador serializado que `serve_until`.
+  El handler recibe un `ResponseWriter` por valor y devuelve el mismo escritor
+  actualizado; no hay callback C hacia closures ni se acumula la respuesta
+  completa. `set_status`, `set_header`/`add_header`/`remove_header`,
+  `set_headers`, `declare_length`, `start`, `write`, `write_text`, `finish`,
+  `abort` y las consultas de estado son las operaciones públicas.
+- **HTTP/1.1 y TLS:** sin `Content-Length` se emite
+  `Transfer-Encoding: chunked`, con un chunk por escritura no vacía y el
+  terminador `0\r\n\r\n`; con longitud declarada se usa framing fijo y
+  `finish` exige exactamente esa cantidad. `HEAD`, `1xx`, `204` y `304`
+  suprimen el cuerpo; `HEAD` conserva el `Content-Length` declarado si lo hay.
+  Un cuerpo fijo corto o largo falla con `invalid_response`; nunca se trunca en
+  silencio. El keep-alive reutiliza la conexión tras un stream completo, y
+  HTTP/1.0 sin longitud pasa a cuerpo delimitado por cierre con
+  `Connection: close`. TLS servidor comparte el mismo camino de escritura.
+- **Backpressure:** no hay cola de aplicación. Cada `write` bloquea en
+  `tinta_server_write` hasta que el socket acepta los bytes o vence el
+  `timeout_ms` del servidor; un cliente lento frena al productor. Un timeout
+  devuelve `timeout`, una desconexión `closed`, y el despachador cierra la
+  conexión. `flush` no vacía ninguna cola propia porque los bytes ya están en el
+  socket. No se reserva memoria sin cota.
+- **SSE en vivo:** `ResponseWriter.start_sse()` fija `Content-Type:
+  text/event-stream; charset=utf-8` y `Cache-Control: no-cache`;
+  `write_sse_event` y `write_sse_comment` formatean y escriben eventos y
+  keep-alives sin bufferizar el cuerpo. El servidor en vivo se verifica con el
+  `EventStream` real de B.5b, no solo con un socket crudo.
+- **HTTP/2:** `serve_stream` no finge DATA incremental. Un stream h2 recibe un
+  501 explícito y la conexión se cierra; el streaming con flow control sobre
+  nghttp2 queda para B.5d2. El servidor h2 bufferizado existente sigue intacto.
+- **JavaScript:** las APIs de servidor siguen siendo solo C++ y responden
+  `E0812`. No se añade un `ResponseWriter` falso. El parser/formateador SSE y
+  el núcleo portable conservan su paridad.
+- **Tests y documentación:** `tests/packages/tinta_server_stream.test.ts`
+  cubre chunked, longitud fija, HEAD/204/304, keep-alive tras el stream, TLS,
+  SSE en vivo por HTTP/1.1 y TLS, desconexión a mitad de flujo, timeout de
+  escritura, lector lento que frena al productor, longitudes incorrectas, 501
+  de h2 y compilación nativa `-Wall -Wextra -Werror`; `pengu audit` sigue
+  limpio. Se añaden `examples/server_stream.pengu` y
+  `benchmarks/server_stream_bench.pengu`, sin cifras inventadas. Se actualizan
+  `docs/libraries.md`, `docs/bindings.md`, `docs/javascript.md`, el README y la
+  API generada.
+
 ## Fase 11.B.5c: `multipart/form-data` en `tinta`
 
 - **Parser portable:** `multipart_parse(content_type, cuerpo, MultipartOptions)`

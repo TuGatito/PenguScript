@@ -2,7 +2,7 @@
 
 # API de `tinta`
 
-HTTP de PenguScript: núcleo portable, cliente HTTP/1.1 y HTTP/2 con TLS, compresión, cookies, pool, multiplexación, streaming y proxy con CONNECT, y servidor HTTP/1.1 y HTTP/2 con TLS, mTLS y h2c, y WebSocket RFC 6455 en cliente y servidor
+HTTP de PenguScript: núcleo portable, cliente HTTP/1.1 y HTTP/2 con TLS, compresión, cookies, pool, multiplexación, streaming y proxy con CONNECT, y servidor HTTP/1.1 y HTTP/2 con TLS, mTLS y h2c, respuesta de servidor en vivo con backpressure y SSE, y WebSocket RFC 6455 en cliente y servidor
 
 - **Versión:** `0.2.0`
 - **Tipo:** `lib`
@@ -85,6 +85,13 @@ convención.
 ### Funciones
 
 - atender(pedido: tinta::Request) -> tinta::Response
+- main() -> void
+
+## `benchmarks/server_stream_bench.pengu`
+
+### Funciones
+
+- atender(pedido: tinta::Request, escritor: tinta::ResponseWriter) -> tinta::ResponseWriter
 - main() -> void
 
 ## `benchmarks/server_tls_bench.pengu`
@@ -326,6 +333,13 @@ Realm: `tinta_native`.
 ### Funciones
 
 - atender(pedido: tinta::Request) -> tinta::Response
+- main() -> void
+
+## `examples/server_stream.pengu`
+
+### Funciones
+
+- atender(pedido: tinta::Request, escritor: tinta::ResponseWriter) -> tinta::ResponseWriter
 - main() -> void
 
 ## `examples/server_tls.pengu`
@@ -1080,7 +1094,7 @@ Realm: `tinta`.
 
 ### Métodos (enchantings)
 
-- `enchanting Server` — `config() -> ServerConfig`, `is_bound() -> bool`, `is_tls() -> bool`, `is_closed() -> bool`, `local_port() -> int`, `last_error() -> HttpError?`, `has_connection() -> bool`, `requests_on_connection() -> int`, `is_running() -> bool`, `served_requests() -> int`, `forced_connections() -> int`, `last_shutdown() -> ServerShutdownResult?`, `local_addr() -> string`, `active_connections() -> size_t`, `mut bind() -> HttpError?`, `mut record_request(pedido: Request, sobrante: vector<uint8_t>) -> ServerAcceptResult`, `mut accept_request(timeout_ms: int) -> ServerAcceptResult`, `mut accept_existing(timeout_ms: int) -> ServerAcceptResult`, `mut accept_new(timeout_ms: int) -> ServerAcceptResult`, `mut send_response(respuesta: Response) -> HttpError?`, `mut accept_websocket(pedido: Request, opciones: WebSocketOptions = …) -> WebSocketResult`, `mut close_connection() -> HttpError?`, `mut serve_until(accion: function<(Request) -> Response>, max_requests: int) -> HttpError?`, `mut serve(accion: function<(Request) -> Response>) -> HttpError?`, `mut shutdown(drain_timeout_ms: int) -> ServerShutdownResult`, `mut close() -> void`
+- `enchanting Server` — `config() -> ServerConfig`, `is_bound() -> bool`, `is_tls() -> bool`, `is_closed() -> bool`, `local_port() -> int`, `last_error() -> HttpError?`, `has_connection() -> bool`, `requests_on_connection() -> int`, `is_running() -> bool`, `served_requests() -> int`, `forced_connections() -> int`, `last_shutdown() -> ServerShutdownResult?`, `local_addr() -> string`, `active_connections() -> size_t`, `mut bind() -> HttpError?`, `mut record_request(pedido: Request, sobrante: vector<uint8_t>) -> ServerAcceptResult`, `mut accept_request(timeout_ms: int) -> ServerAcceptResult`, `mut accept_existing(timeout_ms: int) -> ServerAcceptResult`, `mut accept_new(timeout_ms: int) -> ServerAcceptResult`, `mut send_response(respuesta: Response) -> HttpError?`, `mut accept_websocket(pedido: Request, opciones: WebSocketOptions = …) -> WebSocketResult`, `mut close_connection() -> HttpError?`, `mut serve_until(accion: function<(Request) -> Response>, max_requests: int) -> HttpError?`, `mut serve(accion: function<(Request) -> Response>) -> HttpError?`, `mut serve_stream_until(accion: function<(Request, ResponseWriter) -> ResponseWriter>, max_requests: int) -> HttpError?`, `mut serve_stream(accion: function<(Request, ResponseWriter) -> ResponseWriter>) -> HttpError?`, `mut shutdown(drain_timeout_ms: int) -> ServerShutdownResult`, `mut close() -> void`
 
 ## `src/server_h2.pengu`
 
@@ -1301,6 +1315,8 @@ Realm: `tinta`.
 - server_request_from_parts(head: string, cuerpo: vector<uint8_t>, max_header: size_t) -> Request?
 - write_server_all(handle: int64_t, datos: vector<uint8_t>, timeout_ms: int) -> TcpWriteResult
 - write_server_text(handle: int64_t, texto: string, timeout_ms: int) -> TcpWriteResult
+- server_writer_reason(status: int) -> string
+- server_stream_h2_unsupported_response() -> Response
 - server_response_has_body(status: int) -> bool
 - server_chunked_body(cuerpo: Body) -> vector<uint8_t>
 - server_response_head(respuesta: Response, version: string, keep_alive: bool, chunked: bool) -> string
@@ -1383,6 +1399,22 @@ Realm: `tinta`.
 - `enchanting ServerLoopState` — `is_stopped() -> bool`, `active_connections() -> size_t`, `active_workers() -> size_t`, `is_err() -> bool`, `error() -> HttpError`
 - `enchanting ServerConnectionCount` — `handle() -> int64_t`, `count() -> int`, `with_count(peticiones: int) -> ServerConnectionCount`
 - `enchanting ServerShutdownResult` — `served() -> int`, `forced() -> int`, `is_ok() -> bool`, `is_err() -> bool`, `error() -> HttpError`
+
+## `src/server_writer.pengu`
+
+Realm: `tinta`.
+
+### Funciones
+
+- response_writer(handle: int64_t, config: ServerConfig, version: string, head_request: bool, keep_alive: bool) -> ResponseWriter
+
+### Runes
+
+- `rune ResponseWriter` — campos: `_handle: int64_t`, `_config: ServerConfig`, `_version: string`, `_head_request: bool`, `_keep_alive: bool`, `_status: int`, `_headers: Headers`, `_declared: int`, `_mode: int`, `_started: bool`, `_finished: bool`, `_aborted: bool`, `_failed: bool`, `_written: int`, `_error: HttpError?`; constructor `ResponseWriter(handle: int64_t, config: ServerConfig, version: string, head_request: bool, keep_alive: bool)`
+
+### Métodos (enchantings)
+
+- `enchanting ResponseWriter` — `status() -> int`, `headers() -> Headers`, `bytes_written() -> int`, `declared_length() -> int`, `is_started() -> bool`, `is_finished() -> bool`, `is_aborted() -> bool`, `is_failed() -> bool`, `keep_alive() -> bool`, `last_error() -> HttpError?`, `mut set_status(codigo: int) -> HttpError?`, `mut set_header(nombre: string, valor: string) -> HttpError?`, `mut add_header(nombre: string, valor: string) -> HttpError?`, `mut remove_header(nombre: string) -> HttpError?`, `mut set_headers(cabeceras: Headers) -> HttpError?`, `mut declare_length(bytes: int) -> HttpError?`, `mut start() -> HttpError?`, `mut write(datos: vector<uint8_t>) -> HttpError?`, `mut write_text(texto: string) -> HttpError?`, `mut start_sse() -> HttpError?`, `mut write_sse_event(evento: SseEvent) -> HttpError?`, `mut write_sse_comment(texto: string) -> HttpError?`, `mut flush() -> HttpError?`, `mut finish() -> HttpError?`, `mut abort() -> void`, `mut _fail(fallo: HttpError) -> HttpError?`, `mut _commit() -> HttpError?`
 
 ## `src/sse.pengu`
 
@@ -1843,6 +1875,15 @@ Realm: `tinta`.
 - eco(c: ref<umbral::Context>) -> tinta::Response
 - main() -> void
 
+## `tests/fixtures/serve_stream.pengu`
+
+### Funciones
+
+- leer_pem(ruta: string) -> string
+- cuerpo_bloque() -> vector<uint8_t>
+- atender(pedido: tinta::Request, escritor: tinta::ResponseWriter) -> tinta::ResponseWriter
+- main() -> void
+
 ## `tests/fixtures/serve_tls.pengu`
 
 ### Funciones
@@ -1925,6 +1966,7 @@ Realm: `tinta`.
 - comprobar_timeout(url: string, opciones: tinta::SseOptions) -> void
 - comprobar_limite_linea(url: string, opciones: tinta::SseOptions) -> void
 - comprobar_limite_evento(url: string, opciones: tinta::SseOptions) -> void
+- comprobar_vivo(url: string, opciones: tinta::SseOptions) -> void
 - comprobar_cierre(url: string, opciones: tinta::SseOptions) -> void
 - main() -> void
 

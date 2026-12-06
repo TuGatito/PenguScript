@@ -1,0 +1,65 @@
+invoke "std/int"
+invoke "std/io"
+invoke "std/os"
+invoke "std/string"
+invoke "std/time"
+invoke "../src/cpp"
+
+-- Servidor de respuesta en vivo F11.B.5d1.
+--
+-- Uso:
+--   pengu run examples/server_stream.pengu -- [puerto] [max_peticiones] [workers]
+--
+-- `serve_stream_until` entrega un `ResponseWriter` al handler. El handler
+-- devuelve el mismo escritor actualizado; cada `write` sale al socket con el
+-- timeout de E/S del servidor, sin acumular la respuesta completa. `/events`
+-- usa SSE real; `/stream` escribe tres bloques chunked.
+
+atender = (pedido: tinta::Request, escritor: tinta::ResponseWriter) -> tinta::ResponseWriter
+  mut salida = escritor
+  if pedido.path() == "/events"
+    ignorado_sse = salida.start_sse()
+    ignorado_comentario = salida.write_sse_comment("keep-alive")
+    mut i = 0
+    while i < 3
+      evento = tinta::SseEvent("linea #{i}", "dato", "#{i}", true, none, "#{i}")
+      ignorado_evento = salida.write_sse_event(evento)
+      time::sleep_millis(200)
+      i += 1
+    ignorado_fin = salida.finish()
+    return salida
+  ignorado_tipo = salida.set_header("Content-Type", "text/plain; charset=utf-8")
+  ignorado_uno = salida.write_text("bloque-1\n")
+  time::sleep_millis(100)
+  ignorado_dos = salida.write_text("bloque-2\n")
+  time::sleep_millis(100)
+  ignorado_tres = salida.write_text("bloque-3\n")
+  ignorado_fin = salida.finish()
+  salida
+
+main = -> void
+  argumentos = os::args()
+  mut puerto = 0
+  mut max_peticiones = 0
+  mut workers = 4
+  if argumentos.size() >= 2
+    puerto = argumentos[1].to_int().value_or(0)
+  if argumentos.size() >= 3
+    max_peticiones = argumentos[2].to_int().value_or(0)
+  if argumentos.size() >= 4
+    workers = argumentos[3].to_int().value_or(4)
+  config = tinta::server_config().with_port(puerto).with_workers(workers).with_drain_timeout(1000)
+  mut servidor = tinta::server(config)
+  fallo = servidor.bind()
+  if fallo.is_some()
+    io::println("bind_error=#{fallo.value().kind().name()}")
+    io::flush()
+    return
+  io::println("puerto=#{servidor.local_port()}")
+  io::flush()
+  error = servidor.serve_stream_until(atender, max_peticiones)
+  if error.is_some()
+    io::println("serve_error=#{error.value().kind().name()}")
+  cierre = servidor.shutdown(1000)
+  io::println("atendidas=#{servidor.served_requests()} forzadas=#{cierre.forced()}")
+  io::flush()

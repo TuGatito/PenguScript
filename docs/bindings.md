@@ -32,9 +32,13 @@ nativo nuevo: el parser y el formateador son PenguScript puro y el cliente
 reutiliza los handles de `tinta_tcp.c`/`tinta_tls.c`, llhttp y nghttp2; no hay
 upstream ni `.d.pengu` nuevos. F11.B.5c añade `multipart/form-data` sin código
 nativo nuevo: parser, constructor y helpers de `Request` son PenguScript puro y
-se ejecutan en C++ y JavaScript; el transporte sigue siendo el existente. El
-reactor libuv completo, WebSocket sobre HTTP/2 y el streaming de servidor con
-backpressure siguen pendientes.**
+se ejecutan en C++ y JavaScript; el transporte sigue siendo el existente.
+F11.B.5d1 añade respuesta de servidor en vivo HTTP/1.1/TLS sin código nativo
+nuevo: `ResponseWriter` usa `tinta_server_write` (que ya bloquea con timeout y
+detecta `EPIPE`/`ECONNRESET`) y el framing chunked/fijo vive en PenguScript. El
+shim no gana funciones ni upstreams. El streaming DATA sobre HTTP/2 sigue
+pendiente para B.5d2 y responde 501 explícito; el reactor libuv completo,
+WebSocket sobre HTTP/2 y el streaming de petición siguen pendientes.**
 Este documento define qué debe demostrar un binding de PenguScript antes de
 considerarse confiable. No sustituye a `docs/ffi.md`, que explica la mecánica
 de `.d.pengu`, `pengu bindgen` y el codegen; aquí se fija qué se puede
@@ -347,7 +351,12 @@ aceptar `h2,http/1.1`; el ALPN `http/1.1` histórico se conserva. La release
 oficial de nghttp2 espera un `config.h` generado; `third_party/nghttp2/nghttp2_posix.c`
 es un envoltorio de build de este paquete que declara las funciones POSIX de
 red que ese `config.h` habría activado, sin modificar las fuentes de `lib/`.
-`licenses/nghttp2.txt`, `COPYING` y `NOTICE` conservan la atribución. La API
+`licenses/nghttp2.txt`, `COPYING` y `NOTICE` conservan la atribución. F11.B.5d1
+no añade funciones al shim: la escritura incremental usa
+`tinta_server_write` con el handle de la conexión y el estado/framing se
+mantiene en PenguScript. Por eso no hay `.d.pengu` nuevo que auditar y el shim
+sigue compilando con `-Wall -Wextra -Werror`; el streaming h2 no se simula y
+queda para B.5d2. La API
 pública no expone punteros, `raw<T>`, `unsafe` ni `extern`; el handle de
 respuesta se valida por generación y se libera con `tinta_h2_close`.
 
