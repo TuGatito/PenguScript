@@ -9,7 +9,7 @@ HTTP en **PenguScript**. `tinta` es una sola librería con dos capas explícitas
   TLS, zlib, llhttp y nghttp2 POSIX, y servidor HTTP/1.1 y HTTP/2 sobre un shim
   POSIX propio. Solo C++.
 
-Este corte es **F11.B.4d**. Implementa HTTP/1.1 en claro, TLS cliente, un
+Este corte es **F11.B.5a**. Implementa HTTP/1.1 en claro, TLS cliente, un
 servidor HTTP/1.1 con acceptor `poll`, pool acotado de workers de transporte,
 handler serializado, keep-alive, HTTP/1.0 mínimo, `Connection: close`, timeout
 idle, límite de peticiones por conexión, chunked de entrada/salida con
@@ -38,12 +38,64 @@ de una conexión se atienden en secuencia. F11.B.4d añade el **pool y la
 multiplexación de cliente HTTP/2**: una sesión persistente por origen, un lote
 bloqueante `send_batch` con varios streams concurrentes, `open_stream` HTTP/2
 con flow control real, trailers, GOAWAY/RST_STREAM y reintento acotado solo
-para métodos idempotentes. No hay TLS contra el proxy (`Https`),
-autenticación de proxy, HTTP/3, streaming de petición, handlers concurrentes,
-cookies globales, pool global, compresión de servidor ni compresión de
-peticiones. El cliente JavaScript con `fetch`/`Promise` llega en un corte
-posterior; las APIs de servidor, `open_stream` nativo, `send_batch` y HTTP/2
-nativo no existen en JavaScript (`E0812`).
+para métodos idempotentes. F11.B.5a añade **WebSocket RFC 6455** cliente y
+servidor sobre HTTP/1.1 y TLS (`ws`/`wss`): handshake completo, frames con
+masking, fragmentación, ping/pong, close, UTF-8 estricto y límites explícitos
+de frame, mensaje, cabeceras y timeout. El servidor hace el upgrade desde
+`Server::accept_websocket` sin callback C y atiende las conexiones en
+secuencia; el cliente es bloqueante. No hay permessage-deflate, subprotocolos,
+extensiones, proxy WebSocket, HTTP/2 extended CONNECT ni reconexión automática.
+Tampoco hay TLS contra el proxy (`Https`), autenticación de proxy, HTTP/3,
+streaming de petición, handlers concurrentes, cookies globales, pool global,
+compresión de servidor ni compresión de peticiones. El cliente JavaScript con
+`fetch`/`Promise` llega en un corte posterior; las APIs de servidor,
+`open_stream` nativo, `send_batch`, HTTP/2 y WebSocket nativos no existen en
+JavaScript (`E0812`).
+
+## Uso de WebSocket
+
+```pengu
+invoke "std/io"
+invoke "tinta/cpp"
+
+main = ->
+  opciones = tinta::websocket_options().with_timeout(5000).with_max_message(size_t::from(1048576))
+  conectado = tinta::websocket_connect("wss://localhost:8443/ws", opciones.with_ca_file("ruta/a/ca.pem"))
+  if conectado.is_err()
+    io::println("error=#{conectado.error().kind().name()}")
+    return
+  mut ws = conectado.value()
+  ws.send_text("hola")
+  respuesta = ws.receive(5000)
+  if respuesta.is_ok() and respuesta.value().is_text()
+    io::println("eco=#{respuesta.value().text()}")
+  ws.close(1000, "adios")
+```
+
+El servidor hace el upgrade desde una petición HTTP/1.1 ya aceptada:
+
+```pengu
+mut servidor = tinta::server(tinta::server_config().with_port(8080))
+if servidor.bind().is_none()
+  resultado = servidor.accept_request(5000)
+  if resultado.is_ok()
+    pedido = resultado.value()
+    if pedido.path() == "/ws"
+      upgrade = servidor.accept_websocket(pedido)
+      if upgrade.is_ok()
+        mut ws = upgrade.value()
+        mensaje = ws.receive(5000)
+        if mensaje.is_ok() and mensaje.value().is_text()
+          ws.send_text(mensaje.value().text())
+        ws.close(1000, "")
+```
+
+Los límites por defecto son 30 s de timeout, 1 MiB por frame, 16 MiB por
+mensaje y 64 KiB de handshake. Un frame o mensaje mayor devuelve
+`body_too_large`; un frame truncado, una máscara incorrecta o UTF-8 inválido
+devuelven `invalid_response`; nunca se trunca en silencio. `wss` usa la
+verificación TLS obligatoria del cliente; no hay modo inseguro. El servidor
+WebSocket no se ofrece sobre HTTP/2 ni h2c en este corte.
 
 ## Problema
 
@@ -729,6 +781,13 @@ de F11.B en
 - `open_stream` no sigue redirects; `Manual`, `None` y `Follow` entregan el 3xx
   como stream normal. No decodifica gzip/deflate de forma incremental: anuncia
   `identity` salvo cabecera manual. En JavaScript nativo responde `E0812`.
+- `websocket_connect(url, WebSocketOptions) -> WebSocketResult` acepta `ws://`
+  y `wss://`. `WebSocketOptions` ofrece `with_timeout`, `with_max_frame`,
+  `with_max_message`, `with_max_header`, `with_ca_file` y `with_origin`.
+  `WebSocket` expone `send_text`, `send_binary`, `ping`, `receive`, `close`,
+  `is_open`, `is_closed`, `close_code` y `close_reason`. `receive` es
+  bloqueante, atiende ping/pong/close y devuelve `WebSocketReceiveResult` con
+  `WebSocketMessage` de texto, binario o close. El cliente nativo es solo C++.
 
 ### Servidor
 
@@ -750,8 +809,8 @@ de F11.B en
   `with_min_version`, `with_max_version` y `with_handshake_timeout`.
   `TlsVersion` tiene `Tls12` y `Tls13`. `validate_server_tls_options` devuelve
   `tls_certificate_invalid`, `invalid_alpn`, `invalid_timeout` o
-  `invalid_limit` para una configuración imposible. La lista ALPN solo admite
-  `http/1.1`; `h2` es un error explícito.
+  `invalid_limit` para una configuración imposible. La lista ALPN admite
+  `http/1.1` y `h2`; cualquier otro protocolo es `invalid_alpn`.
 - `server(config) -> Server`; `bind() -> HttpError?`, `local_port() -> int`,
   `is_bound()`, `is_closed()`, `is_tls()`, `last_error()` y
   `requests_on_connection()`. El bind valida host, puerto, backlog, timeout,
@@ -763,6 +822,11 @@ de F11.B en
   `error()`. Un error de parseo deja la conexión pendiente para responder; un
   timeout no es un error de transporte y un cierre ordenado del par se informa
   con `is_disconnected()`.
+- `accept_websocket(request, options) -> WebSocketResult` hace el upgrade
+  RFC 6455 sobre la conexión HTTP/1.1 pendiente, escribe 101 y transfiere el
+  socket al `WebSocket`; conserva los bytes ya bufferizados como primeros
+  frames. Si el handshake falla, la conexión sigue pendiente para responder.
+  Es solo C++ y atiende las conexiones en secuencia.
 - `send_response(response) -> HttpError?` decide `Connection: keep-alive` o
   `close` según la petición y la configuración, añade `Content-Length` o
   `Transfer-Encoding: chunked` (si la respuesta se marcó con
@@ -949,9 +1013,10 @@ librería criptográfica o fingir que `sello-tls` aplica plazos que no tiene.
 - HTTP/2 servidor acepta varios streams por conexión, pero los atiende en
   secuencia: no hay handler concurrente ni multiplexación de respuesta. Los
   trailers de petición se validan pero `Request` no los expone. No hay
-  pool/multiplexación de cliente HTTP/2, prioridades, push, HTTP/3, WebSocket,
-  SSE, multipart, proxy de servidor, TLS contra el proxy, compresión de
-  servidor, compresión de peticiones ni pool de workers. El streaming de respuesta es bloqueante y
+  pool/multiplexación de cliente HTTP/2, prioridades, push, HTTP/3, WebSocket
+  sobre HTTP/2, SSE, multipart, proxy WebSocket, reconexión automática, TLS
+  contra el proxy, compresión de servidor, compresión de peticiones ni pool de
+  workers. El streaming de respuesta es bloqueante y
   explícito: `read(max_bytes)` no devuelve `WouldBlock`; el hilo espera al
   socket hasta el timeout o hasta que haya bytes. Las cookies solo existen en
   `CookieJar`/`ClientSession`; no hay jar global ni persistencia en disco. No se

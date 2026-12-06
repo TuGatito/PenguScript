@@ -2,7 +2,7 @@
 
 # API de `tinta`
 
-HTTP de PenguScript: núcleo portable, cliente HTTP/1.1 y HTTP/2 con TLS, compresión, cookies, pool, streaming y proxy con CONNECT, y servidor HTTP/1.1 y HTTP/2 con TLS, mTLS y h2c
+HTTP de PenguScript: núcleo portable, cliente HTTP/1.1 y HTTP/2 con TLS, compresión, cookies, pool, multiplexación, streaming y proxy con CONNECT, y servidor HTTP/1.1 y HTTP/2 con TLS, mTLS y h2c, y WebSocket RFC 6455 en cliente y servidor
 
 - **Versión:** `0.2.0`
 - **Tipo:** `lib`
@@ -97,6 +97,12 @@ convención.
 
 - main() -> void
 
+## `benchmarks/websocket_bench.pengu`
+
+### Funciones
+
+- main() -> void
+
 ## `bindings/tinta/tinta_h2.d.pengu`
 
 Enlaces generados por «pengu bindgen» desde tinta_h2.h. Plataforma: linux x64 (LP64). No edites este archivo a mano: vuelve a ejecutar bindgen.
@@ -175,6 +181,17 @@ Realm: `tinta_native`.
 - `rune tinta_tls_read_result` — campos: `ok: int`, `kind: int`, `needed: size_t`, `eof: int`
 - `rune tinta_tls_write_result` — campos: `ok: int`, `kind: int`, `written: size_t`
 
+## `bindings/tinta/tinta_ws.d.pengu`
+
+Enlaces generados por «pengu bindgen» desde tinta_ws.h. Plataforma: linux x64 (LP64). No edites este archivo a mano: vuelve a ejecutar bindgen.
+
+Realm: `tinta_native`.
+
+### Runes
+
+- `rune tinta_ws_status` — campos: `ok: int`, `kind: int`, `needed: size_t`
+- `rune tinta_ws_result` — campos: `ok: int`, `kind: int`, `opcode: int`, `fin: int`, `closed: int`, `close_code: int`, `needed: size_t`, `reason_needed: size_t`
+
 ## `bindings/tinta/tinta_zlib.d.pengu`
 
 Enlaces generados por «pengu bindgen» desde tinta_zlib.h. Plataforma: linux x64 (LP64). No edites este archivo a mano: vuelve a ejecutar bindgen.
@@ -230,6 +247,12 @@ Realm: `tinta_native`.
 
 - main() -> void
 
+## `examples/client_websocket.pengu`
+
+### Funciones
+
+- main() -> void
+
 ## `examples/cookies.pengu`
 
 ### Funciones
@@ -279,6 +302,15 @@ Realm: `tinta_native`.
 
 - leer(ruta: string) -> string
 - atender(pedido: tinta::Request) -> tinta::Response
+- main() -> void
+
+## `examples/server_websocket.pengu`
+
+### Funciones
+
+- leer(ruta: string) -> string
+- no_encontrado() -> tinta::Response
+- atender_websocket(mut ws: tinta::WebSocket) -> int
 - main() -> void
 
 ## `src/base.pengu`
@@ -918,7 +950,7 @@ Realm: `tinta`.
 
 ### Métodos (enchantings)
 
-- `enchanting Server` — `config() -> ServerConfig`, `is_bound() -> bool`, `is_tls() -> bool`, `is_closed() -> bool`, `local_port() -> int`, `last_error() -> HttpError?`, `has_connection() -> bool`, `requests_on_connection() -> int`, `is_running() -> bool`, `served_requests() -> int`, `forced_connections() -> int`, `last_shutdown() -> ServerShutdownResult?`, `local_addr() -> string`, `active_connections() -> size_t`, `mut bind() -> HttpError?`, `mut record_request(pedido: Request, sobrante: vector<uint8_t>) -> ServerAcceptResult`, `mut accept_request(timeout_ms: int) -> ServerAcceptResult`, `mut accept_existing(timeout_ms: int) -> ServerAcceptResult`, `mut accept_new(timeout_ms: int) -> ServerAcceptResult`, `mut send_response(respuesta: Response) -> HttpError?`, `mut close_connection() -> HttpError?`, `mut serve_until(accion: function<(Request) -> Response>, max_requests: int) -> HttpError?`, `mut serve(accion: function<(Request) -> Response>) -> HttpError?`, `mut shutdown(drain_timeout_ms: int) -> ServerShutdownResult`, `mut close() -> void`
+- `enchanting Server` — `config() -> ServerConfig`, `is_bound() -> bool`, `is_tls() -> bool`, `is_closed() -> bool`, `local_port() -> int`, `last_error() -> HttpError?`, `has_connection() -> bool`, `requests_on_connection() -> int`, `is_running() -> bool`, `served_requests() -> int`, `forced_connections() -> int`, `last_shutdown() -> ServerShutdownResult?`, `local_addr() -> string`, `active_connections() -> size_t`, `mut bind() -> HttpError?`, `mut record_request(pedido: Request, sobrante: vector<uint8_t>) -> ServerAcceptResult`, `mut accept_request(timeout_ms: int) -> ServerAcceptResult`, `mut accept_existing(timeout_ms: int) -> ServerAcceptResult`, `mut accept_new(timeout_ms: int) -> ServerAcceptResult`, `mut send_response(respuesta: Response) -> HttpError?`, `mut accept_websocket(pedido: Request, opciones: WebSocketOptions = …) -> WebSocketResult`, `mut close_connection() -> HttpError?`, `mut serve_until(accion: function<(Request) -> Response>, max_requests: int) -> HttpError?`, `mut serve(accion: function<(Request) -> Response>) -> HttpError?`, `mut shutdown(drain_timeout_ms: int) -> ServerShutdownResult`, `mut close() -> void`
 
 ## `src/server_h2.pengu`
 
@@ -1372,6 +1404,153 @@ Realm: `tinta`.
 - normalize_path(camino: string) -> string
 - join_path(base: string, referencia: string) -> string
 
+## `src/websocket.pengu`
+
+Realm: `tinta`.
+
+### Funciones
+
+- websocket_connect(url_texto: string, opciones: WebSocketOptions = …) -> WebSocketResult
+- websocket_server_accept(conexion: int64_t, pedido: Request, inicial: vector<uint8_t>, opciones: WebSocketOptions = …) -> WebSocketResult
+
+### Runes
+
+- `rune WebSocket` — campos: `_transport: int`, `_handle: int64_t`, `_parser: int64_t`, `_closed: bool`, `_close_sent: bool`, `_close_code: int`, `_close_reason: string`, `_timeout_ms: int`, `_max_frame: size_t`; constructor `WebSocket(transport: int, handle: int64_t, parser: int64_t, closed: bool, close_sent: bool, close_code: int, close_reason: string, timeout_ms: int, max_frame: size_t)`
+- `rune WebSocketResult` — campos: `_socket: WebSocket?`, `_error: HttpError?`; constructor `WebSocketResult(socket: WebSocket?, error: HttpError?)`
+
+### Métodos (enchantings)
+
+- `enchanting WebSocket` — `is_open() -> bool`, `is_closed() -> bool`, `close_code() -> int`, `close_reason() -> string`, `send_text(texto: string) -> HttpError?`, `send_binary(datos: vector<uint8_t>) -> HttpError?`, `ping(payload: vector<uint8_t> = …) -> HttpError?`, `mut receive(timeout_ms: int = …) -> WebSocketReceiveResult`, `mut close(codigo: int = 1000, razon: string = "") -> HttpError?`, `send_data(opcode: int, datos: vector<uint8_t>) -> HttpError?`, `send_frame(opcode: int, fin: bool, payload: vector<uint8_t>) -> HttpError?`, `mut abort_with_close(codigo: int, razon: string) -> void`, `mut close_transport() -> void`
+- `enchanting WebSocketResult` — `is_ok() -> bool`, `is_err() -> bool`, `value() -> WebSocket`, `error() -> HttpError`
+
+## `src/websocket_support.pengu`
+
+Realm: `tinta`.
+
+### Constantes y estado
+
+- const WS_TRANSPORT_TCP
+- const WS_TRANSPORT_TLS
+- const WS_TRANSPORT_SERVER
+- const WS_READ_CHUNK
+- const WS_MAX_CONTROL_FRAMES
+- const WS_CLOSE_REASON_LIMIT
+
+### Funciones
+
+- parse_websocket_url(texto: string) -> WebSocketUrlResult
+- ws_connect_host(url: Url) -> string
+- ws_authority(url: Url, secure: bool) -> string
+- ws_target(url: Url) -> string
+- ws_header_has_token(cabeceras: Headers, nombre: string, buscado: string) -> bool
+- ws_find_header_end(datos: vector<uint8_t>) -> int
+- ws_bytes_slice(datos: vector<uint8_t>, inicio: int, cantidad: int) -> vector<uint8_t>
+- ws_append_bytes(destino: vector<uint8_t>, origen: vector<uint8_t>) -> vector<uint8_t>
+- ws_bytes_text(datos: vector<uint8_t>) -> string
+- ws_stream_read(transport: int, handle: int64_t, max_bytes: int, timeout_ms: int) -> TcpReadResult
+- ws_stream_write(transport: int, handle: int64_t, data: vector<uint8_t>, timeout_ms: int) -> TcpWriteResult
+- ws_stream_close(transport: int, handle: int64_t) -> TcpCloseResult
+- ws_write_all(transport: int, handle: int64_t, data: vector<uint8_t>, timeout_ms: int) -> HttpError?
+- ws_read_response_head(transport: int, handle: int64_t, max_header: size_t, timeout_ms: int) -> TcpReadResult
+- ws_validate_handshake(datos: vector<uint8_t>, clave: string, max_header: size_t) -> TcpReadResult
+
+### Runes
+
+- `rune WebSocketUrl` — campos: `_url: Url`, `_secure: bool`; constructor `WebSocketUrl(url: Url, secure: bool)`
+- `rune WebSocketUrlResult` — campos: `_value: WebSocketUrl?`, `_error: HttpError?`; constructor `WebSocketUrlResult(value: WebSocketUrl?, error: HttpError?)`
+
+### Métodos (enchantings)
+
+- `enchanting WebSocketUrl` — `url() -> Url`, `secure() -> bool`
+- `enchanting WebSocketUrlResult` — `is_ok() -> bool`, `value() -> WebSocketUrl`, `is_err() -> bool`, `error() -> HttpError`
+
+## `src/ws_native.pengu`
+
+Realm: `tinta`.
+
+### Constantes y estado
+
+- const WS_OK
+- const WS_INVALID_ARGUMENT
+- const WS_INVALID_TIMEOUT
+- const WS_CLOSED
+- const WS_IO_FAILURE
+- const WS_BACKEND_FAILURE
+- const WS_PROTOCOL
+- const WS_LIMIT
+- const WS_TRUNCATED
+- const WS_INVALID_UTF8
+- const WS_UNSUPPORTED
+- const WS_NEED_MORE
+- const WS_OPCODE_CONTINUATION
+- const WS_OPCODE_TEXT
+- const WS_OPCODE_BINARY
+- const WS_OPCODE_CLOSE
+- const WS_OPCODE_PING
+- const WS_OPCODE_PONG
+- const WS_EVENT_NEED_MORE
+- const WS_EVENT_FRAME
+- const WS_EVENT_ERROR
+
+### Funciones
+
+- ws_error_kind(kind: int) -> HttpErrorKind
+- ws_error_message(kind: int) -> string
+- ws_error(kind: int) -> HttpError
+- ws_parser_new(is_client: bool, max_frame: size_t, max_message: size_t) -> int64_t
+- ws_parser_free(parser: int64_t) -> HttpError?
+- ws_feed(parser: int64_t, data: vector<uint8_t>) -> HttpError?
+- ws_wanted(parser: int64_t) -> size_t
+- ws_next(parser: int64_t) -> WsNext
+- ws_next_frame(resultado: tinta_native::tinta_ws_result, hexadecimal: string, razon: string) -> WsNext
+- ws_encode(parser: int64_t, opcode: int, fin: bool, payload: vector<uint8_t>) -> WsEncoded
+- ws_is_closed(parser: int64_t) -> bool
+- ws_random_key() -> string?
+- ws_accept_key(key: string) -> string?
+
+### Runes
+
+- `rune WsNext` — campos: `_event: int`, `_opcode: int`, `_data: vector<uint8_t>`, `_close_code: int`, `_close_reason: string`, `_error: HttpError?`; constructor `WsNext(event: int, opcode: int, data: vector<uint8_t>, close_code: int, close_reason: string, error: HttpError?)`
+- `rune WsEncoded` — campos: `_data: vector<uint8_t>`, `_error: HttpError?`; constructor `WsEncoded(data: vector<uint8_t>, error: HttpError?)`
+
+### Métodos (enchantings)
+
+- `enchanting WsNext` — `is_need_more() -> bool`, `is_frame() -> bool`, `is_err() -> bool`, `opcode() -> int`, `data() -> vector<uint8_t>`, `close_code() -> int`, `close_reason() -> string`, `error() -> HttpError`
+- `enchanting WsEncoded` — `is_ok() -> bool`, `value() -> vector<uint8_t>`, `error() -> HttpError`
+
+## `src/ws_types.pengu`
+
+Realm: `tinta`.
+
+### Constantes y estado
+
+- const WS_DEFAULT_TIMEOUT_MS
+- const WS_DEFAULT_MAX_FRAME
+- const WS_DEFAULT_MAX_MESSAGE
+- const WS_DEFAULT_MAX_HEADER
+
+### Funciones
+
+- websocket_options() -> WebSocketOptions
+- validate_websocket_options(opciones: WebSocketOptions) -> HttpError?
+
+### Runes
+
+- `rune WebSocketOptions` — campos: `_timeout_ms: int`, `_max_frame: size_t`, `_max_message: size_t`, `_max_header: size_t`, `_ca_file: string`, `_origin: string`; constructor `WebSocketOptions(timeout_ms: int = 30000, max_frame: size_t = …, max_message: size_t = …, max_header: size_t = …, ca_file: string = "", origin: string = "")`
+- `rune WebSocketMessage` — campos: `_kind: WebSocketMessageKind`, `_data: vector<uint8_t>`, `_text: string`, `_close_code: int`, `_close_reason: string`; constructor `WebSocketMessage(kind: WebSocketMessageKind, data: vector<uint8_t>, text: string, close_code: int = 0, close_reason: string = "")`
+- `rune WebSocketReceiveResult` — campos: `_message: WebSocketMessage?`, `_error: HttpError?`, `_closed: bool`; constructor `WebSocketReceiveResult(message: WebSocketMessage?, error: HttpError?, closed: bool)`
+
+### Omens
+
+- `omen WebSocketMessageKind` — Text; Binary; Close
+
+### Métodos (enchantings)
+
+- `enchanting WebSocketOptions` — `timeout_ms() -> int`, `max_frame_bytes() -> size_t`, `max_message_bytes() -> size_t`, `max_header_bytes() -> size_t`, `ca_file() -> string`, `origin() -> string`, `with_timeout(timeout_ms: int) -> WebSocketOptions`, `with_max_frame(bytes: size_t) -> WebSocketOptions`, `with_max_message(bytes: size_t) -> WebSocketOptions`, `with_max_header(bytes: size_t) -> WebSocketOptions`, `with_ca_file(ruta: string) -> WebSocketOptions`, `with_origin(valor: string) -> WebSocketOptions`
+- `enchanting WebSocketMessageKind` — `name() -> string`
+- `enchanting WebSocketMessage` — `kind() -> WebSocketMessageKind`, `is_text() -> bool`, `is_binary() -> bool`, `is_close() -> bool`, `text() -> string`, `bytes() -> vector<uint8_t>`, `close_code() -> int`, `close_reason() -> string`
+- `enchanting WebSocketReceiveResult` — `is_ok() -> bool`, `is_err() -> bool`, `is_closed() -> bool`, `value() -> WebSocketMessage`, `message() -> WebSocketMessage?`, `error() -> HttpError`
+
 ## `src/zlib_native.pengu`
 
 Realm: `tinta`.
@@ -1490,4 +1669,24 @@ Realm: `tinta`.
 ### Funciones
 
 - texto_stream(mut stream: tinta::ResponseStream, maximo: int) -> string
+- main() -> void
+
+## `tests/websocket_integration.pengu`
+
+### Funciones
+
+- conectar(url: string, ca: string) -> tinta::WebSocketResult
+- esperar_texto(mut ws: tinta::WebSocket, esperado: string) -> void
+- esperar_binario(mut ws: tinta::WebSocket, tamano: int) -> void
+- esperar_error(respuesta: tinta::WebSocketReceiveResult, nombre: string) -> void
+- probar_echo(url: string, ca: string) -> void
+- fragmentado(url: string, ca: string) -> void
+- cierre(url: string, ca: string) -> void
+- utf8_invalido(url: string, ca: string) -> void
+- limite(url: string, ca: string) -> void
+- truncado(url: string, ca: string) -> void
+- timeout(url: string, ca: string) -> void
+- handshake_error(url: string, ca: string, esperado: string) -> void
+- grande(url: string, ca: string) -> void
+- multi(url: string, ca: string) -> void
 - main() -> void

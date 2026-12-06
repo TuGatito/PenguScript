@@ -1,0 +1,64 @@
+invoke "std/int"
+invoke "std/string"
+invoke "std/test"
+invoke "std/vector"
+invoke "../src/cpp"
+
+-- Pruebas sin red de WebSocket F11.B.5a: opciones, límites, URL y tipos.
+-- La integración real vive en `tests/packages/tinta_websocket.test.ts`.
+
+main = -> void
+  opciones = tinta::websocket_options()
+  test::equal<int>(opciones.timeout_ms(), 30000)
+  test::equal<int>(int::try_from(opciones.max_frame_bytes()).value_or(-1), 1048576)
+  test::equal<int>(int::try_from(opciones.max_message_bytes()).value_or(-1), 16777216)
+  test::equal<int>(int::try_from(opciones.max_header_bytes()).value_or(-1), 65536)
+  test::is_true(opciones.ca_file().is_empty())
+  test::is_true(opciones.origin().is_empty())
+  test::is_none(tinta::validate_websocket_options(opciones))
+
+  ajustada = opciones.with_timeout(2500).with_max_frame(size_t::from(4096)).with_max_message(size_t::from(8192)).with_max_header(size_t::from(1024)).with_ca_file("ca.pem").with_origin("https://example.com")
+  test::equal<int>(ajustada.timeout_ms(), 2500)
+  test::equal<int>(int::try_from(ajustada.max_frame_bytes()).value_or(-1), 4096)
+  test::equal<int>(int::try_from(ajustada.max_message_bytes()).value_or(-1), 8192)
+  test::equal<int>(int::try_from(ajustada.max_header_bytes()).value_or(-1), 1024)
+  test::equal<string>(ajustada.ca_file(), "ca.pem")
+  test::equal<string>(ajustada.origin(), "https://example.com")
+  test::is_none(tinta::validate_websocket_options(ajustada))
+
+  test::is_some(tinta::validate_websocket_options(opciones.with_timeout(0)))
+  test::is_some(tinta::validate_websocket_options(opciones.with_max_frame(size_t::from(0))))
+  test::is_some(tinta::validate_websocket_options(opciones.with_max_message(size_t::from(0))))
+  test::is_some(tinta::validate_websocket_options(opciones.with_max_header(size_t::from(0))))
+
+  ws = tinta::parse_websocket_url("ws://example.com:8080/chat?x=1")
+  test::is_true(ws.is_ok())
+  if ws.is_ok()
+    test::is_false(ws.value().secure())
+    test::equal<string>(ws.value().url().host_name(), "example.com")
+    test::equal<int>(ws.value().url().port(), 8080)
+    test::equal<string>(ws.value().url().path(), "/chat")
+    test::equal<string>(ws.value().url().query(), "x=1")
+  wss = tinta::parse_websocket_url("wss://example.com/chat")
+  test::is_true(wss.is_ok())
+  if wss.is_ok()
+    test::is_true(wss.value().secure())
+    test::equal<int>(wss.value().url().port(), 443)
+  test::equal<string>(tinta::parse_websocket_url("http://example.com").error().kind().name(), "unsupported_scheme")
+  test::equal<string>(tinta::parse_websocket_url("ws://example.com/chat#frag").error().kind().name(), "invalid_url")
+  test::equal<string>(tinta::parse_websocket_url("/relativa").error().kind().name(), "invalid_url")
+
+  fallo = tinta::websocket_connect("http://example.com", opciones)
+  test::is_true(fallo.is_err())
+  if fallo.is_err()
+    test::equal<string>(fallo.error().kind().name(), "unsupported_scheme")
+
+  texto = tinta::WebSocketMessage(tinta::WebSocketMessageKind::Text, vector<uint8_t>[], "hola", 0, "")
+  test::is_true(texto.is_text())
+  test::is_false(texto.is_binary())
+  test::is_false(texto.is_close())
+  test::equal<string>(texto.text(), "hola")
+  cierre = tinta::WebSocketMessage(tinta::WebSocketMessageKind::Close, vector<uint8_t>[], "", 4000, "adios")
+  test::is_true(cierre.is_close())
+  test::equal<int>(cierre.close_code(), 4000)
+  test::equal<string>(cierre.close_reason(), "adios")

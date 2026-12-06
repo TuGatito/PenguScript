@@ -4,7 +4,7 @@ version = "0.2.0"
 type = "lib"
 kind = "hybrid"
 entry = "src/tinta.pengu"
-description = "HTTP de PenguScript: núcleo portable, cliente HTTP/1.1 y HTTP/2 con TLS, compresión, cookies, pool, multiplexación, streaming y proxy con CONNECT, y servidor HTTP/1.1 y HTTP/2 con TLS, mTLS y h2c"
+description = "HTTP de PenguScript: núcleo portable, cliente HTTP/1.1 y HTTP/2 con TLS, compresión, cookies, pool, multiplexación, streaming y proxy con CONNECT, y servidor HTTP/1.1 y HTTP/2 con TLS, mTLS y h2c, y WebSocket RFC 6455 en cliente y servidor"
 license = "MIT AND Apache-2.0"
 
 [targets.cpp]
@@ -15,7 +15,7 @@ entry = "src/js.pengu"
 
 [native]
 include_dirs = ["native/include", "third_party/llhttp/include", "third_party/nghttp2/lib/includes"]
-c_sources = ["native/src/tinta_tcp.c", "native/src/tinta_tls.c", "native/src/tinta_server.c", "native/src/tinta_zlib.c", "native/src/tinta_http.c", "native/src/tinta_h2.c", "third_party/llhttp/src/llhttp.c", "third_party/llhttp/src/api.c", "third_party/llhttp/src/http.c", "third_party/nghttp2/lib/nghttp2_alpn.c", "third_party/nghttp2/lib/nghttp2_buf.c", "third_party/nghttp2/lib/nghttp2_callbacks.c", "third_party/nghttp2/lib/nghttp2_debug.c", "third_party/nghttp2/lib/nghttp2_extpri.c", "third_party/nghttp2/lib/nghttp2_frame.c", "third_party/nghttp2/lib/nghttp2_hd.c", "third_party/nghttp2/lib/nghttp2_hd_huffman_data.c", "third_party/nghttp2/lib/nghttp2_http.c", "third_party/nghttp2/lib/nghttp2_map.c", "third_party/nghttp2/lib/nghttp2_mem.c", "third_party/nghttp2/lib/nghttp2_option.c", "third_party/nghttp2/lib/nghttp2_outbound_item.c", "third_party/nghttp2/lib/nghttp2_pq.c", "third_party/nghttp2/lib/nghttp2_priority_spec.c", "third_party/nghttp2/lib/nghttp2_queue.c", "third_party/nghttp2/lib/nghttp2_ratelim.c", "third_party/nghttp2/lib/nghttp2_rcbuf.c", "third_party/nghttp2/lib/nghttp2_session.c", "third_party/nghttp2/lib/nghttp2_stream.c", "third_party/nghttp2/lib/nghttp2_submit.c", "third_party/nghttp2/lib/nghttp2_time.c", "third_party/nghttp2/lib/nghttp2_version.c", "third_party/nghttp2/lib/sfparse.c", "third_party/nghttp2/nghttp2_posix.c"]
+c_sources = ["native/src/tinta_tcp.c", "native/src/tinta_tls.c", "native/src/tinta_server.c", "native/src/tinta_zlib.c", "native/src/tinta_http.c", "native/src/tinta_h2.c", "native/src/tinta_ws.c", "third_party/llhttp/src/llhttp.c", "third_party/llhttp/src/api.c", "third_party/llhttp/src/http.c", "third_party/nghttp2/lib/nghttp2_alpn.c", "third_party/nghttp2/lib/nghttp2_buf.c", "third_party/nghttp2/lib/nghttp2_callbacks.c", "third_party/nghttp2/lib/nghttp2_debug.c", "third_party/nghttp2/lib/nghttp2_extpri.c", "third_party/nghttp2/lib/nghttp2_frame.c", "third_party/nghttp2/lib/nghttp2_hd.c", "third_party/nghttp2/lib/nghttp2_hd_huffman_data.c", "third_party/nghttp2/lib/nghttp2_http.c", "third_party/nghttp2/lib/nghttp2_map.c", "third_party/nghttp2/lib/nghttp2_mem.c", "third_party/nghttp2/lib/nghttp2_option.c", "third_party/nghttp2/lib/nghttp2_outbound_item.c", "third_party/nghttp2/lib/nghttp2_pq.c", "third_party/nghttp2/lib/nghttp2_priority_spec.c", "third_party/nghttp2/lib/nghttp2_queue.c", "third_party/nghttp2/lib/nghttp2_ratelim.c", "third_party/nghttp2/lib/nghttp2_rcbuf.c", "third_party/nghttp2/lib/nghttp2_session.c", "third_party/nghttp2/lib/nghttp2_stream.c", "third_party/nghttp2/lib/nghttp2_submit.c", "third_party/nghttp2/lib/nghttp2_time.c", "third_party/nghttp2/lib/nghttp2_version.c", "third_party/nghttp2/lib/sfparse.c", "third_party/nghttp2/nghttp2_posix.c"]
 
 [native.linux]
 links = ["ssl", "crypto", "pthread", "z"]
@@ -62,3 +62,4 @@ vendored = "third_party/nghttp2"
 "bindings/tinta/tinta_zlib.d.pengu" = "sha256:c2fab59dc9487a29a96927726a42a6d5b97063c86cd5fcbb97ff609420de1a28"
 "bindings/tinta/tinta_http.d.pengu" = "sha256:30e5a4054aada703aff087ed6afc17bf2f9e3f2d3f1d00d2154e9939d86781f5"
 "bindings/tinta/tinta_h2.d.pengu" = "sha256:c9510e5b849b64cdf95b1b8cc63bc2ae4d0823c22f2ca0e5d6bf6049fbd34df4"
+"bindings/tinta/tinta_ws.d.pengu" = "sha256:96bc7fad5625723effcc9540326a772f0ec4464c3f1b9151333c303106d857eb"

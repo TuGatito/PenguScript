@@ -22,8 +22,11 @@ F11.B.4c completado: servidor HTTP/2 sobre nghttp2 1.71.0 con ALPN `h2`, h2c
 de conocimiento previo, streams secuenciales, trailers, flow control,
 SETTINGS, GOAWAY y drenaje; F11.B.4d completado: pool de sesiones HTTP/2
 persistentes por origen, multiplexación real de streams, `send_batch` y
-streaming de respuesta con flow control en el cliente. HTTP/3 queda para
-F11.B.6. El reactor no bloqueante completo, el handler concurrente y el
+streaming de respuesta con flow control en el cliente; F11.B.5a completado:
+cliente y servidor WebSocket RFC 6455 sobre HTTP/1.1 y TLS (`ws`/`wss`) con
+límites explícitos, sin extensiones ni subprotocolos. HTTP/3 queda para
+F11.B.6. SSE, multipart, WebSocket sobre HTTP/2, backpressure bidireccional
+completa, el reactor no bloqueante completo, el handler concurrente y el
 streaming de petición quedan explícitamente pendientes**.
 F8 fijó la constitución
 del ecosistema: qué es una librería pura, un binding y una capa híbrida. F10.0
@@ -1428,7 +1431,7 @@ el cliente JS en un navegador—, `tinta` documenta la divergencia en
 | B.2 | Cliente HTTP/1.1 real: DNS, TCP, TLS, llhttp, redirects, cookies, proxy, pool, gzip/deflate y streaming de respuesta. B.2a entrega redirects; B.2b entrega gzip/deflate; B.2c entrega cookies; B.2d entrega el pool keep-alive de `ClientSession`; B.2e entrega streaming de respuesta; B.2f entrega proxy HTTP para `http://`; B.2g entrega `CONNECT` y TLS sobre el túnel para `https://`; B.2h adopta llhttp 9.5.0 para la línea inicial y las cabeceras de cliente y servidor; streaming de petición queda fuera de este corte | Pruebas locales de cliente, timeouts, certificados, proxy y límites; streaming de respuesta bloqueante; paridad JS documentada |
 | B.3 | Servidor HTTP/1.1: acceptor `poll`, pool acotado de workers de transporte, routing con `umbral`, límites y graceful shutdown. B.3a entrega acceptor/workers/límites/parada; B.3b entrega routing. El reactor libuv completo, el handler concurrente y el cuerpo por bloques quedan pendientes y documentados | Servidor local bajo carga, 404/405, drenaje, cancelación y ausencia de fugas; el keep-alive secuencial ya está en B.1.2d; E0812 en JS |
 | B.4 | HTTP/2 cliente y servidor con nghttp2: ALPN, multiplexación, flow control, trailers y h2c explícito. B.4a entrega el cliente de un stream; B.4b entrega TLS servidor; B.4c el servidor HTTP/2; B.4d cierra el pool/multiplexación de cliente y el streaming | Interoperabilidad con un servidor/cliente de referencia, límites de streams y pruebas de flujo; B.4d cierra sesión persistente, lote, GOAWAY, RST_STREAM, reintento idempotente y flow control de streaming |
-| B.5 | WebSocket, SSE, multipart y streaming bidireccional con backpressure | Handshake, frames, fragmentación, cierre, reconexión SSE, multipart adversarial y límites |
+| B.5 | WebSocket, SSE, multipart y streaming bidireccional con backpressure. B.5a entrega WebSocket RFC 6455 cliente y servidor sobre HTTP/1.1 y TLS; B.5b/B.5c reservan SSE, multipart y backpressure bidireccional completa | Handshake, frames, fragmentación, cierre, límites y pruebas adversariales; B.5a cierra `ws`/`wss`, masking, ping/pong, close, UTF-8, timeout y servidor secuencial |
 | B.6 | HTTP/3 con ngtcp2 + nghttp3, Brotli/Zstd opcionales, c-ares opcional, hooks de observabilidad y puerta final | Interoperabilidad QUIC, compresión opcional, auditoría multi-upstream, benchmarks, docs y CI |
 
 No se empieza un corte si el anterior no ha cerrado su puerta. Una fase no se
@@ -1458,7 +1461,9 @@ F11.A. Ninguna firma de esta sección se anuncia como disponible hasta su corte.
 | `PoolOptions` | `rune` con `enabled`, `max_idle_per_origin`, `max_total` e `idle_timeout_ms` | `pool_options()`, `with_enabled(bool)`, `with_max_idle_per_origin(int)`, `with_max_total(int)` y `with_idle_timeout(int)`; por defecto activo, 4 por origen, 8 en total y 30 s. Implementado en B.2d para `ClientSession` |
 | `Compression` | `omen` con `Identity`, `Gzip`, `Deflate`, `Brotli`, `Zstd` | `name()`, `is_required()`, `is_optional()` |
 | `Multipart` | `rune` con partes y límites | `multipart_new()`, `add_field(string, string)`, `add_file(string, string, Body)`, `finish() -> Body`; el parser devuelve `MultipartForm` |
-| `WebSocket` | `rune` con estado y transporte | `send_text(string)`, `send_binary(vector<uint8_t>)`, `receive() -> Result<WebSocketMessage, TransportError>`, `mut close(int, string)` |
+| `WebSocket` | `rune` con estado y transporte | `websocket_connect(url, WebSocketOptions) -> Result<WebSocket, TransportError>`, `send_text(string)`, `send_binary(vector<uint8_t>)`, `ping(vector<uint8_t>)`, `mut receive(int) -> WebSocketReceiveResult`, `mut close(int, string)`, `is_open()`, `is_closed()`, `close_code()`, `close_reason()`. Implementado en B.5a para C++ |
+| `WebSocketOptions` | `rune` con timeout, límites, CA y Origin | `websocket_options()`, `with_timeout(int)`, `with_max_frame(size_t)`, `with_max_message(size_t)`, `with_max_header(size_t)`, `with_ca_file(string)`, `with_origin(string)`. Por defecto 30 s, 1 MiB de frame, 16 MiB de mensaje y 64 KiB de handshake |
+| `WebSocketMessage` / `WebSocketReceiveResult` | `rune` con mensaje completo o error | `kind()`, `is_text()`, `is_binary()`, `is_close()`, `text()`, `bytes()`, `close_code()`, `close_reason()`; el resultado distingue mensaje, error y cierre. `Server::accept_websocket(Request, WebSocketOptions)` hace el upgrade desde HTTP/1.1/TLS |
 | `SseEvent` / `SseReader` | `rune` con evento y lector | `SseReader::next() -> Result<SseEvent?, TransportError>`, `retry()`, `last_event_id()` |
 | `Limits` | `rune` con cotas explícitas | `default()`, `with_max_header_bytes(size_t)`, `with_max_body_bytes(size_t)`, `with_max_connections(size_t)`, `with_timeouts(Timeouts)` |
 | `TransportErrorKind` | `omen` con `Dns`, `Connect`, `Tls`, `Timeout`, `Protocol`, `Limit`, `Closed`, `Io`, `Proxy`, `Upgrade`, `Unsupported` | `name()` |
@@ -1534,7 +1539,7 @@ Límites por defecto del contrato (todos configurables; superarlos devuelve
 | Pool por origen | 16 idle | Total 128; idle 90 s |
 | Redirecciones | 10 | `Follow(n)` puede reducirlo |
 | Streams HTTP/2 concurrentes | 100 | Anunciado en SETTINGS; B.4d respeta el máximo negociado por el par |
-| Mensaje WebSocket | 16 MiB | 1 MiB por defecto en memoria |
+| Frame / mensaje WebSocket | 1 MiB / 16 MiB | 64 KiB de handshake; timeout 30 s |
 | Drenaje de shutdown | 10 s | Luego se fuerza el cierre |
 
 Backpressure:
@@ -2650,6 +2655,82 @@ prioridades, push, handlers concurrentes ni streaming de petición.
   `pengu audit`, `pengu bindgen --check`, `pengu test .`,
   `pengu fmt --check`, `-Wall -Wextra -Werror` y la suite completa cierran la
   puerta.
+
+#### 10.11.28 F11.B.5a — WebSocket RFC 6455 cliente y servidor
+
+B.5a añade WebSocket RFC 6455 a la capa C++ de `tinta`, sobre HTTP/1.1 y TLS
+existentes. No añade SSE, multipart, WebSocket sobre HTTP/2 (extended CONNECT),
+permessage-deflate, subprotocolos, proxy WebSocket, reconexión automática,
+backpressure bidireccional completa, handlers concurrentes ni HTTP/3.
+
+- **Handshake cliente:** `websocket_connect(url, WebSocketOptions)` acepta
+  `ws://` y `wss://`, exige una URL absoluta sin fragmento y usa el parser de
+  URL existente. `ws` abre TCP; `wss` usa el TLS cliente con verificación de
+  cadena, nombre y SNI obligatorias, CA del sistema o archivo PEM y ALPN
+  `http/1.1`. El cliente envía `Host`, `Upgrade: websocket`,
+  `Connection: Upgrade`, una `Sec-WebSocket-Key` aleatoria de 16 bytes y
+  `Sec-WebSocket-Version: 13`; `Origin` es opcional. Valida estado 101,
+  `Upgrade`, `Connection`, `Sec-WebSocket-Accept` (SHA-1 + base64 de la clave y
+  el GUID), `Sec-WebSocket-Version` si aparece, y rechaza extensiones,
+  subprotocolos, redirects y respuestas incompletas. No sigue redirecciones ni
+  usa proxy.
+- **Handshake servidor:** `Server::accept_websocket(Request, WebSocketOptions)`
+  parte de una petición HTTP/1.1 ya aceptada, en claro o sobre TLS servidor, y
+  no necesita un callback C hacia closures. Exige `GET`, HTTP/1.1, `Host`
+  válido, `Upgrade: websocket`, `Connection: Upgrade`, una
+  `Sec-WebSocket-Version: 13` y exactamente una `Sec-WebSocket-Key` que
+  decodifique a 16 bytes; rechaza cuerpo, extensiones y subprotocolos. Escribe
+  `101 Switching Protocols` con `Sec-WebSocket-Accept` y transfiere la
+  propiedad del socket al `WebSocket`, conservando los bytes ya bufferizados
+  como primeros frames. Si el upgrade falla, la conexión sigue pendiente para
+  que la aplicación envíe 400/426 o la cierre. `websocket_server_accept` expone
+  el mismo camino para un servidor manual. Las conexiones se atienden en
+  secuencia; no se finge concurrencia.
+- **Frames:** `native/src/tinta_ws.c` implementa el códec. Valida FIN, RSV
+  cero, opcodes text/binary/continuation/ping/pong/close, longitudes de 7, 16
+  y 64 bits con codificación mínima, bit de máscara según el rol, control
+  FIN=1 y payload <= 125, y rechaza frames reservados. El cliente enmascara
+  cada frame saliente con una clave aleatoria; el servidor exige frames
+  enmascarados y el cliente exige frames sin máscara. La fragmentación se une
+  con `max_message`, los ping reciben pong automático, los pong se consumen de
+  forma transparente y un close se responde con close antes de cerrar el
+  transporte. Se validan códigos de cierre y UTF-8 estricto (sin overlongs,
+  surrogates ni > U+10FFFF). Un frame truncado, un mensaje demasiado grande,
+  una máscara incorrecta o un UTF-8 inválido devuelven un error estable; nunca
+  se trunca en silencio.
+- **API:** `WebSocket.send_text`, `send_binary`, `ping`, `receive`, `close`,
+  `is_open`, `is_closed`, `close_code` y `close_reason`. `send_*` fragmenta en
+  frames de `max_frame`; `receive` es bloqueante, atiende ping/pong/close y
+  devuelve `WebSocketReceiveResult` con texto, binario, close o error.
+  `WebSocketOptions` fija timeout (30 s), `max_frame` (1 MiB), `max_message`
+  (16 MiB), `max_header` (64 KiB), CA y Origin. `close` envía un close válido y
+  cierra el transporte; un close del par se responde automáticamente. No hay
+  cola ilimitada: el buffer de entrada está acotado por `max_message` y
+  `max_frame`.
+- **TLS y servidor:** `wss` reutiliza OpenSSL 3, SNI, ALPN y la verificación
+  obligatoria del cliente; el servidor reutiliza `ServerConfig.with_tls` y
+  `ServerTlsOptions`. No hay un modo inseguro. El upgrade WebSocket no se ofrece
+  sobre HTTP/2 ni h2c en este corte; `ServerConfig` con ALPN `h2` sigue
+  hablando HTTP/2 y no WebSocket.
+- **JavaScript:** el códec, el cliente nativo y el servidor son solo C++. Un
+  programa que pida `invoke "tinta/cpp"` con `--target js` sigue respondiendo
+  `E0812` antes del codegen; no hay WebSocket de navegador simulado ni
+  `WebSocketServer` JavaScript. El núcleo portable no cambia.
+- **Límites y cierre:** no se añaden diagnósticos del compilador; los errores
+  reutilizan `invalid_request`, `invalid_response`, `unsupported_scheme`,
+  `invalid_url`, `header_too_large`, `body_too_large`, `timeout`, `closed`,
+  `io_failure` y `unsupported_encoding`. No hay upstream nuevo: se reutilizan
+  OpenSSL 3 (SHA-1/base64/aleatoriedad), los shims TCP/TLS/servidor y llhttp.
+  El shim `tinta_ws.c` compila con `-Wall -Wextra -Werror`.
+- **Cierre de B.5a:** `tests/packages/tinta_websocket.test.ts` usa sockets
+  crudos y TLS como fixture, sin dependencia npm de WebSocket, y cubre
+  handshake, texto, binario, 16/64 bits, fragmentación, ping/pong, close,
+  UTF-8 inválido, unmasked, max_frame/max_message, truncado, timeout, wss,
+  extensiones/subprotocolos/redirects, servidor secuencial y símbolos
+  `tinta_ws_*` enlazados. `tests/websocket_offline.test.pengu` cubre opciones y
+  URL. `pengu audit`, `pengu bindgen --check`, `pengu test .`,
+  `pengu fmt --check` y la suite completa cierran la puerta. SSE, multipart,
+  reconexión y backpressure bidireccional completa quedan para B.5b/B.5c.
 
 ## 11. Roadmap
 

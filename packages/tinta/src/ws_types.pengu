@@ -1,0 +1,183 @@
+realm tinta
+
+-- Tipos públicos de WebSocket RFC 6455 (F11.B.5a).
+--
+-- La API es bloqueante y solo existe en la capa C++ porque el códec y el
+-- transporte son nativos. Los límites son explícitos: `max_frame` acota un
+-- frame y `max_message` la suma de fragmentos; superarlos devuelve un error,
+-- nunca trunca. No hay subprotocolos, extensiones ni permessage-deflate.
+
+invoke "std/assert"
+invoke "std/int"
+invoke "std/vector"
+invoke "./tinta"
+
+const WS_DEFAULT_TIMEOUT_MS = 30000
+const WS_DEFAULT_MAX_FRAME = 1048576
+const WS_DEFAULT_MAX_MESSAGE = 16777216
+const WS_DEFAULT_MAX_HEADER = 65536
+
+-- Opciones de conexión y de límites para un WebSocket.
+rune WebSocketOptions
+  _timeout_ms: int
+  _max_frame: size_t
+  _max_message: size_t
+  _max_header: size_t
+  _ca_file: string
+  _origin: string
+
+  constructor(timeout_ms: int = 30000, max_frame: size_t = size_t::from(1048576), max_message: size_t = size_t::from(16777216), max_header: size_t = size_t::from(65536), ca_file: string = "", origin: string = "")
+    @_timeout_ms = timeout_ms
+    @_max_frame = max_frame
+    @_max_message = max_message
+    @_max_header = max_header
+    @_ca_file = ca_file
+    @_origin = origin
+
+enchanting WebSocketOptions
+  timeout_ms = -> int
+    @_timeout_ms
+
+  max_frame_bytes = -> size_t
+    @_max_frame
+
+  max_message_bytes = -> size_t
+    @_max_message
+
+  max_header_bytes = -> size_t
+    @_max_header
+
+  ca_file = -> string
+    @_ca_file
+
+  origin = -> string
+    @_origin
+
+  with_timeout = (timeout_ms: int) -> WebSocketOptions
+    WebSocketOptions(timeout_ms, @_max_frame, @_max_message, @_max_header, @_ca_file, @_origin)
+
+  with_max_frame = (bytes: size_t) -> WebSocketOptions
+    WebSocketOptions(@_timeout_ms, bytes, @_max_message, @_max_header, @_ca_file, @_origin)
+
+  with_max_message = (bytes: size_t) -> WebSocketOptions
+    WebSocketOptions(@_timeout_ms, @_max_frame, bytes, @_max_header, @_ca_file, @_origin)
+
+  with_max_header = (bytes: size_t) -> WebSocketOptions
+    WebSocketOptions(@_timeout_ms, @_max_frame, @_max_message, bytes, @_ca_file, @_origin)
+
+  -- CA del sistema si está vacío; un archivo PEM sustituye el almacén.
+  with_ca_file = (ruta: string) -> WebSocketOptions
+    WebSocketOptions(@_timeout_ms, @_max_frame, @_max_message, @_max_header, ruta, @_origin)
+
+  -- Cabecera `Origin` opcional; no se envía si está vacía.
+  with_origin = (valor: string) -> WebSocketOptions
+    WebSocketOptions(@_timeout_ms, @_max_frame, @_max_message, @_max_header, @_ca_file, valor)
+
+websocket_options = -> WebSocketOptions
+  WebSocketOptions(WS_DEFAULT_TIMEOUT_MS, size_t::from(WS_DEFAULT_MAX_FRAME), size_t::from(WS_DEFAULT_MAX_MESSAGE), size_t::from(WS_DEFAULT_MAX_HEADER), "", "")
+
+validate_websocket_options = (opciones: WebSocketOptions) -> HttpError?
+  if opciones.timeout_ms() <= 0 or opciones.timeout_ms() > 600000
+    return HttpError(HttpErrorKind::InvalidTimeout, "el timeout de WebSocket debe estar entre 1 y 600000 ms", "#{opciones.timeout_ms()}")
+  if opciones.max_frame_bytes() == size_t::from(0)
+    return HttpError(HttpErrorKind::InvalidLimit, "el límite de frame WebSocket debe ser mayor que cero", "0")
+  if opciones.max_message_bytes() == size_t::from(0)
+    return HttpError(HttpErrorKind::InvalidLimit, "el límite de mensaje WebSocket debe ser mayor que cero", "0")
+  if opciones.max_header_bytes() == size_t::from(0)
+    return HttpError(HttpErrorKind::InvalidLimit, "el límite de cabeceras del handshake WebSocket debe ser mayor que cero", "0")
+  if opciones.max_frame_bytes() > size_t::from(1073741824)
+    return HttpError(HttpErrorKind::InvalidLimit, "el límite de frame WebSocket no puede superar 1 GiB", "#{opciones.max_frame_bytes()}")
+  if opciones.max_message_bytes() > size_t::from(1073741824)
+    return HttpError(HttpErrorKind::InvalidLimit, "el límite de mensaje WebSocket no puede superar 1 GiB", "#{opciones.max_message_bytes()}")
+  if opciones.max_header_bytes() > size_t::from(1048576)
+    return HttpError(HttpErrorKind::InvalidLimit, "el límite de cabeceras del handshake no puede superar 1 MiB", "#{opciones.max_header_bytes()}")
+  none
+
+-- Tipo de mensaje entregado por `receive`.
+omen WebSocketMessageKind
+  Text
+  Binary
+  Close
+
+enchanting WebSocketMessageKind
+  name = -> string
+    match @
+      when Text then "text"
+      when Binary then "binary"
+      when Close then "close"
+
+-- Mensaje completo ya validado: texto UTF-8, binario o cierre del par.
+rune WebSocketMessage
+  _kind: WebSocketMessageKind
+  _data: vector<uint8_t>
+  _text: string
+  _close_code: int
+  _close_reason: string
+
+  constructor(kind: WebSocketMessageKind, data: vector<uint8_t>, text: string, close_code: int = 0, close_reason: string = "")
+    @_kind = kind
+    @_data = data
+    @_text = text
+    @_close_code = close_code
+    @_close_reason = close_reason
+
+enchanting WebSocketMessage
+  kind = -> WebSocketMessageKind
+    @_kind
+
+  is_text = -> bool
+    @_kind == WebSocketMessageKind::Text
+
+  is_binary = -> bool
+    @_kind == WebSocketMessageKind::Binary
+
+  is_close = -> bool
+    @_kind == WebSocketMessageKind::Close
+
+  text = -> string
+    if @_kind != WebSocketMessageKind::Text
+      assert::fail("WebSocketMessage::text sobre un mensaje que no es texto")
+    @_text
+
+  bytes = -> vector<uint8_t>
+    @_data
+
+  close_code = -> int
+    @_close_code
+
+  close_reason = -> string
+    @_close_reason
+
+-- Resultado de `receive`: un mensaje, un cierre o un error de transporte.
+rune WebSocketReceiveResult
+  _message: WebSocketMessage?
+  _error: HttpError?
+  _closed: bool
+
+  constructor(message: WebSocketMessage?, error: HttpError?, closed: bool)
+    @_message = message
+    @_error = error
+    @_closed = closed
+
+enchanting WebSocketReceiveResult
+  is_ok = -> bool
+    @_message.is_some()
+
+  is_err = -> bool
+    @_error.is_some()
+
+  is_closed = -> bool
+    @_closed
+
+  value = -> WebSocketMessage
+    if @_message.is_none()
+      assert::fail("WebSocketReceiveResult::value sin mensaje")
+    @_message.value()
+
+  message = -> WebSocketMessage?
+    @_message
+
+  error = -> HttpError
+    if @_error.is_none()
+      assert::fail("WebSocketReceiveResult::error sin error")
+    @_error.value()

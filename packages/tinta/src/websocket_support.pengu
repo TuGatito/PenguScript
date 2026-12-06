@@ -1,0 +1,253 @@
+realm tinta
+
+-- Soporte interno de WebSocket RFC 6455 (F11.B.5a).
+--
+-- `ws://` usa el transporte TCP nativo y `wss://` el TLS cliente existente
+-- con verificación de cadena, nombre y SNI obligatorias. El servidor hace el
+-- upgrade desde una conexión HTTP/1.1 ya aceptada (`Server::accept_websocket`)
+-- o mediante `websocket_server_accept` sobre un handle de `tinta_server`.
+--
+-- El framing, la máscara, la fragmentación, el UTF-8 y los límites viven en
+-- `native/src/tinta_ws.c`; esta capa solo hace el handshake HTTP y la E/S
+-- bloqueante. No hay permessage-deflate, extensiones, subprotocolos, proxy
+-- WebSocket, HTTP/2 extended CONNECT ni callbacks C hacia closures.
+
+invoke "std/encoding"
+invoke "std/int"
+invoke "std/string"
+invoke "std/vector"
+invoke "./tinta"
+invoke "./client_types"
+invoke "./native_ops"
+invoke "./tls_native"
+invoke "./client_support"
+invoke "./server_native"
+invoke "./server_support"
+invoke "./ws_types"
+invoke "./ws_native"
+
+const WS_TRANSPORT_TCP = 0
+const WS_TRANSPORT_TLS = 1
+const WS_TRANSPORT_SERVER = 2
+const WS_READ_CHUNK = 16384
+const WS_MAX_CONTROL_FRAMES = 1024
+const WS_CLOSE_REASON_LIMIT = 123
+
+rune WebSocketUrl
+  _url: Url
+  _secure: bool
+
+  constructor(url: Url, secure: bool)
+    @_url = url
+    @_secure = secure
+
+enchanting WebSocketUrl
+  url = -> Url
+    @_url
+
+  secure = -> bool
+    @_secure
+
+rune WebSocketUrlResult
+  _value: WebSocketUrl?
+  _error: HttpError?
+
+  constructor(value: WebSocketUrl?, error: HttpError?)
+    @_value = value
+    @_error = error
+
+enchanting WebSocketUrlResult
+  is_ok = -> bool
+    @_error.is_none()
+
+  value = -> WebSocketUrl
+    if @_error.is_some()
+      assert::fail("WebSocketUrlResult::value sobre un error")
+    @_value.value()
+
+  is_err = -> bool
+    @_error.is_some()
+
+  error = -> HttpError
+    if @_error.is_none()
+      assert::fail("WebSocketUrlResult::error sin error")
+    @_error.value()
+
+-- Acepta solo `ws://` y `wss://`, sin fragmento (RFC 6455 §3). Reutiliza el
+-- parser HTTP convirtiendo el esquema, así que las reglas de host, puerto y
+-- escapes son las mismas que las del resto de `tinta`.
+parse_websocket_url = (texto: string) -> WebSocketUrlResult
+  if texto.is_empty()
+    return WebSocketUrlResult( none, HttpError(HttpErrorKind::InvalidUrl, "la URL WebSocket está vacía", ""))
+  separador = texto.find("://")
+  if separador.is_none()
+    return WebSocketUrlResult( none, HttpError(HttpErrorKind::InvalidUrl, "se esperaba una URL absoluta ws:// o wss://", texto))
+  scheme = texto.substr(0, separador.value()).to_lower()
+  if scheme != "ws" and scheme != "wss"
+    return WebSocketUrlResult( none, HttpError(HttpErrorKind::UnsupportedScheme, "solo se admiten los esquemas ws y wss", scheme))
+  if texto.contains("#")
+    return WebSocketUrlResult( none, HttpError(HttpErrorKind::InvalidUrl, "una URL WebSocket no puede tener fragmento", texto))
+  resto = texto.substr(separador.value() + 3, #texto - separador.value() - 3)
+  mut convertida = "http://" + resto
+  if scheme == "wss"
+    convertida = "https://" + resto
+  parseada = url_parse(convertida)
+  if parseada.is_err()
+    return WebSocketUrlResult( none, parseada.error())
+  WebSocketUrlResult(WebSocketUrl(parseada.value(), scheme == "wss"), none)
+
+ws_connect_host = (url: Url) -> string
+  servidor = url.host_name()
+  if servidor.starts_with("[") and servidor.ends_with("]")
+    return servidor.substr(1, #servidor - 2)
+  servidor
+
+ws_authority = (url: Url, secure: bool) -> string
+  mut puerto_defecto = 80
+  if secure
+    puerto_defecto = 443
+  if url.port() == puerto_defecto and url.explicit_port().is_none()
+    return url.host_name()
+  "#{url.host_name()}:#{url.port()}"
+
+ws_target = (url: Url) -> string
+  mut salida = url.path()
+  if not url.query().is_empty()
+    salida += "?" + url.query()
+  salida
+
+ws_header_has_token = (cabeceras: Headers, nombre: string, buscado: string) -> bool
+  normal = buscado.to_lower()
+  for valor in cabeceras.get_all(nombre)
+    for parte in valor.split(",")
+      if parte.trim().to_lower() == normal
+        return true
+  false
+
+ws_find_header_end = (datos: vector<uint8_t>) -> int
+  server_find_header_end(datos)
+
+ws_bytes_slice = (datos: vector<uint8_t>, inicio: int, cantidad: int) -> vector<uint8_t>
+  mut salida = vector<uint8_t>[]
+  if cantidad <= 0
+    return salida
+  mut i = 0
+  total = int::try_from(#datos).value_or(0)
+  while i < cantidad and inicio + i < total
+    salida.push(datos[inicio + i])
+    i += 1
+  salida
+
+ws_append_bytes = (destino: vector<uint8_t>, origen: vector<uint8_t>) -> vector<uint8_t>
+  mut salida = destino
+  for valor in origen
+    salida.push(valor)
+  salida
+
+ws_bytes_text = (datos: vector<uint8_t>) -> string
+  encoding::bytes_text_raw(uint8_to_byte_vector(datos))
+
+ws_stream_read = (transport: int, handle: int64_t, max_bytes: int, timeout_ms: int) -> TcpReadResult
+  if transport == WS_TRANSPORT_TLS
+    return read_tls_stream(handle, max_bytes, timeout_ms)
+  if transport == WS_TRANSPORT_SERVER
+    return read_server_stream(handle, max_bytes, timeout_ms)
+  read_stream(handle, max_bytes, timeout_ms)
+
+ws_stream_write = (transport: int, handle: int64_t, data: vector<uint8_t>, timeout_ms: int) -> TcpWriteResult
+  if transport == WS_TRANSPORT_TLS
+    return write_tls_stream(handle, data, timeout_ms)
+  if transport == WS_TRANSPORT_SERVER
+    return write_server_stream(handle, data, timeout_ms)
+  write_stream(handle, data, timeout_ms)
+
+ws_stream_close = (transport: int, handle: int64_t) -> TcpCloseResult
+  if transport == WS_TRANSPORT_TLS
+    return close_tls_stream(handle)
+  if transport == WS_TRANSPORT_SERVER
+    return close_server_stream(handle)
+  close_stream(handle)
+
+ws_write_all = (transport: int, handle: int64_t, data: vector<uint8_t>, timeout_ms: int) -> HttpError?
+  total = int::try_from(#data).value_or(0)
+  mut offset = 0
+  while offset < total
+    mut cantidad = total - offset
+    if cantidad > 16384
+      cantidad = 16384
+    trozo = ws_bytes_slice(data, offset, cantidad)
+    escrito = ws_stream_write(transport, handle, trozo, timeout_ms)
+    if escrito.is_err()
+      return escrito.error()
+    avance = escrito.value()
+    if avance <= 0
+      return HttpError(HttpErrorKind::IoFailure, "la escritura WebSocket no avanzó", "")
+    offset += avance
+  none
+
+ws_read_response_head = (transport: int, handle: int64_t, max_header: size_t, timeout_ms: int) -> TcpReadResult
+  mut buffer = vector<uint8_t>[]
+  limite = int::try_from(max_header).value_or(0)
+  while true
+    fin = ws_find_header_end(buffer)
+    if fin >= 0
+      return TcpReadResult(buffer, false, none, true)
+    if int::try_from(#buffer).value_or(0) > limite
+      return TcpReadResult(vector<uint8_t>[], false, HttpError(HttpErrorKind::HeaderTooLarge, "el handshake WebSocket supera el límite de cabeceras", "#{#buffer} bytes"), false)
+    faltan = limite - int::try_from(#buffer).value_or(0)
+    mut cantidad = WS_READ_CHUNK
+    if faltan < cantidad
+      cantidad = faltan
+    if cantidad <= 0
+      return TcpReadResult(vector<uint8_t>[], false, HttpError(HttpErrorKind::HeaderTooLarge, "el handshake WebSocket supera el límite de cabeceras", "#{#buffer} bytes"), false)
+    leido = ws_stream_read(transport, handle, cantidad, timeout_ms)
+    if leido.is_err()
+      return leido
+    if leido.eof()
+      return TcpReadResult(vector<uint8_t>[], false, HttpError(HttpErrorKind::InvalidResponse, "el servidor cerró antes de completar el handshake WebSocket", ""), false)
+    buffer = ws_append_bytes(buffer, leido.value())
+  TcpReadResult(vector<uint8_t>[], false, HttpError(HttpErrorKind::InvalidResponse, "el handshake WebSocket no terminó", ""), false)
+
+-- Valida la respuesta 101 y devuelve los bytes que ya pertenecen al primer
+-- frame. No se aceptan extensiones ni subprotocolos no negociados.
+ws_validate_handshake = (datos: vector<uint8_t>, clave: string, max_header: size_t) -> TcpReadResult
+  fin = ws_find_header_end(datos)
+  if fin < 0
+    return TcpReadResult(vector<uint8_t>[], false, HttpError(HttpErrorKind::InvalidResponse, "el handshake WebSocket no tiene cabeceras completas", ""), false)
+  total = int::try_from(#datos).value_or(0)
+  if fin + 4 > int::try_from(max_header).value_or(0)
+    return TcpReadResult(vector<uint8_t>[], false, HttpError(HttpErrorKind::HeaderTooLarge, "el handshake WebSocket supera el límite de cabeceras", "#{fin + 4} bytes"), false)
+  cabeza = ws_bytes_text(ws_bytes_slice(datos, 0, fin))
+  resto = ws_bytes_slice(datos, fin + 4, total - fin - 4)
+  lineas = cabeza.split("\r\n")
+  if #lineas == 0
+    return TcpReadResult(vector<uint8_t>[], false, HttpError(HttpErrorKind::InvalidResponse, "la respuesta del handshake WebSocket está vacía", ""), false)
+  estado = lineas[0]
+  if not estado.starts_with("HTTP/1.1 101")
+    return TcpReadResult(vector<uint8_t>[], false, HttpError(HttpErrorKind::InvalidResponse, "el handshake WebSocket no respondió 101 Switching Protocols", estado), false)
+  if #estado > 12 and estado.substr(12, 1) != " "
+    return TcpReadResult(vector<uint8_t>[], false, HttpError(HttpErrorKind::InvalidResponse, "la línea de estado del handshake WebSocket es inválida", estado), false)
+  cabeceras = parse_headers(cabeza)
+  if cabeceras.is_none()
+    return TcpReadResult(vector<uint8_t>[], false, HttpError(HttpErrorKind::InvalidResponse, "las cabeceras del handshake WebSocket son inválidas", ""), false)
+  valores = cabeceras.value()
+  if not ws_header_has_token(valores, "upgrade", "websocket")
+    return TcpReadResult(vector<uint8_t>[], false, HttpError(HttpErrorKind::InvalidResponse, "el handshake WebSocket no anuncia Upgrade: websocket", ""), false)
+  if not ws_header_has_token(valores, "connection", "upgrade")
+    return TcpReadResult(vector<uint8_t>[], false, HttpError(HttpErrorKind::InvalidResponse, "el handshake WebSocket no anuncia Connection: Upgrade", ""), false)
+  aceptados = valores.get_all("sec-websocket-accept")
+  esperado = ws_accept_key(clave)
+  if esperado.is_none()
+    return TcpReadResult(vector<uint8_t>[], false, HttpError(HttpErrorKind::InvalidResponse, "no se pudo calcular Sec-WebSocket-Accept", ""), false)
+  if #aceptados != 1 or aceptados[0].trim() != esperado.value()
+    return TcpReadResult(vector<uint8_t>[], false, HttpError(HttpErrorKind::InvalidResponse, "Sec-WebSocket-Accept no coincide con la clave enviada", ""), false)
+  versiones = valores.get_all("sec-websocket-version")
+  if #versiones > 1
+    return TcpReadResult(vector<uint8_t>[], false, HttpError(HttpErrorKind::InvalidResponse, "el handshake WebSocket repite Sec-WebSocket-Version", ""), false)
+  if #versiones == 1 and versiones[0].trim() != "13"
+    return TcpReadResult(vector<uint8_t>[], false, HttpError(HttpErrorKind::InvalidResponse, "el servidor no habla la versión 13 de WebSocket", versiones[0]), false)
+  if #valores.get_all("sec-websocket-extensions") > 0
+    return TcpReadResult(vector<uint8_t>[], false, HttpError(HttpErrorKind::InvalidResponse, "el servidor negoció una extensión WebSocket no soportada", ""), false)
+  if #valores.get_all("sec-websocket-protocol") > 0
+    return TcpReadResult(vector<uint8_t>[], false, HttpError(HttpErrorKind::InvalidResponse, "el servidor negoció un subprotocolo WebSocket no soportado", ""), false)
+  TcpReadResult(resto, false, none, true)

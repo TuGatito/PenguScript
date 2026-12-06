@@ -29,6 +29,7 @@ invoke "./server_native"
 invoke "./server_support"
 invoke "./server_loop"
 invoke "./server_h2"
+invoke "./websocket"
 
 rune Server
   _config: ServerConfig
@@ -248,6 +249,24 @@ enchanting Server
       return none
     @.close_connection()
     none
+
+  -- Hace el upgrade de la conexión pendiente a WebSocket RFC 6455. El
+  -- `Request` debe ser el que devolvió `accept_request`. Si el handshake es
+  -- válido, escribe 101, transfiere la propiedad del socket al `WebSocket` y
+  -- conserva los bytes ya bufferizados como primeros frames. Si falla, la
+  -- conexión sigue pendiente para que el llamador envíe 400/426 o la cierre.
+  mut accept_websocket = (pedido: Request, opciones: WebSocketOptions = websocket_options()) -> WebSocketResult
+    if @_connection == 0
+      return WebSocketResult( none, HttpError(HttpErrorKind::Closed, "no hay una conexión HTTP pendiente para el upgrade WebSocket", ""))
+    resultado = websocket_server_accept(@_connection, pedido, @_buffered, opciones)
+    if resultado.is_ok()
+      @_connection = 0
+      @_buffered = vector<uint8_t>[]
+      @_pending_head = false
+      @_request_keep_alive = false
+      @_request_count = 0
+      @_request_version = "HTTP/1.1"
+    resultado
 
   -- Cierra la conexión pendiente, si existe, y descarta su estado keep-alive.
   mut close_connection = -> HttpError?

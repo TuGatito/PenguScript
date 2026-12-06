@@ -1,0 +1,391 @@
+realm tinta
+
+-- Cliente y servidor WebSocket RFC 6455 (F11.B.5a).
+--
+-- `ws://` usa el transporte TCP nativo y `wss://` el TLS cliente existente
+-- con verificación de cadena, nombre y SNI obligatorias. El servidor hace el
+-- upgrade desde una conexión HTTP/1.1 ya aceptada (`Server::accept_websocket`)
+-- o mediante `websocket_server_accept` sobre un handle de `tinta_server`.
+--
+-- El framing, la máscara, la fragmentación, el UTF-8 y los límites viven en
+-- `native/src/tinta_ws.c`; esta capa solo hace el handshake HTTP y la E/S
+-- bloqueante. No hay permessage-deflate, extensiones, subprotocolos, proxy
+-- WebSocket, HTTP/2 extended CONNECT ni callbacks C hacia closures.
+
+invoke "std/encoding"
+invoke "std/int"
+invoke "std/string"
+invoke "std/vector"
+invoke "./tinta"
+invoke "./client_types"
+invoke "./native_ops"
+invoke "./tls_native"
+invoke "./client_support"
+invoke "./server_native"
+invoke "./server_support"
+invoke "./ws_types"
+invoke "./ws_native"
+invoke "./websocket_support"
+
+rune WebSocket
+  _transport: int
+  _handle: int64_t
+  _parser: int64_t
+  _closed: bool
+  _close_sent: bool
+  _close_code: int
+  _close_reason: string
+  _timeout_ms: int
+  _max_frame: size_t
+
+  constructor(transport: int, handle: int64_t, parser: int64_t, closed: bool, close_sent: bool, close_code: int, close_reason: string, timeout_ms: int, max_frame: size_t)
+    @_transport = transport
+    @_handle = handle
+    @_parser = parser
+    @_closed = closed
+    @_close_sent = close_sent
+    @_close_code = close_code
+    @_close_reason = close_reason
+    @_timeout_ms = timeout_ms
+    @_max_frame = max_frame
+
+enchanting WebSocket
+  -- Una conexión está abierta si ni el usuario ni el parser la cerraron.
+  is_open = -> bool
+    not @_closed and @_parser != 0 and not ws_is_closed(@_parser)
+
+  is_closed = -> bool
+    not @.is_open()
+
+  close_code = -> int
+    @_close_code
+
+  close_reason = -> string
+    @_close_reason
+
+  -- Envía un mensaje de texto completo, fragmentado en frames de `max_frame`
+  -- si hace falta. Es bloqueante y no hay cola interna.
+  send_text = (texto: string) -> HttpError?
+    if @_closed or @_close_sent
+      return HttpError(HttpErrorKind::Closed, "el WebSocket ya está cerrado", "")
+    @.send_data(WS_OPCODE_TEXT, byte_vector_to_uint8(encoding::bytes(texto)))
+
+  -- Envía un mensaje binario completo, con la misma fragmentación acotada.
+  send_binary = (datos: vector<uint8_t>) -> HttpError?
+    if @_closed or @_close_sent
+      return HttpError(HttpErrorKind::Closed, "el WebSocket ya está cerrado", "")
+    @.send_data(WS_OPCODE_BINARY, datos)
+
+  -- Envía un ping de control (payload máximo 125 bytes). La respuesta pong
+  -- se consume de forma transparente en `receive`.
+  ping = (payload: vector<uint8_t> = vector<uint8_t>[]) -> HttpError?
+    if @_closed or @_close_sent
+      return HttpError(HttpErrorKind::Closed, "el WebSocket ya está cerrado", "")
+    if #payload > 125
+      return HttpError(HttpErrorKind::InvalidLimit, "el ping WebSocket no puede superar 125 bytes", "#{#payload}")
+    @.send_frame(WS_OPCODE_PING, true, payload)
+
+  -- Recibe un mensaje completo. Los ping/pong se atienden de forma
+  -- transparente; un close del par se responde con otro close y se cierra el
+  -- transporte. Un timeout de socket se devuelve como `timeout`.
+  mut receive = (timeout_ms: int = -1) -> WebSocketReceiveResult
+    if @_closed or @_parser == 0
+      return WebSocketReceiveResult( none, HttpError(HttpErrorKind::Closed, "el WebSocket ya está cerrado", ""), true)
+    mut limite = @_timeout_ms
+    if timeout_ms > 0
+      limite = timeout_ms
+    mut controles = 0
+    while true
+      evento = ws_next(@_parser)
+      if evento.is_err()
+        fallo = evento.error()
+        mut codigo = 1002
+        if fallo.kind() == HttpErrorKind::BodyTooLarge
+          codigo = 1009
+        else if fallo.kind() == HttpErrorKind::InvalidResponse and fallo.message().contains("UTF-8")
+          codigo = 1007
+        @.abort_with_close(codigo, fallo.message())
+        @_closed = true
+        return WebSocketReceiveResult( none, fallo, true)
+      if evento.is_frame()
+        opcode = evento.opcode()
+        if opcode == WS_OPCODE_CLOSE
+          @_close_code = evento.close_code()
+          @_close_reason = evento.close_reason()
+          @_closed = true
+          if not @_close_sent
+            @_close_sent = true
+            if @_close_code == 0
+              sin_uso = @.send_frame(WS_OPCODE_CLOSE, true, vector<uint8_t>[])
+            else
+              razon = byte_vector_to_uint8(encoding::bytes(@_close_reason))
+              mut carga = vector<uint8_t>[uint8_t::try_from((@_close_code / 256) % 256).value_or(0), uint8_t::try_from(@_close_code % 256).value_or(0)]
+              carga = ws_append_bytes(carga, razon)
+              sin_uso = @.send_frame(WS_OPCODE_CLOSE, true, carga)
+          @.close_transport()
+          return WebSocketReceiveResult(WebSocketMessage(WebSocketMessageKind::Close, vector<uint8_t>[], "", @_close_code, @_close_reason), none, true)
+        if opcode == WS_OPCODE_PING
+          controles += 1
+          if controles > WS_MAX_CONTROL_FRAMES
+            @.abort_with_close(1008, "demasiados frames de control")
+            @_closed = true
+            return WebSocketReceiveResult( none, HttpError(HttpErrorKind::InvalidLimit, "el par envió demasiados frames de control WebSocket", ""), true)
+          fallo = @.send_frame(WS_OPCODE_PONG, true, evento.data())
+          if fallo.is_some()
+            @.close_transport()
+            @_closed = true
+            return WebSocketReceiveResult( none, fallo, true)
+          continue
+        if opcode == WS_OPCODE_PONG
+          continue
+        if opcode == WS_OPCODE_TEXT
+          texto = encoding::from_bytes(uint8_to_byte_vector(evento.data()))
+          if texto.is_none()
+            @.abort_with_close(1007, "texto WebSocket no UTF-8")
+            @_closed = true
+            return WebSocketReceiveResult( none, HttpError(HttpErrorKind::InvalidResponse, "el mensaje WebSocket de texto no es UTF-8 válido", ""), true)
+          return WebSocketReceiveResult(WebSocketMessage(WebSocketMessageKind::Text, evento.data(), texto.value(), 0, ""), none, false)
+        if opcode == WS_OPCODE_BINARY
+          return WebSocketReceiveResult(WebSocketMessage(WebSocketMessageKind::Binary, evento.data(), "", 0, ""), none, false)
+        @.abort_with_close(1002, "opcode WebSocket inesperado")
+        @_closed = true
+        return WebSocketReceiveResult( none, HttpError(HttpErrorKind::InvalidResponse, "el WebSocket recibió un opcode inesperado", ""), true)
+      -- NEED_MORE: leer del transporte solo lo que el parser necesita.
+      if ws_is_closed(@_parser)
+        @_closed = true
+        @.close_transport()
+        return WebSocketReceiveResult( none, HttpError(HttpErrorKind::Closed, "el par cerró el WebSocket", ""), true)
+      faltan = ws_wanted(@_parser)
+      if faltan == size_t::from(0)
+        continue
+      mut cantidad = WS_READ_CHUNK
+      if int::try_from(faltan).value_or(cantidad) < cantidad
+        cantidad = int::try_from(faltan).value_or(cantidad)
+      if cantidad <= 0
+        cantidad = 1
+      leido = ws_stream_read(@_transport, @_handle, cantidad, limite)
+      if leido.is_err()
+        fallo = leido.error()
+        @.close_transport()
+        @_closed = true
+        return WebSocketReceiveResult( none, fallo, true)
+      if leido.eof()
+        @_closed = true
+        if ws_wanted(@_parser) > size_t::from(0)
+          @.close_transport()
+          return WebSocketReceiveResult( none, HttpError(HttpErrorKind::InvalidResponse, "el par cerró durante un frame WebSocket incompleto", ""), true)
+        @.close_transport()
+        return WebSocketReceiveResult( none, HttpError(HttpErrorKind::Closed, "el par cerró el WebSocket sin close", ""), true)
+      fallo = ws_feed(@_parser, leido.value())
+      if fallo.is_some()
+        @.abort_with_close(1009, fallo.value().message())
+        @_closed = true
+        return WebSocketReceiveResult( none, fallo, true)
+    WebSocketReceiveResult( none, HttpError(HttpErrorKind::IoFailure, "el WebSocket no pudo recibir", ""), true)
+
+  -- Envía un close, marca la conexión como cerrada y cierra el transporte.
+  -- Un close recibido del par se responde automáticamente en `receive`.
+  mut close = (codigo: int = 1000, razon: string = "") -> HttpError?
+    if @_closed or @_close_sent
+      @.close_transport()
+      @_closed = true
+      return none
+    if codigo != 1000 and codigo != 1001 and codigo != 1002 and codigo != 1003 and codigo != 1007 and codigo != 1008 and codigo != 1009 and codigo != 1010 and codigo != 1011 and(codigo < 3000 or codigo > 4999)
+      return HttpError(HttpErrorKind::InvalidRequest, "el código de cierre WebSocket no es válido para el wire", "#{codigo}")
+    if not encoding::is_utf8(razon)
+      return HttpError(HttpErrorKind::InvalidRequest, "la razón de cierre WebSocket no es UTF-8 válida", "")
+    bytes_razon = encoding::bytes(razon)
+    if #bytes_razon > WS_CLOSE_REASON_LIMIT
+      return HttpError(HttpErrorKind::InvalidLimit, "la razón de cierre WebSocket supera 123 bytes", "#{#bytes_razon}")
+    mut carga = vector<uint8_t>[uint8_t::try_from((codigo / 256) % 256).value_or(0), uint8_t::try_from(codigo % 256).value_or(0)]
+    for valor in bytes_razon
+      carga.push(uint8_t::try_from(int::try_from(valor).value_or(0)).value())
+    fallo = @.send_frame(WS_OPCODE_CLOSE, true, carga)
+    @_close_sent = true
+    @_closed = true
+    @.close_transport()
+    fallo
+
+  send_data = (opcode: int, datos: vector<uint8_t>) -> HttpError?
+    total = int::try_from(#datos).value_or(0)
+    if total == 0
+      return @.send_frame(opcode, true, vector<uint8_t>[])
+    mut maximo = int::try_from(@_max_frame).value_or(WS_DEFAULT_MAX_FRAME)
+    if maximo <= 0
+      maximo = WS_DEFAULT_MAX_FRAME
+    mut offset = 0
+    mut primero = true
+    while offset < total
+      mut cantidad = total - offset
+      if cantidad > maximo
+        cantidad = maximo
+      trozo = ws_bytes_slice(datos, offset, cantidad)
+      mut opcode_frame = WS_OPCODE_CONTINUATION
+      if primero
+        opcode_frame = opcode
+      fin = offset + cantidad >= total
+      fallo = @.send_frame(opcode_frame, fin, trozo)
+      if fallo.is_some()
+        return fallo
+      offset += cantidad
+      primero = false
+    none
+
+  send_frame = (opcode: int, fin: bool, payload: vector<uint8_t>) -> HttpError?
+    encoded = ws_encode(@_parser, opcode, fin, payload)
+    if encoded.is_ok() == false
+      return encoded.error()
+    ws_write_all(@_transport, @_handle, encoded.value(), @_timeout_ms)
+
+  mut abort_with_close = (codigo: int, razon: string) -> void
+    if not @_close_sent
+      @_close_sent = true
+      mut carga = vector<uint8_t>[uint8_t::try_from((codigo / 256) % 256).value_or(0), uint8_t::try_from(codigo % 256).value_or(0)]
+      razon_bytes = encoding::bytes(razon)
+      mut i = 0
+      while i < #razon_bytes and i < WS_CLOSE_REASON_LIMIT
+        carga.push(uint8_t::try_from(int::try_from(razon_bytes[i]).value_or(0)).value())
+        i += 1
+      sin_uso = @.send_frame(WS_OPCODE_CLOSE, true, carga)
+    @.close_transport()
+
+  mut close_transport = -> void
+    if @_handle != 0
+      sin_uso = ws_stream_close(@_transport, @_handle)
+      @_handle = 0
+
+-- Resultado de `connect`/`accept_websocket`.
+rune WebSocketResult
+  _socket: WebSocket?
+  _error: HttpError?
+
+  constructor(socket: WebSocket?, error: HttpError?)
+    @_socket = socket
+    @_error = error
+
+enchanting WebSocketResult
+  is_ok = -> bool
+    @_socket.is_some()
+
+  is_err = -> bool
+    @_error.is_some()
+
+  value = -> WebSocket
+    if @_socket.is_none()
+      assert::fail("WebSocketResult::value sin WebSocket")
+    @_socket.value()
+
+  error = -> HttpError
+    if @_socket.is_some()
+      assert::fail("WebSocketResult::error sobre un WebSocket")
+    @_error.value()
+
+-- Conecta a `ws://` o `wss://`. El handshake se valida completo; cualquier
+-- 3xx, extensión, subprotocolo o `Sec-WebSocket-Accept` incorrecto falla sin
+-- dejar el socket abierto.
+websocket_connect = (url_texto: string, opciones: WebSocketOptions = websocket_options()) -> WebSocketResult
+  fallo_opciones = validate_websocket_options(opciones)
+  if fallo_opciones.is_some()
+    return WebSocketResult( none, fallo_opciones)
+  parseada = parse_websocket_url(url_texto)
+  if parseada.is_err()
+    return WebSocketResult( none, parseada.error())
+  entrada = parseada.value()
+  url = entrada.url()
+  mut transport = WS_TRANSPORT_TCP
+  if entrada.secure()
+    transport = WS_TRANSPORT_TLS
+  mut conectado = TcpConnectResult(0, none, false)
+  if entrada.secure()
+    conectado = connect_tls_stream(ws_connect_host(url), url.port(), opciones.ca_file(), "http/1.1", opciones.timeout_ms())
+  else
+    conectado = connect_stream(ws_connect_host(url), url.port(), opciones.timeout_ms())
+  if conectado.is_err()
+    return WebSocketResult( none, conectado.error())
+  handle = conectado.handle()
+  clave = ws_random_key()
+  if clave.is_none()
+    sin_uso = ws_stream_close(transport, handle)
+    return WebSocketResult( none, HttpError(HttpErrorKind::TlsBackendFailure, "no se pudo generar la clave WebSocket", ""))
+  mut peticion = "GET #{ws_target(url)} HTTP/1.1\r\nHost: #{ws_authority(url, entrada.secure())}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: #{clave.value()}\r\nSec-WebSocket-Version: 13\r\n"
+  if not opciones.origin().is_empty()
+    peticion += "Origin: #{opciones.origin()}\r\n"
+  peticion += "\r\n"
+  escrito = ws_write_all(transport, handle, byte_vector_to_uint8(encoding::bytes(peticion)), opciones.timeout_ms())
+  if escrito.is_some()
+    sin_uso = ws_stream_close(transport, handle)
+    return WebSocketResult( none, escrito)
+  respuesta = ws_read_response_head(transport, handle, opciones.max_header_bytes(), opciones.timeout_ms())
+  if respuesta.is_err()
+    sin_uso = ws_stream_close(transport, handle)
+    return WebSocketResult( none, respuesta.error())
+  validada = ws_validate_handshake(respuesta.value(), clave.value(), opciones.max_header_bytes())
+  if validada.is_err()
+    sin_uso = ws_stream_close(transport, handle)
+    return WebSocketResult( none, validada.error())
+  parser = ws_parser_new( true, opciones.max_frame_bytes(), opciones.max_message_bytes())
+  if parser == 0
+    sin_uso = ws_stream_close(transport, handle)
+    return WebSocketResult( none, HttpError(HttpErrorKind::IoFailure, "no se pudo crear el parser WebSocket", ""))
+  inicial = validada.value()
+  fallo_inicial = ws_feed(parser, inicial)
+  if fallo_inicial.is_some()
+    sin_uso_parser = ws_parser_free(parser)
+    sin_uso_socket = ws_stream_close(transport, handle)
+    return WebSocketResult( none, fallo_inicial)
+  WebSocketResult(WebSocket(transport, handle, parser, false, false, 0, "", opciones.timeout_ms(), opciones.max_frame_bytes()), none)
+
+-- Acepta un upgrade sobre un handle de `tinta_server` ya aceptado. Se usa
+-- desde `Server::accept_websocket`; también permite un servidor manual que
+-- haya construido el `Request` con el parser HTTP existente. No hay callback C.
+websocket_server_accept = (conexion: int64_t, pedido: Request, inicial: vector<uint8_t>, opciones: WebSocketOptions = websocket_options()) -> WebSocketResult
+  fallo_opciones = validate_websocket_options(opciones)
+  if fallo_opciones.is_some()
+    return WebSocketResult( none, fallo_opciones)
+  if conexion == 0
+    return WebSocketResult( none, HttpError(HttpErrorKind::InvalidRequest, "no hay una conexión HTTP pendiente para el upgrade WebSocket", ""))
+  if pedido.method() != Method::Get
+    return WebSocketResult( none, HttpError(HttpErrorKind::InvalidRequest, "el upgrade WebSocket exige GET", pedido.method().name()))
+  if pedido.version() != "HTTP/1.1"
+    return WebSocketResult( none, HttpError(HttpErrorKind::InvalidRequest, "el upgrade WebSocket exige HTTP/1.1", pedido.version()))
+  if body_len(pedido.body()) != size_t::from(0) or pedido.headers().has("transfer-encoding")
+    return WebSocketResult( none, HttpError(HttpErrorKind::InvalidRequest, "el upgrade WebSocket no admite cuerpo", ""))
+  if pedido.headers().get("content-length").is_some()
+    largo = pedido.headers().get("content-length").value_or("0").trim().to_int().value_or(-1)
+    if largo != 0
+      return WebSocketResult( none, HttpError(HttpErrorKind::InvalidRequest, "el upgrade WebSocket no admite cuerpo", "#{largo}"))
+  if not ws_header_has_token(pedido.headers(), "upgrade", "websocket")
+    return WebSocketResult( none, HttpError(HttpErrorKind::InvalidRequest, "el upgrade WebSocket no anuncia Upgrade: websocket", ""))
+  if not ws_header_has_token(pedido.headers(), "connection", "upgrade")
+    return WebSocketResult( none, HttpError(HttpErrorKind::InvalidRequest, "el upgrade WebSocket no anuncia Connection: Upgrade", ""))
+  claves = pedido.headers().get_all("sec-websocket-key")
+  if #claves != 1
+    return WebSocketResult( none, HttpError(HttpErrorKind::InvalidRequest, "el upgrade WebSocket exige exactamente una Sec-WebSocket-Key", ""))
+  clave = claves[0].trim()
+  if clave.is_empty()
+    return WebSocketResult( none, HttpError(HttpErrorKind::InvalidRequest, "Sec-WebSocket-Key está vacía", ""))
+  decodificada = encoding::base64_to_bytes(clave)
+  if decodificada.is_none() or #decodificada.value() != 16
+    return WebSocketResult( none, HttpError(HttpErrorKind::InvalidRequest, "Sec-WebSocket-Key no es base64 de 16 bytes", ""))
+  versiones = pedido.headers().get_all("sec-websocket-version")
+  if #versiones != 1 or versiones[0].trim() != "13"
+    return WebSocketResult( none, HttpError(HttpErrorKind::InvalidRequest, "el upgrade WebSocket exige Sec-WebSocket-Version: 13", ""))
+  if #pedido.headers().get_all("sec-websocket-extensions") > 0
+    return WebSocketResult( none, HttpError(HttpErrorKind::UnsupportedEncoding, "el cliente pidió una extensión WebSocket no soportada", ""))
+  if #pedido.headers().get_all("sec-websocket-protocol") > 0
+    return WebSocketResult( none, HttpError(HttpErrorKind::InvalidRequest, "el cliente pidió un subprotocolo WebSocket no soportado", ""))
+  aceptado = ws_accept_key(clave)
+  if aceptado.is_none()
+    return WebSocketResult( none, HttpError(HttpErrorKind::IoFailure, "no se pudo calcular Sec-WebSocket-Accept", ""))
+  cabecera = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: #{aceptado.value()}\r\n\r\n"
+  escrito = ws_write_all(WS_TRANSPORT_SERVER, conexion, byte_vector_to_uint8(encoding::bytes(cabecera)), opciones.timeout_ms())
+  if escrito.is_some()
+    return WebSocketResult( none, escrito)
+  parser = ws_parser_new( false, opciones.max_frame_bytes(), opciones.max_message_bytes())
+  if parser == 0
+    return WebSocketResult( none, HttpError(HttpErrorKind::IoFailure, "no se pudo crear el parser WebSocket del servidor", ""))
+  fallo_inicial = ws_feed(parser, inicial)
+  if fallo_inicial.is_some()
+    sin_uso = ws_parser_free(parser)
+    return WebSocketResult( none, fallo_inicial)
+  WebSocketResult(WebSocket(WS_TRANSPORT_SERVER, conexion, parser, false, false, 0, "", opciones.timeout_ms(), opciones.max_frame_bytes()), none)

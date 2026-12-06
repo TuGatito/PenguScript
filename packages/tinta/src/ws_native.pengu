@@ -1,0 +1,260 @@
+realm tinta
+
+-- Traducción del códec nativo RFC 6455 (`native/src/tinta_ws.c`).
+--
+-- El shim no abre sockets: recibe bytes ya leídos por el cliente o el servidor
+-- y devuelve eventos. Aquí solo se copian buffers hexadecimales, se traducen
+-- códigos estables a `HttpError` y no se expone ningún puntero ni `raw<T>`.
+
+invoke "std/encoding"
+invoke "std/ffi"
+invoke "std/int"
+invoke "std/vector"
+invoke "../bindings/tinta/tinta_ws"
+invoke "./client_types"
+invoke "./native_ops"
+invoke "./ws_types"
+
+const WS_OK = 0
+const WS_INVALID_ARGUMENT = 1
+const WS_INVALID_TIMEOUT = 2
+const WS_CLOSED = 3
+const WS_IO_FAILURE = 4
+const WS_BACKEND_FAILURE = 5
+const WS_PROTOCOL = 6
+const WS_LIMIT = 7
+const WS_TRUNCATED = 8
+const WS_INVALID_UTF8 = 9
+const WS_UNSUPPORTED = 10
+const WS_NEED_MORE = 11
+
+const WS_OPCODE_CONTINUATION = 0
+const WS_OPCODE_TEXT = 1
+const WS_OPCODE_BINARY = 2
+const WS_OPCODE_CLOSE = 8
+const WS_OPCODE_PING = 9
+const WS_OPCODE_PONG = 10
+
+const WS_EVENT_NEED_MORE = 0
+const WS_EVENT_FRAME = 1
+const WS_EVENT_ERROR = 2
+
+ws_error_kind = (kind: int) -> HttpErrorKind
+  if kind == WS_INVALID_ARGUMENT
+    HttpErrorKind::InvalidRequest
+  else if kind == WS_INVALID_TIMEOUT
+    HttpErrorKind::InvalidTimeout
+  else if kind == WS_CLOSED
+    HttpErrorKind::Closed
+  else if kind == WS_IO_FAILURE
+    HttpErrorKind::IoFailure
+  else if kind == WS_BACKEND_FAILURE
+    HttpErrorKind::IoFailure
+  else if kind == WS_PROTOCOL
+    HttpErrorKind::InvalidResponse
+  else if kind == WS_LIMIT
+    HttpErrorKind::BodyTooLarge
+  else if kind == WS_TRUNCATED
+    HttpErrorKind::InvalidResponse
+  else if kind == WS_INVALID_UTF8
+    HttpErrorKind::InvalidResponse
+  else if kind == WS_UNSUPPORTED
+    HttpErrorKind::InvalidResponse
+  else
+    HttpErrorKind::IoFailure
+
+ws_error_message = (kind: int) -> string
+  if kind == WS_INVALID_ARGUMENT
+    "el códec WebSocket recibió un argumento inválido"
+  else if kind == WS_INVALID_TIMEOUT
+    "el timeout de WebSocket no es válido"
+  else if kind == WS_CLOSED
+    "la conexión WebSocket ya está cerrada o el identificador no es válido"
+  else if kind == WS_BACKEND_FAILURE
+    "el códec WebSocket no pudo completar la operación"
+  else if kind == WS_PROTOCOL
+    "el par envió un frame WebSocket que viola RFC 6455"
+  else if kind == WS_LIMIT
+    "el frame o el mensaje WebSocket supera el límite configurado"
+  else if kind == WS_TRUNCATED
+    "el par cerró durante un frame WebSocket incompleto"
+  else if kind == WS_INVALID_UTF8
+    "el mensaje WebSocket de texto no es UTF-8 válido"
+  else if kind == WS_UNSUPPORTED
+    "el frame WebSocket usa una extensión o capacidad no soportada"
+  else
+    "la operación de E/S WebSocket falló"
+
+ws_error = (kind: int) -> HttpError
+  HttpError(ws_error_kind(kind), ws_error_message(kind), "")
+
+ws_parser_new = (is_client: bool, max_frame: size_t, max_message: size_t) -> int64_t
+  mut cliente = 0
+  if is_client
+    cliente = 1
+  tinta_native::tinta_ws_parser_new(cliente, max_frame, max_message)
+
+ws_parser_free = (parser: int64_t) -> HttpError?
+  resultado = tinta_native::tinta_ws_parser_free(parser)
+  if resultado.ok == 0
+    return ws_error(resultado.kind)
+  none
+
+ws_feed = (parser: int64_t, data: vector<uint8_t>) -> HttpError?
+  if #data == 0
+    return none
+  texto = encoding::bytes_text_raw(uint8_to_byte_vector(data))
+  resultado = tinta_native::tinta_ws_feed(parser, texto, #texto)
+  if resultado.ok == 0
+    return ws_error(resultado.kind)
+  none
+
+ws_wanted = (parser: int64_t) -> size_t
+  tinta_native::tinta_ws_wanted(parser)
+
+-- Evento del parser: `need_more`, un frame de control/datos o un error.
+rune WsNext
+  _event: int
+  _opcode: int
+  _data: vector<uint8_t>
+  _close_code: int
+  _close_reason: string
+  _error: HttpError?
+
+  constructor(event: int, opcode: int, data: vector<uint8_t>, close_code: int, close_reason: string, error: HttpError?)
+    @_event = event
+    @_opcode = opcode
+    @_data = data
+    @_close_code = close_code
+    @_close_reason = close_reason
+    @_error = error
+
+enchanting WsNext
+  is_need_more = -> bool
+    @_event == 0
+
+  is_frame = -> bool
+    @_event == 1
+
+  is_err = -> bool
+    @_event == 2
+
+  opcode = -> int
+    @_opcode
+
+  data = -> vector<uint8_t>
+    @_data
+
+  close_code = -> int
+    @_close_code
+
+  close_reason = -> string
+    @_close_reason
+
+  error = -> HttpError
+    if @_error.is_none()
+      assert::fail("WsNext::error sin error")
+    @_error.value()
+
+ws_next = (parser: int64_t) -> WsNext
+  mut corto = ffi::cstring("", size_t::from(256))
+  mut razon = ffi::cstring("", size_t::from(128))
+  resultado = tinta_native::tinta_ws_next(parser, mut ref(corto), size_t::from(256), mut ref(razon), size_t::from(128))
+  if resultado.ok == 0
+    if resultado.kind == WS_NEED_MORE
+      return WsNext(WS_EVENT_NEED_MORE, 0, vector<uint8_t>[], 0, "", none)
+    if resultado.kind == WS_OK and resultado.needed > size_t::from(0)
+      tamano = resultado.needed
+      mut largo = ffi::cstring("", tamano)
+      resultado_largo = tinta_native::tinta_ws_next(parser, mut ref(largo), tamano, mut ref(razon), size_t::from(128))
+      if resultado_largo.ok == 0
+        return WsNext(WS_EVENT_ERROR, 0, vector<uint8_t>[], 0, "", ws_error(resultado_largo.kind))
+      return ws_next_frame(resultado_largo, largo.text(), razon.text())
+    return WsNext(WS_EVENT_ERROR, 0, vector<uint8_t>[], 0, "", ws_error(resultado.kind))
+  if resultado.opcode == WS_OPCODE_CLOSE
+    return WsNext(WS_EVENT_FRAME, WS_OPCODE_CLOSE, vector<uint8_t>[], resultado.close_code, razon.text(), none)
+  if resultado.needed > size_t::from(256)
+    tamano = resultado.needed
+    mut largo = ffi::cstring("", tamano)
+    resultado_largo = tinta_native::tinta_ws_next(parser, mut ref(largo), tamano, mut ref(razon), size_t::from(128))
+    if resultado_largo.ok == 0
+      if resultado_largo.kind == WS_OK and resultado_largo.needed > tamano
+        return WsNext(WS_EVENT_ERROR, 0, vector<uint8_t>[], 0, "", ws_error(WS_LIMIT))
+      return WsNext(WS_EVENT_ERROR, 0, vector<uint8_t>[], 0, "", ws_error(resultado_largo.kind))
+    return ws_next_frame(resultado_largo, largo.text(), razon.text())
+  ws_next_frame(resultado, corto.text(), razon.text())
+
+ws_next_frame = (resultado: tinta_native::tinta_ws_result, hexadecimal: string, razon: string) -> WsNext
+  if resultado.opcode == WS_OPCODE_CLOSE
+    return WsNext(WS_EVENT_FRAME, WS_OPCODE_CLOSE, vector<uint8_t>[], resultado.close_code, razon, none)
+  decodificado = encoding::hex_to_bytes(hexadecimal)
+  if decodificado.is_none()
+    return WsNext(WS_EVENT_ERROR, 0, vector<uint8_t>[], 0, "", ws_error(WS_BACKEND_FAILURE))
+  WsNext(WS_EVENT_FRAME, resultado.opcode, byte_vector_to_uint8(decodificado.value()), resultado.close_code, "", none)
+
+rune WsEncoded
+  _data: vector<uint8_t>
+  _error: HttpError?
+
+  constructor(data: vector<uint8_t>, error: HttpError?)
+    @_data = data
+    @_error = error
+
+enchanting WsEncoded
+  is_ok = -> bool
+    @_error.is_none()
+
+  value = -> vector<uint8_t>
+    if @_error.is_some()
+      assert::fail("WsEncoded::value sobre un error")
+    @_data
+
+  error = -> HttpError
+    if @_error.is_none()
+      assert::fail("WsEncoded::error sin error")
+    @_error.value()
+
+ws_encode = (parser: int64_t, opcode: int, fin: bool, payload: vector<uint8_t>) -> WsEncoded
+  mut terminado = 0
+  if fin
+    terminado = 1
+  texto = encoding::bytes_text_raw(uint8_to_byte_vector(payload))
+  cantidad = int::try_from(#payload).value_or(-1)
+  if cantidad < 0 or cantidad > 1073741824
+    return WsEncoded(vector<uint8_t>[], ws_error(WS_LIMIT))
+  medida = size_t::from((cantidad + 14) * 2 + 1)
+  mut buffer = ffi::cstring("", medida)
+  resultado = tinta_native::tinta_ws_encode(parser, opcode, terminado, texto, #texto, mut ref(buffer), medida)
+  if resultado.ok == 0
+    if resultado.kind == WS_OK
+      return WsEncoded(vector<uint8_t>[], ws_error(WS_LIMIT))
+    return WsEncoded(vector<uint8_t>[], ws_error(resultado.kind))
+  decodificado = encoding::hex_to_bytes(buffer.text())
+  if decodificado.is_none()
+    return WsEncoded(vector<uint8_t>[], ws_error(WS_BACKEND_FAILURE))
+  WsEncoded(byte_vector_to_uint8(decodificado.value()), none)
+
+ws_is_closed = (parser: int64_t) -> bool
+  tinta_native::tinta_ws_is_closed(parser) != 0
+
+ws_random_key = -> string?
+  mut vacio = ffi::cstring("", size_t::from(0))
+  medida = tinta_native::tinta_ws_random_key( mut ref(vacio), size_t::from(0))
+  if medida.needed == size_t::from(0)
+    return none
+  mut buffer = ffi::cstring("", medida.needed)
+  resultado = tinta_native::tinta_ws_random_key( mut ref(buffer), medida.needed)
+  if resultado.ok == 0
+    return none
+  buffer.text()
+
+ws_accept_key = (key: string) -> string?
+  mut vacio = ffi::cstring("", size_t::from(0))
+  medida = tinta_native::tinta_ws_accept_key(key, #key, mut ref(vacio), size_t::from(0))
+  if medida.needed == size_t::from(0)
+    return none
+  mut buffer = ffi::cstring("", medida.needed)
+  resultado = tinta_native::tinta_ws_accept_key(key, #key, mut ref(buffer), medida.needed)
+  if resultado.ok == 0
+    return none
+  buffer.text()

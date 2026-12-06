@@ -1,0 +1,34 @@
+-- Enlaces generados por «pengu bindgen» desde tinta_ws.h.
+-- Plataforma: linux x64 (LP64).
+-- No edites este archivo a mano: vuelve a ejecutar bindgen.
+
+realm tinta_native
+
+invoke "std/ffi"
+
+rune tinta_ws_status
+  ok: int
+  kind: int
+  needed: size_t
+
+rune tinta_ws_result
+  ok: int
+  kind: int
+  opcode: int
+  fin: int
+  closed: int
+  close_code: int
+  needed: size_t
+  reason_needed: size_t
+
+extern "C"
+  tinta_ws_accept_key = (key: string, key_len: size_t, mut out: ref<ffi::CString>, cap: size_t) -> tinta_ws_status
+  tinta_ws_random_key = (mut out: ref<ffi::CString>, cap: size_t) -> tinta_ws_status
+  tinta_ws_parser_new = (is_client: int, max_frame: size_t, max_message: size_t) -> int64_t
+  tinta_ws_parser_free = (parser: int64_t) -> tinta_ws_status
+  tinta_ws_feed = (parser: int64_t, data: string, len: size_t) -> tinta_ws_status
+  tinta_ws_wanted = (parser: int64_t) -> size_t
+  tinta_ws_next = (parser: int64_t, mut out: ref<ffi::CString>, cap: size_t, mut reason_out: ref<ffi::CString>, reason_cap: size_t) -> tinta_ws_result
+  tinta_ws_encode = (parser: int64_t, opcode: int, fin: int, payload: string, payload_len: size_t, mut out: ref<ffi::CString>, cap: size_t) -> tinta_ws_status
+  tinta_ws_is_closed = (parser: int64_t) -> int
+  tinta_ws_has_failed = (parser: int64_t) -> int

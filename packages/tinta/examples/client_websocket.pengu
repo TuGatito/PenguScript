@@ -1,0 +1,61 @@
+invoke "std/int"
+invoke "std/io"
+invoke "std/os"
+invoke "std/string"
+invoke "../src/cpp"
+
+-- Cliente WebSocket RFC 6455 de `tinta` (F11.B.5a).
+--
+-- Uso:
+--   pengu run examples/client_websocket.pengu -- ws://host:puerto/ruta [texto] [ca.pem]
+--
+-- `ws://` usa TCP y `wss://` TLS con verificación obligatoria. Un `ca.pem`
+-- opcional sustituye el almacén del sistema. El ejemplo envía un texto, lo
+-- ecoa, envía un binario pequeño y cierra con 1000.
+
+main = -> void
+  argumentos = os::args()
+  if argumentos.size() < 2
+    io::println("uso: client_websocket ws://host:puerto/ruta [texto] [ca.pem]")
+    io::flush()
+    return
+  url = argumentos[1]
+  mut texto = "hola websocket"
+  if argumentos.size() >= 3
+    texto = argumentos[2]
+  mut opciones = tinta::websocket_options().with_timeout(5000)
+  if argumentos.size() >= 4
+    opciones = opciones.with_ca_file(argumentos[3])
+  conectado = tinta::websocket_connect(url, opciones)
+  if conectado.is_err()
+    io::println("connect_error=#{conectado.error().kind().name()}")
+    io::flush()
+    return
+  mut ws = conectado.value()
+  io::println("conectado=#{ws.is_open()}")
+  fallo_texto = ws.send_text(texto)
+  if fallo_texto.is_some()
+    io::println("send_error=#{fallo_texto.value().kind().name()}")
+    io::flush()
+    sin_uso = ws.close(1000, "")
+    return
+  respuesta = ws.receive(5000)
+  if respuesta.is_err()
+    io::println("receive_error=#{respuesta.error().kind().name()}")
+  else if respuesta.value().is_text()
+    io::println("eco=#{respuesta.value().text()}")
+  else
+    io::println("eco_tipo=#{respuesta.value().kind().name()}")
+  fallo_binario = ws.send_binary(vector<uint8_t>[uint8_t::try_from(0).value(), uint8_t::try_from(1).value(), uint8_t::try_from(255).value()])
+  if fallo_binario.is_some()
+    io::println("send_binary_error=#{fallo_binario.value().kind().name()}")
+  else
+    binario = ws.receive(5000)
+    if binario.is_err()
+      io::println("receive_binary_error=#{binario.error().kind().name()}")
+    else if binario.value().is_binary()
+      io::println("eco_binario=#{#binario.value().bytes()}")
+    else
+      io::println("eco_binario_tipo=#{binario.value().kind().name()}")
+  sin_uso = ws.close(1000, "adios")
+  io::flush()

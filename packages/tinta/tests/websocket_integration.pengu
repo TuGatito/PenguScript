@@ -1,0 +1,218 @@
+invoke "std/int"
+invoke "std/os"
+invoke "std/string"
+invoke "std/test"
+invoke "std/vector"
+invoke "../src/cpp"
+
+-- Integración de cliente WebSocket RFC 6455 (F11.B.5a).
+--
+-- Uso:
+--   websocket_integration <modo> <puerto> [ca.pem]
+--
+-- El fixture es `tests/packages/tinta_websocket.test.ts` y habla frames
+-- crudos. Los modos cubren handshake, texto, binario, fragmentación, ping,
+-- close, UTF-8 inválido, límites, truncado, timeout, wss y conexiones
+-- secuenciales.
+
+conectar = (url: string, ca: string) -> tinta::WebSocketResult
+  mut opciones = tinta::websocket_options().with_timeout(3000)
+  if not ca.is_empty()
+    opciones = opciones.with_ca_file(ca)
+  tinta::websocket_connect(url, opciones)
+
+esperar_texto = ( mut ws: tinta::WebSocket, esperado: string) -> void
+  respuesta = ws.receive(3000)
+  test::is_true(respuesta.is_ok(), "se esperaba un mensaje WebSocket")
+  if respuesta.is_ok()
+    test::is_true(respuesta.value().is_text(), "se esperaba texto WebSocket")
+    test::equal<string>(respuesta.value().text(), esperado)
+
+esperar_binario = ( mut ws: tinta::WebSocket, tamano: int) -> void
+  respuesta = ws.receive(3000)
+  test::is_true(respuesta.is_ok(), "se esperaba un binario WebSocket")
+  if respuesta.is_ok()
+    test::is_true(respuesta.value().is_binary(), "se esperaba binario WebSocket")
+    test::equal<int>(int::try_from(#respuesta.value().bytes()).value_or(-1), tamano)
+
+esperar_error = (respuesta: tinta::WebSocketReceiveResult, nombre: string) -> void
+  test::is_true(respuesta.is_err(), "se esperaba un error WebSocket")
+  if respuesta.is_err()
+    test::equal<string>(respuesta.error().kind().name(), nombre)
+
+probar_echo = (url: string, ca: string) -> void
+  conectado = conectar(url, ca)
+  if conectado.is_err()
+    test::is_true( false, "handshake WebSocket: #{conectado.error().kind().name()}")
+    return
+  test::is_true(conectado.is_ok(), "el handshake WebSocket debe funcionar")
+  mut ws = conectado.value()
+  test::is_true(ws.is_open(), "el WebSocket debe estar abierto")
+  test::is_none(ws.send_text("hola"))
+  esperar_texto( mut ws, "hola")
+  test::is_none(ws.send_binary(vector<uint8_t>[uint8_t::try_from(0).value(), uint8_t::try_from(1).value(), uint8_t::try_from(255).value()]))
+  esperar_binario( mut ws, 3)
+  test::is_none(ws.ping(vector<uint8_t>[uint8_t::try_from(7).value(), uint8_t::try_from(8).value()]))
+  esperar_texto( mut ws, "pong-ok")
+  mut medio = ""
+  while #medio < 300
+    medio += "x"
+  test::is_none(ws.send_text(medio))
+  esperar_texto( mut ws, medio)
+  test::is_none(ws.close(1000, "adios"))
+  test::is_false(ws.is_open())
+
+fragmentado = (url: string, ca: string) -> void
+  conectado = conectar(url, ca)
+  test::is_true(conectado.is_ok(), "el handshake fragmentado debe funcionar")
+  if conectado.is_err()
+    return
+  mut ws = conectado.value()
+  esperar_texto( mut ws, "hola mundo")
+  test::is_none(ws.close(1000, ""))
+
+cierre = (url: string, ca: string) -> void
+  conectado = conectar(url, ca)
+  test::is_true(conectado.is_ok(), "el handshake de close debe funcionar")
+  if conectado.is_err()
+    return
+  mut ws = conectado.value()
+  respuesta = ws.receive(3000)
+  test::is_true(respuesta.is_ok(), "se esperaba el frame close")
+  if respuesta.is_ok()
+    test::is_true(respuesta.value().is_close(), "se esperaba un mensaje close")
+    test::equal<int>(respuesta.value().close_code(), 4000)
+    test::equal<string>(respuesta.value().close_reason(), "adios")
+  test::is_true(respuesta.is_closed(), "el close debe marcar la conexión cerrada")
+  test::is_true(ws.is_closed(), "WebSocket debe quedar cerrado")
+
+utf8_invalido = (url: string, ca: string) -> void
+  conectado = conectar(url, ca)
+  test::is_true(conectado.is_ok(), "el handshake UTF-8 debe funcionar")
+  if conectado.is_err()
+    return
+  mut ws = conectado.value()
+  respuesta = ws.receive(3000)
+  esperar_error(respuesta, "invalid_response")
+  test::is_true(ws.is_closed(), "el UTF-8 inválido debe cerrar el WebSocket")
+
+limite = (url: string, ca: string) -> void
+  mut opciones = tinta::websocket_options().with_timeout(3000).with_max_frame(size_t::from(8))
+  if not ca.is_empty()
+    opciones = opciones.with_ca_file(ca)
+  conectado = tinta::websocket_connect(url, opciones)
+  test::is_true(conectado.is_ok(), "el handshake de límite debe funcionar")
+  if conectado.is_err()
+    return
+  mut ws = conectado.value()
+  respuesta = ws.receive(3000)
+  esperar_error(respuesta, "body_too_large")
+
+truncado = (url: string, ca: string) -> void
+  conectado = conectar(url, ca)
+  test::is_true(conectado.is_ok(), "el handshake truncado debe funcionar")
+  if conectado.is_err()
+    return
+  mut ws = conectado.value()
+  respuesta = ws.receive(3000)
+  esperar_error(respuesta, "invalid_response")
+
+timeout = (url: string, ca: string) -> void
+  conectado = conectar(url, ca)
+  test::is_true(conectado.is_ok(), "el handshake de timeout debe funcionar")
+  if conectado.is_err()
+    return
+  mut ws = conectado.value()
+  respuesta = ws.receive(250)
+  esperar_error(respuesta, "timeout")
+
+handshake_error = (url: string, ca: string, esperado: string) -> void
+  conectado = conectar(url, ca)
+  test::is_true(conectado.is_err(), "el handshake debía fallar")
+  if conectado.is_err()
+    test::equal<string>(conectado.error().kind().name(), esperado)
+
+grande = (url: string, ca: string) -> void
+  conectado = conectar(url, ca)
+  test::is_true(conectado.is_ok(), "el handshake grande debe funcionar")
+  if conectado.is_err()
+    return
+  mut ws = conectado.value()
+  mut texto = ""
+  while #texto < 70000
+    texto += "0123456789"
+  test::is_none(ws.send_text(texto))
+  respuesta = ws.receive(5000)
+  test::is_true(respuesta.is_ok(), "se esperaba el eco grande")
+  if respuesta.is_ok()
+    test::is_true(respuesta.value().is_text(), "el eco grande debe ser texto")
+    test::equal<int>(int::try_from(#respuesta.value().text()).value_or(-1), 70000)
+    test::equal<string>(respuesta.value().text(), texto)
+  test::is_none(ws.close(1000, ""))
+
+multi = (url: string, ca: string) -> void
+  mut i = 0
+  while i < 3
+    conectado = conectar(url, ca)
+    test::is_true(conectado.is_ok(), "cada conexión secuencial debe funcionar")
+    if conectado.is_ok()
+      mut ws = conectado.value()
+      test::is_none(ws.send_text("multi-#{i}"))
+      esperar_texto( mut ws, "multi-#{i}")
+      test::is_none(ws.close(1000, ""))
+    i += 1
+
+main = -> void
+  argumentos = os::args()
+  if argumentos.size() < 3
+    test::is_true( false, "uso: websocket_integration <modo> <puerto> [ca.pem]")
+    return
+  modo = argumentos[1]
+  puerto = argumentos[2].to_int().value_or(0)
+  mut ca = ""
+  if argumentos.size() >= 4
+    ca = argumentos[3]
+  mut esquema = "ws"
+  mut anfitrion = "127.0.0.1"
+  if not ca.is_empty()
+    esquema = "wss"
+    anfitrion = "localhost"
+  base = "#{esquema}://#{anfitrion}:#{puerto}"
+  if modo == "echo"
+    probar_echo("#{base}/echo", ca)
+  else if modo == "wss-echo"
+    probar_echo("#{base}/echo", ca)
+  else if modo == "fragment"
+    fragmentado("#{base}/fragment", ca)
+  else if modo == "close"
+    cierre("#{base}/close", ca)
+  else if modo == "invalid-utf8"
+    utf8_invalido("#{base}/invalid-utf8", ca)
+  else if modo == "masked-server"
+    utf8_invalido("#{base}/masked-server", ca)
+  else if modo == "oversize"
+    limite("#{base}/oversize", ca)
+  else if modo == "truncated"
+    truncado("#{base}/truncated", ca)
+  else if modo == "timeout"
+    timeout("#{base}/timeout", ca)
+  else if modo == "bad-accept"
+    handshake_error("#{base}/bad-accept", ca, "invalid_response")
+  else if modo == "extension"
+    handshake_error("#{base}/extension", ca, "invalid_response")
+  else if modo == "subprotocol"
+    handshake_error("#{base}/subprotocol", ca, "invalid_response")
+  else if modo == "redirect"
+    handshake_error("#{base}/redirect", ca, "invalid_response")
+  else if modo == "no-upgrade"
+    handshake_error("#{base}/no-upgrade", ca, "invalid_response")
+  else if modo == "no-connection"
+    handshake_error("#{base}/no-connection", ca, "invalid_response")
+  else if modo == "version"
+    handshake_error("#{base}/version", ca, "invalid_response")
+  else if modo == "multi"
+    multi("#{base}/echo", ca)
+  else if modo == "large-echo"
+    grande("#{base}/echo", ca)
+  else
+    test::is_true( false, "modo desconocido: #{modo}")

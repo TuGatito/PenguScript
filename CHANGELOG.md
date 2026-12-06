@@ -4,6 +4,48 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 11.B.5a: WebSocket RFC 6455 en `tinta`
+
+- **Cliente y servidor:** `websocket_connect(url, WebSocketOptions)` habla
+  `ws://` y `wss://`; `Server::accept_websocket(Request, WebSocketOptions)` y
+  `websocket_server_accept` hacen el upgrade desde el servidor HTTP/1.1 y TLS
+  existente sin callback C. Las conexiones del servidor se atienden en
+  secuencia; no se promete concurrencia.
+- **Handshake:** se validan 101, `Upgrade: websocket`, `Connection: Upgrade`,
+  `Sec-WebSocket-Accept` (SHA-1 + base64 de la clave y el GUID),
+  `Sec-WebSocket-Version: 13`, `Host`/authority y una clave de 16 bytes. Se
+  rechazan redirects, extensiones, subprotocolos y respuestas incompletas. No
+  hay permessage-deflate, proxy WebSocket ni HTTP/2 extended CONNECT. `wss`
+  conserva verificación de cadena, nombre y SNI y ALPN `http/1.1`.
+- **Frames:** el shim `native/src/tinta_ws.c` implementa FIN/opcode/máscara,
+  longitudes de 7/16/64 bits, masking cliente y rechazo de frames sin máscara
+  en el servidor, text/binary/continuation, ping/pong, close, fragmentación,
+  reglas de control, UTF-8 estricto y códigos de cierre. `max_frame`,
+  `max_message`, `max_header` y timeout son explícitos; un frame truncado,
+  oversized o malformado devuelve error y nunca se trunca en silencio.
+- **API:** `WebSocket.send_text`, `send_binary`, `ping`, `receive`, `close`,
+  `is_open`, `is_closed`, `close_code` y `close_reason`; `WebSocketOptions`
+  con timeout (30 s), frame (1 MiB), mensaje (16 MiB), handshake (64 KiB), CA y
+  Origin. `receive` es bloqueante, responde ping y close de forma transparente
+  y no usa colas ilimitadas. `close` envía un close válido y cierra el
+  transporte; el close del par se responde automáticamente.
+- **JavaScript:** no hay cliente ni servidor WebSocket nativo; un programa que
+  pida `invoke "tinta/cpp"` con `--target js` sigue respondiendo `E0812`. El
+  núcleo portable no cambia.
+- **Sin upstream nuevo:** se reutilizan OpenSSL 3 para SHA-1/base64/aleatoriedad
+  y los shims TCP/TLS/servidor. Se añade `tinta_ws.c`, `tinta_ws.h`, su
+  `.d.pengu` y la entrada de auditoría; el shim compila con
+  `-Wall -Wextra -Werror`. No se añaden diagnósticos del compilador.
+- **Tests y documentación:** `tests/packages/tinta_websocket.test.ts` usa
+  sockets crudos y TLS como fixture sin dependencia npm de WebSocket y cubre
+  handshake, texto, binario, 16/64 bits, fragmentación, ping/pong, close,
+  UTF-8 inválido, unmasked, límites, truncado, timeout, wss, extensiones,
+  subprotocolos, redirects, servidor secuencial y símbolos `tinta_ws_*`
+  enlazados. `tests/websocket_offline.test.pengu` cubre opciones y URL. Se
+  añaden `examples/client_websocket.pengu`, `examples/server_websocket.pengu`
+  y `benchmarks/websocket_bench.pengu`, sin cifras inventadas. SSE, multipart,
+  reconexión y backpressure bidireccional completa quedan para B.5b/B.5c.
+
 ## Fase 11.B.4d: pool y multiplexación HTTP/2 en el cliente
 
 - **Sesión persistente:** el cliente HTTP/2 conserva una sesión nghttp2 por

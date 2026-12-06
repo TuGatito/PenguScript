@@ -318,6 +318,19 @@ codegen. El núcleo portable conserva los nombres de error
 transporte ni multiplexación. La alternativa documentada es `fetch`/`Promise`,
 que negocia lo que permita el host y no expone lotes ni trailers de `tinta`.
 
+**F11.B.5a** añade WebSocket RFC 6455 solo a la capa C++: `WebSocket`,
+`WebSocketOptions`, `WebSocketMessage`, `WebSocketReceiveResult`,
+`websocket_connect`, `websocket_server_accept` y
+`Server.accept_websocket` no existen en JavaScript. El códec de frames, el
+masking, la fragmentación, ping/pong, close, UTF-8 y los límites viven en el
+shim nativo `tinta_ws.c`; el cliente usa TCP/TLS C++ y el servidor el acceptor
+HTTP/1.1/TLS existente. No hay `WebSocket` de navegador simulado, ni servidor
+WebSocket JavaScript, ni permessage-deflate, subprotocolos, proxy WebSocket o
+HTTP/2 extended CONNECT. Un programa que pida `invoke "tinta/cpp"` con
+`--target js` responde `E0812` antes del codegen. La alternativa documentada es
+la API WebSocket del host (navegador, Node o Bun), que no comparte el parser ni
+los límites de `tinta`.
+
 El servidor HTTP no existe en JavaScript. Las APIs de servidor (`server`,
 `ServerConfig`, `Server`, `accept_request`, `serve`, `serve_until`, `shutdown`
 y `umbral::serve_router`) responderán `E0812` con una nota que indica que el

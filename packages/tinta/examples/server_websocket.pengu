@@ -1,0 +1,135 @@
+invoke "std/fs"
+invoke "std/int"
+invoke "std/io"
+invoke "std/os"
+invoke "std/string"
+invoke "std/vector"
+invoke "../src/cpp"
+
+-- Servidor WebSocket RFC 6455 de `tinta` (F11.B.5a).
+--
+-- Uso:
+--   pengu run examples/server_websocket.pengu -- [puerto] [max_conexiones] [cert.pem|-] [key.pem|-] [max_frame] [max_message]
+--
+-- `puerto = 0` pide un puerto efímero. Con certificado y clave atiende `wss`;
+-- sin ellos atiende `ws`. `max_conexiones` cuenta upgrades WebSocket y
+-- peticiones HTTP atendidas. Una conexión se sirve por vez, sin hilos ni
+-- handler concurrente. El eco conserva texto y binario; un close del par se
+-- responde con close. No hay subprotocolos, extensiones ni permessage-deflate.
+
+leer = (ruta: string) -> string
+  contenido = fs::read_to_string(ruta)
+  if contenido.is_none()
+    io::println("no se pudo leer #{ruta}")
+    io::flush()
+    ""
+  else
+    contenido.value()
+
+no_encontrado = -> tinta::Response
+  base = tinta::response_new(404).value()
+  con_tipo = tinta::response_with_header(base, "Content-Type", "text/plain; charset=utf-8").value()
+  con_tipo.with_body(tinta::text_body("ruta desconocida"))
+
+-- Atiende un WebSocket ya aceptado hasta close o error. Devuelve el número de
+-- mensajes de datos ecoados.
+atender_websocket = ( mut ws: tinta::WebSocket) -> int
+  mut mensajes = 0
+  while true
+    resultado = ws.receive(5000)
+    if resultado.is_err()
+      io::println("websocket_error=#{resultado.error().kind().name()}")
+      io::flush()
+      break
+    if resultado.is_ok()
+      if resultado.value().is_close()
+        io::println("websocket_close=#{resultado.value().close_code()}")
+        io::flush()
+        break
+    mensaje = resultado.value()
+    if mensaje.is_text()
+      fallo = ws.send_text(mensaje.text())
+      if fallo.is_some()
+        io::println("websocket_send_error=#{fallo.value().kind().name()}")
+        io::flush()
+        break
+    else if mensaje.is_binary()
+      fallo = ws.send_binary(mensaje.bytes())
+      if fallo.is_some()
+        io::println("websocket_send_error=#{fallo.value().kind().name()}")
+        io::flush()
+        break
+    mensajes += 1
+  sin_uso = ws.close(1000, "")
+  mensajes
+
+main = -> void
+  argumentos = os::args()
+  mut puerto = 8080
+  mut max_conexiones = 8
+  mut cert = ""
+  mut clave = ""
+  mut max_frame = 1048576
+  mut max_message = 16777216
+  if argumentos.size() >= 2
+    puerto = argumentos[1].to_int().value_or(8080)
+  if argumentos.size() >= 3
+    max_conexiones = argumentos[2].to_int().value_or(8)
+  if argumentos.size() >= 5
+    if argumentos[3] != "-"
+      cert = leer(argumentos[3])
+    if argumentos[4] != "-"
+      clave = leer(argumentos[4])
+  if argumentos.size() >= 6
+    max_frame = argumentos[5].to_int().value_or(1048576)
+  if argumentos.size() >= 7
+    max_message = argumentos[6].to_int().value_or(16777216)
+  mut config = tinta::server_config().with_port(puerto).with_host("127.0.0.1")
+  if not cert.is_empty() and not clave.is_empty()
+    config = config.with_tls(tinta::server_tls(cert, clave).with_alpn("http/1.1"))
+  mut servidor = tinta::server(config)
+  fallo = servidor.bind()
+  if fallo.is_some()
+    io::println("bind_error=#{fallo.value().kind().name()}")
+    io::flush()
+    servidor.close()
+    return
+  mut tls_texto = "0"
+  if servidor.is_tls()
+    tls_texto = "1"
+  io::println("puerto=#{servidor.local_port()} tls=#{tls_texto}")
+  io::flush()
+  mut atendidas = 0
+  mut mensajes = 0
+  while atendidas < max_conexiones
+    resultado = servidor.accept_request(config.timeout_ms())
+    if resultado.is_timed_out()
+      io::println("accept_timeout")
+      break
+    if resultado.is_disconnected()
+      continue
+    if resultado.is_err()
+      error = resultado.error()
+      io::println("request_error=#{error.kind().name()}")
+      servidor.send_response(tinta::server_error_response(error))
+      servidor.close_connection()
+      atendidas += 1
+      continue
+    pedido = resultado.value()
+    if pedido.path() == "/ws"
+      opciones_ws = tinta::websocket_options().with_timeout(5000).with_max_frame(size_t::from(max_frame)).with_max_message(size_t::from(max_message))
+      upgrade = servidor.accept_websocket(pedido, opciones_ws)
+      if upgrade.is_ok()
+        mut ws = upgrade.value()
+        mensajes += atender_websocket( mut ws)
+      else
+        io::println("upgrade_error=#{upgrade.error().kind().name()}")
+        sin_uso = servidor.send_response(tinta::server_error_response(upgrade.error()))
+        sin_uso_cierre = servidor.close_connection()
+      atendidas += 1
+    else
+      servidor.send_response(no_encontrado())
+      atendidas += 1
+  servidor.close()
+  io::println("atendidas=#{atendidas} mensajes=#{mensajes}")
+  io::flush()
