@@ -1,0 +1,58 @@
+invoke "std/int"
+invoke "std/io"
+invoke "std/os"
+invoke "std/string"
+invoke "../../src/cpp"
+
+-- Servidor de fixture para `multipart/form-data` (F11.B.5c). Liga un puerto
+-- efímero, imprime `puerto=...` y atiende hasta el número de peticiones que se
+-- le pasa como argumento. Devuelve un resumen textual determinista para que el
+-- cliente de integración y el fixture de Node puedan comprobar que el helper
+-- `multipart_from_request` parseó el cuerpo real.
+
+sumario = (form: tinta::MultipartForm) -> string
+  mut texto = "parts=#{int::try_from(form.len()).value_or(0)}\n"
+  for parte in form.parts()
+    if parte.has_filename()
+      texto += "file name=#{parte.name()} filename=#{parte.filename()} size=#{int::try_from(parte.size()).value_or(0)} type=#{parte.content_type()}\n"
+    else
+      texto += "field name=#{parte.name()} value=#{parte.text().value_or("<binary>")}\n"
+  texto
+
+respuesta_texto = (estado: int, texto: string) -> tinta::Response
+  base = tinta::response_new(estado).value()
+  con_tipo = tinta::response_with_header(base, "Content-Type", "text/plain; charset=utf-8").value()
+  con_tipo.with_body(tinta::text_body(texto))
+
+atender = (pedido: tinta::Request) -> tinta::Response
+  if pedido.path() != "/form"
+    return respuesta_texto(404, "not_found\n")
+  parseado = tinta::multipart_from_request(pedido)
+  if parseado.is_err()
+    fallo = parseado.error()
+    estado = tinta::server_status_for_error(fallo.kind())
+    return respuesta_texto(estado, "error=#{fallo.kind_name()}: #{fallo.message()}\n")
+  respuesta_texto(200, sumario(parseado.form()))
+
+main = -> void
+  argumentos = os::args()
+  mut limite = 1
+  if argumentos.size() >= 2
+    limite = argumentos[1].to_int().value_or(1)
+  if limite < 1
+    limite = 1
+  config = tinta::server_config().with_port(0).with_workers(2).with_max_requests(limite + 1).with_drain_timeout(300)
+  mut servidor = tinta::server(config)
+  fallo = servidor.bind()
+  if fallo.is_some()
+    io::println("bind_error=#{fallo.value().kind().name()}")
+    io::flush()
+    return
+  io::println("puerto=#{servidor.local_port()}")
+  io::flush()
+  error = servidor.serve_until(atender, limite)
+  if error.is_some()
+    io::println("serve_error=#{error.value().kind().name()}")
+  io::println("atendidas=#{servidor.served_requests()}")
+  ignorado = servidor.shutdown(1000)
+  io::flush()

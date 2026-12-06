@@ -50,17 +50,22 @@ multilínea, `retry`, `id`, `Last-Event-ID`, UTF-8 estricto, descarte del evento
 incompleto al EOF y límites explícitos. `EventStream.connect` es un cliente
 nativo bloqueante sobre HTTP/1.1/TLS (y HTTP/2 explícito) que exige `200` y
 `Content-Type: text/event-stream`, no sigue redirects y solo reconecta si se
-activa, con `retry` acotado, backoff y `max_reconnects`. No hay
-permessage-deflate, subprotocolos, extensiones, proxy WebSocket, HTTP/2 extended
-CONNECT ni reconexión automática de WebSocket. Tampoco hay TLS contra el proxy
-(`Https`), autenticación de proxy, HTTP/3, streaming de petición, handlers
-concurrentes, cookies globales, pool global, compresión de servidor ni
-compresión de peticiones. El cliente JavaScript con `fetch`/`Promise` llega en
-un corte posterior; las APIs de servidor, `open_stream` nativo, `send_batch`,
-HTTP/2, WebSocket y `EventStream` nativos no existen en JavaScript (`E0812`).
-El servidor sigue siendo bufferizado: el helper SSE construye cabeceras y
-cuerpos finitos, pero el streaming incremental en vivo con backpressure queda
-para B.5d.
+activa, con `retry` acotado, backoff y `max_reconnects`. F11.B.5c añade
+**`multipart/form-data` portable**: `multipart_parse` valida frontera,
+preámbulo/epílogo, partes, cabeceras, `Content-Disposition`, binario, duplicados
+y límites; `multipart_new`/`multipart_with_boundary` construyen un cuerpo
+determinista o con frontera aleatoria del sistema; `multipart_from_request`,
+`multipart_request` y `multipart_attach` integran servidor y cliente sin tocar
+el transporte. No hay permessage-deflate, subprotocolos, extensiones, proxy
+WebSocket, HTTP/2 extended CONNECT ni reconexión automática de WebSocket.
+Tampoco hay TLS contra el proxy (`Https`), autenticación de proxy, HTTP/3,
+streaming de petición, handlers concurrentes, cookies globales, pool global,
+compresión de servidor ni compresión de peticiones. El cliente JavaScript con
+`fetch`/`Promise` llega en un corte posterior; las APIs de servidor,
+`open_stream` nativo, `send_batch`, HTTP/2, WebSocket y `EventStream` nativos
+no existen en JavaScript (`E0812`). El servidor sigue siendo bufferizado: el
+helper SSE construye cabeceras y cuerpos finitos, pero el streaming incremental
+en vivo con backpressure queda para B.5d.
 
 ## Uso de WebSocket
 
@@ -160,6 +165,43 @@ Para el servidor, `sse_response_headers` devuelve `Content-Type` y
 `Cache-Control: no-cache`, y `sse_format_events` construye un cuerpo finito. El
 servidor actual es bufferizado: no hay streaming incremental en vivo ni
 callbacks C hacia closures; ese trabajo queda para B.5d/backpressure.
+
+## Uso de `multipart/form-data`
+
+El núcleo portable construye y parsea formularios sin red; el cliente nativo
+envía el cuerpo con `Content-Length` y el servidor lo parsea desde un `Request`.
+
+```pengu
+invoke "std/io"
+invoke "tinta/cpp"
+
+main = ->
+  mut formulario = tinta::multipart_new()
+  ignorado = formulario.add_field("nombre", "Ana")
+  ignorado_archivo = formulario.add_file("cv", "cv.txt", tinta::text_body("hola"))
+  listo = formulario.finish()
+  if listo.is_err()
+    io::println("error=#{listo.error().kind_name()}")
+    return
+  forma = listo.value()
+  url = tinta::url_parse("http://127.0.0.1:8080/form").value()
+  pedido = tinta::multipart_request(tinta::Method::Post, url, forma).value()
+  respuesta = tinta::client().send(pedido)
+  if respuesta.is_ok()
+    io::println("status=#{respuesta.value().status()}")
+```
+
+En el servidor, `multipart_from_request(pedido)` devuelve un
+`MultipartParseResult`; `form()`, `part`, `find`, `all`, `field` y `field_bytes`
+permiten leer campos y ficheros. El parser exige `Content-Type:
+multipart/form-data`, ignora preámbulo/epílogo, conserva cuerpos binarios y
+nombres duplicados en orden, acepta cierre final con o sin CRLF y rechaza
+cabeceras malformadas, transfer encodings distintos de `7bit`/`8bit`/`binary`,
+CRLF/NUL en nombres y cuerpos truncados con un `MultipartError` estable
+(`kind_name()`, `offset()`, `part_index()`). Los límites por defecto son 128
+partes, 8 KiB de cabeceras por parte, 1 KiB de nombre, 1 KiB de filename,
+16 MiB por parte y 64 MiB totales. `filename()` es dato no confiable: la
+aplicación debe sanearlo y no usarlo directamente como ruta.
 
 ## Problema
 
@@ -1092,12 +1134,15 @@ librería criptográfica o fingir que `sello-tls` aplica plazos que no tiene.
   secuencia: no hay handler concurrente ni multiplexación de respuesta. Los
   trailers de petición se validan pero `Request` no los expone. El cliente
   HTTP/2 tiene pool y multiplexación (B.4d). No hay prioridades, push, HTTP/3,
-  WebSocket sobre HTTP/2, multipart, proxy WebSocket, reconexión automática de
-  WebSocket, TLS contra el proxy, compresión de servidor, compresión de
-  peticiones ni pool de workers. SSE exige `200` y
-  `Content-Type: text/event-stream`, no sigue redirects y solo reconecta de
-  forma explícita y acotada; el streaming de servidor en vivo con backpressure
-  queda para B.5d. El streaming de respuesta es bloqueante y
+  WebSocket sobre HTTP/2, proxy WebSocket, reconexión automática de WebSocket,
+  TLS contra el proxy, compresión de servidor, compresión de peticiones ni
+  pool de workers. SSE exige `200` y `Content-Type: text/event-stream`, no
+  sigue redirects y solo reconecta de forma explícita y acotada. Multipart
+  funciona con cuerpos completos en memoria y límites explícitos: no hay
+  streaming incremental de partes ni escritura automática de ficheros. Las
+  partes anidadas `multipart/mixed` se rechazan con `invalid_request`. El
+  streaming de servidor en vivo con backpressure queda para B.5d. El streaming
+  de respuesta es bloqueante y
   explícito: `read(max_bytes)` no devuelve `WouldBlock`; el hilo espera al
   socket hasta el timeout o hasta que haya bytes. Las cookies solo existen en
   `CookieJar`/`ClientSession`; no hay jar global ni persistencia en disco. No se
@@ -1112,7 +1157,9 @@ cd packages/tinta
 pengu test .
 pengu run --target js tests/tinta.test.pengu
 pengu run --target js tests/sse.test.pengu
+pengu run --target js tests/multipart.test.pengu
 bun test tests/packages/tinta_sse.test.ts
+bun test tests/packages/tinta_multipart.test.ts
 pengu run tests/integration.pengu -- <puerto_http> <puerto_rechazado> <puerto_tls> <ca> <wrong_ca> <puerto_caducado> <ca_caducada>
 pengu run tests/http2_integration.pengu -- <puerto_h2_tls> <puerto_h2c> <puerto_h1_tls> <ca> <wrong_ca>
 pengu run examples/demo.pengu

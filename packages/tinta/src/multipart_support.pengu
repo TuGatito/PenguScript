@@ -1,0 +1,210 @@
+realm tinta
+
+-- Utilidades internas de `multipart/form-data` (F11.B.5c).
+--
+-- Igual que `sse_support.pengu`, este módulo se importa antes de
+-- `multipart.pengu` para que el codegen C++ emita las funciones libres antes de
+-- los métodos que las usan. Todo es portable: no toca red, ficheros ni
+-- `extern`, así que compila con C++ y con `--target js`.
+
+invoke "std/char"
+invoke "std/encoding"
+invoke "std/int"
+invoke "std/string"
+invoke "std/vector"
+invoke "./base"
+
+const MULTIPART_MAX_BOUNDARY_BYTES = 70
+const MULTIPART_BUILDER_MAX_PARAM = 8192
+
+mp_text_bytes = (texto: string) -> vector<uint8_t>
+  mp_byte_to_uint8(encoding::bytes(texto))
+
+mp_bytes_text = (datos: vector<uint8_t>) -> string?
+  encoding::from_bytes(mp_uint8_to_byte(datos))
+
+mp_byte_to_uint8 = (datos: vector<byte>) -> vector<uint8_t>
+  mut salida = vector<uint8_t>[]
+  for valor in datos
+    salida.push(uint8_t::try_from(int::try_from(valor).value_or(0)).value())
+  salida
+
+mp_uint8_to_byte = (datos: vector<uint8_t>) -> vector<byte>
+  mut salida = vector<byte>[]
+  for valor in datos
+    salida.push(byte::try_from(int::try_from(valor).value_or(0)).value())
+  salida
+
+mp_slice_bytes = (datos: vector<uint8_t>, inicio: int, cantidad: int) -> vector<uint8_t>
+  mut salida = vector<uint8_t>[]
+  if cantidad <= 0
+    return salida
+  total = int::try_from(#datos).value_or(0)
+  mut i = 0
+  while i < cantidad and inicio + i < total
+    salida.push(datos[inicio + i])
+    i += 1
+  salida
+
+mp_append_bytes = (destino: vector<uint8_t>, origen: vector<uint8_t>) -> vector<uint8_t>
+  mut salida = destino
+  for valor in origen
+    salida.push(valor)
+  salida
+
+mp_append_text = (destino: vector<uint8_t>, texto: string) -> vector<uint8_t>
+  mp_append_bytes(destino, mp_text_bytes(texto))
+
+mp_match_at = (datos: vector<uint8_t>, inicio: int, aguja: vector<uint8_t>) -> bool
+  total = int::try_from(#datos).value_or(0)
+  largo = int::try_from(#aguja).value_or(0)
+  if inicio < 0 or inicio + largo > total
+    return false
+  mut i = 0
+  while i < largo
+    if datos[inicio + i] != aguja[i]
+      return false
+    i += 1
+  true
+
+mp_find_bytes = (datos: vector<uint8_t>, aguja: vector<uint8_t>, desde: int) -> int
+  total = int::try_from(#datos).value_or(0)
+  largo = int::try_from(#aguja).value_or(0)
+  if largo == 0
+    return desde
+  mut encontrado = -1
+  if desde >= 0 and desde + largo <= total
+    mut i = desde
+    while i + largo <= total
+      if mp_match_at(datos, i, aguja)
+        encontrado = i
+        break
+      i += 1
+  encontrado
+
+-- Clasificación RFC 2046 de `boundary`. Se admite espacio interior, pero no al
+-- principio ni al final. Los bytes no ASCII no forman parte de `bchars`.
+mp_is_boundary_char = (caracter: char) -> bool
+  if caracter.is_alphanumeric()
+    return true
+  if caracter == '\'' or caracter == '(' or caracter == ')' or caracter == '+'
+    return true
+  if caracter == '_' or caracter == ',' or caracter == '-' or caracter == '.'
+    return true
+  if caracter == '/' or caracter == ':' or caracter == '=' or caracter == '?'
+    return true
+  caracter == ' '
+
+mp_valid_boundary = (texto: string) -> bool
+  if texto.is_empty()
+    return false
+  bytes = mp_text_bytes(texto)
+  if int::try_from(#bytes).value_or(0) > MULTIPART_MAX_BOUNDARY_BYTES
+    return false
+  if texto.starts_with(" ") or texto.ends_with(" ")
+    return false
+  for caracter in texto.chars()
+    if not mp_is_boundary_char(caracter)
+      return false
+  true
+
+-- Seguro para un nombre o filename entre comillas: rechaza NUL, CR, LF y
+-- cualquier otro control. La barra invertida y la comilla se escapan al
+-- serializar, no se prohíben aquí.
+mp_parameter_safe = (texto: string) -> bool
+  for caracter in texto.chars()
+    codigo = caracter.code()
+    if codigo < 32 or codigo == 127
+      return false
+  true
+
+mp_escape_quoted = (texto: string) -> string?
+  if not mp_parameter_safe(texto)
+    return none
+  mut salida = ""
+  for caracter in texto.chars()
+    if caracter == '"' or caracter == '\\'
+      salida += "\\"
+    salida += "#{caracter}"
+  salida
+
+mp_hex_digit = (valor: int) -> string
+  if valor < 10
+    return "#{valor}"
+  if valor == 10
+    return "a"
+  if valor == 11
+    return "b"
+  if valor == 12
+    return "c"
+  if valor == 13
+    return "d"
+  if valor == 14
+    return "e"
+  "f"
+
+mp_hex_bytes = (datos: vector<uint8_t>) -> string
+  mut salida = ""
+  for valor in datos
+    codigo = int::try_from(valor).value_or(0)
+    salida += mp_hex_digit(codigo / 16)
+    salida += mp_hex_digit(codigo % 16)
+  salida
+
+-- Sufijo válido tras `--boundary`: 1 si abre una parte (`CRLF`), 2 si cierra
+-- (`--`), 0 si no es un delimitador. Se tolera transport-padding (`SP`/`HTAB`)
+-- antes del CRLF o del cierre.
+mp_boundary_suffix = (datos: vector<uint8_t>, inicio: int) -> int
+  total = int::try_from(#datos).value_or(0)
+  mut i = inicio
+  while i < total and(datos[i] == 32 or datos[i] == 9)
+    i += 1
+  if i + 2 <= total and datos[i] == 45 and datos[i + 1] == 45
+    return 2
+  if i + 2 <= total and datos[i] == 13 and datos[i + 1] == 10
+    return 1
+  0
+
+-- Busca `CRLF--boundary` desde `desde` y devuelve el índice del CRLF. Solo
+-- acepta candidatos cuyo sufijo sea un delimitador real; una secuencia
+-- `CRLF--boundaryX` dentro del cuerpo no corta la parte.
+mp_find_crlf_boundary = (datos: vector<uint8_t>, boundary: vector<uint8_t>, desde: int) -> int
+  total = int::try_from(#datos).value_or(0)
+  largo = int::try_from(#boundary).value_or(0)
+  mut encontrado = -1
+  mut i = desde
+  while i + 2 + largo <= total and encontrado < 0
+    if datos[i] == 13 and datos[i + 1] == 10 and datos[i + 2] == 45 and datos[i + 3] == 45
+      if mp_match_at(datos, i + 4, boundary)
+        if mp_boundary_suffix(datos, i + 4 + largo) > 0
+          encontrado = i
+    if encontrado < 0
+      i += 1
+  encontrado
+
+-- Primera frontera: puede empezar en el byte 0 (sin preámbulo) o tras un
+-- `CRLF` de preámbulo. Devuelve el índice del primer `--`.
+mp_find_first_boundary = (datos: vector<uint8_t>, boundary: vector<uint8_t>) -> int
+  total = int::try_from(#datos).value_or(0)
+  largo = int::try_from(#boundary).value_or(0)
+  if total >= 2 + largo and datos[0] == 45 and datos[1] == 45
+    if mp_match_at(datos, 2, boundary) and mp_boundary_suffix(datos, 2 + largo) > 0
+      return 0
+  encontrado = mp_find_crlf_boundary(datos, boundary, 0)
+  if encontrado < 0
+    return -1
+  encontrado + 2
+
+mp_is_crlf = (datos: vector<uint8_t>, inicio: int) -> bool
+  total = int::try_from(#datos).value_or(0)
+  inicio + 2 <= total and datos[inicio] == 13 and datos[inicio + 1] == 10
+
+-- Valor de `Content-Type` listo para el wire. Usa token sin comillas cuando la
+-- frontera lo permite y la entrecomilla en caso contrario.
+multipart_content_type = (boundary: string) -> string
+  if valid_header_name(boundary)
+    return "multipart/form-data; boundary=#{boundary}"
+  escapado = mp_escape_quoted(boundary)
+  if escapado.is_none()
+    return "multipart/form-data; boundary=#{boundary}"
+  "multipart/form-data; boundary=\"#{escapado.value()}\""

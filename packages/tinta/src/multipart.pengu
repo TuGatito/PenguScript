@@ -1,0 +1,891 @@
+realm tinta
+
+-- `multipart/form-data` portable (F11.B.5c).
+--
+-- El parser sigue RFC 7578 y RFC 2046: `Content-Type: multipart/form-data;
+-- boundary=...`, preámbulo y epílogo ignorados, delimitadores `--boundary`
+-- delimitados por CRLF, cabeceras de parte, `Content-Disposition: form-data;
+-- name=...; filename=...`, `Content-Type`, cuerpos binarios y duplicados. El
+-- constructor serializa un cuerpo determinista con una frontera explícita o
+-- aleatoria del sistema. Todo el módulo es puro: compila con C++ y con
+-- `--target js`; la integración de red se apoya en `Request`/`Response`.
+--
+-- Los límites son explícitos y se miden en bytes: número de partes, cabeceras
+-- de una parte, nombre, filename, cuerpo de una parte y cuerpo total. Un
+-- exceso o una entrada malformada devuelve un `MultipartError` con código
+-- estable, offset y número de parte; nunca se trunca ni se lanza.
+
+invoke "std/assert"
+invoke "std/char"
+invoke "std/crypto"
+invoke "std/int"
+invoke "std/string"
+invoke "std/vector"
+invoke "./types"
+invoke "./body"
+invoke "./message"
+invoke "./multipart_support"
+
+const MULTIPART_DEFAULT_MAX_PARTS = 128
+const MULTIPART_DEFAULT_MAX_HEADER = 8192
+const MULTIPART_DEFAULT_MAX_NAME = 1024
+const MULTIPART_DEFAULT_MAX_FILENAME = 1024
+const MULTIPART_DEFAULT_MAX_PART = 16777216
+const MULTIPART_DEFAULT_MAX_TOTAL = 67108864
+const MULTIPART_RANDOM_BYTES = 24
+
+-- Error de parseo o de construcción. `offset` es el byte del cuerpo donde se
+-- detectó el problema (-1 si no aplica); `part_index` es la parte 0-based en
+-- curso (-1 para errores del mensaje completo).
+rune MultipartError
+  _kind: HttpErrorKind
+  _message: string
+  _offset: int
+  _part_index: int
+
+  constructor(kind: HttpErrorKind, message: string, offset: int, part_index: int)
+    @_kind = kind
+    @_message = message
+    @_offset = offset
+    @_part_index = part_index
+
+enchanting MultipartError
+  kind = -> HttpErrorKind
+    @_kind
+
+  kind_name = -> string
+    @_kind.name()
+
+  message = -> string
+    @_message
+
+  offset = -> int
+    @_offset
+
+  part_index = -> int
+    @_part_index
+
+  to_string = -> string
+    mut ubicacion = ""
+    if @_part_index >= 0
+      ubicacion += " parte #{@_part_index}"
+    if @_offset >= 0
+      ubicacion += " offset #{@_offset}"
+    if ubicacion.is_empty()
+      "#{@_kind.name()}: #{@_message}"
+    else
+      "#{@_kind.name()}#{ubicacion}: #{@_message}"
+
+-- Límites del parser. Todos son positivos y acotados; un valor fuera de rango
+-- devuelve `invalid_limit` en `multipart_parse`.
+rune MultipartOptions
+  _max_parts: size_t
+  _max_header: size_t
+  _max_name: size_t
+  _max_filename: size_t
+  _max_part: size_t
+  _max_total: size_t
+
+  constructor(max_parts: size_t = size_t::from(128), max_header: size_t = size_t::from(8192), max_name: size_t = size_t::from(1024), max_filename: size_t = size_t::from(1024), max_part: size_t = size_t::from(16777216), max_total: size_t = size_t::from(67108864))
+    @_max_parts = max_parts
+    @_max_header = max_header
+    @_max_name = max_name
+    @_max_filename = max_filename
+    @_max_part = max_part
+    @_max_total = max_total
+
+enchanting MultipartOptions
+  max_parts = -> size_t
+    @_max_parts
+
+  max_header_bytes = -> size_t
+    @_max_header
+
+  max_name_bytes = -> size_t
+    @_max_name
+
+  max_filename_bytes = -> size_t
+    @_max_filename
+
+  max_part_bytes = -> size_t
+    @_max_part
+
+  max_total_bytes = -> size_t
+    @_max_total
+
+  with_max_parts = (n: size_t) -> MultipartOptions
+    MultipartOptions(n, @_max_header, @_max_name, @_max_filename, @_max_part, @_max_total)
+
+  with_max_header = (bytes: size_t) -> MultipartOptions
+    MultipartOptions(@_max_parts, bytes, @_max_name, @_max_filename, @_max_part, @_max_total)
+
+  with_max_name = (bytes: size_t) -> MultipartOptions
+    MultipartOptions(@_max_parts, @_max_header, bytes, @_max_filename, @_max_part, @_max_total)
+
+  with_max_filename = (bytes: size_t) -> MultipartOptions
+    MultipartOptions(@_max_parts, @_max_header, @_max_name, bytes, @_max_part, @_max_total)
+
+  with_max_part = (bytes: size_t) -> MultipartOptions
+    MultipartOptions(@_max_parts, @_max_header, @_max_name, @_max_filename, bytes, @_max_total)
+
+  with_max_total = (bytes: size_t) -> MultipartOptions
+    MultipartOptions(@_max_parts, @_max_header, @_max_name, @_max_filename, @_max_part, bytes)
+
+multipart_options = -> MultipartOptions
+  MultipartOptions(size_t::from(MULTIPART_DEFAULT_MAX_PARTS), size_t::from(MULTIPART_DEFAULT_MAX_HEADER), size_t::from(MULTIPART_DEFAULT_MAX_NAME), size_t::from(MULTIPART_DEFAULT_MAX_FILENAME), size_t::from(MULTIPART_DEFAULT_MAX_PART), size_t::from(MULTIPART_DEFAULT_MAX_TOTAL))
+
+validate_multipart_options = (opciones: MultipartOptions) -> HttpError?
+  if opciones.max_parts() == size_t::from(0) or opciones.max_parts() > size_t::from(10000)
+    return HttpError(HttpErrorKind::InvalidLimit, "max_parts de multipart debe estar entre 1 y 10000", "#{opciones.max_parts()}")
+  if opciones.max_header_bytes() == size_t::from(0) or opciones.max_header_bytes() > size_t::from(1048576)
+    return HttpError(HttpErrorKind::InvalidLimit, "max_header de multipart debe estar entre 1 y 1 MiB", "#{opciones.max_header_bytes()}")
+  if opciones.max_name_bytes() == size_t::from(0) or opciones.max_name_bytes() > size_t::from(65536)
+    return HttpError(HttpErrorKind::InvalidLimit, "max_name de multipart debe estar entre 1 y 64 KiB", "#{opciones.max_name_bytes()}")
+  if opciones.max_filename_bytes() == size_t::from(0) or opciones.max_filename_bytes() > size_t::from(65536)
+    return HttpError(HttpErrorKind::InvalidLimit, "max_filename de multipart debe estar entre 1 y 64 KiB", "#{opciones.max_filename_bytes()}")
+  if opciones.max_part_bytes() == size_t::from(0) or opciones.max_part_bytes() > size_t::from(1073741824)
+    return HttpError(HttpErrorKind::InvalidLimit, "max_part de multipart debe estar entre 1 byte y 1 GiB", "#{opciones.max_part_bytes()}")
+  if opciones.max_total_bytes() == size_t::from(0) or opciones.max_total_bytes() > size_t::from(4294967296)
+    return HttpError(HttpErrorKind::InvalidLimit, "max_total de multipart debe estar entre 1 byte y 4 GiB", "#{opciones.max_total_bytes()}")
+  none
+
+-- Una parte ya parseada. `filename` vacío con `has_filename = false` es un
+-- campo de formulario; con `has_filename = true` es un fichero (también si el
+-- filename está vacío). El nombre y el filename se devuelven tal cual; la
+-- aplicación decide si los usa como ruta.
+rune MultipartPart
+  _name: string
+  _filename: string
+  _has_filename: bool
+  _content_type: string
+  _headers: Headers
+  _body: vector<uint8_t>
+  _index: int
+
+  constructor(name: string, filename: string, has_filename: bool, content_type: string, headers: Headers, body: vector<uint8_t>, index: int)
+    @_name = name
+    @_filename = filename
+    @_has_filename = has_filename
+    @_content_type = content_type
+    @_headers = headers
+    @_body = body
+    @_index = index
+
+enchanting MultipartPart
+  name = -> string
+    @_name
+
+  filename = -> string
+    @_filename
+
+  has_filename = -> bool
+    @_has_filename
+
+  content_type = -> string
+    @_content_type
+
+  headers = -> Headers
+    @_headers
+
+  body = -> vector<uint8_t>
+    @_body
+
+  index = -> int
+    @_index
+
+  size = -> size_t
+    #@_body
+
+  -- Texto UTF-8 estricto del cuerpo; `none` si es binario inválido.
+  text = -> string?
+    mp_bytes_text(@_body)
+
+-- Formulario parseado. Los duplicados se conservan en orden; `find`/`field`
+-- devuelven el primero y `all` permite recorrer todos.
+rune MultipartForm
+  _boundary: string
+  _parts: vector<MultipartPart>
+
+  constructor(boundary: string, parts: vector<MultipartPart>)
+    @_boundary = boundary
+    @_parts = parts
+
+enchanting MultipartForm
+  boundary = -> string
+    @_boundary
+
+  parts = -> vector<MultipartPart>
+    @_parts
+
+  len = -> size_t
+    #@_parts
+
+  is_empty = -> bool
+    #@_parts == 0
+
+  part = (indice: int) -> MultipartPart?
+    if indice < 0 or indice >= int::try_from(#@_parts).value_or(0)
+      return none
+    @_parts[indice]
+
+  find = (nombre: string) -> MultipartPart?
+    for parte in @_parts
+      if parte.name() == nombre
+        return parte
+    none
+
+  all = (nombre: string) -> vector<MultipartPart>
+    mut salida = vector<MultipartPart>[]
+    for parte in @_parts
+      if parte.name() == nombre
+        salida.push(parte)
+    salida
+
+  fields = (nombre: string) -> vector<MultipartPart>
+    @.all(nombre)
+
+  field = (nombre: string) -> string?
+    parte = @.find(nombre)
+    if parte.is_none()
+      return none
+    parte.value().text()
+
+  field_bytes = (nombre: string) -> vector<uint8_t>?
+    parte = @.find(nombre)
+    if parte.is_none()
+      return none
+    parte.value().body()
+
+rune MultipartBoundaryResult
+  _boundary: string
+  _error: MultipartError?
+
+  constructor(boundary: string, error: MultipartError?)
+    @_boundary = boundary
+    @_error = error
+
+enchanting MultipartBoundaryResult
+  is_ok = -> bool
+    @_error.is_none()
+
+  is_err = -> bool
+    @_error.is_some()
+
+  boundary = -> string
+    @_boundary
+
+  error = -> MultipartError
+    if @_error.is_none()
+      assert::fail("MultipartBoundaryResult::error sobre un valor")
+    @_error.value()
+
+rune MultipartParseResult
+  _form: MultipartForm?
+  _error: MultipartError?
+
+  constructor(form: MultipartForm?, error: MultipartError?)
+    @_form = form
+    @_error = error
+
+enchanting MultipartParseResult
+  is_ok = -> bool
+    @_error.is_none()
+
+  is_err = -> bool
+    @_error.is_some()
+
+  form = -> MultipartForm
+    if @_error.is_some()
+      assert::fail("MultipartParseResult::form sobre un error")
+    @_form.value()
+
+  value = -> MultipartForm
+    @.form()
+
+  error = -> MultipartError
+    if @_form.is_some()
+      assert::fail("MultipartParseResult::error sobre un valor")
+    @_error.value()
+
+rune MultipartHeaderResult
+  _headers: Headers
+  _name: string
+  _filename: string
+  _has_filename: bool
+  _content_type: string
+  _error: MultipartError?
+
+  constructor(headers: Headers, name: string, filename: string, has_filename: bool, content_type: string, error: MultipartError?)
+    @_headers = headers
+    @_name = name
+    @_filename = filename
+    @_has_filename = has_filename
+    @_content_type = content_type
+    @_error = error
+
+enchanting MultipartHeaderResult
+  headers = -> Headers
+    @_headers
+
+  name = -> string
+    @_name
+
+  filename = -> string
+    @_filename
+
+  has_filename = -> bool
+    @_has_filename
+
+  content_type = -> string
+    @_content_type
+
+  error = -> MultipartError?
+    @_error
+
+rune MultipartDispositionResult
+  _name: string
+  _filename: string
+  _has_filename: bool
+  _error: MultipartError?
+
+  constructor(name: string, filename: string, has_filename: bool, error: MultipartError?)
+    @_name = name
+    @_filename = filename
+    @_has_filename = has_filename
+    @_error = error
+
+enchanting MultipartDispositionResult
+  name = -> string
+    @_name
+
+  filename = -> string
+    @_filename
+
+  has_filename = -> bool
+    @_has_filename
+
+  error = -> MultipartError?
+    @_error
+
+mp_error = (kind: HttpErrorKind, mensaje: string, offset: int, parte: int) -> MultipartError
+  MultipartError(kind, mensaje, offset, parte)
+
+-- Parsea el parámetro `boundary` de un `Content-Type: multipart/form-data`.
+-- Acepta valores con o sin comillas y rechaza duplicados, tipos distintos y
+-- fronteras fuera del juego RFC 2046 o de 70 bytes.
+multipart_boundary = (content_type: string) -> MultipartBoundaryResult
+  mut inicio: size_t = 0
+  n = #content_type
+  while inicio < n and(content_type[inicio] == ' ' or content_type[inicio] == '\t')
+    inicio += 1
+  mut fin: size_t = inicio
+  while fin < n and content_type[fin] != ';' and content_type[fin] != ' ' and content_type[fin] != '\t'
+    fin += 1
+  tipo = content_type.substr(inicio, fin - inicio).to_lower()
+  if tipo != "multipart/form-data"
+    return MultipartBoundaryResult("", mp_error(HttpErrorKind::InvalidRequest, "el Content-Type no es multipart/form-data", 0, -1))
+  mut i: size_t = fin
+  while i < n and(content_type[i] == ' ' or content_type[i] == '\t')
+    i += 1
+  if i < n and content_type[i] != ';'
+    return MultipartBoundaryResult("", mp_error(HttpErrorKind::InvalidRequest, "Content-Type malformado tras el tipo multipart/form-data", 0, -1))
+  mut boundary = ""
+  mut tiene_boundary = false
+  while i < n
+    while i < n and(content_type[i] == ';' or content_type[i] == ' ' or content_type[i] == '\t')
+      i += 1
+    if i >= n
+      break
+    inicio_param = i
+    while i < n and content_type[i] != '=' and content_type[i] != ';'
+      i += 1
+    if i >= n or content_type[i] != '='
+      return MultipartBoundaryResult("", mp_error(HttpErrorKind::InvalidRequest, "parámetro de Content-Type sin '='", 0, -1))
+    nombre = content_type.substr(inicio_param, i - inicio_param).trim().to_lower()
+    if nombre.is_empty()
+      return MultipartBoundaryResult("", mp_error(HttpErrorKind::InvalidRequest, "parámetro de Content-Type vacío", 0, -1))
+    i += 1
+    while i < n and(content_type[i] == ' ' or content_type[i] == '\t')
+      i += 1
+    if i >= n
+      return MultipartBoundaryResult("", mp_error(HttpErrorKind::InvalidRequest, "parámetro de Content-Type sin valor", 0, -1))
+    mut valor = ""
+    if content_type[i] == '"'
+      i += 1
+      mut cerrado = false
+      while i < n
+        caracter = content_type[i]
+        if caracter == '\\'
+          if i + 1 >= n
+            return MultipartBoundaryResult("", mp_error(HttpErrorKind::InvalidRequest, "escape incompleto en el boundary entrecomillado", 0, -1))
+          escapado = content_type[i + 1]
+          codigo = escapado.code()
+          if codigo == 0 or codigo == 10 or codigo == 13
+            return MultipartBoundaryResult("", mp_error(HttpErrorKind::InvalidRequest, "CR, LF o NUL en el boundary", 0, -1))
+          valor += "#{escapado}"
+          i += 2
+        else if caracter == '"'
+          i += 1
+          cerrado = true
+          break
+        else
+          codigo = caracter.code()
+          if codigo == 0 or codigo == 10 or codigo == 13
+            return MultipartBoundaryResult("", mp_error(HttpErrorKind::InvalidRequest, "CR, LF o NUL en el boundary", 0, -1))
+          valor += "#{caracter}"
+          i += 1
+      if not cerrado
+        return MultipartBoundaryResult("", mp_error(HttpErrorKind::InvalidRequest, "boundary entrecomillado sin cierre", 0, -1))
+    else
+      inicio_valor = i
+      while i < n and content_type[i] != ';'
+        i += 1
+      valor = content_type.substr(inicio_valor, i - inicio_valor).trim()
+    while i < n and(content_type[i] == ' ' or content_type[i] == '\t')
+      i += 1
+    if i < n and content_type[i] != ';'
+      return MultipartBoundaryResult("", mp_error(HttpErrorKind::InvalidRequest, "separador malformado entre parámetros de Content-Type", 0, -1))
+    if nombre == "boundary"
+      if tiene_boundary
+        return MultipartBoundaryResult("", mp_error(HttpErrorKind::InvalidRequest, "Content-Type con boundary duplicado", 0, -1))
+      tiene_boundary = true
+      boundary = valor
+  if not tiene_boundary
+    return MultipartBoundaryResult("", mp_error(HttpErrorKind::InvalidRequest, "falta el parámetro boundary en multipart/form-data", 0, -1))
+  if not mp_valid_boundary(boundary)
+    return MultipartBoundaryResult("", mp_error(HttpErrorKind::InvalidRequest, "boundary vacío, mayor de 70 bytes o con caracteres no permitidos", 0, -1))
+  MultipartBoundaryResult(boundary, none)
+
+-- Parsea los parámetros de `Content-Disposition`. Solo admite `form-data` y
+-- exige `name`; `filename` es opcional. Los valores entrecomillados aceptan
+-- `\"` y `\\`; no se decodifica RFC 5987 (`filename*`), que se ignora como
+-- parámetro desconocido.
+mp_parse_disposition = (valor: string, opciones: MultipartOptions, parte: int, offset: int) -> MultipartDispositionResult
+  n = #valor
+  mut i: size_t = 0
+  while i < n and(valor[i] == ' ' or valor[i] == '\t')
+    i += 1
+  inicio: size_t = i
+  while i < n and valor[i] != ';' and valor[i] != ' ' and valor[i] != '\t'
+    i += 1
+  tipo = valor.substr(inicio, i - inicio).to_lower()
+  if tipo != "form-data"
+    return MultipartDispositionResult("", "", false, mp_error(HttpErrorKind::InvalidRequest, "Content-Disposition no es form-data", offset, parte))
+  while i < n and(valor[i] == ' ' or valor[i] == '\t')
+    i += 1
+  if i < n and valor[i] != ';'
+    return MultipartDispositionResult("", "", false, mp_error(HttpErrorKind::InvalidRequest, "Content-Disposition malformado tras form-data", offset, parte))
+  mut nombre = ""
+  mut filename = ""
+  mut tiene_nombre = false
+  mut tiene_filename = false
+  while i < n
+    while i < n and(valor[i] == ';' or valor[i] == ' ' or valor[i] == '\t')
+      i += 1
+    if i >= n
+      break
+    inicio_param = i
+    while i < n and valor[i] != '=' and valor[i] != ';'
+      i += 1
+    if i >= n or valor[i] != '='
+      return MultipartDispositionResult("", "", false, mp_error(HttpErrorKind::InvalidRequest, "parámetro de Content-Disposition sin '='", offset, parte))
+    parametro = valor.substr(inicio_param, i - inicio_param).trim().to_lower()
+    if parametro.is_empty()
+      return MultipartDispositionResult("", "", false, mp_error(HttpErrorKind::InvalidRequest, "parámetro de Content-Disposition vacío", offset, parte))
+    i += 1
+    while i < n and(valor[i] == ' ' or valor[i] == '\t')
+      i += 1
+    if i >= n
+      return MultipartDispositionResult("", "", false, mp_error(HttpErrorKind::InvalidRequest, "parámetro de Content-Disposition sin valor", offset, parte))
+    mut dato = ""
+    if valor[i] == '"'
+      i += 1
+      mut cerrado = false
+      while i < n
+        caracter = valor[i]
+        if caracter == '\\'
+          if i + 1 >= n
+            return MultipartDispositionResult("", "", false, mp_error(HttpErrorKind::InvalidRequest, "escape incompleto en Content-Disposition", offset, parte))
+          escapado = valor[i + 1]
+          codigo = escapado.code()
+          if codigo == 0 or codigo == 10 or codigo == 13
+            return MultipartDispositionResult("", "", false, mp_error(HttpErrorKind::InvalidHeaderValue, "CR, LF o NUL en name/filename", offset, parte))
+          dato += "#{escapado}"
+          i += 2
+        else if caracter == '"'
+          i += 1
+          cerrado = true
+          break
+        else
+          codigo = caracter.code()
+          if codigo == 0 or codigo == 10 or codigo == 13
+            return MultipartDispositionResult("", "", false, mp_error(HttpErrorKind::InvalidHeaderValue, "CR, LF o NUL en name/filename", offset, parte))
+          dato += "#{caracter}"
+          i += 1
+      if not cerrado
+        return MultipartDispositionResult("", "", false, mp_error(HttpErrorKind::InvalidRequest, "valor entrecomillado sin cierre en Content-Disposition", offset, parte))
+    else
+      inicio_valor = i
+      while i < n and valor[i] != ';'
+        i += 1
+      dato = valor.substr(inicio_valor, i - inicio_valor).trim()
+    while i < n and(valor[i] == ' ' or valor[i] == '\t')
+      i += 1
+    if i < n and valor[i] != ';'
+      return MultipartDispositionResult("", "", false, mp_error(HttpErrorKind::InvalidRequest, "separador malformado entre parámetros de Content-Disposition", offset, parte))
+    if parametro == "name"
+      if tiene_nombre
+        return MultipartDispositionResult("", "", false, mp_error(HttpErrorKind::InvalidRequest, "Content-Disposition con name duplicado", offset, parte))
+      tiene_nombre = true
+      nombre = dato
+    else if parametro == "filename"
+      if tiene_filename
+        return MultipartDispositionResult("", "", false, mp_error(HttpErrorKind::InvalidRequest, "Content-Disposition con filename duplicado", offset, parte))
+      tiene_filename = true
+      filename = dato
+  if not tiene_nombre
+    return MultipartDispositionResult("", "", false, mp_error(HttpErrorKind::InvalidRequest, "Content-Disposition sin parámetro name", offset, parte))
+  if not mp_parameter_safe(nombre)
+    return MultipartDispositionResult("", "", false, mp_error(HttpErrorKind::InvalidHeaderValue, "el name contiene un carácter de control", offset, parte))
+  if not mp_parameter_safe(filename)
+    return MultipartDispositionResult("", "", false, mp_error(HttpErrorKind::InvalidHeaderValue, "el filename contiene un carácter de control", offset, parte))
+  if int::try_from(#mp_text_bytes(nombre)).value_or(0) > int::try_from(opciones.max_name_bytes()).value_or(0)
+    return MultipartDispositionResult("", "", false, mp_error(HttpErrorKind::HeaderTooLarge, "el name supera el límite configurado", offset, parte))
+  if tiene_filename and int::try_from(#mp_text_bytes(filename)).value_or(0) > int::try_from(opciones.max_filename_bytes()).value_or(0)
+    return MultipartDispositionResult("", "", false, mp_error(HttpErrorKind::HeaderTooLarge, "el filename supera el límite configurado", offset, parte))
+  MultipartDispositionResult(nombre, filename, tiene_filename, none)
+
+-- Parsea el bloque de cabeceras de una parte (sin el CRLFCRLF final). Rechaza
+-- plegado, nombres/valores inválidos, Content-Disposition ausente o duplicado
+-- y transfer encodings distintos de 7bit/8bit/binary.
+mp_parse_part_headers = (texto: string, opciones: MultipartOptions, parte: int, offset: int) -> MultipartHeaderResult
+  mut headers = headers_new()
+  mut nombre = ""
+  mut filename = ""
+  mut tiene_filename = false
+  mut tipo = "text/plain"
+  mut tiene_disposicion = false
+  mut tiene_tipo = false
+  mut tiene_transfer = false
+  if texto.is_empty()
+    return MultipartHeaderResult(headers, "", "", false, tipo, mp_error(HttpErrorKind::InvalidRequest, "la parte no tiene Content-Disposition", offset, parte))
+  for linea in texto.split("\r\n")
+    if linea.is_empty()
+      continue
+    if linea.starts_with(" ") or linea.starts_with("\t")
+      return MultipartHeaderResult(headers, "", "", false, tipo, mp_error(HttpErrorKind::InvalidRequest, "cabecera plegada no admitida", offset, parte))
+    separador = linea.find(":")
+    if separador.is_none() or separador.value() == 0
+      return MultipartHeaderResult(headers, "", "", false, tipo, mp_error(HttpErrorKind::InvalidHeaderName, "cabecera de parte sin nombre válido", offset, parte))
+    nombre_cabecera = linea.substr(0, separador.value())
+    if not valid_header_name(nombre_cabecera)
+      return MultipartHeaderResult(headers, "", "", false, tipo, mp_error(HttpErrorKind::InvalidHeaderName, "nombre de cabecera de parte inválido", offset, parte))
+    valor = linea.substr(separador.value() + 1, #linea - separador.value() - 1).trim()
+    if not valid_header_value(valor)
+      return MultipartHeaderResult(headers, "", "", false, tipo, mp_error(HttpErrorKind::InvalidHeaderValue, "valor de cabecera de parte con control, CR, LF o NUL", offset, parte))
+    agregado = headers.add(nombre_cabecera, valor)
+    if agregado.is_err()
+      return MultipartHeaderResult(headers, "", "", false, tipo, mp_error(agregado.error().kind(), agregado.error().message(), offset, parte))
+    normal = nombre_cabecera.to_lower()
+    if normal == "content-disposition"
+      if tiene_disposicion
+        return MultipartHeaderResult(headers, "", "", false, tipo, mp_error(HttpErrorKind::InvalidRequest, "Content-Disposition duplicado en la parte", offset, parte))
+      tiene_disposicion = true
+      disposicion = mp_parse_disposition(valor, opciones, parte, offset)
+      if disposicion.error().is_some()
+        return MultipartHeaderResult(headers, "", "", false, tipo, disposicion.error())
+      nombre = disposicion.name()
+      filename = disposicion.filename()
+      tiene_filename = disposicion.has_filename()
+    else if normal == "content-type"
+      if tiene_tipo
+        return MultipartHeaderResult(headers, "", "", false, tipo, mp_error(HttpErrorKind::InvalidRequest, "Content-Type duplicado en la parte", offset, parte))
+      tiene_tipo = true
+      tipo = valor
+      if valor.trim().to_lower().starts_with("multipart/")
+        return MultipartHeaderResult(headers, "", "", false, tipo, mp_error(HttpErrorKind::InvalidRequest, "las partes multipart anidadas no están soportadas", offset, parte))
+    else if normal == "content-transfer-encoding"
+      if tiene_transfer
+        return MultipartHeaderResult(headers, "", "", false, tipo, mp_error(HttpErrorKind::InvalidRequest, "Content-Transfer-Encoding duplicado en la parte", offset, parte))
+      tiene_transfer = true
+      codificacion = valor.trim().to_lower()
+      if codificacion != "7bit" and codificacion != "8bit" and codificacion != "binary"
+        return MultipartHeaderResult(headers, "", "", false, tipo, mp_error(HttpErrorKind::UnsupportedEncoding, "Content-Transfer-Encoding no soportado", offset, parte))
+  if not tiene_disposicion
+    return MultipartHeaderResult(headers, "", "", false, tipo, mp_error(HttpErrorKind::InvalidRequest, "la parte no tiene Content-Disposition", offset, parte))
+  MultipartHeaderResult(headers, nombre, filename, tiene_filename, tipo, none)
+
+-- Parsea un cuerpo `multipart/form-data`. `content_type` es el valor completo
+-- de la cabecera; `cuerpo` son los bytes exactos recibidos.
+multipart_parse = (content_type: string, cuerpo: vector<uint8_t>, opciones: MultipartOptions = multipart_options()) -> MultipartParseResult
+  fallo_opciones = validate_multipart_options(opciones)
+  if fallo_opciones.is_some()
+    return MultipartParseResult( none, MultipartError(fallo_opciones.value().kind(), fallo_opciones.value().message(), 0, -1))
+  total = int::try_from(#cuerpo).value_or(0)
+  if total > int::try_from(opciones.max_total_bytes()).value_or(0)
+    return MultipartParseResult( none, mp_error(HttpErrorKind::BodyTooLarge, "el cuerpo multipart supera el límite total", 0, -1))
+  frontera = multipart_boundary(content_type)
+  if frontera.is_err()
+    return MultipartParseResult( none, frontera.error())
+  boundary = frontera.boundary()
+  boundary_bytes = mp_text_bytes(boundary)
+  largo_boundary = int::try_from(#boundary_bytes).value_or(0)
+  inicio = mp_find_first_boundary(cuerpo, boundary_bytes)
+  if inicio < 0
+    return MultipartParseResult( none, mp_error(HttpErrorKind::InvalidRequest, "falta la frontera inicial de multipart/form-data", total, 0))
+  mut cursor = inicio
+  mut partes = vector<MultipartPart>[]
+  mut indice = 0
+  mut terminado = false
+  while not terminado
+    despues = cursor + 2 + largo_boundary
+    sufijo = mp_boundary_suffix(cuerpo, despues)
+    if sufijo == 2
+      terminado = true
+      break
+    if sufijo != 1
+      return MultipartParseResult( none, mp_error(HttpErrorKind::InvalidRequest, "delimitador multipart sin CRLF ni cierre", despues, indice))
+    if indice >= int::try_from(opciones.max_parts()).value_or(0)
+      return MultipartParseResult( none, mp_error(HttpErrorKind::BodyTooLarge, "el número de partes supera el límite configurado", despues, indice))
+    inicio_cabeceras = despues + 2
+    mut fin_cabeceras = -1
+    mut inicio_cuerpo = -1
+    if mp_is_crlf(cuerpo, inicio_cabeceras)
+      fin_cabeceras = inicio_cabeceras
+      inicio_cuerpo = inicio_cabeceras + 2
+    else
+      separador = mp_find_bytes(cuerpo, vector<uint8_t>[uint8_t::try_from(13).value(), uint8_t::try_from(10).value(), uint8_t::try_from(13).value(), uint8_t::try_from(10).value()], inicio_cabeceras)
+      if separador < 0
+        return MultipartParseResult( none, mp_error(HttpErrorKind::InvalidRequest, "cabeceras de parte truncadas", total, indice))
+      fin_cabeceras = separador
+      inicio_cuerpo = separador + 4
+    largo_cabeceras = fin_cabeceras - inicio_cabeceras
+    if largo_cabeceras + 4 > int::try_from(opciones.max_header_bytes()).value_or(0)
+      return MultipartParseResult( none, mp_error(HttpErrorKind::HeaderTooLarge, "las cabeceras de la parte superan el límite", inicio_cabeceras, indice))
+    cabeceras_bytes = mp_slice_bytes(cuerpo, inicio_cabeceras, largo_cabeceras)
+    cabeceras_texto = mp_bytes_text(cabeceras_bytes)
+    if cabeceras_texto.is_none()
+      return MultipartParseResult( none, mp_error(HttpErrorKind::InvalidHeaderValue, "las cabeceras de la parte no son UTF-8 válido", inicio_cabeceras, indice))
+    cabeceras = mp_parse_part_headers(cabeceras_texto.value(), opciones, indice, inicio_cabeceras)
+    if cabeceras.error().is_some()
+      return MultipartParseResult( none, cabeceras.error())
+    delimitador = mp_find_crlf_boundary(cuerpo, boundary_bytes, inicio_cuerpo)
+    if delimitador < 0
+      return MultipartParseResult( none, mp_error(HttpErrorKind::InvalidRequest, "falta el delimitador final o la parte está truncada", total, indice))
+    largo_parte = delimitador - inicio_cuerpo
+    if largo_parte > int::try_from(opciones.max_part_bytes()).value_or(0)
+      return MultipartParseResult( none, mp_error(HttpErrorKind::BodyTooLarge, "el cuerpo de la parte supera el límite", inicio_cuerpo, indice))
+    datos_parte = mp_slice_bytes(cuerpo, inicio_cuerpo, largo_parte)
+    partes.push(MultipartPart(cabeceras.name(), cabeceras.filename(), cabeceras.has_filename(), cabeceras.content_type(), cabeceras.headers(), datos_parte, indice))
+    indice += 1
+    cursor = delimitador + 2
+  MultipartParseResult(MultipartForm(boundary, partes), none)
+
+-- Entrada del constructor. `body` es el cuerpo binario exacto del campo o
+-- fichero; `content_type` vacío se omite en el wire.
+rune MultipartEntry
+  _name: string
+  _filename: string
+  _has_filename: bool
+  _content_type: string
+  _body: vector<uint8_t>
+
+  constructor(name: string, filename: string, has_filename: bool, content_type: string, body: vector<uint8_t>)
+    @_name = name
+    @_filename = filename
+    @_has_filename = has_filename
+    @_content_type = content_type
+    @_body = body
+
+enchanting MultipartEntry
+  name = -> string
+    @_name
+
+  filename = -> string
+    @_filename
+
+  has_filename = -> bool
+    @_has_filename
+
+  content_type = -> string
+    @_content_type
+
+  body = -> vector<uint8_t>
+    @_body
+
+rune MultipartBody
+  _body: Body
+  _content_type: string
+  _boundary: string
+
+  constructor(body: Body, content_type: string, boundary: string)
+    @_body = body
+    @_content_type = content_type
+    @_boundary = boundary
+
+enchanting MultipartBody
+  body = -> Body
+    @_body
+
+  content_type = -> string
+    @_content_type
+
+  boundary = -> string
+    @_boundary
+
+  len = -> size_t
+    body_len(@_body)
+
+rune MultipartBodyResult
+  _value: MultipartBody?
+  _error: MultipartError?
+
+  constructor(value: MultipartBody?, error: MultipartError?)
+    @_value = value
+    @_error = error
+
+enchanting MultipartBodyResult
+  is_ok = -> bool
+    @_error.is_none()
+
+  is_err = -> bool
+    @_error.is_some()
+
+  value = -> MultipartBody
+    if @_error.is_some()
+      assert::fail("MultipartBodyResult::value sobre un error")
+    @_value.value()
+
+  error = -> MultipartError
+    if @_value.is_some()
+      assert::fail("MultipartBodyResult::error sobre un valor")
+    @_error.value()
+
+-- Constructor incremental. `multipart_new()` genera una frontera aleatoria
+-- del sistema; `multipart_with_boundary()` permite una frontera fija para
+-- pruebas o interoperabilidad. Un nombre, filename o frontera inválidos dejan
+-- el constructor en error y `finish()` lo devuelve sin serializar nada.
+rune Multipart
+  _boundary: string
+  _entries: vector<MultipartEntry>
+  _error: MultipartError?
+
+  constructor(boundary: string, entries: vector<MultipartEntry>, error: MultipartError?)
+    @_boundary = boundary
+    @_entries = entries
+    @_error = error
+
+enchanting Multipart
+  boundary = -> string
+    @_boundary
+
+  len = -> size_t
+    #@_entries
+
+  error = -> MultipartError?
+    @_error
+
+  mut _param_error = (texto: string, campo: string, parte: int) -> MultipartError?
+    if not mp_parameter_safe(texto)
+      return MultipartError(HttpErrorKind::InvalidHeaderValue, "el #{campo} contiene un carácter de control", -1, parte)
+    if int::try_from(#mp_text_bytes(texto)).value_or(0) > MULTIPART_BUILDER_MAX_PARAM
+      return MultipartError(HttpErrorKind::HeaderTooLarge, "el #{campo} supera el límite del constructor", -1, parte)
+    none
+
+  mut add_field = (nombre: string, valor: string) -> MultipartError?
+    if @_error.is_some()
+      return @_error
+    fallo = @._param_error(nombre, "name", int::try_from(#@_entries).value_or(0))
+    if fallo.is_some()
+      @_error = fallo
+      return fallo
+    @_entries.push(MultipartEntry(nombre, "", false, "", mp_text_bytes(valor)))
+    none
+
+  mut add_file = (nombre: string, filename: string, contenido: Body) -> MultipartError?
+    if @_error.is_some()
+      return @_error
+    fallo = @._param_error(nombre, "name", int::try_from(#@_entries).value_or(0))
+    if fallo.is_some()
+      @_error = fallo
+      return fallo
+    fallo_archivo = @._param_error(filename, "filename", int::try_from(#@_entries).value_or(0))
+    if fallo_archivo.is_some()
+      @_error = fallo_archivo
+      return fallo_archivo
+    datos = body_as_bytes(contenido)
+    mut bytes = vector<uint8_t>[]
+    if datos.is_some()
+      bytes = datos.value()
+    @_entries.push(MultipartEntry(nombre, filename, true, body_content_type(contenido), bytes))
+    none
+
+  finish = -> MultipartBodyResult
+    if @_error.is_some()
+      return MultipartBodyResult( none, @_error)
+    if not mp_valid_boundary(@_boundary)
+      error = MultipartError(HttpErrorKind::InvalidRequest, "la frontera multipart no es válida", -1, -1)
+      return MultipartBodyResult( none, error)
+    mut datos = vector<uint8_t>[]
+    for entrada in @_entries
+      datos = mp_append_text(datos, "--#{@_boundary}\r\n")
+      escapado_nombre = mp_escape_quoted(entrada.name())
+      if escapado_nombre.is_none()
+        return MultipartBodyResult( none, MultipartError(HttpErrorKind::InvalidHeaderValue, "el name no se puede entrecomillar", -1, -1))
+      mut disposicion = "Content-Disposition: form-data; name=\"#{escapado_nombre.value()}\""
+      if entrada.has_filename()
+        escapado_archivo = mp_escape_quoted(entrada.filename())
+        if escapado_archivo.is_none()
+          return MultipartBodyResult( none, MultipartError(HttpErrorKind::InvalidHeaderValue, "el filename no se puede entrecomillar", -1, -1))
+        disposicion += "; filename=\"#{escapado_archivo.value()}\""
+      datos = mp_append_text(datos, disposicion + "\r\n")
+      if not entrada.content_type().is_empty()
+        datos = mp_append_text(datos, "Content-Type: #{entrada.content_type()}\r\n")
+      datos = mp_append_text(datos, "\r\n")
+      datos = mp_append_bytes(datos, entrada.body())
+      datos = mp_append_text(datos, "\r\n")
+    datos = mp_append_text(datos, "--#{@_boundary}--\r\n")
+    MultipartBodyResult(MultipartBody(Body::Bytes(datos), multipart_content_type(@_boundary), @_boundary), none)
+
+multipart_random_boundary = -> string
+  datos = crypto::random_bytes(MULTIPART_RANDOM_BYTES)
+  if datos.is_none()
+    return ""
+  "pengu-" + mp_hex_bytes(mp_byte_to_uint8(datos.value()))
+
+multipart_new = -> Multipart
+  boundary = multipart_random_boundary()
+  if boundary.is_empty()
+    return Multipart("", vector<MultipartEntry>[], mp_error(HttpErrorKind::IoFailure, "no se pudo obtener entropía para la frontera multipart", -1, -1))
+  Multipart(boundary, vector<MultipartEntry>[], none)
+
+multipart_with_boundary = (boundary: string) -> Multipart
+  if not mp_valid_boundary(boundary)
+    return Multipart("", vector<MultipartEntry>[], mp_error(HttpErrorKind::InvalidRequest, "la frontera multipart no es válida", -1, -1))
+  Multipart(boundary, vector<MultipartEntry>[], none)
+
+-- Añade `Content-Type` y el cuerpo de un formulario a una `Request`, sin tocar
+-- el resto de cabeceras. El cliente calcula `Content-Length` al enviar.
+multipart_attach = (base: Request, form: MultipartBody) -> RequestResult
+  mut cabeceras = base.headers()
+  resultado = cabeceras.set("content-type", form.content_type())
+  if resultado.is_err()
+    return RequestResult( none, resultado.error())
+  RequestResult(Request(base.method(), base.url(), cabeceras, form.body(), base.version()), none)
+
+-- Construye una `Request` POST/PUT/etc. con el formulario ya serializado.
+multipart_request = (metodo: Method, url: Url, form: MultipartBody) -> RequestResult
+  multipart_attach(Request(metodo, url, headers_new(), form.body(), "HTTP/1.1"), form)
+
+-- Helper de servidor: parsea el cuerpo de una `Request` cuando la cabecera es
+-- `multipart/form-data`. No comprueba el método; un cuerpo vacío o sin
+-- Content-Type devuelve un error estable.
+multipart_from_request = (pedido: Request, opciones: MultipartOptions = multipart_options()) -> MultipartParseResult
+  tipo = pedido.headers().get("content-type")
+  if tipo.is_none()
+    return MultipartParseResult( none, mp_error(HttpErrorKind::InvalidRequest, "la petición no tiene Content-Type multipart/form-data", 0, -1))
+  datos = body_as_bytes(pedido.body())
+  mut cuerpo = vector<uint8_t>[]
+  if datos.is_some()
+    cuerpo = datos.value()
+  multipart_parse(tipo.value(), cuerpo, opciones)

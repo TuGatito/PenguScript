@@ -1,0 +1,260 @@
+invoke "std/int"
+invoke "std/string"
+invoke "std/test"
+invoke "std/vector"
+invoke "../src/tinta"
+
+-- Parser y constructor portables de `multipart/form-data` (F11.B.5c). No tocan
+-- red: se ejecutan igual en C++ y con `--target js`. La integración de cliente
+-- y servidor vive en `tests/multipart_integration.pengu`,
+-- `tests/fixtures/multipart_server.pengu` y
+-- `tests/packages/tinta_multipart.test.ts`.
+
+texto_de = (texto: string) -> vector<uint8_t>
+  tinta::mp_text_bytes(texto)
+
+cuerpo_de = (form: tinta::MultipartBody) -> vector<uint8_t>
+  tinta::body_as_bytes(form.body()).value_or(vector<uint8_t>[])
+
+parte = (form: tinta::MultipartForm, indice: int) -> tinta::MultipartPart
+  valor = form.part(indice)
+  if valor.is_none()
+    test::is_true( false, "falta la parte #{indice}")
+    return tinta::MultipartPart("", "", false, "", tinta::headers_new(), vector<uint8_t>[], indice)
+  valor.value()
+
+main = -> void
+  -- Constructor determinista: campos, fichero binario, campo vacío y nombres
+  -- duplicados. El roundtrip conserva orden y contenido.
+  mut constructor_mp = tinta::multipart_with_boundary("pengu-test-boundary")
+  test::is_none(constructor_mp.error())
+  test::is_none(constructor_mp.add_field("nombre", "Ana"))
+  test::is_none(constructor_mp.add_field("vacio", ""))
+  test::is_none(constructor_mp.add_file("archivo", "datos.bin", tinta::bytes_body(vector<uint8_t>[uint8_t::try_from(0).value(), uint8_t::try_from(13).value(), uint8_t::try_from(10).value(), uint8_t::try_from(255).value(), uint8_t::try_from(65).value()])))
+  test::is_none(constructor_mp.add_field("dup", "uno"))
+  test::is_none(constructor_mp.add_field("dup", "dos"))
+  test::equal<int>(int::try_from(constructor_mp.len()).value_or(-1), 5)
+  salida = constructor_mp.finish()
+  test::is_true(salida.is_ok())
+  if salida.is_ok()
+    form = salida.value()
+    test::equal<string>(form.boundary(), "pengu-test-boundary")
+    test::is_true(form.content_type().starts_with("multipart/form-data; boundary=pengu-test-boundary"))
+    datos = cuerpo_de(form)
+    test::is_true(tinta::mp_bytes_text(datos).is_none())
+    parseado = tinta::multipart_parse(form.content_type(), datos)
+    test::is_true(parseado.is_ok())
+    if parseado.is_ok()
+      vuelta = parseado.form()
+      test::equal<int>(int::try_from(vuelta.len()).value_or(-1), 5)
+      test::equal<string>(parte(vuelta, 0).name(), "nombre")
+      test::is_false(parte(vuelta, 0).has_filename())
+      test::equal<string>(parte(vuelta, 0).text().value_or(""), "Ana")
+      test::equal<string>(parte(vuelta, 0).content_type(), "text/plain")
+      test::equal<string>(parte(vuelta, 1).text().value_or("?"), "")
+      test::equal<string>(parte(vuelta, 2).name(), "archivo")
+      test::is_true(parte(vuelta, 2).has_filename())
+      test::equal<string>(parte(vuelta, 2).filename(), "datos.bin")
+      test::equal<int>(int::try_from(parte(vuelta, 2).size()).value_or(-1), 5)
+      test::equal<string>(parte(vuelta, 2).content_type(), "application/octet-stream")
+      test::is_none(parte(vuelta, 2).text())
+      binario = parte(vuelta, 2).body()
+      test::equal<int>(int::try_from(binario[0]).value_or(-1), 0)
+      test::equal<int>(int::try_from(binario[1]).value_or(-1), 13)
+      test::equal<int>(int::try_from(binario[2]).value_or(-1), 10)
+      test::equal<int>(int::try_from(binario[3]).value_or(-1), 255)
+      test::equal<string>(vuelta.field("dup").value_or(""), "uno")
+      duplicados = vuelta.all("dup")
+      test::equal<int>(int::try_from(#duplicados).value_or(-1), 2)
+      test::equal<string>(duplicados[1].text().value_or(""), "dos")
+      test::is_some(vuelta.find("archivo"))
+      test::is_none(vuelta.find("no-existe"))
+      test::is_none(vuelta.part(99))
+
+  -- Frontera entrecomillada, preámbulo, epílogo y cierre final sin CRLF.
+  manual = texto_de("preambulo\r\n--frontera con espacio\r\nContent-Disposition: form-data; name=\"campo\"\r\n\r\nvalor\r\n--frontera con espacio--\r\nepilogo")
+  leido = tinta::multipart_parse("multipart/form-data; boundary=\"frontera con espacio\"", manual)
+  test::is_true(leido.is_ok())
+  if leido.is_ok()
+    test::equal<string>(leido.form().boundary(), "frontera con espacio")
+    test::equal<string>(leido.form().field("campo").value_or(""), "valor")
+
+  sin_crlf = texto_de("--b\r\nContent-Disposition: form-data; name=\"x\"\r\n\r\ny\r\n--b--")
+  test::is_true(tinta::multipart_parse("multipart/form-data; boundary=b", sin_crlf).is_ok())
+
+  -- Un cuerpo que contiene una secuencia parecida a la frontera pero con
+  -- sufijo inválido no corta la parte.
+  parecida = texto_de("--b\r\nContent-Disposition: form-data; name=\"x\"\r\n\r\na\r\n--bX\r\nb\r\n--b--")
+  test::is_true(tinta::multipart_parse("multipart/form-data; boundary=b", parecida).is_ok())
+  if tinta::multipart_parse("multipart/form-data; boundary=b", parecida).is_ok()
+    test::equal<string>(tinta::multipart_parse("multipart/form-data; boundary=b", parecida).form().field("x").value_or(""), "a\r\n--bX\r\nb")
+
+  -- Faltantes y truncados: error estable, nunca pánico.
+  faltante = tinta::multipart_parse("multipart/form-data; boundary=b", texto_de("--b\r\nContent-Disposition: form-data; name=\"x\"\r\n\r\nvalor"))
+  test::is_true(faltante.is_err())
+  if faltante.is_err()
+    test::equal<string>(faltante.error().kind_name(), "invalid_request")
+    test::is_true(faltante.error().offset() > 0)
+    test::equal<int>(faltante.error().part_index(), 0)
+
+  truncada = tinta::multipart_parse("multipart/form-data; boundary=b", texto_de("--b\r\nContent-Disposition: form-data; name=\"x\"\r\n"))
+  test::is_true(truncada.is_err())
+  if truncada.is_err()
+    test::equal<string>(truncada.error().kind_name(), "invalid_request")
+
+  -- Cabeceras malformadas y transfer encoding no soportado.
+  sin_dos_puntos = tinta::multipart_parse("multipart/form-data; boundary=b", texto_de("--b\r\nContent-Disposition form-data; name=\"x\"\r\n\r\nv\r\n--b--"))
+  test::is_true(sin_dos_puntos.is_err())
+  if sin_dos_puntos.is_err()
+    test::equal<string>(sin_dos_puntos.error().kind_name(), "invalid_header_name")
+
+  plegada = tinta::multipart_parse("multipart/form-data; boundary=b", texto_de("--b\r\nContent-Disposition: form-data; name=\"x\"\r\n X: y\r\n\r\nv\r\n--b--"))
+  test::is_true(plegada.is_err())
+  if plegada.is_err()
+    test::equal<string>(plegada.error().kind_name(), "invalid_request")
+
+  sin_disposicion = tinta::multipart_parse("multipart/form-data; boundary=b", texto_de("--b\r\nContent-Type: text/plain\r\n\r\nv\r\n--b--"))
+  test::is_true(sin_disposicion.is_err())
+  if sin_disposicion.is_err()
+    test::equal<string>(sin_disposicion.error().kind_name(), "invalid_request")
+
+  disposicion_duplicada = tinta::multipart_parse("multipart/form-data; boundary=b", texto_de("--b\r\nContent-Disposition: form-data; name=\"x\"\r\nContent-Disposition: form-data; name=\"y\"\r\n\r\nv\r\n--b--"))
+  test::is_true(disposicion_duplicada.is_err())
+  if disposicion_duplicada.is_err()
+    test::equal<string>(disposicion_duplicada.error().kind_name(), "invalid_request")
+
+  anidada = tinta::multipart_parse("multipart/form-data; boundary=b", texto_de("--b\r\nContent-Disposition: form-data; name=\"nested\"\r\nContent-Type: multipart/mixed; boundary=inner\r\n\r\n--inner--\r\n--b--"))
+  test::is_true(anidada.is_err())
+  if anidada.is_err()
+    test::equal<string>(anidada.error().kind_name(), "invalid_request")
+
+  encoding = tinta::multipart_parse("multipart/form-data; boundary=b", texto_de("--b\r\nContent-Disposition: form-data; name=\"x\"\r\nContent-Transfer-Encoding: base64\r\n\r\ndg==\r\n--b--"))
+  test::is_true(encoding.is_err())
+  if encoding.is_err()
+    test::equal<string>(encoding.error().kind_name(), "unsupported_encoding")
+
+  mut nulo_bytes = tinta::mp_append_text(tinta::mp_text_bytes("--b\r\nContent-Disposition: form-data; name=\"x"), "")
+  nulo_bytes = tinta::mp_append_bytes(nulo_bytes, vector<uint8_t>[uint8_t::try_from(0).value()])
+  nulo_bytes = tinta::mp_append_text(nulo_bytes, "\"\r\n\r\nv\r\n--b--")
+  nulo = tinta::multipart_parse("multipart/form-data; boundary=b", nulo_bytes)
+  test::is_true(nulo.is_err())
+  if nulo.is_err()
+    test::equal<string>(nulo.error().kind_name(), "invalid_header_value")
+
+  -- CRLF/NUL en name o filename: el constructor no permite inyección.
+  mut inyeccion = tinta::multipart_with_boundary("b")
+  fallo_inyeccion = inyeccion.add_field("a\r\nb", "x")
+  test::is_some(fallo_inyeccion)
+  if fallo_inyeccion.is_some()
+    test::equal<string>(fallo_inyeccion.value().kind_name(), "invalid_header_value")
+  test::is_true(inyeccion.finish().is_err())
+  mut inyeccion_archivo = tinta::multipart_with_boundary("b")
+  test::is_some(inyeccion_archivo.add_file("ok", "a\nb", tinta::text_body("x")))
+
+  -- Comillas y barras invertidas se escapan y vuelven intactas.
+  mut escapado = tinta::multipart_with_boundary("b")
+  test::is_none(escapado.add_field("a\"b\\c", "v\"x"))
+  salida_escapada = escapado.finish()
+  test::is_true(salida_escapada.is_ok())
+  if salida_escapada.is_ok()
+    vuelta_escapada = tinta::multipart_parse(salida_escapada.value().content_type(), cuerpo_de(salida_escapada.value()))
+    test::is_true(vuelta_escapada.is_ok())
+    if vuelta_escapada.is_ok()
+      test::equal<string>(vuelta_escapada.form().parts()[0].name(), "a\"b\\c")
+      test::equal<string>(vuelta_escapada.form().fields("a\"b\\c")[0].text().value_or(""), "v\"x")
+
+  -- Fronteras y Content-Type inválidos.
+  test::is_true(tinta::multipart_parse("multipart/form-data", sin_crlf).is_err())
+  test::is_true(tinta::multipart_parse("text/plain; boundary=b", sin_crlf).is_err())
+  test::is_true(tinta::multipart_parse("multipart/form-data; boundary=", sin_crlf).is_err())
+  test::is_true(tinta::multipart_parse("multipart/form-data; boundary=b; boundary=c", sin_crlf).is_err())
+  test::is_true(tinta::multipart_parse("multipart/form-data; boundary=bad!", sin_crlf).is_err())
+  test::is_true(tinta::multipart_parse("multipart/form-data; boundary=01234567890123456789012345678901234567890123456789012345678901234567890", sin_crlf).is_err())
+  test::is_true(tinta::multipart_parse("multipart/form-data; boundary=\"sin cierre", sin_crlf).is_err())
+  test::is_true(tinta::multipart_parse("multipart/form-data; boundary=b", vector<uint8_t>[]).is_err())
+
+  -- Límites explícitos: total, parte, cabeceras, name, filename y número de
+  -- partes. Cada uno devuelve el código estable y no trunca.
+  una = texto_de("--b\r\nContent-Disposition: form-data; name=\"x\"\r\n\r\n0123456789\r\n--b--")
+  total = tinta::multipart_parse("multipart/form-data; boundary=b", una, tinta::multipart_options().with_max_total(size_t::from(8)))
+  test::is_true(total.is_err())
+  if total.is_err()
+    test::equal<string>(total.error().kind_name(), "body_too_large")
+  parte_grande = tinta::multipart_parse("multipart/form-data; boundary=b", una, tinta::multipart_options().with_max_part(size_t::from(4)))
+  test::is_true(parte_grande.is_err())
+  if parte_grande.is_err()
+    test::equal<string>(parte_grande.error().kind_name(), "body_too_large")
+  cabecera_grande = tinta::multipart_parse("multipart/form-data; boundary=b", una, tinta::multipart_options().with_max_header(size_t::from(16)))
+  test::is_true(cabecera_grande.is_err())
+  if cabecera_grande.is_err()
+    test::equal<string>(cabecera_grande.error().kind_name(), "header_too_large")
+  nombre_grande = tinta::multipart_parse("multipart/form-data; boundary=b", una, tinta::multipart_options().with_max_name(size_t::from(0)))
+  test::is_true(nombre_grande.is_err())
+  if nombre_grande.is_err()
+    test::equal<string>(nombre_grande.error().kind_name(), "invalid_limit")
+
+  largo_nombre = texto_de("--b\r\nContent-Disposition: form-data; name=\"0123456789\"\r\n\r\nv\r\n--b--")
+  limite_nombre = tinta::multipart_parse("multipart/form-data; boundary=b", largo_nombre, tinta::multipart_options().with_max_name(size_t::from(4)))
+  test::is_true(limite_nombre.is_err())
+  if limite_nombre.is_err()
+    test::equal<string>(limite_nombre.error().kind_name(), "header_too_large")
+
+  largo_archivo = texto_de("--b\r\nContent-Disposition: form-data; name=\"x\"; filename=\"0123456789\"\r\n\r\nv\r\n--b--")
+  limite_archivo = tinta::multipart_parse("multipart/form-data; boundary=b", largo_archivo, tinta::multipart_options().with_max_filename(size_t::from(4)))
+  test::is_true(limite_archivo.is_err())
+  if limite_archivo.is_err()
+    test::equal<string>(limite_archivo.error().kind_name(), "header_too_large")
+
+  dos = texto_de("--b\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n1\r\n--b\r\nContent-Disposition: form-data; name=\"b\"\r\n\r\n2\r\n--b--")
+  limite_partes = tinta::multipart_parse("multipart/form-data; boundary=b", dos, tinta::multipart_options().with_max_parts(size_t::from(1)))
+  test::is_true(limite_partes.is_err())
+  if limite_partes.is_err()
+    test::equal<string>(limite_partes.error().kind_name(), "body_too_large")
+    test::equal<int>(limite_partes.error().part_index(), 1)
+
+  -- Formulario vacío: solo la frontera de cierre.
+  mut vacio = tinta::multipart_with_boundary("b")
+  vacio_salida = vacio.finish()
+  test::is_true(vacio_salida.is_ok())
+  if vacio_salida.is_ok()
+    vacio_parseado = tinta::multipart_parse(vacio_salida.value().content_type(), cuerpo_de(vacio_salida.value()))
+    test::is_true(vacio_parseado.is_ok())
+    if vacio_parseado.is_ok()
+      test::is_true(vacio_parseado.form().is_empty())
+
+  -- Frontera aleatoria del sistema: no vacía y parseable con un campo.
+  mut aleatorio = tinta::multipart_new()
+  test::is_none(aleatorio.error())
+  test::is_true(aleatorio.boundary().starts_with("pengu-"))
+  test::is_none(aleatorio.add_field("x", "y"))
+  aleatorio_salida = aleatorio.finish()
+  test::is_true(aleatorio_salida.is_ok())
+  if aleatorio_salida.is_ok()
+    test::is_true(tinta::multipart_parse(aleatorio_salida.value().content_type(), cuerpo_de(aleatorio_salida.value())).is_ok())
+
+  -- Constructor con frontera inválida: error estable, finish no serializa.
+  mut invalido = tinta::multipart_with_boundary("bad!")
+  test::is_some(invalido.error())
+  test::is_true(invalido.finish().is_err())
+
+  -- Helpers de servidor y cliente: `Request` conserva cabeceras y cuerpo.
+  mut formulario = tinta::multipart_with_boundary("b")
+  test::is_none(formulario.add_field("campo", "valor"))
+  cuerpo_form = formulario.finish()
+  test::is_true(cuerpo_form.is_ok())
+  if cuerpo_form.is_ok()
+    url = tinta::url_parse("http://localhost/form").value()
+    peticion = tinta::multipart_request(tinta::Method::Post, url, cuerpo_form.value())
+    test::is_true(peticion.is_ok())
+    if peticion.is_ok()
+      test::equal<string>(peticion.value().method().name(), "POST")
+      test::equal<string>(peticion.value().headers().get("content-type").value_or(""), cuerpo_form.value().content_type())
+      test::equal<int>(int::try_from(#tinta::body_as_bytes(peticion.value().body()).value_or(vector<uint8_t>[])).value_or(-1), int::try_from(cuerpo_form.value().len()).value_or(-2))
+      pedido_parseado = tinta::multipart_from_request(peticion.value())
+      test::is_true(pedido_parseado.is_ok())
+      if pedido_parseado.is_ok()
+        test::equal<string>(pedido_parseado.form().field("campo").value_or(""), "valor")
+      sin_tipo = tinta::multipart_from_request(tinta::request_new(tinta::Method::Post, url))
+      test::is_true(sin_tipo.is_err())
+      if sin_tipo.is_err()
+        test::equal<string>(sin_tipo.error().kind_name(), "invalid_request")

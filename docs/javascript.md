@@ -101,6 +101,19 @@ prometer la misma semántica de reconexión, `Last-Event-ID` y límites.
 `tests/packages/tinta_sse.test.ts` compara el parser/formateador C++ y JS y
 comprueba la divergencia del cliente nativo.
 
+### `multipart/form-data` en `tinta`
+
+El parser (`multipart_parse`), el constructor (`multipart_new`,
+`multipart_with_boundary`, `add_field`, `add_file`, `finish`) y los helpers de
+`Request` (`multipart_from_request`, `multipart_request`, `multipart_attach`)
+de F11.B.5c son portables y compilan con `--target js`. Comparten el mismo
+framing, límites, errores estables y roundtrip que C++, incluidos cuerpos
+binarios, nombres duplicados y validación de CRLF/NUL. No se simula
+`FormData` del navegador ni se ofrece transporte nativo en JavaScript: el
+servidor y el cliente de red siguen siendo exclusivos de C++ y responden
+`E0812` a través de `tinta/cpp`. `tests/packages/tinta_multipart.test.ts`
+compara la salida C++/JS y prueba los helpers de red con el backend nativo.
+
 Las closures capturan por copia en ambos backends. En JavaScript la captura se
 materializa con una IIFE que recibe los valores al crear la closure; para
 primitivos coincide con C++. Un objeto capturado conserva su identidad porque

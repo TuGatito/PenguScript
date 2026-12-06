@@ -27,10 +27,12 @@ cliente y servidor WebSocket RFC 6455 sobre HTTP/1.1 y TLS (`ws`/`wss`) con
 límites explícitos, sin extensiones ni subprotocolos; F11.B.5b completado:
 parser y formateador SSE portables, cliente nativo bloqueante con
 `Last-Event-ID` y reconexión acotada, y helper de respuesta para el servidor
-bufferizado. HTTP/3 queda para F11.B.6. Multipart, WebSocket sobre HTTP/2,
-streaming incremental de servidor con backpressure, backpressure bidireccional
-completa, el reactor no bloqueante completo, el handler concurrente y el
-streaming de petición quedan explícitamente pendientes**.
+bufferizado; F11.B.5c completado: parser y constructor `multipart/form-data`
+portables, helper de servidor y envío de formularios por el cliente nativo.
+HTTP/3 queda para F11.B.6. WebSocket sobre HTTP/2, streaming incremental de
+servidor con backpressure, backpressure bidireccional completa, el reactor no
+bloqueante completo, el handler concurrente y el streaming de petición quedan
+explícitamente pendientes**.
 F8 fijó la constitución
 del ecosistema: qué es una librería pura, un binding y una capa híbrida. F10.0
 clasifica las familias oficiales de la fase 10, su inclusión condicional y el
@@ -1390,7 +1392,7 @@ ecosistema habitual (stdlib más la librería madura de facto), no una única AP
 | Redirects | `undici`/`fetch` con `redirect` | `urllib` y `httpx` | `Client.CheckRedirect` | Política configurable, límite y método preservado según 301/302/303/307/308 | B.2a |
 | Proxy | `ProxyAgent` de undici | `httpx`/`urllib` | `http.Transport.Proxy` | Proxy HTTP para `http://` y túnel `CONNECT`; `NoProxy` explícito, sin variables de entorno | B.2f/B.2g |
 | Compresión | gzip/deflate; Brotli y Zstd por ecosistema | gzip/deflate; Brotli y Zstd por ecosistema | gzip; Brotli/Zstd por ecosistema | gzip y deflate obligatorios; Brotli y Zstd opcionales | B.2b/B.6 |
-| Multipart | `FormData`/`undici` | `email`/`requests`/`httpx` | `mime/multipart` | Parser y constructor `multipart/form-data` con límites | B.5 |
+| Multipart | `FormData`/`undici` | `email`/`requests`/`httpx` | `mime/multipart` | Parser y constructor `multipart/form-data` con límites y helper de servidor/cliente | B.5c |
 | Pooling | `undici` | `httpx` | `http.Transport` | Keep-alive por origen, límite de idle y cierre ordenado | B.2 |
 | Límites | Configurables por cliente/servidor | Configurables | Configurables | Límites explícitos por mensaje, conexión y pool; nunca truncar en silencio | B.1–B.3 |
 | Graceful shutdown | `server.close`/`closeAllConnections` | `shutdown` del servidor | `Server.Shutdown` | Deja de aceptar, drena, vence el plazo y cierra de forma idempotente | B.3 |
@@ -1434,7 +1436,7 @@ el cliente JS en un navegador—, `tinta` documenta la divergencia en
 | B.2 | Cliente HTTP/1.1 real: DNS, TCP, TLS, llhttp, redirects, cookies, proxy, pool, gzip/deflate y streaming de respuesta. B.2a entrega redirects; B.2b entrega gzip/deflate; B.2c entrega cookies; B.2d entrega el pool keep-alive de `ClientSession`; B.2e entrega streaming de respuesta; B.2f entrega proxy HTTP para `http://`; B.2g entrega `CONNECT` y TLS sobre el túnel para `https://`; B.2h adopta llhttp 9.5.0 para la línea inicial y las cabeceras de cliente y servidor; streaming de petición queda fuera de este corte | Pruebas locales de cliente, timeouts, certificados, proxy y límites; streaming de respuesta bloqueante; paridad JS documentada |
 | B.3 | Servidor HTTP/1.1: acceptor `poll`, pool acotado de workers de transporte, routing con `umbral`, límites y graceful shutdown. B.3a entrega acceptor/workers/límites/parada; B.3b entrega routing. El reactor libuv completo, el handler concurrente y el cuerpo por bloques quedan pendientes y documentados | Servidor local bajo carga, 404/405, drenaje, cancelación y ausencia de fugas; el keep-alive secuencial ya está en B.1.2d; E0812 en JS |
 | B.4 | HTTP/2 cliente y servidor con nghttp2: ALPN, multiplexación, flow control, trailers y h2c explícito. B.4a entrega el cliente de un stream; B.4b entrega TLS servidor; B.4c el servidor HTTP/2; B.4d cierra el pool/multiplexación de cliente y el streaming | Interoperabilidad con un servidor/cliente de referencia, límites de streams y pruebas de flujo; B.4d cierra sesión persistente, lote, GOAWAY, RST_STREAM, reintento idempotente y flow control de streaming |
-| B.5 | WebSocket, SSE, multipart y streaming bidireccional con backpressure. B.5a entrega WebSocket RFC 6455 cliente y servidor sobre HTTP/1.1 y TLS; B.5b entrega SSE portable y cliente nativo; B.5c/B.5d reservan multipart, streaming de servidor y backpressure bidireccional completa | Handshake, frames, fragmentación, cierre, límites y pruebas adversariales; B.5a cierra `ws`/`wss`, masking, ping/pong, close, UTF-8, timeout y servidor secuencial; B.5b cierra parser, formateador, cliente SSE, reconexión acotada y límites |
+| B.5 | WebSocket, SSE, multipart y streaming bidireccional con backpressure. B.5a entrega WebSocket RFC 6455 cliente y servidor sobre HTTP/1.1 y TLS; B.5b entrega SSE portable y cliente nativo; B.5c entrega multipart portable, constructor y helpers de cliente/servidor; B.5d reserva streaming de servidor y backpressure bidireccional completa | Handshake, frames, fragmentación, cierre, límites y pruebas adversariales; B.5a cierra `ws`/`wss`, masking, ping/pong, close, UTF-8, timeout y servidor secuencial; B.5b cierra parser, formateador, cliente SSE, reconexión acotada y límites; B.5c cierra parser, constructor, límites, inyección CRLF, binario, duplicados y roundtrip C++/JS |
 | B.6 | HTTP/3 con ngtcp2 + nghttp3, Brotli/Zstd opcionales, c-ares opcional, hooks de observabilidad y puerta final | Interoperabilidad QUIC, compresión opcional, auditoría multi-upstream, benchmarks, docs y CI |
 
 No se empieza un corte si el anterior no ha cerrado su puerta. Una fase no se
@@ -1463,7 +1465,7 @@ F11.A. Ninguna firma de esta sección se anuncia como disponible hasta su corte.
 | `RedirectPolicy` | `omen` con `None`, `Manual`, `Follow(int)` | `follow(int)` acota el número de saltos entre 1 y 20; el valor por defecto es 10. Implementado en B.2a para el cliente C++ |
 | `PoolOptions` | `rune` con `enabled`, `max_idle_per_origin`, `max_total` e `idle_timeout_ms` | `pool_options()`, `with_enabled(bool)`, `with_max_idle_per_origin(int)`, `with_max_total(int)` y `with_idle_timeout(int)`; por defecto activo, 4 por origen, 8 en total y 30 s. Implementado en B.2d para `ClientSession` |
 | `Compression` | `omen` con `Identity`, `Gzip`, `Deflate`, `Brotli`, `Zstd` | `name()`, `is_required()`, `is_optional()` |
-| `Multipart` | `rune` con partes y límites | `multipart_new()`, `add_field(string, string)`, `add_file(string, string, Body)`, `finish() -> Body`; el parser devuelve `MultipartForm` |
+| `Multipart` | `rune` con partes y límites | `multipart_new()`/`multipart_with_boundary(string)`, `add_field(string, string)`, `add_file(string, string, Body)`, `finish() -> MultipartBodyResult`; `MultipartBody` expone `body()`, `content_type()` y `boundary()`. El parser `multipart_parse(string, vector<uint8_t>, MultipartOptions)` devuelve `MultipartParseResult` con `MultipartForm`; `multipart_from_request(Request, MultipartOptions)` es el helper de servidor y `multipart_request`/`multipart_attach` el de cliente. Implementado en B.5c para C++ y JS |
 | `WebSocket` | `rune` con estado y transporte | `websocket_connect(url, WebSocketOptions) -> Result<WebSocket, TransportError>`, `send_text(string)`, `send_binary(vector<uint8_t>)`, `ping(vector<uint8_t>)`, `mut receive(int) -> WebSocketReceiveResult`, `mut close(int, string)`, `is_open()`, `is_closed()`, `close_code()`, `close_reason()`. Implementado en B.5a para C++ |
 | `WebSocketOptions` | `rune` con timeout, límites, CA y Origin | `websocket_options()`, `with_timeout(int)`, `with_max_frame(size_t)`, `with_max_message(size_t)`, `with_max_header(size_t)`, `with_ca_file(string)`, `with_origin(string)`. Por defecto 30 s, 1 MiB de frame, 16 MiB de mensaje y 64 KiB de handshake |
 | `WebSocketMessage` / `WebSocketReceiveResult` | `rune` con mensaje completo o error | `kind()`, `is_text()`, `is_binary()`, `is_close()`, `text()`, `bytes()`, `close_code()`, `close_reason()`; el resultado distingue mensaje, error y cierre. `Server::accept_websocket(Request, WebSocketOptions)` hace el upgrade desde HTTP/1.1/TLS |
@@ -2799,6 +2801,72 @@ ni streaming incremental de servidor.
   content-type, estado, redirect, timeout, close, wss, h2c y símbolos nativos.
   `tests/sse.test.pengu` prueba el parser/formateador portable en C++ y JS;
   `tests/sse_offline.test.pengu` cubre opciones y errores. `pengu audit`,
+  `pengu bindgen --check`, `pengu test .`, `pengu fmt --check` y la suite
+  completa cierran la puerta.
+
+#### 10.11.30 F11.B.5c — `multipart/form-data`
+
+B.5c añade `multipart/form-data` portable a `tinta`: parser, constructor y
+helpers de servidor y cliente. No añade streaming de servidor, WebSocket sobre
+HTTP/2, HTTP/3 ni backpressure bidireccional; eso queda en B.5d/B.6.
+
+- **Referencias:** el framing se contrastó con RFC 2046 §5.1 (delimitador
+  `--boundary`, CRLF, cierre `--boundary--`, preámbulo/epílogo) y RFC 7578
+  (nombre obligatorio, `filename` opcional, `Content-Type` por defecto
+  `text/plain`, transfer encoding deprecado y `filename*` prohibido). La
+  documentación de MDN sobre `Content-Type: multipart/form-data` se usó solo
+  para confirmar el uso del parámetro `boundary`; no se consultó Context7
+  porque no hay una API de librería externa en este corte.
+- **Parser:** `multipart_parse(content_type, cuerpo, MultipartOptions)` acepta
+  `boundary` como token o valor entrecomillado con escapes, ignora preámbulo y
+  epílogo, exige CRLF en las líneas de delimitador y admite el cierre final con
+  o sin CRLF. Las cabeceras de parte se validan como tokens/valores HTTP sin
+  CR, LF, NUL ni controles; el plegado se rechaza. `Content-Disposition` debe
+  ser `form-data` y contener `name`; `filename` es opcional. `Content-Type`
+  ausente equivale a `text/plain`. `Content-Transfer-Encoding` solo admite
+  `7bit`, `8bit` y `binary`; `base64`, `quoted-printable` u otro valor devuelven
+  `unsupported_encoding`. Los nombres duplicados se conservan en orden y no se
+  coalescen. Las partes anidadas `multipart/mixed` (deprecadas por RFC 7578) se
+  rechazan con `invalid_request` en lugar de tratarse como un cuerpo opaco.
+- **Delimitadores:** solo se trata como frontera un `CRLF--boundary` cuya línea
+  termine en CRLF, `--` o transport-padding y después el cierre; una secuencia
+  más larga como `--boundaryX` permanece en el cuerpo. Un cuerpo con
+  NUL/CRLF/binario se conserva byte a byte. Un cuerpo truncado, una frontera
+  ausente o un bloque de cabeceras incompleto devuelven `invalid_request` con
+  offset y parte.
+- **Límites:** `MultipartOptions` expone `max_parts` (128), `max_header`
+  (8 KiB), `max_name` (1 KiB), `max_filename` (1 KiB), `max_part` (16 MiB) y
+  `max_total` (64 MiB). Un exceso devuelve `body_too_large` o
+  `header_too_large`; un límite no positivo o fuera de rango devuelve
+  `invalid_limit`. No hay búferes sin cota ni truncado silencioso.
+- **Constructor:** `multipart_new()` usa 24 bytes de entropía del sistema y
+  una frontera `pengu-<hex>`; `multipart_with_boundary` permite una frontera
+  fija para tests e interoperabilidad. `add_field` y `add_file` preservan el
+  orden; `finish()` produce `MultipartBody` con cuerpo `Bytes`,
+  `Content-Type` y frontera. Nunca se inyecta CRLF desde un nombre o filename:
+  se rechazan los controles y se escapan comillas y barras invertidas. La
+  frontera se entrecomilla en `Content-Type` cuando no es un token HTTP.
+- **Servidor:** `multipart_from_request(Request, MultipartOptions)` lee la
+  cabecera `content-type` y el cuerpo del `Request` y devuelve
+  `MultipartParseResult`. No comprueba el método ni escribe ficheros; la
+  aplicación debe tratar `filename()` como dato no confiable y no usarlo como
+  ruta. El servidor sigue siendo bufferizado; no se añade streaming de partes.
+- **Cliente:** `multipart_request(metodo, url, MultipartBody)` y
+  `multipart_attach(Request, MultipartBody)` fijan `Content-Type` y el cuerpo
+  de la `Request`; el cliente existente añade `Content-Length` y envía los
+  bytes sin cambios. No se modifica el transporte, el pool, los redirects, las
+  cookies, la compresión, el proxy, HTTP/1.1 ni HTTP/2.
+- **JavaScript:** parser, constructor y helpers de `Request` son portables y
+  se prueban con `--target js`. No se añade una implementación de `FormData`
+  del host ni transporte nativo; el servidor y el cliente nativo siguen
+  respondiendo `E0812` donde ya aplicaba.
+- **Cierre de B.5c:** `tests/multipart.test.pengu` cubre C++ y JS con
+  roundtrip de texto/binario/vacío/duplicados, frontera entrecomillada,
+  preámbulo/epílogo, cierre sin CRLF, truncados, cabeceras malformadas,
+  inyección CRLF, transfer encoding no soportado y todos los límites.
+  `tests/packages/tinta_multipart.test.ts` compila el servidor de fixture,
+  envía un formulario real con el cliente nativo, parsea peticiones crudas de
+  Node con binario/duplicados y comprueba errores 400 estables. `pengu audit`,
   `pengu bindgen --check`, `pengu test .`, `pengu fmt --check` y la suite
   completa cierran la puerta.
 

@@ -1,0 +1,55 @@
+invoke "std/int"
+invoke "std/io"
+invoke "std/string"
+invoke "std/time"
+invoke "std/vector"
+invoke "../src/tinta"
+
+-- Benchmark del constructor y parser `multipart/form-data` portables. No
+-- publica cifras universales: mide esta máquina con un formulario fijo. No
+-- abre sockets; la integración de red se prueba en
+-- `tests/packages/tinta_multipart.test.ts`.
+
+iteraciones = 2000
+
+main = -> void
+  mut formulario = tinta::multipart_with_boundary("pengu-bench-boundary")
+  mut i = 0
+  while i < 8
+    ignorado = formulario.add_field("campo#{i}", "valor-#{i}")
+    i += 1
+  ignorado_archivo = formulario.add_file("datos", "datos.bin", tinta::bytes_body(vector<uint8_t>[uint8_t::try_from(0).value(), uint8_t::try_from(13).value(), uint8_t::try_from(10).value(), uint8_t::try_from(255).value(), uint8_t::try_from(65).value()]))
+  listo = formulario.finish()
+  if listo.is_err()
+    io::println("error=#{listo.error().kind_name()}")
+    return
+  forma = listo.value()
+  cuerpo = tinta::body_as_bytes(forma.body()).value_or(vector<uint8_t>[])
+
+  mut inicio = time::monotonic_millis()
+  mut j = 0
+  mut sumados = 0
+  while j < iteraciones
+    mut fresco = tinta::multipart_with_boundary("pengu-bench-boundary")
+    mut k = 0
+    while k < 8
+      ignorado_campo = fresco.add_field("campo#{k}", "valor-#{k}")
+      k += 1
+    ignorado_bin = fresco.add_file("datos", "datos.bin", tinta::bytes_body(vector<uint8_t>[uint8_t::try_from(0).value(), uint8_t::try_from(13).value(), uint8_t::try_from(10).value(), uint8_t::try_from(255).value(), uint8_t::try_from(65).value()]))
+    creado = fresco.finish()
+    if creado.is_ok()
+      sumados += int::try_from(creado.value().len()).value_or(0)
+    j += 1
+  mut fin = time::monotonic_millis()
+  io::println("multipart-build: #{iteraciones} cuerpos de ~#{#cuerpo} bytes en #{fin - inicio} ms; total=#{sumados}")
+
+  inicio = time::monotonic_millis()
+  mut partes = 0
+  j = 0
+  while j < iteraciones
+    parseado = tinta::multipart_parse(forma.content_type(), cuerpo)
+    if parseado.is_ok()
+      partes += int::try_from(parseado.form().len()).value_or(0)
+    j += 1
+  mut fin = time::monotonic_millis()
+  io::println("multipart-parse: #{iteraciones} cuerpos en #{fin - inicio} ms; partes=#{partes}")

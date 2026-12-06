@@ -4,6 +4,65 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 11.B.5c: `multipart/form-data` en `tinta`
+
+- **Parser portable:** `multipart_parse(content_type, cuerpo, MultipartOptions)`
+  implementa el framing de RFC 2046 y las reglas de RFC 7578 (consultados en
+  diciembre de 2026): `Content-Type: multipart/form-data; boundary=...` con
+  valor token o entrecomillado, preámbulo y epílogo ignorados, delimitadores
+  `--boundary` con CRLF y cierre `--boundary--` con o sin CRLF final,
+  cabeceras de parte, `Content-Disposition: form-data; name=...;
+  filename=...`, `Content-Type` (por defecto `text/plain`), cuerpos binarios
+  con NUL/CRLF y nombres duplicados conservados en orden. Un delimitador solo
+  corta la parte si la línea completa es `CRLF--boundary` seguida de CRLF,
+  `--` o transport-padding; una secuencia más larga es contenido.
+  `Content-Transfer-Encoding` solo admite `7bit`, `8bit` y `binary`; otros
+  valores devuelven `unsupported_encoding`. `filename*` (RFC 5987) no se
+  decodifica, como exige RFC 7578.
+- **Resultado tipado:** `MultipartForm` y `MultipartPart` exponen `boundary`,
+  `parts`/`part`, `find`, `all`/`fields`, `field`, `field_bytes`, `name`,
+  `filename`, `has_filename`, `content_type`, `headers`, `body`, `size`,
+  `index` y `text` (UTF-8 estricto). Los errores son `MultipartError` con
+  `kind()`/`kind_name()` estable, `offset()` de byte y `part_index()` 0-based.
+  Se reutilizan códigos existentes (`invalid_request`, `invalid_header_name`,
+  `invalid_header_value`, `header_too_large`, `body_too_large`,
+  `unsupported_encoding`, `invalid_limit`); no se añade ningún diagnóstico
+  nuevo.
+- **Límites:** `MultipartOptions` fija `max_parts` (128), `max_header` (8 KiB),
+  `max_name` (1 KiB), `max_filename` (1 KiB), `max_part` (16 MiB) y
+  `max_total` (64 MiB) por defecto. Superarlos devuelve un error estable con
+  offset y parte; nunca se trunca ni se reserva un búfer sin cota. Las partes
+  anidadas `multipart/mixed` (deprecadas por RFC 7578) se rechazan con
+  `invalid_request`; cada parte de primer nivel debe tener su propio `name`.
+- **Constructor:** `multipart_new()` genera una frontera de 24 bytes aleatorios
+  del sistema con prefijo `pengu-`; `multipart_with_boundary(boundary)` permite
+  una frontera fija para pruebas. `add_field(name, valor)` y
+  `add_file(name, filename, Body)` conservan el orden y validan el nombre y el
+  filename: CR, LF, NUL y controles se rechazan, y comillas/barras invertidas
+  se escapan en la cabecera. `finish()` devuelve `MultipartBody` con
+  `body()`, `content_type()` y `boundary()`; el cuerpo es determinista y
+  termina en `--boundary--\r\n`, listo para `Content-Length`.
+- **Integración:** `multipart_from_request(Request, MultipartOptions)` lee
+  `Content-Type` y el cuerpo de una petición del servidor; `multipart_request`
+  y `multipart_attach` construyen/añaden el formulario a una `Request` con el
+  `Content-Type` correcto y sin tocar el resto de cabeceras. El cliente
+  existente calcula `Content-Length` al enviar. No se modifica el parser HTTP,
+  el pool, redirects, cookies, compresión, proxy, streaming, HTTP/1.1 ni
+  HTTP/2.
+- **JavaScript:** parser, constructor y helpers de `Request` son portables y
+  se ejecutan con `--target js`; no se añade ni se finge transporte nativo. El
+  servidor y el cliente nativo siguen siendo solo C++ y mantienen `E0812`
+  donde ya aplicaba.
+- **Tests y documentación:** `tests/multipart.test.pengu` cubre roundtrip
+  texto/binario/vacío/duplicados, frontera entrecomillada, preámbulo/epílogo,
+  cierre sin CRLF, truncados, cabeceras malformadas, inyección CRLF,
+  codificaciones no soportadas y todos los límites en C++ y JavaScript.
+  `tests/packages/tinta_multipart.test.ts` añade cliente real y peticiones
+  crudas contra `tests/fixtures/multipart_server.pengu`, además de paridad,
+  errores 400 estables y `pengu audit`. Se añaden
+  `examples/multipart.pengu` y `benchmarks/multipart_bench.pengu`, sin cifras
+  inventadas.
+
 ## Fase 11.B.5b: Server-Sent Events en `tinta`
 
 - **Parser y formateador portables:** `SseParser` implementa el flujo

@@ -44,6 +44,16 @@ convención.
 
 - main() -> void
 
+## `benchmarks/multipart_bench.pengu`
+
+### Constantes y estado
+
+- const iteraciones
+
+### Funciones
+
+- main() -> void
+
 ## `benchmarks/pool_bench.pengu`
 
 ### Funciones
@@ -276,6 +286,12 @@ Realm: `tinta_native`.
 - main() -> void
 
 ## `examples/demo.pengu`
+
+### Funciones
+
+- main() -> void
+
+## `examples/multipart.pengu`
 
 ### Funciones
 
@@ -816,6 +832,98 @@ Realm: `tinta`.
 - `enchanting Request` — `with_headers(cabeceras: Headers) -> Request`, `with_body(cuerpo: Body) -> Request`, `method() -> Method`, `url() -> Url`, `headers() -> Headers`, `body() -> Body`, `version() -> string`, `path() -> string`, `query() -> string`
 - `enchanting ResponseResult` — `is_ok() -> bool`, `is_err() -> bool`, `value() -> Response`, `error() -> HttpError`
 - `enchanting Response` — `with_headers(cabeceras: Headers) -> Response`, `with_body(cuerpo: Body) -> Response`, `mut set_trailers(nuevos: Headers) -> void`, `status() -> int`, `headers() -> Headers`, `trailers() -> Headers`, `trailer(nombre: string) -> string?`, `body() -> Body`, `header(nombre: string) -> string?`, `text() -> string?`, `bytes() -> vector<uint8_t>`, `json() -> string?`, `is_ok() -> bool`, `error() -> HttpError?`, `reason() -> string`
+
+## `src/multipart.pengu`
+
+Realm: `tinta`.
+
+### Constantes y estado
+
+- const MULTIPART_DEFAULT_MAX_PARTS
+- const MULTIPART_DEFAULT_MAX_HEADER
+- const MULTIPART_DEFAULT_MAX_NAME
+- const MULTIPART_DEFAULT_MAX_FILENAME
+- const MULTIPART_DEFAULT_MAX_PART
+- const MULTIPART_DEFAULT_MAX_TOTAL
+- const MULTIPART_RANDOM_BYTES
+
+### Funciones
+
+- multipart_options() -> MultipartOptions
+- validate_multipart_options(opciones: MultipartOptions) -> HttpError?
+- mp_error(kind: HttpErrorKind, mensaje: string, offset: int, parte: int) -> MultipartError
+- multipart_boundary(content_type: string) -> MultipartBoundaryResult
+- mp_parse_disposition(valor: string, opciones: MultipartOptions, parte: int, offset: int) -> MultipartDispositionResult
+- mp_parse_part_headers(texto: string, opciones: MultipartOptions, parte: int, offset: int) -> MultipartHeaderResult
+- multipart_parse(content_type: string, cuerpo: vector<uint8_t>, opciones: MultipartOptions = …) -> MultipartParseResult
+- multipart_random_boundary() -> string
+- multipart_new() -> Multipart
+- multipart_with_boundary(boundary: string) -> Multipart
+- multipart_attach(base: Request, form: MultipartBody) -> RequestResult
+- multipart_request(metodo: Method, url: Url, form: MultipartBody) -> RequestResult
+- multipart_from_request(pedido: Request, opciones: MultipartOptions = …) -> MultipartParseResult
+
+### Runes
+
+- `rune MultipartError` — campos: `_kind: HttpErrorKind`, `_message: string`, `_offset: int`, `_part_index: int`; constructor `MultipartError(kind: HttpErrorKind, message: string, offset: int, part_index: int)`
+- `rune MultipartOptions` — campos: `_max_parts: size_t`, `_max_header: size_t`, `_max_name: size_t`, `_max_filename: size_t`, `_max_part: size_t`, `_max_total: size_t`; constructor `MultipartOptions(max_parts: size_t = …, max_header: size_t = …, max_name: size_t = …, max_filename: size_t = …, max_part: size_t = …, max_total: size_t = …)`
+- `rune MultipartPart` — campos: `_name: string`, `_filename: string`, `_has_filename: bool`, `_content_type: string`, `_headers: Headers`, `_body: vector<uint8_t>`, `_index: int`; constructor `MultipartPart(name: string, filename: string, has_filename: bool, content_type: string, headers: Headers, body: vector<uint8_t>, index: int)`
+- `rune MultipartForm` — campos: `_boundary: string`, `_parts: vector<MultipartPart>`; constructor `MultipartForm(boundary: string, parts: vector<MultipartPart>)`
+- `rune MultipartBoundaryResult` — campos: `_boundary: string`, `_error: MultipartError?`; constructor `MultipartBoundaryResult(boundary: string, error: MultipartError?)`
+- `rune MultipartParseResult` — campos: `_form: MultipartForm?`, `_error: MultipartError?`; constructor `MultipartParseResult(form: MultipartForm?, error: MultipartError?)`
+- `rune MultipartHeaderResult` — campos: `_headers: Headers`, `_name: string`, `_filename: string`, `_has_filename: bool`, `_content_type: string`, `_error: MultipartError?`; constructor `MultipartHeaderResult(headers: Headers, name: string, filename: string, has_filename: bool, content_type: string, error: MultipartError?)`
+- `rune MultipartDispositionResult` — campos: `_name: string`, `_filename: string`, `_has_filename: bool`, `_error: MultipartError?`; constructor `MultipartDispositionResult(name: string, filename: string, has_filename: bool, error: MultipartError?)`
+- `rune MultipartEntry` — campos: `_name: string`, `_filename: string`, `_has_filename: bool`, `_content_type: string`, `_body: vector<uint8_t>`; constructor `MultipartEntry(name: string, filename: string, has_filename: bool, content_type: string, body: vector<uint8_t>)`
+- `rune MultipartBody` — campos: `_body: Body`, `_content_type: string`, `_boundary: string`; constructor `MultipartBody(body: Body, content_type: string, boundary: string)`
+- `rune MultipartBodyResult` — campos: `_value: MultipartBody?`, `_error: MultipartError?`; constructor `MultipartBodyResult(value: MultipartBody?, error: MultipartError?)`
+- `rune Multipart` — campos: `_boundary: string`, `_entries: vector<MultipartEntry>`, `_error: MultipartError?`; constructor `Multipart(boundary: string, entries: vector<MultipartEntry>, error: MultipartError?)`
+
+### Métodos (enchantings)
+
+- `enchanting MultipartError` — `kind() -> HttpErrorKind`, `kind_name() -> string`, `message() -> string`, `offset() -> int`, `part_index() -> int`, `to_string() -> string`
+- `enchanting MultipartOptions` — `max_parts() -> size_t`, `max_header_bytes() -> size_t`, `max_name_bytes() -> size_t`, `max_filename_bytes() -> size_t`, `max_part_bytes() -> size_t`, `max_total_bytes() -> size_t`, `with_max_parts(n: size_t) -> MultipartOptions`, `with_max_header(bytes: size_t) -> MultipartOptions`, `with_max_name(bytes: size_t) -> MultipartOptions`, `with_max_filename(bytes: size_t) -> MultipartOptions`, `with_max_part(bytes: size_t) -> MultipartOptions`, `with_max_total(bytes: size_t) -> MultipartOptions`
+- `enchanting MultipartPart` — `name() -> string`, `filename() -> string`, `has_filename() -> bool`, `content_type() -> string`, `headers() -> Headers`, `body() -> vector<uint8_t>`, `index() -> int`, `size() -> size_t`, `text() -> string?`
+- `enchanting MultipartForm` — `boundary() -> string`, `parts() -> vector<MultipartPart>`, `len() -> size_t`, `is_empty() -> bool`, `part(indice: int) -> MultipartPart?`, `find(nombre: string) -> MultipartPart?`, `all(nombre: string) -> vector<MultipartPart>`, `fields(nombre: string) -> vector<MultipartPart>`, `field(nombre: string) -> string?`, `field_bytes(nombre: string) -> vector<uint8_t>?`
+- `enchanting MultipartBoundaryResult` — `is_ok() -> bool`, `is_err() -> bool`, `boundary() -> string`, `error() -> MultipartError`
+- `enchanting MultipartParseResult` — `is_ok() -> bool`, `is_err() -> bool`, `form() -> MultipartForm`, `value() -> MultipartForm`, `error() -> MultipartError`
+- `enchanting MultipartHeaderResult` — `headers() -> Headers`, `name() -> string`, `filename() -> string`, `has_filename() -> bool`, `content_type() -> string`, `error() -> MultipartError?`
+- `enchanting MultipartDispositionResult` — `name() -> string`, `filename() -> string`, `has_filename() -> bool`, `error() -> MultipartError?`
+- `enchanting MultipartEntry` — `name() -> string`, `filename() -> string`, `has_filename() -> bool`, `content_type() -> string`, `body() -> vector<uint8_t>`
+- `enchanting MultipartBody` — `body() -> Body`, `content_type() -> string`, `boundary() -> string`, `len() -> size_t`
+- `enchanting MultipartBodyResult` — `is_ok() -> bool`, `is_err() -> bool`, `value() -> MultipartBody`, `error() -> MultipartError`
+- `enchanting Multipart` — `boundary() -> string`, `len() -> size_t`, `error() -> MultipartError?`, `mut _param_error(texto: string, campo: string, parte: int) -> MultipartError?`, `mut add_field(nombre: string, valor: string) -> MultipartError?`, `mut add_file(nombre: string, filename: string, contenido: Body) -> MultipartError?`, `finish() -> MultipartBodyResult`
+
+## `src/multipart_support.pengu`
+
+Realm: `tinta`.
+
+### Constantes y estado
+
+- const MULTIPART_MAX_BOUNDARY_BYTES
+- const MULTIPART_BUILDER_MAX_PARAM
+
+### Funciones
+
+- mp_text_bytes(texto: string) -> vector<uint8_t>
+- mp_bytes_text(datos: vector<uint8_t>) -> string?
+- mp_byte_to_uint8(datos: vector<byte>) -> vector<uint8_t>
+- mp_uint8_to_byte(datos: vector<uint8_t>) -> vector<byte>
+- mp_slice_bytes(datos: vector<uint8_t>, inicio: int, cantidad: int) -> vector<uint8_t>
+- mp_append_bytes(destino: vector<uint8_t>, origen: vector<uint8_t>) -> vector<uint8_t>
+- mp_append_text(destino: vector<uint8_t>, texto: string) -> vector<uint8_t>
+- mp_match_at(datos: vector<uint8_t>, inicio: int, aguja: vector<uint8_t>) -> bool
+- mp_find_bytes(datos: vector<uint8_t>, aguja: vector<uint8_t>, desde: int) -> int
+- mp_is_boundary_char(caracter: char) -> bool
+- mp_valid_boundary(texto: string) -> bool
+- mp_parameter_safe(texto: string) -> bool
+- mp_escape_quoted(texto: string) -> string?
+- mp_hex_digit(valor: int) -> string
+- mp_hex_bytes(datos: vector<uint8_t>) -> string
+- mp_boundary_suffix(datos: vector<uint8_t>, inicio: int) -> int
+- mp_find_crlf_boundary(datos: vector<uint8_t>, boundary: vector<uint8_t>, desde: int) -> int
+- mp_find_first_boundary(datos: vector<uint8_t>, boundary: vector<uint8_t>) -> int
+- mp_is_crlf(datos: vector<uint8_t>, inicio: int) -> bool
+- multipart_content_type(boundary: string) -> string
 
 ## `src/native_ops.pengu`
 
@@ -1700,6 +1808,15 @@ Realm: `tinta`.
 
 - `enchanting DecompressedResult` — `is_ok() -> bool`, `is_err() -> bool`, `value() -> vector<uint8_t>`, `error() -> HttpError`
 
+## `tests/fixtures/multipart_server.pengu`
+
+### Funciones
+
+- sumario(form: tinta::MultipartForm) -> string
+- respuesta_texto(estado: int, texto: string) -> tinta::Response
+- atender(pedido: tinta::Request) -> tinta::Response
+- main() -> void
+
 ## `tests/fixtures/serve_h2.pengu`
 
 ### Funciones
@@ -1769,6 +1886,12 @@ Realm: `tinta`.
 - base_de(puerto: int) -> string
 - https_de(puerto: int) -> string
 - stream_text(mut stream: tinta::ResponseStream, maximo: int) -> string
+- main() -> void
+
+## `tests/multipart_integration.pengu`
+
+### Funciones
+
 - main() -> void
 
 ## `tests/proxy_connect_integration.pengu`

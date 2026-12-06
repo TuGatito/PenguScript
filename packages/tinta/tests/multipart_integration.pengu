@@ -1,0 +1,57 @@
+invoke "std/int"
+invoke "std/io"
+invoke "std/os"
+invoke "std/string"
+invoke "std/test"
+invoke "std/vector"
+invoke "../src/cpp"
+
+-- Cliente de integración de `multipart/form-data` (F11.B.5c). Se ejecuta
+-- contra `tests/fixtures/multipart_server.pengu`:
+--   <bin> <puerto>
+-- Construye un formulario con campos vacíos, duplicados, texto y binario, lo
+-- envía por el cliente HTTP/1.1 nativo y comprueba el resumen que devuelve el
+-- servidor tras `multipart_from_request`.
+
+main = -> void
+  argumentos = os::args()
+  if argumentos.size() < 2
+    test::is_true( false, "falta el puerto del servidor multipart")
+    return
+  puerto = argumentos[1].to_int().value_or(0)
+  test::is_true(puerto > 0, "el puerto debe ser válido")
+  base = "http://127.0.0.1:#{puerto}"
+
+  mut formulario = tinta::multipart_with_boundary("pengu-integration-boundary")
+  test::is_none(formulario.add_field("nombre", "Ana"))
+  test::is_none(formulario.add_field("vacio", ""))
+  test::is_none(formulario.add_field("dup", "uno"))
+  test::is_none(formulario.add_field("dup", "dos"))
+  test::is_none(formulario.add_file("archivo", "datos.bin", tinta::bytes_body(vector<uint8_t>[uint8_t::try_from(0).value(), uint8_t::try_from(13).value(), uint8_t::try_from(10).value(), uint8_t::try_from(255).value(), uint8_t::try_from(65).value()])))
+  test::is_none(formulario.add_file("texto", "nota.txt", tinta::text_body("hola")))
+  listo = formulario.finish()
+  test::is_true(listo.is_ok())
+  if listo.is_err()
+    return
+  form = listo.value()
+  url = tinta::url_parse("#{base}/form").value()
+  peticion = tinta::multipart_request(tinta::Method::Post, url, form)
+  test::is_true(peticion.is_ok())
+  if peticion.is_err()
+    return
+  test::equal<string>(peticion.value().headers().get("content-type").value_or(""), form.content_type())
+  cliente = tinta::client().with_timeout(10000)
+  respuesta = cliente.send(peticion.value())
+  test::is_true(respuesta.is_ok())
+  if respuesta.is_err()
+    return
+  test::equal<int>(respuesta.value().status(), 200)
+  texto = respuesta.value().text().value_or("")
+  test::is_true(texto.contains("parts=6"), texto)
+  test::is_true(texto.contains("field name=nombre value=Ana"), texto)
+  test::is_true(texto.contains("field name=vacio value=\n"), texto)
+  test::is_true(texto.contains("field name=dup value=uno"), texto)
+  test::is_true(texto.contains("field name=dup value=dos"), texto)
+  test::is_true(texto.contains("file name=archivo filename=datos.bin size=5 type=application/octet-stream"), texto)
+  test::is_true(texto.contains("file name=texto filename=nota.txt size=4 type=text/plain"), texto)
+  io::println("multipart_ok")

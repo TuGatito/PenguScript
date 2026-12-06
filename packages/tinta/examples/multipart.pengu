@@ -1,0 +1,32 @@
+invoke "std/int"
+invoke "std/io"
+invoke "std/string"
+invoke "std/vector"
+invoke "../src/tinta"
+
+-- Ejemplo portable de `multipart/form-data` (F11.B.5c). Construye un
+-- formulario, lo serializa, lo vuelve a parsear y muestra el resumen. No abre
+-- red: el mismo programa funciona con C++ y con `--target js`.
+
+main = -> void
+  mut formulario = tinta::multipart_with_boundary("pengu-demo-boundary")
+  ignorado = formulario.add_field("nombre", "Ana")
+  ignorado_vacio = formulario.add_field("nota", "")
+  ignorado_archivo = formulario.add_file("datos", "datos.bin", tinta::bytes_body(vector<uint8_t>[uint8_t::try_from(0).value(), uint8_t::try_from(13).value(), uint8_t::try_from(10).value(), uint8_t::try_from(255).value()]))
+  listo = formulario.finish()
+  if listo.is_err()
+    io::println("error=#{listo.error().kind_name()}")
+    return
+  forma = listo.value()
+  datos = tinta::body_as_bytes(forma.body()).value_or(vector<uint8_t>[])
+  io::println("content-type=#{forma.content_type()}")
+  io::println("bytes=#{#datos}")
+  parseado = tinta::multipart_parse(forma.content_type(), datos)
+  if parseado.is_err()
+    io::println("parse-error=#{parseado.error().to_string()}")
+    return
+  for parte in parseado.form().parts()
+    if parte.has_filename()
+      io::println("file=#{parte.name()} filename=#{parte.filename()} size=#{parte.size()} tipo=#{parte.content_type()}")
+    else
+      io::println("field=#{parte.name()} valor=#{parte.text().value_or("")}")
