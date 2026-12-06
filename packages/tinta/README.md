@@ -9,7 +9,7 @@ HTTP en **PenguScript**. `tinta` es una sola librería con dos capas explícitas
   TLS, zlib, llhttp y nghttp2 POSIX, y servidor HTTP/1.1 básico sobre un shim
   POSIX propio. Solo C++.
 
-Este corte es **F11.B.4a**. Implementa HTTP/1.1 en claro, TLS cliente, un
+Este corte es **F11.B.4b**. Implementa HTTP/1.1 en claro, TLS cliente, un
 servidor HTTP/1.1 con acceptor `poll`, pool acotado de workers de transporte,
 handler serializado, keep-alive, HTTP/1.0 mínimo, `Connection: close`, timeout
 idle, límite de peticiones por conexión, chunked de entrada/salida con
@@ -27,12 +27,16 @@ valor), y el cuerpo/chunked conserva el decodificador probado. F11.B.4a añade
 un cliente **HTTP/2 de un solo stream** sobre **nghttp2 1.71.0** (MIT),
 vendorizado en `third_party/nghttp2`, con ALPN `h2`, fallback opcional a
 HTTP/1.1 y h2c de conocimiento previo; HTTP/1.1 sigue siendo el protocolo por
-defecto y activar HTTP/2 es explícito. No hay TLS contra el proxy (`Https`),
-autenticación de proxy, servidor TLS, servidor HTTP/2, multiplexación HTTP/2,
-HTTP/3, streaming de petición, cookies globales, pool global, compresión de
-servidor ni compresión de peticiones. El cliente JavaScript con
-`fetch`/`Promise` llega en un corte posterior; las APIs de servidor,
-`open_stream` nativo y HTTP/2 nativo no existen en JavaScript (`E0812`).
+defecto y activar HTTP/2 es explícito. F11.B.4b añade **TLS servidor** sobre
+OpenSSL 3 al acceptor y a los workers: cadena de certificados PEM, clave
+privada PEM, mTLS con CA de cliente explícita, TLS 1.2/1.3, timeout de
+handshake y ALPN `http/1.1`; un handshake fallido cierra la conexión con un
+error estable sin tumbar el servidor. No hay TLS contra el proxy (`Https`),
+autenticación de proxy, servidor HTTP/2, multiplexación HTTP/2, HTTP/3,
+streaming de petición, cookies globales, pool global, compresión de servidor
+ni compresión de peticiones. El cliente JavaScript con `fetch`/`Promise` llega
+en un corte posterior; las APIs de servidor, `open_stream` nativo y HTTP/2
+nativo no existen en JavaScript (`E0812`).
 
 ## Problema
 
@@ -394,6 +398,63 @@ Para routing, `umbral` añade `umbral::serve_router(server, router, max_requests
 Usa `Router::dispatch_wire`, que conserva el cuerpo de un HEAD sobre GET para
 calcular `Content-Length`; el servidor omite el cuerpo al serializar.
 
+### Servidor TLS (F11.B.4b)
+
+`ServerTlsOptions` añade TLS servidor al acceptor y a los workers existentes.
+El certificado y la clave se pasan como **contenido PEM**, no como rutas; una
+aplicación puede leerlos con `std/fs`. La lista ALPN por defecto es
+`http/1.1`; en este corte el servidor HTTP/2 no existe, así que pedir `h2` es
+un `invalid_alpn` explícito en vez de negociar un protocolo que no se habla.
+No hay modo inseguro ni forma de desactivar la verificación.
+
+```pengu
+invoke "std/fs"
+invoke "std/io"
+invoke "std/os"
+invoke "tinta/cpp"
+
+leer = (ruta: string) -> string
+  fs::read_to_string(ruta).value_or("")
+
+atender = (pedido: tinta::Request) -> tinta::Response
+  base = tinta::response_new(200).value()
+  base.with_body(tinta::text_body("ruta=#{pedido.path()} tls=1"))
+
+main = -> void
+  argumentos = os::args()
+  cert = leer(argumentos[1])
+  clave = leer(argumentos[2])
+  tls = tinta::server_tls(cert, clave).with_min_version(tinta::TlsVersion::Tls12).with_handshake_timeout(5000)
+  config = tinta::server_config().with_port(8443).with_tls(tls)
+  mut servidor = tinta::server(config)
+  fallo = servidor.bind()
+  if fallo.is_some()
+    io::println("bind_error=#{fallo.value().kind().name()}")
+    return
+  io::println("tls=1 puerto=#{servidor.local_port()}")
+  io::flush()
+  error = servidor.serve_until(atender, 0)
+  if error.is_some()
+    io::println("serve_error=#{error.value().kind().name()}")
+  cierre = servidor.shutdown(1000)
+  io::println("atendidas=#{servidor.served_requests()} forzadas=#{cierre.forced()}")
+```
+
+`server_tls(cert_pem, key_pem)` crea la configuración sin mTLS;
+`server_tls_mutual(cert_pem, key_pem, client_ca_pem)` exige un certificado de
+cliente firmado por esa CA. `with_client_ca`, `with_alpn`, `with_min_version`,
+`with_max_version` y `with_handshake_timeout` devuelven una copia. El
+handshake se hace en el worker con el timeout configurado: un cliente en claro,
+una CA/hostname incorrectos, un certificado de cliente ausente o un ALPN sin
+acuerdo cierran solo esa conexión con `tls_handshake_failed`,
+`tls_client_auth_failed`, `invalid_alpn` o `timeout`. El acceptor, el resto de
+conexiones, el keep-alive, `max_connections`, el drenaje y SIGTERM/SIGINT
+siguen funcionando.
+
+`Server.tls()`/`Server.is_tls()` y `ServerConfig.tls()` permiten consultar la
+configuración. El modo secuencial `accept_request` también hace el handshake y
+devuelve el error estable en lugar de entregar una `Request` inventada.
+
 En el monorepo, el ejemplo equivalente usa
 `invoke "../src/cpp"` desde `packages/tinta/examples/client.pengu` y
 `packages/tinta/examples/server.pengu`:
@@ -408,11 +469,13 @@ pengu run examples/client_proxy.pengu -- http://127.0.0.1:8080 http://127.0.0.1:
 pengu run examples/server.pengu -- 8080 8
 pengu run examples/server.pengu -- 0 8          # puerto efímero impreso
 pengu run examples/server_serve.pengu -- 0 0 4 # acceptor + workers, SIGTERM
+pengu run examples/server_tls.pengu -- ruta/a/cert.pem ruta/a/key.pem - 8443
 pengu run benchmarks/client_bench.pengu -- http://127.0.0.1:8080 100
 pengu run benchmarks/pool_bench.pengu -- http://127.0.0.1:8080 100
 pengu run benchmarks/stream_bench.pengu -- http://127.0.0.1:8080 100
 pengu run benchmarks/server_bench.pengu -- 0 500
 pengu run benchmarks/server_loop_bench.pengu -- 0 500 4
+pengu run benchmarks/server_tls_bench.pengu -- cert.pem key.pem - 0 500 4
 pengu run benchmarks/tls_bench.pengu -- https://localhost:8443 ruta/a/ca.pem 25
 pengu run benchmarks/http2_bench.pengu -- https://localhost:8443 ruta/a/ca.pem 100
 ```
@@ -477,9 +540,12 @@ de F11.B en
   `Https`, es decir TLS contra el proxy), `http2_unsupported` (HTTP/2 a través
   de proxy, `open_stream`, esquema incompatible o capacidad no implementada),
   `http2_goaway` (el servidor cerró la conexión con GOAWAY antes de completar
-  la respuesta) y `http2_stream_reset` (RST_STREAM o `REFUSED_STREAM`).
+  la respuesta), `http2_stream_reset` (RST_STREAM o `REFUSED_STREAM`),
+  `tls_certificate_invalid` (certificado o clave PEM del servidor inválidos) y
+  `tls_client_auth_failed` (certificado de cliente ausente o no confiable).
   `tls_unsupported` se usa también cuando el servidor recibe un ClientHello
-  TLS.
+  TLS en su listener en claro o cuando se pide un handshake en una conexión sin
+  TLS configurado.
 
 ### Cliente
 
@@ -562,12 +628,23 @@ de F11.B en
   `drain_timeout_ms()` consultan la configuración; `with_host`, `with_port`,
   `with_backlog`, `with_timeout`, `with_max_header`, `with_max_body`,
   `with_keep_alive`, `with_idle_timeout`, `with_max_requests`, `with_workers`,
-  `with_max_connections` y `with_drain_timeout` devuelven una copia.
-  `port = 0` pide un puerto efímero.
+  `with_max_connections`, `with_drain_timeout` y `with_tls` devuelven una
+  copia. `port = 0` pide un puerto efímero.
+- `ServerTlsOptions`: `server_tls(cert_pem, key_pem)`,
+  `server_tls_mutual(cert_pem, key_pem, client_ca_pem)`, `certificate_pem()`,
+  `private_key_pem()`, `client_ca_pem()`, `alpn()`, `min_version()`,
+  `max_version()`, `handshake_timeout_ms()`, `with_client_ca`, `with_alpn`,
+  `with_min_version`, `with_max_version` y `with_handshake_timeout`.
+  `TlsVersion` tiene `Tls12` y `Tls13`. `validate_server_tls_options` devuelve
+  `tls_certificate_invalid`, `invalid_alpn`, `invalid_timeout` o
+  `invalid_limit` para una configuración imposible. La lista ALPN solo admite
+  `http/1.1`; `h2` es un error explícito.
 - `server(config) -> Server`; `bind() -> HttpError?`, `local_port() -> int`,
-  `is_bound()`, `is_closed()`, `last_error()` y `requests_on_connection()`. El
-  bind valida host, puerto, backlog, timeout, timeout idle y límites antes de
-  abrir el socket; un puerto ocupado devuelve `address_in_use`.
+  `is_bound()`, `is_closed()`, `is_tls()`, `last_error()` y
+  `requests_on_connection()`. El bind valida host, puerto, backlog, timeout,
+  timeout idle, límites y TLS antes de abrir el socket; un puerto ocupado
+  devuelve `address_in_use` y un certificado/clave PEM inválidos devuelven
+  `tls_certificate_invalid`.
 - `accept_request(timeout_ms) -> ServerAcceptResult` con `is_ok()`,
   `is_timed_out()`, `is_disconnected()`, `is_err()`, `value() -> Request` y
   `error()`. Un error de parseo deja la conexión pendiente para responder; un
@@ -635,9 +712,11 @@ de F11.B en
   cuerpo descomprimido; gzip verifica CRC e ISIZE y un flujo truncado o
   corrupto es `invalid_response`. Tras decodificar se eliminan
   `Content-Encoding` y `Content-Length`. `HEAD`, 204 y 304 no se decodifican.
-- TLS usa OpenSSL 3, exige TLS 1.2 o 1.3, envía SNI para nombres DNS y siempre
-  verifica la cadena y el nombre (IP contra los SAN de IP). No hay mTLS ni
-  revocación OCSP/CRL en este corte.
+- El cliente TLS usa OpenSSL 3, exige TLS 1.2 o 1.3, envía SNI para nombres
+  DNS y siempre verifica la cadena y el nombre (IP contra los SAN de IP). El
+  cliente no presenta certificado propio: mTLS de cliente (identidad) y
+  revocación OCSP/CRL quedan fuera de este corte. El servidor sí puede exigir
+  certificado de cliente con una CA explícita.
 
 En el servidor:
 
@@ -659,9 +738,12 @@ En el servidor:
 - Un chunk HTTP/1.0 es `chunked_unsupported`; un método desconocido es
   `unsupported_method`; una petición malformada es `invalid_request`. El
   handler decide el estado con `server_error_response(error)`.
-- El servidor no ofrece TLS: un ClientHello TLS se detecta y devuelve
-  `tls_unsupported` con estado 400. No hay servidor TLS, redirects de servidor,
-  cookies de servidor, proxy, compresión ni streaming.
+- Con TLS servidor, el handshake ocurre antes de parsear. Un cliente en claro
+  contra el puerto TLS, una CA/hostname incorrectos, un certificado de cliente
+  ausente o un ALPN sin acuerdo cierran solo esa conexión; el resto del
+  servidor sigue. En un listener en claro, un ClientHello TLS se detecta como
+  antes y devuelve `tls_unsupported` con estado 400. No hay servidor HTTP/2,
+  redirects de servidor, cookies de servidor, proxy, compresión ni streaming.
 
 ## Frontera nativa
 
@@ -675,7 +757,9 @@ buffers hexadecimales. El shim `native/src/tinta_http.c` envuelve llhttp 9.5.0
 para parsear la línea inicial y las cabeceras de peticiones y respuestas; el
 cuerpo, el chunked y el framing siguen en PenguScript en este corte. El shim
 `native/src/tinta_server.c` usa `getaddrinfo`/`bind`/`listen`/`accept`, con
-`poll` para el timeout de accept, y solo transporta bytes. Los handles son
+`poll` para el timeout de accept, y solo transporta bytes; desde F11.B.4b
+también crea el `SSL_CTX` de servidor, hace `SSL_accept` no bloqueante y usa
+`SSL_read`/`SSL_write` sobre el mismo handle. Los handles son
 opacos y se validan en una tabla con generación; un handle inventado devuelve
 `closed` y no se desreferencia.
 
@@ -694,8 +778,8 @@ opacos y se validan en una tabla con generación; un handle inventado devuelve
   `licenses/llhttp.txt` conservan la atribución de cada upstream.
 - El servidor usa llhttp para la línea de petición y las cabeceras. El shim
   añade un acceptor `poll`, colas acotadas con `pthread_mutex`/`cond`, un pool
-  acotado de workers de transporte y cierre forzado que despierta lecturas con
-  `shutdown`. No añade TLS servidor, libuv ni un reactor no bloqueante
+  acotado de workers de transporte, TLS servidor OpenSSL 3 y cierre forzado que
+  despierta lecturas con `shutdown`. No añade libuv ni un reactor no bloqueante
   completo. El handler se ejecuta serializado en el hilo de `serve`. Una
   instancia puede aceptar varias conexiones, pero un cuerpo lento o una
   conexión idle puede ocupar un worker hasta su timeout.
@@ -740,9 +824,14 @@ librería criptográfica o fingir que `sello-tls` aplica plazos que no tiene.
 - Los redirects se limitan a 20 saltos como máximo (`follow(n)`, por defecto
   10). Una política fuera de 1..20 es `invalid_limit`; un bucle o el límite
   agotado es `too_many_redirects`. Cada salto abre una conexión nueva.
+- TLS servidor exige certificado y clave PEM válidos; no hay modo inseguro.
+  El rango por defecto es TLS 1.2..TLS 1.3 y el timeout de handshake es
+  explícito. Solo se anuncia ALPN `http/1.1`; `h2` es `invalid_alpn`. mTLS de
+  servidor exige una CA de cliente; el cliente de `tinta` todavía no presenta
+  certificado propio.
 - No hay streaming de petición, backpressure, servidor HTTP/2, multiplexación
-  HTTP/2, HTTP/3, WebSocket, SSE, multipart, proxy, mTLS, TLS servidor,
-  compresión de servidor, compresión de peticiones ni pool de workers. El streaming de respuesta es bloqueante y
+  HTTP/2, HTTP/3, WebSocket, SSE, multipart, proxy de servidor, TLS contra el
+  proxy, compresión de servidor, compresión de peticiones ni pool de workers. El streaming de respuesta es bloqueante y
   explícito: `read(max_bytes)` no devuelve `WouldBlock`; el hilo espera al
   socket hasta el timeout o hasta que haya bytes. Las cookies solo existen en
   `CookieJar`/`ClientSession`; no hay jar global ni persistencia en disco. No se
@@ -768,14 +857,25 @@ pengu run examples/client_stream.pengu -- http://127.0.0.1:8080
 pengu run examples/client_http2.pengu -- https://localhost:8443 ruta/a/ca.pem
 pengu run examples/server.pengu -- 8080 8
 pengu run examples/server.pengu -- 0 8
+pengu run examples/server_serve.pengu -- 0 0 4
+pengu run examples/server_tls.pengu -- ruta/a/cert.pem ruta/a/key.pem - 8443
 pengu run benchmarks/bench.pengu
 pengu run benchmarks/client_bench.pengu -- http://127.0.0.1:8080 100
 pengu run benchmarks/pool_bench.pengu -- http://127.0.0.1:8080 100
 pengu run benchmarks/stream_bench.pengu -- http://127.0.0.1:8080 100
+pengu run benchmarks/server_tls_bench.pengu -- cert.pem key.pem - 0 500 4
 pengu run benchmarks/tls_bench.pengu -- https://localhost:8443 ruta/a/ca.pem 25
 pengu run benchmarks/http2_bench.pengu -- https://localhost:8443 ruta/a/ca.pem 100
 pengu audit
 ```
+
+`tests/packages/tinta_server_tls.test.ts` compila el shim con
+`-Wall -Wextra -Werror` y levanta el servidor TLS real de
+`tests/fixtures/serve_tls.pengu` con los certificados de
+`tests/fixtures/tls/`. Cubre CA correcta, CA incorrecta, hostname distinto,
+cliente en claro contra el puerto TLS, timeout de handshake, mTLS aceptado y
+rechazado, keep-alive TLS, cuerpo grande, SIGTERM con drenaje, cliente nativo
+de `tinta`, bindgen y `pengu audit`. No hay servidor HTTP/2 en este corte.
 
 `tests/packages/tinta_http2.test.ts` levanta un servidor HTTP/2 sobre TLS con
 ALPN `h2`, un servidor h2c y un servidor TLS que solo habla HTTP/1.1. Cubre

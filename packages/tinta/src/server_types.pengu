@@ -1,14 +1,16 @@
 realm tinta
 
--- Tipos del servidor HTTP/1.1 de `tinta` (F11.B.1.2c/B.1.2d).
+-- Tipos del servidor HTTP/1.1 de `tinta` (F11.B.1.2c/B.1.2d/B.4b).
 --
 -- `ServerConfig` es configuración explícita; `Server` vive en `server.pengu`.
 -- Los resultados no lanzan excepciones: un timeout de `accept`, una conexión
 -- que se cierra, un error de parseo o un fallo de transporte se distinguen sin
--- inventar un `Request`.
+-- inventar un `Request`. F11.B.4b añade `ServerTlsOptions` y `TlsVersion` para
+-- el TLS servidor sobre OpenSSL 3.
 
 invoke "std/assert"
 invoke "std/int"
+invoke "std/string"
 invoke "./tinta"
 
 const SERVER_DEFAULT_HOST = "127.0.0.1"
@@ -22,6 +24,113 @@ const SERVER_DEFAULT_MAX_REQUESTS = 100
 const SERVER_DEFAULT_WORKERS = 4
 const SERVER_DEFAULT_MAX_CONNECTIONS = 1024
 const SERVER_DEFAULT_DRAIN_TIMEOUT_MS = 10000
+const SERVER_DEFAULT_TLS_HANDSHAKE_TIMEOUT_MS = 10000
+const SERVER_TLS_DEFAULT_ALPN = "http/1.1"
+
+-- Versión TLS de servidor. El rango por defecto es TLS 1.2..TLS 1.3; no
+-- existe una opción para bajar de TLS 1.2 ni para desactivar la verificación.
+omen TlsVersion
+  Tls12
+  Tls13
+
+enchanting TlsVersion
+  name = -> string
+    match @
+      when Tls12 then "tls1.2"
+      when Tls13 then "tls1.3"
+
+  -- Código estable que cruza la frontera nativa.
+  code = -> int
+    match @
+      when Tls12 then 1
+      when Tls13 then 2
+
+-- Configuración TLS del servidor (F11.B.4b).
+--
+-- `certificate_pem` es la cadena de certificados en PEM (hoja primero) y
+-- `private_key_pem` la clave privada PEM sin contraseña. `client_ca_pem` vacío
+-- desactiva mTLS; si no está vacío, el handshake exige un certificado de
+-- cliente firmado por esa CA. `alpn` solo admite `http/1.1` en B.4b porque el
+-- servidor HTTP/2 no está implementado. No hay modo inseguro.
+rune ServerTlsOptions
+  _certificate_pem: string
+  _private_key_pem: string
+  _client_ca_pem: string
+  _alpn: string
+  _min_version: TlsVersion
+  _max_version: TlsVersion
+  _handshake_timeout_ms: int
+
+  constructor(certificate_pem: string, private_key_pem: string, client_ca_pem: string = "", alpn: string = "http/1.1", min_version: TlsVersion = TlsVersion::Tls12, max_version: TlsVersion = TlsVersion::Tls13, handshake_timeout_ms: int = 10000)
+    @_certificate_pem = certificate_pem
+    @_private_key_pem = private_key_pem
+    @_client_ca_pem = client_ca_pem
+    @_alpn = alpn
+    @_min_version = min_version
+    @_max_version = max_version
+    @_handshake_timeout_ms = handshake_timeout_ms
+
+enchanting ServerTlsOptions
+  certificate_pem = -> string
+    @_certificate_pem
+
+  private_key_pem = -> string
+    @_private_key_pem
+
+  client_ca_pem = -> string
+    @_client_ca_pem
+
+  alpn = -> string
+    @_alpn
+
+  min_version = -> TlsVersion
+    @_min_version
+
+  max_version = -> TlsVersion
+    @_max_version
+
+  handshake_timeout_ms = -> int
+    @_handshake_timeout_ms
+
+  with_client_ca = (pem: string) -> ServerTlsOptions
+    ServerTlsOptions(@_certificate_pem, @_private_key_pem, pem, @_alpn, @_min_version, @_max_version, @_handshake_timeout_ms)
+
+  with_alpn = (protocolos: string) -> ServerTlsOptions
+    ServerTlsOptions(@_certificate_pem, @_private_key_pem, @_client_ca_pem, protocolos, @_min_version, @_max_version, @_handshake_timeout_ms)
+
+  with_min_version = (version: TlsVersion) -> ServerTlsOptions
+    ServerTlsOptions(@_certificate_pem, @_private_key_pem, @_client_ca_pem, @_alpn, version, @_max_version, @_handshake_timeout_ms)
+
+  with_max_version = (version: TlsVersion) -> ServerTlsOptions
+    ServerTlsOptions(@_certificate_pem, @_private_key_pem, @_client_ca_pem, @_alpn, @_min_version, version, @_handshake_timeout_ms)
+
+  with_handshake_timeout = (timeout_ms: int) -> ServerTlsOptions
+    ServerTlsOptions(@_certificate_pem, @_private_key_pem, @_client_ca_pem, @_alpn, @_min_version, @_max_version, timeout_ms)
+
+-- TLS servidor con certificado y clave; sin mTLS.
+server_tls = (certificate_pem: string, private_key_pem: string) -> ServerTlsOptions
+  ServerTlsOptions(certificate_pem, private_key_pem, "", SERVER_TLS_DEFAULT_ALPN, TlsVersion::Tls12, TlsVersion::Tls13, SERVER_DEFAULT_TLS_HANDSHAKE_TIMEOUT_MS)
+
+-- TLS servidor con autenticación de cliente obligatoria.
+server_tls_mutual = (certificate_pem: string, private_key_pem: string, client_ca_pem: string) -> ServerTlsOptions
+  ServerTlsOptions(certificate_pem, private_key_pem, client_ca_pem, SERVER_TLS_DEFAULT_ALPN, TlsVersion::Tls12, TlsVersion::Tls13, SERVER_DEFAULT_TLS_HANDSHAKE_TIMEOUT_MS)
+
+validate_server_tls_options = (opciones: ServerTlsOptions) -> HttpError?
+  if opciones.certificate_pem().is_empty()
+    return HttpError(HttpErrorKind::TlsCertificateInvalid, "el certificado PEM del servidor está vacío", "")
+  if opciones.private_key_pem().is_empty()
+    return HttpError(HttpErrorKind::TlsCertificateInvalid, "la clave privada PEM del servidor está vacía", "")
+  if opciones.min_version().code() > opciones.max_version().code()
+    return HttpError(HttpErrorKind::InvalidLimit, "la versión TLS mínima no puede ser mayor que la máxima", "#{opciones.min_version().name()} > #{opciones.max_version().name()}")
+  if opciones.handshake_timeout_ms() <= 0 or opciones.handshake_timeout_ms() > 600000
+    return HttpError(HttpErrorKind::InvalidTimeout, "el timeout de handshake TLS debe estar entre 1 y 600000 ms", "#{opciones.handshake_timeout_ms()}")
+  protocolos = opciones.alpn().split(",")
+  if #protocolos == 0 or opciones.alpn().is_empty()
+    return HttpError(HttpErrorKind::InvalidAlpn, "la lista ALPN del servidor no puede estar vacía", "")
+  for protocolo in protocolos
+    if protocolo.trim() != "http/1.1"
+      return HttpError(HttpErrorKind::InvalidAlpn, "el servidor de tinta B.4b solo habla http/1.1 por ALPN; HTTP/2 servidor no está implementado", protocolo)
+  none
 
 rune ServerConfig
   _host: string
@@ -36,8 +145,9 @@ rune ServerConfig
   _workers: int
   _max_connections: int
   _drain_timeout_ms: int
+  _tls: ServerTlsOptions?
 
-  constructor(servidor: string = "127.0.0.1", port: int = 8080, backlog: int = 128, timeout_ms: int = 30000, max_header: size_t = size_t::from(65536), max_body: size_t = size_t::from(16777216), keep_alive: bool = true, idle_timeout_ms: int = 60000, max_requests: int = 100, workers: int = 4, max_connections: int = 1024, drain_timeout_ms: int = 10000)
+  constructor(servidor: string = "127.0.0.1", port: int = 8080, backlog: int = 128, timeout_ms: int = 30000, max_header: size_t = size_t::from(65536), max_body: size_t = size_t::from(16777216), keep_alive: bool = true, idle_timeout_ms: int = 60000, max_requests: int = 100, workers: int = 4, max_connections: int = 1024, drain_timeout_ms: int = 10000, tls: ServerTlsOptions? = none)
     @_host = servidor
     @_port = port
     @_backlog = backlog
@@ -50,6 +160,7 @@ rune ServerConfig
     @_workers = workers
     @_max_connections = max_connections
     @_drain_timeout_ms = drain_timeout_ms
+    @_tls = tls
 
 enchanting ServerConfig
   host_name = -> string
@@ -94,47 +205,56 @@ enchanting ServerConfig
   drain_timeout_ms = -> int
     @_drain_timeout_ms
 
+  -- Configuración TLS servidor, o `none` si el listener es en claro.
+  tls = -> ServerTlsOptions?
+    @_tls
+
   with_host = (servidor: string) -> ServerConfig
-    ServerConfig(servidor, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests, @_workers, @_max_connections, @_drain_timeout_ms)
+    ServerConfig(servidor, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests, @_workers, @_max_connections, @_drain_timeout_ms, @_tls)
 
   with_port = (port: int) -> ServerConfig
-    ServerConfig(@_host, port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests, @_workers, @_max_connections, @_drain_timeout_ms)
+    ServerConfig(@_host, port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests, @_workers, @_max_connections, @_drain_timeout_ms, @_tls)
 
   with_backlog = (backlog: int) -> ServerConfig
-    ServerConfig(@_host, @_port, backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests, @_workers, @_max_connections, @_drain_timeout_ms)
+    ServerConfig(@_host, @_port, backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests, @_workers, @_max_connections, @_drain_timeout_ms, @_tls)
 
   with_timeout = (timeout_ms: int) -> ServerConfig
-    ServerConfig(@_host, @_port, @_backlog, timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests, @_workers, @_max_connections, @_drain_timeout_ms)
+    ServerConfig(@_host, @_port, @_backlog, timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests, @_workers, @_max_connections, @_drain_timeout_ms, @_tls)
 
   with_max_header = (bytes: size_t) -> ServerConfig
-    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, bytes, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests, @_workers, @_max_connections, @_drain_timeout_ms)
+    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, bytes, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests, @_workers, @_max_connections, @_drain_timeout_ms, @_tls)
 
   with_max_body = (bytes: size_t) -> ServerConfig
-    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, bytes, @_keep_alive, @_idle_timeout_ms, @_max_requests, @_workers, @_max_connections, @_drain_timeout_ms)
+    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, bytes, @_keep_alive, @_idle_timeout_ms, @_max_requests, @_workers, @_max_connections, @_drain_timeout_ms, @_tls)
 
   with_keep_alive = (activo: bool) -> ServerConfig
-    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, activo, @_idle_timeout_ms, @_max_requests, @_workers, @_max_connections, @_drain_timeout_ms)
+    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, activo, @_idle_timeout_ms, @_max_requests, @_workers, @_max_connections, @_drain_timeout_ms, @_tls)
 
   with_idle_timeout = (timeout_ms: int) -> ServerConfig
-    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, timeout_ms, @_max_requests, @_workers, @_max_connections, @_drain_timeout_ms)
+    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, timeout_ms, @_max_requests, @_workers, @_max_connections, @_drain_timeout_ms, @_tls)
 
   with_max_requests = (peticiones: int) -> ServerConfig
-    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, peticiones, @_workers, @_max_connections, @_drain_timeout_ms)
+    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, peticiones, @_workers, @_max_connections, @_drain_timeout_ms, @_tls)
 
   with_workers = (workers: int) -> ServerConfig
-    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests, workers, @_max_connections, @_drain_timeout_ms)
+    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests, workers, @_max_connections, @_drain_timeout_ms, @_tls)
 
   with_max_connections = (max_connections: int) -> ServerConfig
-    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests, @_workers, max_connections, @_drain_timeout_ms)
+    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests, @_workers, max_connections, @_drain_timeout_ms, @_tls)
 
   with_drain_timeout = (timeout_ms: int) -> ServerConfig
-    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests, @_workers, @_max_connections, timeout_ms)
+    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests, @_workers, @_max_connections, timeout_ms, @_tls)
+
+  -- Activa TLS servidor. Un `none` mantiene el servidor en claro.
+  with_tls = (opciones: ServerTlsOptions?) -> ServerConfig
+    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests, @_workers, @_max_connections, @_drain_timeout_ms, opciones)
 
 -- Configuración por defecto: 127.0.0.1:8080, backlog 128, 30 s de E/S,
 -- 64 KiB de cabeceras, 16 MiB de cuerpo, keep-alive HTTP/1.1, 60 s de idle,
--- 100 peticiones por conexión, 4 workers, 1024 conexiones y 10 s de drenaje.
+-- 100 peticiones por conexión, 4 workers, 1024 conexiones, 10 s de drenaje y
+-- sin TLS.
 server_config = -> ServerConfig
-  ServerConfig(SERVER_DEFAULT_HOST, SERVER_DEFAULT_PORT, SERVER_DEFAULT_BACKLOG, SERVER_DEFAULT_TIMEOUT_MS, size_t::from(SERVER_DEFAULT_MAX_HEADER), size_t::from(SERVER_DEFAULT_MAX_BODY), true, SERVER_DEFAULT_IDLE_TIMEOUT_MS, SERVER_DEFAULT_MAX_REQUESTS, SERVER_DEFAULT_WORKERS, SERVER_DEFAULT_MAX_CONNECTIONS, SERVER_DEFAULT_DRAIN_TIMEOUT_MS)
+  ServerConfig(SERVER_DEFAULT_HOST, SERVER_DEFAULT_PORT, SERVER_DEFAULT_BACKLOG, SERVER_DEFAULT_TIMEOUT_MS, size_t::from(SERVER_DEFAULT_MAX_HEADER), size_t::from(SERVER_DEFAULT_MAX_BODY), true, SERVER_DEFAULT_IDLE_TIMEOUT_MS, SERVER_DEFAULT_MAX_REQUESTS, SERVER_DEFAULT_WORKERS, SERVER_DEFAULT_MAX_CONNECTIONS, SERVER_DEFAULT_DRAIN_TIMEOUT_MS, none)
 
 validate_server_config = (config: ServerConfig) -> HttpError?
   if config.host_name().is_empty()
@@ -159,6 +279,8 @@ validate_server_config = (config: ServerConfig) -> HttpError?
     return HttpError(HttpErrorKind::InvalidLimit, "el límite de conexiones debe estar entre 1 y 65536", "#{config.max_connections()}")
   if config.drain_timeout_ms() <= 0 or config.drain_timeout_ms() > 300000
     return HttpError(HttpErrorKind::InvalidTimeout, "el plazo de drenaje debe estar entre 1 y 300000 ms", "#{config.drain_timeout_ms()}")
+  if config.tls().is_some()
+    return validate_server_tls_options(config.tls().value())
   none
 
 rune ServerBindResult
@@ -225,6 +347,42 @@ enchanting ServerConnectionResult
   error = -> HttpError
     if @_ok or @_timed_out
       assert::fail("ServerConnectionResult::error sin error")
+    @_error.value()
+
+rune ServerTlsHandshakeResult
+  _error: HttpError?
+  _protocol: int
+  _ok: bool
+
+  constructor(error: HttpError?, protocol: int, ok: bool)
+    @_error = error
+    @_protocol = protocol
+    @_ok = ok
+
+enchanting ServerTlsHandshakeResult
+  is_ok = -> bool
+    @_ok
+
+  is_err = -> bool
+    not @_ok
+
+  -- Código nativo del ALPN negociado: 0 ninguno, 1 http/1.1, 2 h2, 3 otro.
+  protocol = -> int
+    @_protocol
+
+  protocol_name = -> string
+    if @_protocol == 1
+      "http/1.1"
+    else if @_protocol == 2
+      "h2"
+    else if @_protocol == 3
+      "otro"
+    else
+      ""
+
+  error = -> HttpError
+    if @_ok
+      assert::fail("ServerTlsHandshakeResult::error sobre un valor")
     @_error.value()
 
 rune ServerAcceptResult

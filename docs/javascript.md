@@ -293,7 +293,12 @@ cliente HTTP/2 simulado en el navegador; la alternativa documentada es
 `fetch`/`Promise`, que negocia lo que el host permita sin exponer trailers ni
 streams de `tinta`. El núcleo portable conserva los nombres de error
 `http2_unsupported`, `http2_goaway` y `http2_stream_reset` y el campo de
-trailers de `Response`, pero no implementa transporte.
+trailers de `Response`, pero no implementa transporte. **F11.B.4b** añade TLS
+servidor (`ServerTlsOptions`, `server_tls`, `server_tls_mutual`,
+`ServerConfig.with_tls`) solo a la capa C++ sobre OpenSSL 3; no hay servidor
+TLS, certificados, mTLS ni ALPN en JavaScript. El núcleo portable conserva los
+nombres de error `tls_certificate_invalid` y `tls_client_auth_failed`, pero
+ningún programa JavaScript puede abrir un listener TLS.
 
 El servidor HTTP no existe en JavaScript. Las APIs de servidor (`server`,
 `ServerConfig`, `Server`, `accept_request`, `serve`, `serve_until`, `shutdown`

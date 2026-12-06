@@ -1,0 +1,62 @@
+invoke "std/fs"
+invoke "std/int"
+invoke "std/io"
+invoke "std/os"
+invoke "std/string"
+invoke "../src/cpp"
+
+-- Servidor TLS de `tinta` (F11.B.4b).
+--
+-- Uso:
+--   pengu run examples/server_tls.pengu -- cert.pem key.pem [ca-cliente.pem] [puerto]
+--
+-- `cert.pem` debe contener la cadena (hoja primero) y `key.pem` la clave
+-- privada PEM sin contraseña. Si se pasa una CA de cliente, el handshake exige
+-- un certificado firmado por ella (mTLS). El ALPN por defecto es `http/1.1`;
+-- el servidor HTTP/2 no está implementado en este corte.
+
+leer = (ruta: string) -> string
+  contenido = fs::read_to_string(ruta)
+  if contenido.is_none()
+    io::println("no se pudo leer #{ruta}")
+    io::flush()
+    ""
+  else
+    contenido.value()
+
+atender = (pedido: tinta::Request) -> tinta::Response
+  base = tinta::response_new(200).value()
+  con_tipo = tinta::response_with_header(base, "Content-Type", "text/plain; charset=utf-8").value()
+  con_tipo.with_body(tinta::text_body("ruta=#{pedido.path()} metodo=#{pedido.method().name()} tls=1"))
+
+main = -> void
+  argumentos = os::args()
+  if argumentos.size() < 3
+    io::println("uso: server_tls cert.pem key.pem [ca-cliente.pem] [puerto]")
+    io::flush()
+    return
+  cert = leer(argumentos[1])
+  clave = leer(argumentos[2])
+  if cert.is_empty() or clave.is_empty()
+    return
+  mut tls = tinta::server_tls(cert, clave)
+  mut puerto = 8443
+  if argumentos.size() >= 4 and argumentos[3] != "-"
+    tls = tls.with_client_ca(leer(argumentos[3]))
+  if argumentos.size() >= 5
+    puerto = argumentos[4].to_int().value_or(8443)
+  config = tinta::server_config().with_host("127.0.0.1").with_port(puerto).with_tls(tls)
+  mut servidor = tinta::server(config)
+  fallo = servidor.bind()
+  if fallo.is_some()
+    io::println("bind_error=#{fallo.value().kind().name()}")
+    io::flush()
+    return
+  io::println("tls=1 puerto=#{servidor.local_port()}")
+  io::flush()
+  error = servidor.serve_until(atender, 0)
+  if error.is_some()
+    io::println("serve_error=#{error.value().kind().name()}")
+  cierre = servidor.shutdown(1000)
+  io::println("atendidas=#{servidor.served_requests()} forzadas=#{cierre.forced()}")
+  io::flush()

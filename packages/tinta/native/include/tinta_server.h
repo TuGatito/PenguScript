@@ -11,16 +11,18 @@ extern "C" {
 #endif
 
 /*
- * Frontera nativa de `tinta` B.1.2c: servidor TCP/HTTP en claro sobre sockets
- * POSIX. No hay TLS servidor, hilos, event loop, pool ni HTTP/2.
+ * Frontera nativa de `tinta` B.1.2c/B.4b: servidor TCP/HTTP sobre sockets
+ * POSIX, en claro o con TLS servidor sobre OpenSSL 3.
  *
- * El shim solo liga, escucha, acepta y transporta bytes. El parser HTTP/1.1,
- * el framing, los límites y la construcción de respuestas viven en
- * PenguScript. Los handles son opacos y se validan contra una tabla interna
- * con generación: un identificador inventado no se desreferencia.
+ * El shim solo liga, escucha, acepta, hace el handshake TLS y transporta
+ * bytes. El parser HTTP/1.1, el framing, los límites y la construcción de
+ * respuestas viven en PenguScript. Los handles son opacos y se validan contra
+ * una tabla interna con generación: un identificador inventado no se
+ * desreferencia.
  *
- * Una instancia de servidor mantiene, como máximo, una conexión aceptada a la
- * vez. La concurrencia y el pool llegan en B.1.2d.
+ * B.4b no implementa HTTP/2 servidor. La lista ALPN del servidor solo admite
+ * `http/1.1`; pedir `h2` devuelve `invalid_alpn` en lugar de negociar un
+ * protocolo que este servidor no habla.
  */
 
 typedef struct tinta_server_status {
@@ -94,6 +96,13 @@ typedef struct tinta_server_queue_result {
   size_t needed;
 } tinta_server_queue_result;
 
+typedef struct tinta_server_tls_result {
+  int ok;
+  int kind;
+  /* Protocolo ALPN negociado: 0 ninguno, 1 http/1.1, 2 h2, 3 otro. */
+  int protocol;
+} tinta_server_tls_result;
+
 enum {
   TINTA_SERVER_OK = 0,
   TINTA_SERVER_INVALID_HOST = 1,
@@ -112,7 +121,27 @@ enum {
   TINTA_SERVER_QUEUE_FULL = 14,
   TINTA_SERVER_QUEUE_CLOSED = 15,
   TINTA_SERVER_LIMIT = 16,
-  TINTA_SERVER_STOPPED = 17
+  TINTA_SERVER_STOPPED = 17,
+  TINTA_SERVER_TLS_HANDSHAKE_FAILED = 18,
+  TINTA_SERVER_TLS_CERTIFICATE = 19,
+  TINTA_SERVER_TLS_CLIENT_AUTH = 20,
+  TINTA_SERVER_INVALID_ALPN = 21,
+  TINTA_SERVER_TLS_UNAVAILABLE = 22
+};
+
+/* Versiones TLS admitidas por el servidor. 0 pide el rango por defecto
+ * (TLS 1.2..TLS 1.3). */
+enum {
+  TINTA_SERVER_TLS_VERSION_DEFAULT = 0,
+  TINTA_SERVER_TLS_VERSION_12 = 1,
+  TINTA_SERVER_TLS_VERSION_13 = 2
+};
+
+enum {
+  TINTA_SERVER_TLS_ALPN_NONE = 0,
+  TINTA_SERVER_TLS_ALPN_HTTP1 = 1,
+  TINTA_SERVER_TLS_ALPN_H2 = 2,
+  TINTA_SERVER_TLS_ALPN_OTHER = 3
 };
 
 /* Tipos de mensaje de la cola del servidor. */
@@ -177,6 +206,41 @@ tinta_server_status tinta_server_install_stop_signals(void);
  */
 tinta_server_bind_result tinta_server_bind(const char *host, size_t host_len,
                                            int port, int backlog);
+
+/*
+ * Liga un listener TCP y lo configura como servidor TLS.
+ *
+ * `cert_pem` es la cadena de certificados en PEM (hoja primero, luego las
+ * intermedias) y `key_pem` la clave privada PEM sin contraseña. `client_ca_pem`
+ * vacío desactiva la autenticación de cliente; si no está vacío, el handshake
+ * exige un certificado de cliente firmado por esa CA. `min_version` y
+ * `max_version` usan los códigos TINTA_SERVER_TLS_VERSION_*; 0 pide el rango
+ * por defecto TLS 1.2..TLS 1.3. `alpn` es una lista separada por comas; en
+ * B.4b solo se admite `http/1.1` porque el servidor HTTP/2 no existe.
+ *
+ * No hay modo inseguro: sin certificado y clave válidos el bind falla. El
+ * handshake se hace por conexión con `tinta_server_tls_handshake` y su fallo
+ * cierra el socket y devuelve un código estable.
+ */
+tinta_server_bind_result tinta_server_bind_tls(
+    const char *host, size_t host_len, int port, int backlog,
+    const char *cert_pem, size_t cert_len, const char *key_pem,
+    size_t key_len, const char *client_ca_pem, size_t client_ca_len,
+    int min_version, int max_version, const char *alpn, size_t alpn_len);
+
+/*
+ * Hace el handshake TLS de servidor sobre una conexión ya aceptada.
+ *
+ * Es idempotente: si la conexión ya completó el handshake devuelve `ok` otra
+ * vez. Si falla (certificado de cliente ausente o inválido, ALPN sin acuerdo,
+ * cliente en claro, plazo vencido o error de OpenSSL), cierra el socket y
+ * devuelve `TINTA_SERVER_TLS_HANDSHAKE_FAILED`,
+ * `TINTA_SERVER_TLS_CLIENT_AUTH`, `TINTA_SERVER_INVALID_ALPN`,
+ * `TINTA_SERVER_TIMEOUT` o el código de E/S correspondiente. El handle deja de
+ * ser usable tras un fallo.
+ */
+tinta_server_tls_result tinta_server_tls_handshake(int64_t handle,
+                                                   int timeout_ms);
 
 /*
  * Acepta una conexión con `timeout_ms` de plazo. Si el plazo vence, devuelve

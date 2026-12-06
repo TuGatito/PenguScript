@@ -121,8 +121,8 @@ y `scripts/bench_f10.sh` ejecuta los benchmarks reales de los ocho paquetes.
 La puerta de librerías 1.0, las licencias, la fijación de upstreams, el split
 puro/binding y los límites conocidos están en
 [docs/libraries.md](docs/libraries.md#910-puerta-de-librerías-10-para-f10).
-El servidor TLS sigue pendiente de F11.B; `tinta`, `umbral` y `faro` no
-forman parte de F10.
+El servidor TLS de `tinta` se entrega en F11.B.4b; `tinta`, `umbral` y `faro`
+no forman parte de F10.
 
 F11.A está completada: `tinta` es el núcleo HTTP puro sin sockets ni TLS,
 `umbral` el router puro que depende de `tinta`, y `faro` la observabilidad
@@ -183,9 +183,13 @@ un pool de handlers. F11.B.3b conecta `umbral::serve_router` con ese servidor
 para 404/405, HEAD sobre GET, OPTIONS, middleware y error handler. F11.B.4a
 añade un cliente HTTP/2 de un solo stream sobre nghttp2 1.71.0 vendorizado:
 ALPN `h2` explícito, fallback opcional a HTTP/1.1, h2c de conocimiento previo,
-trailers, SETTINGS, flow control, GOAWAY y RST_STREAM. HTTP/1.1 sigue siendo el
+trailers, SETTINGS, flow control, GOAWAY y RST_STREAM. F11.B.4b añade TLS
+servidor sobre OpenSSL 3 al acceptor y a los workers: certificado y clave PEM,
+mTLS con CA de cliente explícita, rango TLS 1.2/1.3, timeout de handshake y ALPN
+`http/1.1`; un handshake fallido cierra solo esa conexión con un error estable.
+HTTP/1.1 sigue siendo el
 protocolo por defecto; no hay servidor HTTP/2, multiplexación ni HTTP/3. No hay
-autenticación de proxy, servidor TLS, reactor libuv completo ni streaming de
+autenticación de proxy, reactor libuv completo ni streaming de
 petición. `tinta`
 declara `[binding.upstreams.openssl]` para el TLS nativo,
 `[binding.upstreams.zlib]` para la compresión,
@@ -200,8 +204,10 @@ reclasificado como híbrido y conserva su router portable. El detalle está en
 [docs/libraries.md](docs/libraries.md#101118-f11b2d--pool-de-conexiones-del-cliente),
 [docs/libraries.md](docs/libraries.md#101119-f11b2e--streaming-de-respuesta) y
 [docs/libraries.md](docs/libraries.md#101120-f11b2f--proxy-http),
-[docs/libraries.md](docs/libraries.md#101121-f11b2g--connect-y-tls-sobre-proxy) y
-[docs/libraries.md](docs/libraries.md#101123-f11b3ab3b--servidor-con-acceptor-pool-y-routing).
+[docs/libraries.md](docs/libraries.md#101121-f11b2g--connect-y-tls-sobre-proxy),
+[docs/libraries.md](docs/libraries.md#101123-f11b3ab3b--servidor-con-acceptor-pool-y-routing),
+[docs/libraries.md](docs/libraries.md#101124-f11b4a--cliente-http2-sobre-nghttp2) y
+[docs/libraries.md](docs/libraries.md#101125-f11b4b--tls-servidor-sobre-openssl-3).
 
 ```sh
 scripts/bench_f10.sh              # los ocho paquetes

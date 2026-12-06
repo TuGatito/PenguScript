@@ -4,6 +4,50 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 11.B.4b: TLS servidor sobre OpenSSL 3
+
+- **TLS servidor:** `ServerConfig.with_tls(ServerTlsOptions)` activa TLS en el
+  acceptor y en los workers existentes. `server_tls(cert_pem, key_pem)` y
+  `server_tls_mutual(cert_pem, key_pem, client_ca_pem)` aceptan la cadena de
+  certificados y la clave como contenido PEM; `with_client_ca`, `with_alpn`,
+  `with_min_version`, `with_max_version` y `with_handshake_timeout` ajustan la
+  configuración. No existe un modo inseguro ni una forma de desactivar la
+  verificación.
+- **OpenSSL:** `native/src/tinta_server.c` crea un `SSL_CTX` por listener, carga
+  la cadena, la clave sin contraseña y, si se pide, la CA de cliente; hace
+  `SSL_accept` no bloqueante con `poll` y un timeout explícito, y usa
+  `SSL_read`/`SSL_write` en el mismo handle. `SSL_CTX_up_ref` comparte el
+  contexto con las conexiones vivas; el cierre hace `SSL_shutdown` best-effort,
+  `SSL_free` y `close`. No se vendoriza OpenSSL ni se añade upstream nuevo.
+- **mTLS y ALPN:** una CA de cliente no vacía activa
+  `SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT` y añade la CA al almacén
+  y a `CertificateRequest`. El servidor solo anuncia `http/1.1`; `h2` es
+  `invalid_alpn` porque el servidor HTTP/2 no existe en B.4b. Un ALPN sin
+  intersección falla con `no_application_protocol`; sin ALPN del cliente se
+  sigue en HTTP/1.1.
+- **Errores estables:** `tls_certificate_invalid` para certificado/clave PEM
+  inválidos o vacíos y `tls_client_auth_failed` para un certificado de cliente
+  ausente o no confiable. Un handshake fallido (cliente en claro, CA/hostname,
+  mTLS, ALPN o timeout) cierra solo esa conexión con un código estable y no
+  tumba el acceptor ni el resto de conexiones.
+- **Integración:** keep-alive conserva el `SSL *` y su contexto; `max_connections`,
+  `workers`, timeouts de petición/idle, límite de peticiones, drenaje y
+  SIGTERM/SIGINT no cambian. El modo secuencial `accept_request` también hace el
+  handshake y devuelve el error en vez de fabricar una `Request`. El cliente
+  nativo de `tinta` sigue hablando HTTP/1.1 por TLS contra este servidor.
+- **Diagrama de capas:** TLS servidor es solo C++; la capa JS conserva el
+  núcleo portable y sigue respondiendo `E0812` para `invoke "tinta/cpp"`. No
+  hay servidor HTTP/2, multiplexación HTTP/2, h2c servidor, HTTP/3, WebSocket,
+  SSE, multipart, proxy de servidor ni streaming incremental.
+- **Tests y documentación:** nueva `tests/packages/tinta_server_tls.test.ts`
+  con CA correcta/incorrecta, hostname distinto, cliente en claro, timeout de
+  handshake, mTLS aceptado/rechazado, keep-alive, cuerpo grande, SIGTERM con
+  drenaje, cliente nativo, `-Wall -Wextra -Werror`, bindgen y `pengu audit`;
+  fixtures en `tests/fixtures/tls/`. Se añaden `examples/server_tls.pengu`,
+  `benchmarks/server_tls_bench.pengu`, `tests/fixtures/serve_tls.pengu` y la
+  documentación de `docs/libraries.md`, `docs/bindings.md`,
+  `docs/javascript.md` y el README de `tinta`.
+
 ## Fase 11.B.4a: cliente HTTP/2 sobre nghttp2
 
 - **Cliente HTTP/2 de un stream:** `Client.with_http2(Http2Options)` activa
@@ -49,7 +93,7 @@ sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
   el binario enlace `nghttp2_session_client_new`, `nghttp2_submit_request2` y
   `tinta_h2_request`. Se añaden `tests/http2_integration.pengu`,
   `examples/client_http2.pengu` y `benchmarks/http2_bench.pengu`.
-- **Fuera:** B.4b (servidor HTTP/2 y multiplexación), B.5, B.6, HTTP/3,
+- **Fuera:** B.4c (servidor HTTP/2 y multiplexación), B.5, B.6, HTTP/3,
   WebSocket, SSE, multipart, proxy auth y TLS contra el proxy.
 
 ## Fase 11.B.3: servidor con acceptor, pool y routing

@@ -16,8 +16,12 @@ vendorizado y el shim `tinta_http.c` para la línea inicial y las cabeceras de
 cliente y servidor. F11.B.3a añade colas acotadas, acceptor `poll` y cierre
 forzado al shim `tinta_server.c`, sin upstream nuevo; F11.B.3b conecta `umbral`
 sin shims. F11.B.4a añade nghttp2 1.71.0 vendorizado, el shim `tinta_h2.c` para
-el cliente HTTP/2 de un solo stream y la extensión ALPN negociada del shim TLS;
-el reactor libuv completo y la multiplexación HTTP/2 siguen pendientes.**
+el cliente HTTP/2 de un solo stream y la extensión ALPN negociada del shim TLS.
+F11.B.4b añade TLS servidor OpenSSL 3 al shim `tinta_server.c` (certificado,
+clave, mTLS y ALPN `http/1.1`) reutilizando el upstream OpenSSL ya fijado, sin
+upstream ni `.d.pengu` nuevos aparte del propio `tinta_server.h`; el reactor
+libuv completo, el servidor HTTP/2 y la multiplexación HTTP/2 siguen
+pendientes.**
 Este documento define qué debe demostrar un binding de PenguScript antes de
 considerarse confiable. No sustituye a `docs/ffi.md`, que explica la mecánica
 de `.d.pengu`, `pengu bindgen` y el codegen; aquí se fija qué se puede

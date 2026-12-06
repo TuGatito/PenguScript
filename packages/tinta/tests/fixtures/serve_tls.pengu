@@ -1,0 +1,84 @@
+invoke "std/fs"
+invoke "std/int"
+invoke "std/io"
+invoke "std/os"
+invoke "std/string"
+invoke "../../src/cpp"
+
+-- Servidor TLS de integración de `tinta` (F11.B.4b).
+--
+-- Uso:
+--   serve_tls <cert.pem> <key.pem> <ca.pem|-> <max_peticiones> <timeout_handshake_ms>
+--
+-- Con una CA no vacía exige certificado de cliente. Imprime `puerto=<n>` y,
+-- al terminar, `atendidas=<n> forzadas=<n> activas=<n>`.
+
+leer_pem = (ruta: string) -> string
+  contenido = fs::read_to_string(ruta)
+  if contenido.is_none()
+    io::println("pem_error=#{ruta}")
+    io::flush()
+    return ""
+  contenido.value()
+
+atender = (pedido: tinta::Request) -> tinta::Response
+  if pedido.path() == "/get"
+    base = tinta::response_new(200).value()
+    con_tipo = tinta::response_with_header(base, "Content-Type", "text/plain; charset=utf-8").value()
+    con_extra = tinta::response_with_header(con_tipo, "X-Tinta", "uno").value()
+    return con_extra.with_body(tinta::text_body("hola"))
+  if pedido.path() == "/salud"
+    base = tinta::response_new(200).value()
+    con_tipo = tinta::response_with_header(base, "Content-Type", "text/plain; charset=utf-8").value()
+    return con_tipo.with_body(tinta::text_body("ok"))
+  if pedido.path() == "/eco" or pedido.path() == "/echo"
+    datos = tinta::body_as_bytes(pedido.body()).value_or(vector<uint8_t>[])
+    base = tinta::response_new(200).value()
+    con_tipo = tinta::response_with_header(base, "Content-Type", "text/plain; charset=utf-8").value()
+    return con_tipo.with_body(tinta::Body::Bytes(datos))
+  if pedido.path() == "/grande"
+    mut texto = ""
+    mut i = 0
+    while i < 4096
+      texto += "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n"
+      i += 1
+    base = tinta::response_new(200).value()
+    con_tipo = tinta::response_with_header(base, "Content-Type", "text/plain; charset=utf-8").value()
+    return con_tipo.with_body(tinta::text_body(texto))
+  tinta::response_new(404).value()
+
+main = -> void
+  argumentos = os::args()
+  if argumentos.size() < 6
+    io::println("uso=serve_tls cert key ca|- peticiones timeout_handshake")
+    io::flush()
+    return
+  cert = leer_pem(argumentos[1])
+  clave = leer_pem(argumentos[2])
+  mut ca = ""
+  if argumentos[3] != "-"
+    ca = leer_pem(argumentos[3])
+  limite = argumentos[4].to_int().value_or(0)
+  timeout_handshake = argumentos[5].to_int().value_or(10000)
+  if cert.is_empty() or clave.is_empty()
+    return
+  mut tls = tinta::server_tls(cert, clave)
+  if not ca.is_empty()
+    tls = tls.with_client_ca(ca)
+  tls = tls.with_handshake_timeout(timeout_handshake)
+  config = tinta::server_config().with_port(0).with_workers(4).with_drain_timeout(300).with_max_connections(128).with_tls(tls)
+  mut servidor = tinta::server(config)
+  fallo = servidor.bind()
+  if fallo.is_some()
+    io::println("bind_error=#{fallo.value().kind().name()}")
+    io::flush()
+    return
+  io::println("puerto=#{servidor.local_port()} tls=#{servidor.is_tls()}")
+  io::flush()
+  error = servidor.serve_until(atender, limite)
+  if error.is_some()
+    io::println("serve_error=#{error.value().kind().name()}")
+  activas = servidor.active_connections()
+  cierre = servidor.shutdown(1000)
+  io::println("atendidas=#{servidor.served_requests()} forzadas=#{cierre.forced()} activas=#{activas}")
+  io::flush()

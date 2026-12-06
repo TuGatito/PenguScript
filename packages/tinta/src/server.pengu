@@ -1,6 +1,6 @@
 realm tinta
 
--- Servidor HTTP/1.1 de `tinta` (F11.B.1.2c/B.1.2d/B.3a).
+-- Servidor HTTP/1.1 de `tinta` (F11.B.1.2c/B.1.2d/B.3a/B.4b).
 --
 -- Dos modelos explícitos, ambos sin callback C hacia closures:
 --   * `accept_request` / `send_response`: una conexión secuencial, útil para
@@ -10,9 +10,11 @@ realm tinta
 --     llama a `serve`; los workers solo leen y parsean. No se promete un pool
 --     de handlers.
 -- `send_response` decide `Connection`, `Content-Length` o
--- `Transfer-Encoding: chunked`. No hay TLS servidor, HTTP/2, HTTP/3, proxy,
--- cookies de servidor, redirects de servidor, compresión, streaming de
--- petición ni reactor libuv completo.
+-- `Transfer-Encoding: chunked`. F11.B.4b añade TLS servidor sobre OpenSSL 3 en
+-- el acceptor y en los workers: certificado, clave, mTLS opcional, rango TLS
+-- 1.2/1.3, timeout de handshake y ALPN `http/1.1`. No hay servidor HTTP/2,
+-- HTTP/3, proxy, cookies de servidor, redirects de servidor, compresión,
+-- streaming de petición ni reactor libuv completo.
 
 invoke "std/assert"
 invoke "std/int"
@@ -66,6 +68,10 @@ enchanting Server
   is_bound = -> bool
     @_handle != 0
 
+  -- El listener anuncia TLS servidor. La lista ALPN solo admite http/1.1.
+  is_tls = -> bool
+    @_config.tls().is_some()
+
   is_closed = -> bool
     @_closed
 
@@ -117,7 +123,11 @@ enchanting Server
     if fallo.is_some()
       @_error = fallo
       return fallo
-    resultado = bind_server_native(@_config.host_name(), @_config.port(), @_config.backlog())
+    mut resultado = ServerBindResult(0, 0, none, false)
+    if @_config.tls().is_some()
+      resultado = bind_server_tls_native(@_config.host_name(), @_config.port(), @_config.backlog(), @_config.tls().value())
+    else
+      resultado = bind_server_native(@_config.host_name(), @_config.port(), @_config.backlog())
     if resultado.is_err()
       @_error = resultado.error()
       return resultado.error()
@@ -199,6 +209,12 @@ enchanting Server
     @_request_keep_alive = false
     @_request_count = 0
     @_pending_head = false
+    if @_config.tls().is_some()
+      saludo = server_tls_handshake(@_connection, @_config.tls().value().handshake_timeout_ms())
+      if saludo.is_err()
+        fallo = saludo.error()
+        @.close_connection()
+        return ServerAcceptResult( none, fallo, false, false)
     parseado = read_server_request(@_connection, @_config, vector<uint8_t>[], @_config.timeout_ms())
     if parseado.is_err()
       fallo = parseado.error()

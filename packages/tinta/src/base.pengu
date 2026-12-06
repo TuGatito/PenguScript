@@ -108,6 +108,8 @@ omen HttpErrorKind
   Http2Unsupported
   Http2Goaway
   Http2StreamReset
+  TlsCertificateInvalid
+  TlsClientAuthFailed
 
 enchanting HttpErrorKind
   name = -> string
@@ -154,6 +156,8 @@ enchanting HttpErrorKind
       when Http2Unsupported then "http2_unsupported"
       when Http2Goaway then "http2_goaway"
       when Http2StreamReset then "http2_stream_reset"
+      when TlsCertificateInvalid then "tls_certificate_invalid"
+      when TlsClientAuthFailed then "tls_client_auth_failed"
 
 rune HttpError
   _kind: HttpErrorKind

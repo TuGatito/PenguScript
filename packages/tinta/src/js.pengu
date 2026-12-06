@@ -9,5 +9,7 @@ realm tinta_js
 -- HTTP/1.1 se piden con `invoke "tinta/cpp"`; con `--target js` el selector de
 -- capa C++ responde `E0812`. El servidor y el transporte HTTP/2 son exclusivos
 -- de C++ y no hay ninguna API de servidor que finja funcionar en JavaScript.
+-- F11.B.4b añade TLS servidor solo a la capa C++; la capa JS conserva el núcleo
+-- y los nombres de error.
 
 invoke "./tinta"

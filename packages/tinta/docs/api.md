@@ -2,7 +2,7 @@
 
 # API de `tinta`
 
-HTTP de PenguScript: núcleo portable, cliente HTTP/1.1 y HTTP/2 con TLS, compresión, cookies, pool, streaming y proxy con CONNECT, y servidor HTTP/1.1 básico
+HTTP de PenguScript: núcleo portable, cliente HTTP/1.1 y HTTP/2 con TLS, compresión, cookies, pool, streaming y proxy con CONNECT, y servidor HTTP/1.1 con TLS y mTLS
 
 - **Versión:** `0.2.0`
 - **Tipo:** `lib`
@@ -63,6 +63,14 @@ convención.
 - atender(pedido: tinta::Request) -> tinta::Response
 - main() -> void
 
+## `benchmarks/server_tls_bench.pengu`
+
+### Funciones
+
+- leer(ruta: string) -> string
+- atender(pedido: tinta::Request) -> tinta::Response
+- main() -> void
+
 ## `benchmarks/stream_bench.pengu`
 
 ### Funciones
@@ -117,6 +125,7 @@ Realm: `tinta_native`.
 - `rune tinta_server_write_result` — campos: `ok: int`, `kind: int`, `written: size_t`
 - `rune tinta_server_loop_status` — campos: `ok: int`, `kind: int`, `stopped: int`, `active_connections: size_t`, `active_workers: size_t`
 - `rune tinta_server_queue_result` — campos: `ok: int`, `kind: int`, `timed_out: int`, `closed: int`, `handle: int64_t`, `code: int`, `flags_: int`, `needed: size_t`
+- `rune tinta_server_tls_result` — campos: `ok: int`, `kind: int`, `protocol: int`
 
 ## `bindings/tinta/tinta_tcp.d.pengu`
 
@@ -227,6 +236,14 @@ Realm: `tinta_native`.
 - atender(pedido: tinta::Request) -> tinta::Response
 - main() -> void
 
+## `examples/server_tls.pengu`
+
+### Funciones
+
+- leer(ruta: string) -> string
+- atender(pedido: tinta::Request) -> tinta::Response
+- main() -> void
+
 ## `src/base.pengu`
 
 Realm: `tinta`.
@@ -247,7 +264,7 @@ Realm: `tinta`.
 ### Omens
 
 - `omen Method` — Get; Post; Put; Patch; Delete; Head; Options
-- `omen HttpErrorKind` — InvalidUrl; UnsupportedScheme; RelativeUrl; InvalidHost; InvalidPort; InvalidPath; InvalidEscape; InvalidHeaderName; InvalidHeaderValue; InvalidStatus; InvalidRequest; InvalidResponse; InvalidTimeout; InvalidLimit; TlsUnsupported; TlsHandshakeFailed; CertificateVerification; HostnameMismatch; InvalidCaFile; InvalidAlpn; AlpnMismatch; TlsBackendFailure; ConnectionRefused; DnsFailure; ConnectFailed; BindFailed; AddressInUse; AcceptFailed; UnsupportedMethod; Timeout; Closed; IoFailure; BodyTooLarge; HeaderTooLarge; ChunkedUnsupported; TooManyRedirects; UnsupportedEncoding; ProxyConnectFailed; ProxyTlsUnsupported; Http2Unsupported; Http2Goaway; Http2StreamReset
+- `omen HttpErrorKind` — InvalidUrl; UnsupportedScheme; RelativeUrl; InvalidHost; InvalidPort; InvalidPath; InvalidEscape; InvalidHeaderName; InvalidHeaderValue; InvalidStatus; InvalidRequest; InvalidResponse; InvalidTimeout; InvalidLimit; TlsUnsupported; TlsHandshakeFailed; CertificateVerification; HostnameMismatch; InvalidCaFile; InvalidAlpn; AlpnMismatch; TlsBackendFailure; ConnectionRefused; DnsFailure; ConnectFailed; BindFailed; AddressInUse; AcceptFailed; UnsupportedMethod; Timeout; Closed; IoFailure; BodyTooLarge; HeaderTooLarge; ChunkedUnsupported; TooManyRedirects; UnsupportedEncoding; ProxyConnectFailed; ProxyTlsUnsupported; Http2Unsupported; Http2Goaway; Http2StreamReset; TlsCertificateInvalid; TlsClientAuthFailed
 
 ### Métodos (enchantings)
 
@@ -829,7 +846,7 @@ Realm: `tinta`.
 
 ### Métodos (enchantings)
 
-- `enchanting Server` — `config() -> ServerConfig`, `is_bound() -> bool`, `is_closed() -> bool`, `local_port() -> int`, `last_error() -> HttpError?`, `has_connection() -> bool`, `requests_on_connection() -> int`, `is_running() -> bool`, `served_requests() -> int`, `forced_connections() -> int`, `last_shutdown() -> ServerShutdownResult?`, `local_addr() -> string`, `active_connections() -> size_t`, `mut bind() -> HttpError?`, `mut record_request(pedido: Request, sobrante: vector<uint8_t>) -> ServerAcceptResult`, `mut accept_request(timeout_ms: int) -> ServerAcceptResult`, `mut accept_existing(timeout_ms: int) -> ServerAcceptResult`, `mut accept_new(timeout_ms: int) -> ServerAcceptResult`, `mut send_response(respuesta: Response) -> HttpError?`, `mut close_connection() -> HttpError?`, `mut serve_until(accion: function<(Request) -> Response>, max_requests: int) -> HttpError?`, `mut serve(accion: function<(Request) -> Response>) -> HttpError?`, `mut shutdown(drain_timeout_ms: int) -> ServerShutdownResult`, `mut close() -> void`
+- `enchanting Server` — `config() -> ServerConfig`, `is_bound() -> bool`, `is_tls() -> bool`, `is_closed() -> bool`, `local_port() -> int`, `last_error() -> HttpError?`, `has_connection() -> bool`, `requests_on_connection() -> int`, `is_running() -> bool`, `served_requests() -> int`, `forced_connections() -> int`, `last_shutdown() -> ServerShutdownResult?`, `local_addr() -> string`, `active_connections() -> size_t`, `mut bind() -> HttpError?`, `mut record_request(pedido: Request, sobrante: vector<uint8_t>) -> ServerAcceptResult`, `mut accept_request(timeout_ms: int) -> ServerAcceptResult`, `mut accept_existing(timeout_ms: int) -> ServerAcceptResult`, `mut accept_new(timeout_ms: int) -> ServerAcceptResult`, `mut send_response(respuesta: Response) -> HttpError?`, `mut close_connection() -> HttpError?`, `mut serve_until(accion: function<(Request) -> Response>, max_requests: int) -> HttpError?`, `mut serve(accion: function<(Request) -> Response>) -> HttpError?`, `mut shutdown(drain_timeout_ms: int) -> ServerShutdownResult`, `mut close() -> void`
 
 ## `src/server_loop.pengu`
 
@@ -892,6 +909,15 @@ Realm: `tinta`.
 - const SERVER_QUEUE_CLOSED
 - const SERVER_LIMIT
 - const SERVER_STOPPED
+- const SERVER_TLS_HANDSHAKE_FAILED
+- const SERVER_TLS_CERTIFICATE
+- const SERVER_TLS_CLIENT_AUTH
+- const SERVER_INVALID_ALPN
+- const SERVER_TLS_UNAVAILABLE
+- const SERVER_TLS_ALPN_NONE
+- const SERVER_TLS_ALPN_HTTP1
+- const SERVER_TLS_ALPN_H2
+- const SERVER_TLS_ALPN_OTHER
 - const SERVER_MESSAGE_CONNECTION
 - const SERVER_MESSAGE_REQUEST
 - const SERVER_MESSAGE_ERROR
@@ -904,6 +930,8 @@ Realm: `tinta`.
 - server_error_message(kind: int) -> string
 - server_error_for_status(kind: int) -> HttpError
 - bind_server_native(servidor: string, port: int, backlog: int) -> ServerBindResult
+- bind_server_tls_native(servidor: string, port: int, backlog: int, tls: ServerTlsOptions) -> ServerBindResult
+- server_tls_handshake(handle: int64_t, timeout_ms: int) -> ServerTlsHandshakeResult
 - accept_server_native(handle: int64_t, timeout_ms: int) -> ServerConnectionResult
 - read_server_stream(handle: int64_t, max_bytes: int, timeout_ms: int) -> TcpReadResult
 - server_byte_vector_to_uint8(datos: vector<byte>) -> vector<uint8_t>
@@ -999,9 +1027,14 @@ Realm: `tinta`.
 - const SERVER_DEFAULT_WORKERS
 - const SERVER_DEFAULT_MAX_CONNECTIONS
 - const SERVER_DEFAULT_DRAIN_TIMEOUT_MS
+- const SERVER_DEFAULT_TLS_HANDSHAKE_TIMEOUT_MS
+- const SERVER_TLS_DEFAULT_ALPN
 
 ### Funciones
 
+- server_tls(certificate_pem: string, private_key_pem: string) -> ServerTlsOptions
+- server_tls_mutual(certificate_pem: string, private_key_pem: string, client_ca_pem: string) -> ServerTlsOptions
+- validate_server_tls_options(opciones: ServerTlsOptions) -> HttpError?
 - server_config() -> ServerConfig
 - validate_server_config(config: ServerConfig) -> HttpError?
 - server_status_for_error(kind: HttpErrorKind) -> int
@@ -1009,9 +1042,11 @@ Realm: `tinta`.
 
 ### Runes
 
-- `rune ServerConfig` — campos: `_host: string`, `_port: int`, `_backlog: int`, `_timeout_ms: int`, `_max_header: size_t`, `_max_body: size_t`, `_keep_alive: bool`, `_idle_timeout_ms: int`, `_max_requests: int`, `_workers: int`, `_max_connections: int`, `_drain_timeout_ms: int`; constructor `ServerConfig(servidor: string = "127.0.0.1", port: int = 8080, backlog: int = 128, timeout_ms: int = 30000, max_header: size_t = …, max_body: size_t = …, keep_alive: bool = true, idle_timeout_ms: int = 60000, max_requests: int = 100, workers: int = 4, max_connections: int = 1024, drain_timeout_ms: int = 10000)`
+- `rune ServerTlsOptions` — campos: `_certificate_pem: string`, `_private_key_pem: string`, `_client_ca_pem: string`, `_alpn: string`, `_min_version: TlsVersion`, `_max_version: TlsVersion`, `_handshake_timeout_ms: int`; constructor `ServerTlsOptions(certificate_pem: string, private_key_pem: string, client_ca_pem: string = "", alpn: string = "http/1.1", min_version: TlsVersion = …, max_version: TlsVersion = …, handshake_timeout_ms: int = 10000)`
+- `rune ServerConfig` — campos: `_host: string`, `_port: int`, `_backlog: int`, `_timeout_ms: int`, `_max_header: size_t`, `_max_body: size_t`, `_keep_alive: bool`, `_idle_timeout_ms: int`, `_max_requests: int`, `_workers: int`, `_max_connections: int`, `_drain_timeout_ms: int`, `_tls: ServerTlsOptions?`; constructor `ServerConfig(servidor: string = "127.0.0.1", port: int = 8080, backlog: int = 128, timeout_ms: int = 30000, max_header: size_t = …, max_body: size_t = …, keep_alive: bool = true, idle_timeout_ms: int = 60000, max_requests: int = 100, workers: int = 4, max_connections: int = 1024, drain_timeout_ms: int = 10000, tls: ServerTlsOptions? = …)`
 - `rune ServerBindResult` — campos: `_handle: int64_t`, `_port: int`, `_error: HttpError?`, `_ok: bool`; constructor `ServerBindResult(handle: int64_t, port: int, error: HttpError?, ok: bool)`
 - `rune ServerConnectionResult` — campos: `_handle: int64_t`, `_error: HttpError?`, `_timed_out: bool`, `_ok: bool`; constructor `ServerConnectionResult(handle: int64_t, error: HttpError?, timed_out: bool, ok: bool)`
+- `rune ServerTlsHandshakeResult` — campos: `_error: HttpError?`, `_protocol: int`, `_ok: bool`; constructor `ServerTlsHandshakeResult(error: HttpError?, protocol: int, ok: bool)`
 - `rune ServerAcceptResult` — campos: `_request: Request?`, `_error: HttpError?`, `_timed_out: bool`, `_disconnected: bool`; constructor `ServerAcceptResult(request: Request?, error: HttpError?, timed_out: bool, disconnected: bool = false)`
 - `rune ServerRequestLine` — campos: `_method: Method?`, `_target: string`, `_version: string`, `_error: HttpError?`; constructor `ServerRequestLine(method: Method?, target: string, version: string, error: HttpError?)`
 - `rune ServerParseResult` — campos: `_request: Request?`, `_error: HttpError?`, `_leftover: vector<uint8_t>`, `_head: string`, `_body_bytes: vector<uint8_t>`; constructor `ServerParseResult(request: Request?, error: HttpError?, leftover: vector<uint8_t> = …, head: string = "", body_bytes: vector<uint8_t> = …)`
@@ -1021,11 +1056,18 @@ Realm: `tinta`.
 - `rune ServerConnectionCount` — campos: `_handle: int64_t`, `_count: int`; constructor `ServerConnectionCount(handle: int64_t, count: int)`
 - `rune ServerShutdownResult` — campos: `_served: int`, `_forced: int`, `_ok: bool`, `_error: HttpError?`; constructor `ServerShutdownResult(served: int, forced: int, ok: bool, error: HttpError?)`
 
+### Omens
+
+- `omen TlsVersion` — Tls12; Tls13
+
 ### Métodos (enchantings)
 
-- `enchanting ServerConfig` — `host_name() -> string`, `port() -> int`, `backlog() -> int`, `timeout_ms() -> int`, `max_header_bytes() -> size_t`, `max_body_bytes() -> size_t`, `keep_alive() -> bool`, `idle_timeout_ms() -> int`, `max_requests() -> int`, `workers() -> int`, `max_connections() -> int`, `drain_timeout_ms() -> int`, `with_host(servidor: string) -> ServerConfig`, `with_port(port: int) -> ServerConfig`, `with_backlog(backlog: int) -> ServerConfig`, `with_timeout(timeout_ms: int) -> ServerConfig`, `with_max_header(bytes: size_t) -> ServerConfig`, `with_max_body(bytes: size_t) -> ServerConfig`, `with_keep_alive(activo: bool) -> ServerConfig`, `with_idle_timeout(timeout_ms: int) -> ServerConfig`, `with_max_requests(peticiones: int) -> ServerConfig`, `with_workers(workers: int) -> ServerConfig`, `with_max_connections(max_connections: int) -> ServerConfig`, `with_drain_timeout(timeout_ms: int) -> ServerConfig`
+- `enchanting TlsVersion` — `name() -> string`, `code() -> int`
+- `enchanting ServerTlsOptions` — `certificate_pem() -> string`, `private_key_pem() -> string`, `client_ca_pem() -> string`, `alpn() -> string`, `min_version() -> TlsVersion`, `max_version() -> TlsVersion`, `handshake_timeout_ms() -> int`, `with_client_ca(pem: string) -> ServerTlsOptions`, `with_alpn(protocolos: string) -> ServerTlsOptions`, `with_min_version(version: TlsVersion) -> ServerTlsOptions`, `with_max_version(version: TlsVersion) -> ServerTlsOptions`, `with_handshake_timeout(timeout_ms: int) -> ServerTlsOptions`
+- `enchanting ServerConfig` — `host_name() -> string`, `port() -> int`, `backlog() -> int`, `timeout_ms() -> int`, `max_header_bytes() -> size_t`, `max_body_bytes() -> size_t`, `keep_alive() -> bool`, `idle_timeout_ms() -> int`, `max_requests() -> int`, `workers() -> int`, `max_connections() -> int`, `drain_timeout_ms() -> int`, `tls() -> ServerTlsOptions?`, `with_host(servidor: string) -> ServerConfig`, `with_port(port: int) -> ServerConfig`, `with_backlog(backlog: int) -> ServerConfig`, `with_timeout(timeout_ms: int) -> ServerConfig`, `with_max_header(bytes: size_t) -> ServerConfig`, `with_max_body(bytes: size_t) -> ServerConfig`, `with_keep_alive(activo: bool) -> ServerConfig`, `with_idle_timeout(timeout_ms: int) -> ServerConfig`, `with_max_requests(peticiones: int) -> ServerConfig`, `with_workers(workers: int) -> ServerConfig`, `with_max_connections(max_connections: int) -> ServerConfig`, `with_drain_timeout(timeout_ms: int) -> ServerConfig`, `with_tls(opciones: ServerTlsOptions?) -> ServerConfig`
 - `enchanting ServerBindResult` — `is_ok() -> bool`, `is_err() -> bool`, `handle() -> int64_t`, `local_port() -> int`, `error() -> HttpError`
 - `enchanting ServerConnectionResult` — `is_ok() -> bool`, `is_err() -> bool`, `is_timed_out() -> bool`, `handle() -> int64_t`, `error() -> HttpError`
+- `enchanting ServerTlsHandshakeResult` — `is_ok() -> bool`, `is_err() -> bool`, `protocol() -> int`, `protocol_name() -> string`, `error() -> HttpError`
 - `enchanting ServerAcceptResult` — `is_ok() -> bool`, `is_err() -> bool`, `is_timed_out() -> bool`, `is_disconnected() -> bool`, `value() -> Request`, `request() -> Request?`, `error() -> HttpError`
 - `enchanting ServerRequestLine` — `is_ok() -> bool`, `is_err() -> bool`, `method() -> Method`, `target() -> string`, `version() -> string`, `error() -> HttpError`
 - `enchanting ServerParseResult` — `is_ok() -> bool`, `is_err() -> bool`, `value() -> Request`, `request() -> Request?`, `leftover() -> vector<uint8_t>`, `head() -> string`, `body_bytes() -> vector<uint8_t>`, `error() -> HttpError`
@@ -1229,6 +1271,14 @@ Realm: `tinta`.
 - eco(c: ref<umbral::Context>) -> tinta::Response
 - main() -> void
 
+## `tests/fixtures/serve_tls.pengu`
+
+### Funciones
+
+- leer_pem(ruta: string) -> string
+- atender(pedido: tinta::Request) -> tinta::Response
+- main() -> void
+
 ## `tests/fixtures/server_client.pengu`
 
 ### Funciones
@@ -1240,6 +1290,12 @@ Realm: `tinta`.
 ### Funciones
 
 - base_tls(puerto: int) -> string
+- main() -> void
+
+## `tests/http2_reset.pengu`
+
+### Funciones
+
 - main() -> void
 
 ## `tests/integration.pengu`

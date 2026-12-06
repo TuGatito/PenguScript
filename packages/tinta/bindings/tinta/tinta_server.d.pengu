@@ -51,6 +51,11 @@ rune tinta_server_queue_result
   flags_: int
   needed: size_t
 
+rune tinta_server_tls_result
+  ok: int
+  kind: int
+  protocol: int
+
 extern "C"
   tinta_server_queue_new = (capacity: int) -> int64_t
   tinta_server_queue_close = (queue: int64_t) -> tinta_server_status
@@ -68,6 +73,8 @@ extern "C"
   tinta_server_stop_signal = () -> int
   tinta_server_install_stop_signals = () -> tinta_server_status
   tinta_server_bind = (host_: string, host_len: size_t, port: int, backlog: int) -> tinta_server_bind_result
+  tinta_server_bind_tls = (host_: string, host_len: size_t, port: int, backlog: int, cert_pem: string, cert_len: size_t, key_pem: string, key_len: size_t, client_ca_pem: string, client_ca_len: size_t, min_version: int, max_version: int, alpn: string, alpn_len: size_t) -> tinta_server_bind_result
+  tinta_server_tls_handshake = (handle: int64_t, timeout_ms: int) -> tinta_server_tls_result
   tinta_server_accept = (handle: int64_t, timeout_ms: int) -> tinta_server_accept_result
   tinta_server_read_measure = (max_bytes: size_t) -> tinta_server_status
   tinta_server_read = (handle: int64_t, max_bytes: size_t, timeout_ms: int, mut out: ref<ffi::CString>, cap: size_t) -> tinta_server_read_result

@@ -15,11 +15,12 @@ realm tinta
 -- `meld` ni `std/js/*`, así que sigue compilando con `--target js`.
 --
 -- El cliente y el servidor nativos son solo C++. F11.B.4a añade HTTP/2 cliente
--- sobre nghttp2 en la capa C++ (`Client.with_http2`); este núcleo portable no
+-- sobre nghttp2 en la capa C++ (`Client.with_http2`); F11.B.4b añade TLS
+-- servidor con OpenSSL 3 (`ServerConfig.with_tls`). Este núcleo portable no
 -- gana sockets ni TLS, solo los nombres de error y el campo de trailers de
 -- `Response`. HTTP/3 sigue fuera. Los consumidores piden explícitamente
 -- `invoke "tinta/cpp"` para usar `Client`, `ClientSession`, `TlsOptions`,
--- `Http2Options` o `Server`.
+-- `ServerTlsOptions`, `Http2Options` o `Server`.
 
 invoke "./types"
 invoke "./redirect"

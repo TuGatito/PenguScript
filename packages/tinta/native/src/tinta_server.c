@@ -1,15 +1,16 @@
 /* SPDX-License-Identifier: MIT */
 
 /*
- * tinta_server.c — servidor TCP/HTTP en claro sobre sockets POSIX.
+ * tinta_server.c — servidor TCP/HTTP sobre sockets POSIX.
  *
- * El shim solo liga, escucha, acepta y transporta bytes. El parser HTTP/1.1,
- * los límites, el framing y la construcción de respuestas viven en
- * PenguScript. Los descriptores se guardan en una tabla con generación: un
- * identificador inventado no se desreferencia.
+ * El shim liga, escucha, acepta, hace el handshake TLS servidor (OpenSSL 3) y
+ * transporta bytes. El parser HTTP/1.1, los límites, el framing y la
+ * construcción de respuestas viven en PenguScript. Los descriptores se guardan
+ * en una tabla con generación: un identificador inventado no se desreferencia.
  *
- * No hay TLS servidor, hilos, event loop, pool, HTTP/2 ni HTTP/3. Una
- * instancia mantiene, como máximo, una conexión aceptada a la vez.
+ * No hay HTTP/2 servidor, hilos por conexión, reactor libuv ni HTTP/3. El TLS
+ * servidor no tiene modo inseguro: el certificado, la clave y, si se pide, la
+ * CA de cliente son obligatorios y el fallo de handshake cierra el socket.
  */
 
 #ifndef _POSIX_C_SOURCE
@@ -35,12 +36,20 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <openssl/err.h>
+#include <openssl/evp.h>
+#include <openssl/pem.h>
+#include <openssl/ssl.h>
+#include <openssl/x509.h>
+#include <openssl/x509_vfy.h>
+
 #define TINTA_SERVER_MAX_IO ((size_t)16 * 1024 * 1024)
 #define TINTA_SERVER_MAX_HOST 255
 #define TINTA_SERVER_MAX_TIMEOUT 600000
 #define TINTA_SERVER_MAX_BACKLOG 1024
 #define TINTA_SERVER_MAX_QUEUE 65536
 #define TINTA_SERVER_ACCEPT_WAIT_MS 100
+#define TINTA_SERVER_MAX_PEM ((size_t)512 * 1024)
 
 enum {
   TINTA_SERVER_SLOT_LISTENER = 1,
@@ -57,6 +66,10 @@ typedef struct tinta_server_slot {
   size_t index;
   size_t refs;
   pthread_mutex_t lock;
+  /* TLS servidor: el listener posee el contexto; cada conexión una referencia. */
+  SSL_CTX *tls_ctx;
+  SSL *ssl;
+  int tls_protocol;
   /* Listener: conexiones vivas, acceptor y límite. */
   int64_t owner;
   size_t connections;
@@ -296,6 +309,236 @@ static int wait_fd(int fd, short events, long long deadline) {
   }
 }
 
+static tinta_server_tls_result tls_error(int kind) {
+  tinta_server_tls_result result;
+  result.ok = 0;
+  result.kind = kind;
+  result.protocol = TINTA_SERVER_TLS_ALPN_NONE;
+  return result;
+}
+
+static tinta_server_tls_result tls_ok(int protocol) {
+  tinta_server_tls_result result;
+  result.ok = 1;
+  result.kind = TINTA_SERVER_OK;
+  result.protocol = protocol;
+  return result;
+}
+
+/* Espera a que OpenSSL quiera leer o escribir, con el plazo de la operación. */
+static int server_wait_ssl(int ssl_error, int fd, long long deadline) {
+  short events;
+  if (ssl_error == SSL_ERROR_WANT_READ) events = POLLIN;
+  else if (ssl_error == SSL_ERROR_WANT_WRITE) events = POLLOUT;
+  else return -1;
+  return wait_fd(fd, events, deadline);
+}
+
+/*
+ * ALPN de servidor de B.4b: solo `http/1.1`. Si el cliente ofrece ALPN y no
+ * hay intersección, el handshake falla con no_application_protocol en vez de
+ * continuar con un protocolo que el servidor no habla. Si el cliente no ofrece
+ * ALPN, OpenSSL no llama a este callback y la conexión sigue en HTTP/1.1.
+ */
+static int server_alpn_select(SSL *ssl, const unsigned char **out,
+                              unsigned char *outlen, const unsigned char *in,
+                              unsigned int inlen, void *arg) {
+  static const unsigned char http1[] = {8, 'h', 't', 't', 'p', '/', '1', '.', '1'};
+  (void)ssl;
+  (void)arg;
+  if (SSL_select_next_proto((unsigned char **)out, outlen, http1,
+                            (unsigned int)sizeof(http1), in, inlen) ==
+      OPENSSL_NPN_NEGOTIATED) {
+    return SSL_TLSEXT_ERR_OK;
+  }
+  return SSL_TLSEXT_ERR_ALERT_FATAL;
+}
+
+/* Traduce un código TINTA_SERVER_TLS_VERSION_* a la versión de OpenSSL. */
+static int tls_version_from_code(int code, int fallback, int *out) {
+  if (code == TINTA_SERVER_TLS_VERSION_DEFAULT) {
+    *out = fallback;
+    return 1;
+  }
+  if (code == TINTA_SERVER_TLS_VERSION_12) {
+    *out = TLS1_2_VERSION;
+    return 1;
+  }
+  if (code == TINTA_SERVER_TLS_VERSION_13) {
+    *out = TLS1_3_VERSION;
+    return 1;
+  }
+  return 0;
+}
+
+/* Comprueba que la lista ALPN no esté vacía y solo anuncie http/1.1. */
+static int server_alpn_allowed(const char *alpn) {
+  const char *cursor = alpn;
+  int count = 0;
+  if (alpn == NULL) return 0;
+  while (*cursor != '\0') {
+    const char *start = cursor;
+    const char *end;
+    const char *comma;
+    while (*start == ' ' || *start == '\t') start += 1;
+    comma = strchr(start, ',');
+    end = comma == NULL ? start + strlen(start) : comma;
+    while (end > start && (end[-1] == ' ' || end[-1] == '\t')) end -= 1;
+    if (end - start != 8 || memcmp(start, "http/1.1", 8) != 0) return 0;
+    if (comma != NULL && comma[1] == '\0') return 0;
+    count += 1;
+    if (comma == NULL) break;
+    cursor = comma + 1;
+  }
+  return count > 0 && count <= 8;
+}
+
+/* Clave privada sin contraseña: rechaza PEM cifrados sin bloquear la terminal. */
+static int reject_pem_password(char *buffer, int size, int reading,
+                               void *argument) {
+  (void)buffer;
+  (void)size;
+  (void)reading;
+  (void)argument;
+  return 0;
+}
+
+/* Carga la hoja y las intermedias de una cadena PEM en el SSL_CTX. */
+static int load_certificate_chain(SSL_CTX *ctx, const char *pem, size_t len) {
+  BIO *bio;
+  X509 *cert;
+  int count = 0;
+
+  if (len == 0 || len > (size_t)INT_MAX) return 0;
+  bio = BIO_new_mem_buf(pem, (int)len);
+  if (bio == NULL) return 0;
+  while ((cert = PEM_read_bio_X509(bio, NULL, NULL, NULL)) != NULL) {
+    if (count == 0) {
+      if (SSL_CTX_use_certificate(ctx, cert) != 1) {
+        X509_free(cert);
+        BIO_free(bio);
+        ERR_clear_error();
+        return 0;
+      }
+      X509_free(cert);
+    } else if (SSL_CTX_add_extra_chain_cert(ctx, cert) != 1) {
+      X509_free(cert);
+      BIO_free(bio);
+      ERR_clear_error();
+      return 0;
+    }
+    count += 1;
+  }
+  ERR_clear_error();
+  BIO_free(bio);
+  return count > 0;
+}
+
+static int load_private_key(SSL_CTX *ctx, const char *pem, size_t len) {
+  BIO *bio;
+  EVP_PKEY *key;
+  int ok;
+
+  if (len == 0 || len > (size_t)INT_MAX) return 0;
+  bio = BIO_new_mem_buf(pem, (int)len);
+  if (bio == NULL) return 0;
+  key = PEM_read_bio_PrivateKey(bio, NULL, reject_pem_password, NULL);
+  BIO_free(bio);
+  if (key == NULL) {
+    ERR_clear_error();
+    return 0;
+  }
+  ok = SSL_CTX_use_PrivateKey(ctx, key) == 1 &&
+       SSL_CTX_check_private_key(ctx) == 1;
+  EVP_PKEY_free(key);
+  ERR_clear_error();
+  return ok;
+}
+
+/* Añade las CAs de cliente al almacén y a la lista CertificateRequest. */
+static int load_client_authorities(SSL_CTX *ctx, const char *pem, size_t len) {
+  BIO *bio;
+  X509 *cert;
+  X509_STORE *store;
+  int count = 0;
+
+  if (len == 0 || len > (size_t)INT_MAX) return 0;
+  store = SSL_CTX_get_cert_store(ctx);
+  if (store == NULL) return 0;
+  bio = BIO_new_mem_buf(pem, (int)len);
+  if (bio == NULL) return 0;
+  while ((cert = PEM_read_bio_X509(bio, NULL, NULL, NULL)) != NULL) {
+    /* Un certificado duplicado no invalida la configuración. */
+    (void)X509_STORE_add_cert(store, cert);
+    ERR_clear_error();
+    (void)SSL_CTX_add_client_CA(ctx, cert);
+    ERR_clear_error();
+    X509_free(cert);
+    count += 1;
+  }
+  ERR_clear_error();
+  BIO_free(bio);
+  return count > 0;
+}
+
+/* Crea el SSL_CTX de servidor. Devuelve NULL y un código estable si algo falla. */
+static SSL_CTX *tls_server_context_new(const char *cert_pem, size_t cert_len,
+                                       const char *key_pem, size_t key_len,
+                                       const char *client_ca_pem,
+                                       size_t client_ca_len, int min_version,
+                                       int max_version, int *kind_out) {
+  SSL_CTX *ctx;
+  int min_code;
+  int max_code;
+
+  *kind_out = TINTA_SERVER_TLS_CERTIFICATE;
+  if (!tls_version_from_code(min_version, TLS1_2_VERSION, &min_code) ||
+      !tls_version_from_code(max_version, TLS1_3_VERSION, &max_code) ||
+      min_code > max_code) {
+    *kind_out = TINTA_SERVER_INVALID_ARGUMENT;
+    return NULL;
+  }
+  ERR_clear_error();
+  ctx = SSL_CTX_new(TLS_server_method());
+  if (ctx == NULL) {
+    ERR_clear_error();
+    *kind_out = TINTA_SERVER_BACKEND_FAILURE;
+    return NULL;
+  }
+  if (SSL_CTX_set_min_proto_version(ctx, min_code) != 1 ||
+      SSL_CTX_set_max_proto_version(ctx, max_code) != 1) {
+    goto backend_failure;
+  }
+  (void)SSL_CTX_set_options(ctx, SSL_OP_NO_COMPRESSION |
+                                     SSL_OP_NO_RENEGOTIATION |
+                                     SSL_OP_CIPHER_SERVER_PREFERENCE);
+  SSL_CTX_set_verify_depth(ctx, 10);
+  if (!load_certificate_chain(ctx, cert_pem, cert_len)) goto cert_failure;
+  if (!load_private_key(ctx, key_pem, key_len)) goto cert_failure;
+  if (client_ca_len > 0) {
+    if (!load_client_authorities(ctx, client_ca_pem, client_ca_len)) {
+      goto cert_failure;
+    }
+    SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT,
+                       NULL);
+  } else {
+    SSL_CTX_set_verify(ctx, SSL_VERIFY_NONE, NULL);
+  }
+  SSL_CTX_set_alpn_select_cb(ctx, server_alpn_select, NULL);
+  ERR_clear_error();
+  return ctx;
+
+backend_failure:
+  *kind_out = TINTA_SERVER_BACKEND_FAILURE;
+  SSL_CTX_free(ctx);
+  ERR_clear_error();
+  return NULL;
+cert_failure:
+  SSL_CTX_free(ctx);
+  ERR_clear_error();
+  return NULL;
+}
+
 static int register_slot(int fd, int kind, int64_t *handle) {
   tinta_server_slot *slot = NULL;
   size_t index = 0;
@@ -424,6 +667,11 @@ static void slot_release(tinta_server_slot *slot) {
 }
 
 static void slot_close_fd(tinta_server_slot *slot) {
+  if (slot->ssl != NULL) {
+    (void)SSL_shutdown(slot->ssl);
+    SSL_free(slot->ssl);
+    slot->ssl = NULL;
+  }
   if (slot->fd >= 0) {
     if (slot->kind == TINTA_SERVER_SLOT_CONNECTION) {
       shutdown(slot->fd, SHUT_RDWR);
@@ -431,7 +679,34 @@ static void slot_close_fd(tinta_server_slot *slot) {
     close(slot->fd);
     slot->fd = -1;
   }
+  if (slot->tls_ctx != NULL) {
+    SSL_CTX_free(slot->tls_ctx);
+    slot->tls_ctx = NULL;
+  }
   slot->closed = 1;
+}
+
+/* Una conexión nueva hereda una referencia al contexto TLS del listener. */
+static void connection_inherit_tls(tinta_server_slot *listener,
+                                   int64_t connection) {
+  SSL_CTX *ctx = NULL;
+  tinta_server_slot *slot;
+
+  pthread_mutex_lock(&listener->lock);
+  ctx = listener->tls_ctx;
+  if (ctx != NULL) SSL_CTX_up_ref(ctx);
+  pthread_mutex_unlock(&listener->lock);
+  if (ctx == NULL) return;
+  slot = slot_acquire(connection, TINTA_SERVER_SLOT_CONNECTION);
+  if (slot == NULL) {
+    SSL_CTX_free(ctx);
+    return;
+  }
+  pthread_mutex_lock(&slot->lock);
+  if (slot->tls_ctx == NULL) slot->tls_ctx = ctx;
+  else SSL_CTX_free(ctx);
+  pthread_mutex_unlock(&slot->lock);
+  slot_release(slot);
 }
 
 /* Extrae el puerto local de un socket ligado. */
@@ -555,6 +830,114 @@ tinta_server_bind_result tinta_server_bind(const char *host, size_t host_len,
   return result;
 }
 
+tinta_server_bind_result tinta_server_bind_tls(
+    const char *host, size_t host_len, int port, int backlog,
+    const char *cert_pem, size_t cert_len, const char *key_pem,
+    size_t key_len, const char *client_ca_pem, size_t client_ca_len,
+    int min_version, int max_version, const char *alpn, size_t alpn_len) {
+  char *host_text = NULL;
+  char *cert_text = NULL;
+  char *key_text = NULL;
+  char *ca_text = NULL;
+  char *alpn_text = NULL;
+  SSL_CTX *ctx = NULL;
+  int kind = TINTA_SERVER_BIND_FAILED;
+  int ctx_kind = TINTA_SERVER_TLS_CERTIFICATE;
+  int local = 0;
+  int fd;
+  int64_t handle = 0;
+  tinta_server_slot *listener = NULL;
+  tinta_server_bind_result result;
+
+  result.ok = 0;
+  result.kind = TINTA_SERVER_BIND_FAILED;
+  result.handle = 0;
+  result.port = 0;
+  if (host_len == 0 || host_len > TINTA_SERVER_MAX_HOST) {
+    return bind_error(TINTA_SERVER_INVALID_HOST);
+  }
+  if (port < 0 || port > 65535) {
+    return bind_error(TINTA_SERVER_INVALID_PORT);
+  }
+  if (backlog <= 0 || backlog > TINTA_SERVER_MAX_BACKLOG) {
+    return bind_error(TINTA_SERVER_INVALID_ARGUMENT);
+  }
+  if (cert_len == 0 || cert_len > TINTA_SERVER_MAX_PEM ||
+      key_len == 0 || key_len > TINTA_SERVER_MAX_PEM ||
+      client_ca_len > TINTA_SERVER_MAX_PEM) {
+    return bind_error(TINTA_SERVER_TLS_CERTIFICATE);
+  }
+  if (alpn_len == 0 || alpn_len > TINTA_SERVER_MAX_HOST) {
+    return bind_error(TINTA_SERVER_INVALID_ALPN);
+  }
+  host_text = copy_text(host, host_len);
+  cert_text = copy_text(cert_pem, cert_len);
+  key_text = copy_text(key_pem, key_len);
+  ca_text = copy_text(client_ca_pem, client_ca_len);
+  alpn_text = copy_text(alpn, alpn_len);
+  if (host_text == NULL || host_text[0] == '\0') {
+    kind = TINTA_SERVER_INVALID_HOST;
+    goto done;
+  }
+  if (cert_text == NULL || key_text == NULL) {
+    kind = TINTA_SERVER_TLS_CERTIFICATE;
+    goto done;
+  }
+  if (ca_text == NULL) {
+    /* Un NUL en la CA no es un valor vacío válido. */
+    kind = TINTA_SERVER_TLS_CERTIFICATE;
+    goto done;
+  }
+  if (alpn_text == NULL || !server_alpn_allowed(alpn_text)) {
+    kind = TINTA_SERVER_INVALID_ALPN;
+    goto done;
+  }
+  ctx = tls_server_context_new(cert_text, cert_len, key_text, key_len, ca_text,
+                               client_ca_len, min_version, max_version,
+                               &ctx_kind);
+  if (ctx == NULL) {
+    kind = ctx_kind;
+    goto done;
+  }
+  pthread_once(&sigpipe_once, ignore_sigpipe);
+  fd = bind_listener(host_text, port, backlog, &kind, &local);
+  if (fd < 0) {
+    SSL_CTX_free(ctx);
+    goto done;
+  }
+  if (!register_slot(fd, TINTA_SERVER_SLOT_LISTENER, &handle)) {
+    close(fd);
+    SSL_CTX_free(ctx);
+    kind = TINTA_SERVER_BACKEND_FAILURE;
+    goto done;
+  }
+  listener = slot_acquire(handle, TINTA_SERVER_SLOT_LISTENER);
+  if (listener == NULL) {
+    (void)tinta_server_close(handle);
+    SSL_CTX_free(ctx);
+    kind = TINTA_SERVER_BACKEND_FAILURE;
+    goto done;
+  }
+  pthread_mutex_lock(&listener->lock);
+  listener->tls_ctx = ctx;
+  pthread_mutex_unlock(&listener->lock);
+  slot_release(listener);
+  result.ok = 1;
+  result.kind = TINTA_SERVER_OK;
+  result.handle = handle;
+  result.port = local;
+  goto done;
+
+done:
+  free(host_text);
+  free(cert_text);
+  free(key_text);
+  free(ca_text);
+  free(alpn_text);
+  if (result.ok == 1) return result;
+  return bind_error(kind);
+}
+
 tinta_server_accept_result tinta_server_accept(int64_t handle, int timeout_ms) {
   tinta_server_slot *slot = NULL;
   long long deadline;
@@ -608,12 +991,173 @@ tinta_server_accept_result tinta_server_accept(int64_t handle, int timeout_ms) {
       return accept_error(TINTA_SERVER_BACKEND_FAILURE);
     }
     pthread_mutex_unlock(&slot->lock);
+    connection_inherit_tls(slot, connection);
     slot_release(slot);
     result.ok = 1;
     result.kind = TINTA_SERVER_OK;
     result.handle = connection;
     result.timed_out = 0;
     return result;
+  }
+}
+
+/* Clasifica un fallo de `SSL_accept` en un código estable. */
+static int tls_handshake_failure_kind(SSL *ssl) {
+  unsigned long code = ERR_peek_last_error();
+
+  if (SSL_get_verify_result(ssl) != X509_V_OK) {
+    return TINTA_SERVER_TLS_CLIENT_AUTH;
+  }
+  if (ERR_GET_LIB(code) == ERR_LIB_SSL) {
+    int reason = ERR_GET_REASON(code);
+    if (reason == SSL_R_NO_APPLICATION_PROTOCOL ||
+        reason == SSL_R_TLSV1_ALERT_NO_APPLICATION_PROTOCOL) {
+      return TINTA_SERVER_INVALID_ALPN;
+    }
+    if (reason == SSL_R_PEER_DID_NOT_RETURN_A_CERTIFICATE ||
+        reason == SSL_R_CERTIFICATE_VERIFY_FAILED) {
+      return TINTA_SERVER_TLS_CLIENT_AUTH;
+    }
+  }
+  return TINTA_SERVER_TLS_HANDSHAKE_FAILED;
+}
+
+static int tls_alpn_protocol(SSL *ssl) {
+  const unsigned char *selected = NULL;
+  unsigned int length = 0;
+
+  SSL_get0_alpn_selected(ssl, &selected, &length);
+  if (length == 0) return TINTA_SERVER_TLS_ALPN_NONE;
+  if (length == 8 && memcmp(selected, "http/1.1", 8) == 0) {
+    return TINTA_SERVER_TLS_ALPN_HTTP1;
+  }
+  if (length == 2 && memcmp(selected, "h2", 2) == 0) {
+    return TINTA_SERVER_TLS_ALPN_H2;
+  }
+  return TINTA_SERVER_TLS_ALPN_OTHER;
+}
+
+/* Cierra el socket de una conexión cuyo handshake falló. Se llama con el lock
+ * del slot tomado. */
+static void tls_fail_close_locked(tinta_server_slot *slot) {
+  if (slot->ssl != NULL) {
+    SSL_free(slot->ssl);
+    slot->ssl = NULL;
+  }
+  if (slot->fd >= 0) {
+    shutdown(slot->fd, SHUT_RDWR);
+    close(slot->fd);
+    slot->fd = -1;
+  }
+  slot->closed = 1;
+}
+
+tinta_server_tls_result tinta_server_tls_handshake(int64_t handle,
+                                                   int timeout_ms) {
+  tinta_server_slot *slot;
+  SSL *ssl = NULL;
+  long long deadline;
+  tinta_server_tls_result result;
+
+  if (timeout_ms <= 0 || timeout_ms > TINTA_SERVER_MAX_TIMEOUT) {
+    return tls_error(TINTA_SERVER_INVALID_TIMEOUT);
+  }
+  slot = slot_acquire(handle, TINTA_SERVER_SLOT_CONNECTION);
+  if (slot == NULL) return tls_error(TINTA_SERVER_CLOSED);
+  pthread_mutex_lock(&slot->lock);
+  if (slot->closed) {
+    pthread_mutex_unlock(&slot->lock);
+    slot_release(slot);
+    return tls_error(TINTA_SERVER_CLOSED);
+  }
+  if (slot->tls_ctx == NULL) {
+    pthread_mutex_unlock(&slot->lock);
+    slot_release(slot);
+    return tls_error(TINTA_SERVER_TLS_UNAVAILABLE);
+  }
+  if (slot->ssl != NULL) {
+    result = tls_ok(slot->tls_protocol);
+    pthread_mutex_unlock(&slot->lock);
+    slot_release(slot);
+    return result;
+  }
+  ERR_clear_error();
+  ssl = SSL_new(slot->tls_ctx);
+  if (ssl == NULL || SSL_set_fd(ssl, slot->fd) != 1) {
+    if (ssl != NULL) SSL_free(ssl);
+    tls_fail_close_locked(slot);
+    pthread_mutex_unlock(&slot->lock);
+    slot_release(slot);
+    ERR_clear_error();
+    return tls_error(TINTA_SERVER_BACKEND_FAILURE);
+  }
+  SSL_set_accept_state(ssl);
+  deadline = monotonic_ms() + (long long)timeout_ms;
+  for (;;) {
+    int accepted;
+    int ssl_error;
+    int ready;
+    int kind;
+    ERR_clear_error();
+    accepted = SSL_accept(ssl);
+    if (accepted == 1) break;
+    ssl_error = SSL_get_error(ssl, accepted);
+    ready = server_wait_ssl(ssl_error, slot->fd, deadline);
+    if (ready == 1) continue;
+    if (ready == 0) kind = TINTA_SERVER_TIMEOUT;
+    else kind = tls_handshake_failure_kind(ssl);
+    SSL_free(ssl);
+    tls_fail_close_locked(slot);
+    pthread_mutex_unlock(&slot->lock);
+    slot_release(slot);
+    ERR_clear_error();
+    return tls_error(kind);
+  }
+  slot->ssl = ssl;
+  slot->tls_protocol = tls_alpn_protocol(ssl);
+  result = tls_ok(slot->tls_protocol);
+  pthread_mutex_unlock(&slot->lock);
+  slot_release(slot);
+  ERR_clear_error();
+  return result;
+}
+
+/*
+ * Lee de un SSL con el lock del slot tomado. Devuelve bytes, 0 con `eof` o -1
+ * con `kind` de error. El socket es no bloqueante; cada WANT_* espera con poll
+ * hasta el plazo.
+ */
+static ssize_t server_ssl_read(SSL *ssl, int fd, unsigned char *buffer,
+                               size_t length, long long deadline, int *kind,
+                               int *eof) {
+  for (;;) {
+    int received;
+    int ssl_error;
+    int ready;
+
+    ERR_clear_error();
+    errno = 0;
+    received = SSL_read(ssl, buffer, (int)length);
+    if (received > 0) return (ssize_t)received;
+    ssl_error = SSL_get_error(ssl, received);
+    if (ssl_error == SSL_ERROR_WANT_READ ||
+        ssl_error == SSL_ERROR_WANT_WRITE) {
+      ready = server_wait_ssl(ssl_error, fd, deadline);
+      if (ready == 1) continue;
+      *kind = ready == 0 ? TINTA_SERVER_TIMEOUT : TINTA_SERVER_IO_FAILURE;
+      return -1;
+    }
+    if (ssl_error == SSL_ERROR_ZERO_RETURN) {
+      *eof = 1;
+      return 0;
+    }
+    if (ssl_error == SSL_ERROR_SYSCALL && errno == EINTR) continue;
+    if (received == 0 || errno == ECONNRESET || errno == EPIPE) {
+      *kind = TINTA_SERVER_CLOSED;
+    } else {
+      *kind = TINTA_SERVER_IO_FAILURE;
+    }
+    return -1;
   }
 }
 
@@ -668,27 +1212,34 @@ tinta_server_read_result tinta_server_read(int64_t handle, size_t max_bytes,
     return read_error(TINTA_SERVER_CLOSED);
   }
   deadline = monotonic_ms() + (long long)timeout_ms;
-  for (;;) {
-    int ready = wait_fd(slot->fd, POLLIN, deadline);
-    if (ready == 0) {
-      kind = TINTA_SERVER_TIMEOUT;
+  if (slot->ssl != NULL) {
+    int ssl_eof = 0;
+    received = server_ssl_read(slot->ssl, slot->fd, buffer, max_bytes, deadline,
+                               &kind, &ssl_eof);
+    if (received == 0 && ssl_eof) eof = 1;
+  } else {
+    for (;;) {
+      int ready = wait_fd(slot->fd, POLLIN, deadline);
+      if (ready == 0) {
+        kind = TINTA_SERVER_TIMEOUT;
+        break;
+      }
+      if (ready < 0) {
+        kind = TINTA_SERVER_IO_FAILURE;
+        break;
+      }
+      received = recv(slot->fd, buffer, max_bytes, 0);
+      if (received > 0) break;
+      if (received == 0) {
+        eof = 1;
+        break;
+      }
+      if (errno == EINTR) continue;
+      if (errno == EAGAIN || errno == EWOULDBLOCK) continue;
+      kind = (errno == ECONNRESET || errno == EPIPE) ? TINTA_SERVER_CLOSED
+                                                    : TINTA_SERVER_IO_FAILURE;
       break;
     }
-    if (ready < 0) {
-      kind = TINTA_SERVER_IO_FAILURE;
-      break;
-    }
-    received = recv(slot->fd, buffer, max_bytes, 0);
-    if (received > 0) break;
-    if (received == 0) {
-      eof = 1;
-      break;
-    }
-    if (errno == EINTR) continue;
-    if (errno == EAGAIN || errno == EWOULDBLOCK) continue;
-    kind = (errno == ECONNRESET || errno == EPIPE) ? TINTA_SERVER_CLOSED
-                                                   : TINTA_SERVER_IO_FAILURE;
-    break;
   }
   pthread_mutex_unlock(&slot->lock);
 
@@ -741,6 +1292,31 @@ tinta_server_write_result tinta_server_write(int64_t handle, const char *data,
   while (offset < data_len) {
     ssize_t written;
     int ready;
+    if (slot->ssl != NULL) {
+      int ssl_written;
+      int ssl_error;
+      ERR_clear_error();
+      errno = 0;
+      ssl_written = SSL_write(slot->ssl, data + offset,
+                              (int)(data_len - offset));
+      if (ssl_written > 0) {
+        offset += (size_t)ssl_written;
+        continue;
+      }
+      ssl_error = SSL_get_error(slot->ssl, ssl_written);
+      if (ssl_error == SSL_ERROR_WANT_READ ||
+          ssl_error == SSL_ERROR_WANT_WRITE) {
+        ready = server_wait_ssl(ssl_error, slot->fd, deadline);
+        if (ready == 1) continue;
+        kind = ready == 0 ? TINTA_SERVER_TIMEOUT : TINTA_SERVER_IO_FAILURE;
+        break;
+      }
+      if (ssl_error == SSL_ERROR_SYSCALL && errno == EINTR) continue;
+      kind = (ssl_written == 0 || errno == EPIPE || errno == ECONNRESET)
+                 ? TINTA_SERVER_CLOSED
+                 : TINTA_SERVER_IO_FAILURE;
+      break;
+    }
 #ifdef MSG_NOSIGNAL
     written = send(slot->fd, data + offset, data_len - offset, MSG_NOSIGNAL);
 #else
@@ -1216,6 +1792,7 @@ static void *accept_thread_main(void *argument) {
           continue;
         }
         listener_connection_opened(listener, connection);
+        connection_inherit_tls(listener, connection);
         pushed = tinta_server_queue_push(
             args->queue, TINTA_SERVER_MESSAGE_CONNECTION, connection, 0, 0,
             NULL, 0, 1000);

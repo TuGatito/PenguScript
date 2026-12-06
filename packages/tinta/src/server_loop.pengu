@@ -9,7 +9,8 @@ realm tinta
 -- Cada worker procesa una conexión cada vez; no hay hilos por conexión. El
 -- handler no cruza a un worker: las reglas de `ThreadSafe` de PenguScript no
 -- permiten capturar `function<...>` en un `thread`, así que el paralelismo es
--- de transporte, no de handler. Esta limitación está documentada.
+-- de transporte, no de handler. F11.B.4b añade el handshake TLS de servidor en
+-- el worker antes de parsear. Esta limitación está documentada.
 
 invoke "std/encoding"
 invoke "std/int"
@@ -135,6 +136,11 @@ server_worker_loop = (config: ServerConfig, listener: int64_t, connection_queue:
     if mensaje.is_timed_out()
       continue
     conexion = mensaje.handle()
+    if config.tls().is_some()
+      saludo = server_tls_handshake(conexion, config.tls().value().handshake_timeout_ms())
+      if saludo.is_err()
+        sin_uso = close_server_stream(conexion)
+        continue
     sobrante = mensaje.payload()
     mut plazo = config.timeout_ms()
     if mensaje.flags_bits() == 1
