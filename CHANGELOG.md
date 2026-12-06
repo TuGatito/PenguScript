@@ -4,6 +4,57 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 11.B.4c: servidor HTTP/2 sobre nghttp2
+
+- **Servidor h2:** `ServerTlsOptions.with_alpn("h2")` o
+  `with_alpn("h2,http/1.1")` negocian HTTP/2 sobre TLS con nghttp2 1.71.0.
+  `ServerConfig.with_http2_prior_knowledge(true)` habilita h2c de conocimiento
+  previo en un listener en claro, sin `Upgrade` ni `HTTP2-Settings`. El valor
+  por defecto sigue siendo HTTP/1.1 y no se finge ALPN: `h2` solo se anuncia si
+  el servidor HTTP/2 nativo está compilado.
+- **Sesión y streams:** cada conexión tiene una sesión nghttp2 servidor. Se
+  manejan HEADERS/DATA/trailers, HPACK, SETTINGS (`MAX_CONCURRENT_STREAMS`,
+  `INITIAL_WINDOW_SIZE`, `MAX_HEADER_LIST_SIZE`), flow control y
+  `WINDOW_UPDATE` explícitos, RST_STREAM, GOAWAY y cierre ordenado. nghttp2 no
+  envía `ENABLE_PUSH` en el servidor porque RFC 9113 lo prohíbe; el servidor no
+  emite PUSH_PROMISE. El modo h2c es explícito y no degrada a HTTP/1.1.
+- **Modelo de petición:** las pseudo-cabeceras `:method`, `:scheme`,
+  `:authority` y `:path` se validan; las cabeceras de conexión se rechazan, `TE`
+  solo admite `trailers` y `Content-Length` se contrasta con el cuerpo. El
+  `Request` resultante usa versión `HTTP/2` y conserva `Host` sintetizado desde
+  `:authority`. Los trailers de petición se validan y se conservan en la sesión
+  nativa; el modelo `Request` de F11.A no tiene campo de trailers.
+- **Routing y respuesta:** el despachador reutiliza `umbral::Router::dispatch_wire`
+  y conserva 404/405+`Allow`, HEAD sobre GET, OPTIONS, middleware y error
+  handler. `Response.trailers()` se envía como HEADERS finales. El cuerpo de
+  respuesta se vacía hasta cerrar el stream, leyendo `WINDOW_UPDATE` cuando el
+  cliente limita la ventana.
+- **Concurrencia declarada:** varios streams de una conexión funcionan, pero
+  las respuestas y los handlers se ejecutan en secuencia. Un worker atiende la
+  sesión hasta entregar una petición y vuelve a la cola; el despachador
+  serializado responde antes de devolver la conexión. No se promete
+  concurrencia de handlers ni multiplexación de ejecución.
+- **Límites y parada:** `max_header`, `max_body`, `max_requests` por conexión,
+  timeout de petición/idle y `max_connections` se aplican. Superar cabeceras o
+  cuerpo produce RST_STREAM (`PROTOCOL_ERROR`/`ENHANCE_YOUR_CALM`). SIGTERM,
+  SIGINT, `shutdown` y el final de `serve_until` envían GOAWAY, drenan los
+  streams activos hasta el plazo y cierran sin dejar sesiones nghttp2, SSL ni
+  sockets. La sesión se libera también al cerrar la conexión desde el shim.
+- **Compatibilidad:** HTTP/1.1 en claro y TLS, el cliente HTTP/2, proxy,
+  CONNECT, cookies, redirects, compresión, streaming y el núcleo puro F11.A
+  conservan su comportamiento. La capa JS de servidor sigue respondiendo
+  `E0812`; no se añade servidor, TLS, h2 ni h2c a JavaScript.
+- **Tests y documentación:** nueva `tests/packages/tinta_server_h2.test.ts` con
+  cliente `node:http2`, h2c y TLS, ALPN/fallback, CA/hostname, mTLS,
+  GET/POST, trailers, 404/405/HEAD/OPTIONS, middleware, ocho streams
+  concurrentes en una conexión, cuerpo de 300 KB con flow control, límites,
+  GOAWAY, SIGTERM y prueba de símbolos `nghttp2_session_server_new2`,
+  `nghttp2_submit_response2` y `tinta_h2_server_*`; compila los shims con
+  `-Wall -Wextra -Werror`, mantiene bindgen/audit y añade
+  `examples/server_h2.pengu`, `benchmarks/server_h2_bench.pengu` y
+  `tests/fixtures/serve_h2.pengu`. No hay cifras de benchmark inventadas ni
+  cambios de upstream.
+
 ## Fase 11.B.4b: TLS servidor sobre OpenSSL 3
 
 - **TLS servidor:** `ServerConfig.with_tls(ServerTlsOptions)` activa TLS en el

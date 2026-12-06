@@ -13,9 +13,11 @@ realm tinta
 -- `Client.with_http2`, con ALPN `h2`, fallback opcional a HTTP/1.1 y h2c de
 -- conocimiento previo. El servidor usa el shim POSIX de
 -- `native/src/tinta_server.c`, el mismo parser llhttp y `server_support.pengu`.
--- Hay proxy HTTP para `http://` y túneles `CONNECT` con TLS de extremo a extremo
--- para `https://`; no hay TLS contra el proxy (`Https`), servidor TLS, servidor
--- HTTP/2, multiplexación, HTTP/3, ni cookie jar o pool globales.
+-- F11.B.4c añade el servidor HTTP/2 sobre la misma sesión nghttp2: ALPN `h2`
+-- sobre TLS, h2c de conocimiento previo, streams secuenciales y respuesta con
+-- trailers. Hay proxy HTTP para `http://` y túneles `CONNECT` con TLS de
+-- extremo a extremo para `https://`; no hay TLS contra el proxy (`Https`),
+-- pool/multiplexación de cliente HTTP/2, HTTP/3, ni cookie jar o pool globales.
 
 invoke "./tinta"
 invoke "./client_types"
@@ -35,5 +37,6 @@ invoke "./client"
 invoke "./server_types"
 invoke "./server_native"
 invoke "./server_support"
+invoke "./server_h2"
 invoke "./server_loop"
 invoke "./server"

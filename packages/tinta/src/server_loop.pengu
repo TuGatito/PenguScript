@@ -10,16 +10,21 @@ realm tinta
 -- handler no cruza a un worker: las reglas de `ThreadSafe` de PenguScript no
 -- permiten capturar `function<...>` en un `thread`, así que el paralelismo es
 -- de transporte, no de handler. F11.B.4b añade el handshake TLS de servidor en
--- el worker antes de parsear. Esta limitación está documentada.
+-- el worker antes de parsear. F11.B.4c añade una sesión nghttp2 por conexión:
+-- el worker entrega un stream y vuelve a la cola; el despachador responde y
+-- devuelve la conexión con `SERVER_FLAG_H2_RESUME`. Los streams se atienden en
+-- secuencia, no en paralelo. Esta limitación está documentada.
 
 invoke "std/encoding"
 invoke "std/int"
 invoke "std/string"
+invoke "std/time"
 invoke "std/vector"
 invoke "./tinta"
 invoke "./server_types"
 invoke "./server_native"
 invoke "./server_support"
+invoke "./server_h2"
 
 -- Códigos estables para transportar un `HttpErrorKind` por la cola nativa.
 const SERVER_CODE_INVALID_REQUEST = 100
@@ -32,6 +37,9 @@ const SERVER_CODE_HEADER_TOO_LARGE = 106
 const SERVER_CODE_CHUNKED_UNSUPPORTED = 107
 const SERVER_CODE_TLS_UNSUPPORTED = 108
 const SERVER_CODE_INVALID_RESPONSE = 109
+
+const SERVER_FLAG_H2_REQUEST = 2
+const SERVER_FLAG_H2_RESUME = 4
 
 server_kind_code = (kind: HttpErrorKind) -> int
   if kind == HttpErrorKind::UnsupportedMethod
@@ -121,6 +129,48 @@ server_decode_envelope = (texto: string) -> ServerEnvelope?
     return none
   ServerEnvelope(cabeza.value(), server_byte_vector_to_uint8(cuerpo.value()), server_byte_vector_to_uint8(sobrante.value()))
 
+-- Atiende una sesión HTTP/2 hasta entregar una petición completa o cerrar.
+-- La conexión vuelve a la cola como `SERVER_FLAG_H2_RESUME` después de cada
+-- respuesta; así un worker no queda retenido mientras el handler trabaja.
+-- Los streams de la conexión se entregan en secuencia.
+server_h2_worker_step = (config: ServerConfig, listener: int64_t, connection: int64_t, request_queue: int64_t, timeout_ms: int) -> void
+  sesion = server_h2_attach(connection, config)
+  if sesion.is_err()
+    sin_uso = close_server_stream(connection)
+    return
+  session = sesion.handle()
+  limite = int64_t::try_from(timeout_ms).value_or(30000)
+  limite_fin = time::monotonic_millis() + limite
+  while true
+    if server_stop_requested(listener)
+      sin_uso = server_h2_goaway(session, 100)
+      sin_uso_cierre = close_server_stream(connection)
+      return
+    paso = server_h2_next(session, SERVER_H2_POLL_MS)
+    if paso.is_err()
+      sin_uso = server_h2_goaway(session, 100)
+      sin_uso_cierre = close_server_stream(connection)
+      return
+    if paso.is_closed()
+      sin_uso_cierre = close_server_stream(connection)
+      return
+    if paso.is_timed_out()
+      if time::monotonic_millis() >= limite_fin
+        sin_uso = server_h2_goaway(session, 100)
+        sin_uso_cierre = close_server_stream(connection)
+        return
+      continue
+    pedido = server_h2_read_request(session, paso.stream_id(), paso)
+    if pedido.is_none()
+      fallo_lectura = server_h2_respond(session, paso.stream_id(), Method::Get, server_error_response(HttpError(HttpErrorKind::InvalidRequest, "la petición HTTP/2 no se pudo leer", "")), true, 1000)
+      sin_uso_cierre = close_server_stream(connection)
+      return
+    fallo_cola = server_queue_push_text(request_queue, SERVER_MESSAGE_REQUEST, connection, 0, SERVER_FLAG_H2_REQUEST, server_h2_envelope(pedido.value()), 1000)
+    if fallo_cola.is_some()
+      sin_uso = server_h2_goaway(session, 100)
+      sin_uso_cierre = close_server_stream(connection)
+    return
+
 -- Un worker de transporte. Toma conexiones de la cola, lee exactamente una
 -- petición y entrega el resultado al despachador. No ejecuta el handler.
 server_worker_loop = (config: ServerConfig, listener: int64_t, connection_queue: int64_t, request_queue: int64_t) -> void
@@ -136,11 +186,30 @@ server_worker_loop = (config: ServerConfig, listener: int64_t, connection_queue:
     if mensaje.is_timed_out()
       continue
     conexion = mensaje.handle()
+    if mensaje.flags_bits() == SERVER_FLAG_H2_RESUME
+      server_h2_worker_step(config, listener, conexion, request_queue, config.idle_timeout_ms())
+      continue
+    mut es_h2 = false
     if config.tls().is_some()
-      saludo = server_tls_handshake(conexion, config.tls().value().handshake_timeout_ms())
+      opciones_tls = config.tls().value()
+      saludo = server_tls_handshake(conexion, opciones_tls.handshake_timeout_ms())
       if saludo.is_err()
         sin_uso = close_server_stream(conexion)
         continue
+      if saludo.protocol() == SERVER_TLS_ALPN_H2
+        es_h2 = true
+      else if saludo.protocol() == SERVER_TLS_ALPN_HTTP1
+        es_h2 = false
+      else if saludo.protocol() == SERVER_TLS_ALPN_NONE and server_tls_offers_http1(opciones_tls)
+        es_h2 = false
+      else
+        sin_uso = close_server_stream(conexion)
+        continue
+    else if config.http2_prior_knowledge()
+      es_h2 = true
+    if es_h2
+      server_h2_worker_step(config, listener, conexion, request_queue, config.timeout_ms())
+      continue
     sobrante = mensaje.payload()
     mut plazo = config.timeout_ms()
     if mensaje.flags_bits() == 1

@@ -298,7 +298,14 @@ servidor (`ServerTlsOptions`, `server_tls`, `server_tls_mutual`,
 `ServerConfig.with_tls`) solo a la capa C++ sobre OpenSSL 3; no hay servidor
 TLS, certificados, mTLS ni ALPN en JavaScript. El núcleo portable conserva los
 nombres de error `tls_certificate_invalid` y `tls_client_auth_failed`, pero
-ningún programa JavaScript puede abrir un listener TLS.
+ningún programa JavaScript puede abrir un listener TLS. **F11.B.4c** añade el
+servidor HTTP/2 (ALPN `h2` y h2c de conocimiento previo) solo a la capa C++;
+`ServerConfig.with_http2_prior_knowledge`, el servidor h2 y las sesiones
+nghttp2 son exclusivos de C++. No hay servidor HTTP/2, h2c, SETTINGS, GOAWAY ni
+streams en JavaScript: los programas que pidan `invoke "tinta/cpp"` con
+`--target js` siguen respondiendo `E0812` antes del codegen. El núcleo portable
+conserva los nombres de error `http2_goaway`, `http2_stream_reset` y
+`http2_unsupported`, pero no implementa transporte.
 
 El servidor HTTP no existe en JavaScript. Las APIs de servidor (`server`,
 `ServerConfig`, `Server`, `accept_request`, `serve`, `serve_until`, `shutdown`

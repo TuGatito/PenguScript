@@ -349,6 +349,7 @@ describe("tinta HTTP/2 cliente F11.B.4a", () => {
           join(package_root, "native", "src", "tinta_h2.c"),
           join(package_root, "native", "src", "tinta_tcp.c"),
           join(package_root, "native", "src", "tinta_tls.c"),
+          join(package_root, "native", "src", "tinta_server.c"),
           ...sources,
           "-lpthread",
           "-lssl",

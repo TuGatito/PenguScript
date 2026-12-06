@@ -18,6 +18,7 @@
 #endif
 
 #include "tinta_server.h"
+#include "tinta_h2.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -335,21 +336,91 @@ static int server_wait_ssl(int ssl_error, int fd, long long deadline) {
 }
 
 /*
- * ALPN de servidor de B.4b: solo `http/1.1`. Si el cliente ofrece ALPN y no
- * hay intersección, el handshake falla con no_application_protocol en vez de
- * continuar con un protocolo que el servidor no habla. Si el cliente no ofrece
- * ALPN, OpenSSL no llama a este callback y la conexión sigue en HTTP/1.1.
+ * ALPN de servidor de B.4b/B.4c. La lista configurada se guarda en el SSL_CTX
+ * (ex_data) y se respeta su orden de preferencia; solo se anuncian `h2` y
+ * `http/1.1`. Si el cliente ofrece ALPN y no hay intersección, el handshake
+ * falla con no_application_protocol. Si el cliente no ofrece ALPN, OpenSSL no
+ * llama a este callback y la conexión sigue en HTTP/1.1; el worker decide si
+ * esa conexión es aceptable según la lista configurada.
  */
+static int server_alpn_ex_index = -1;
+static pthread_once_t server_alpn_once = PTHREAD_ONCE_INIT;
+
+static void server_alpn_free(void *parent, void *ptr, CRYPTO_EX_DATA *ad,
+                             int index, long argl, void *argp) {
+  (void)parent;
+  (void)ad;
+  (void)index;
+  (void)argl;
+  (void)argp;
+  free(ptr);
+}
+
+static void server_alpn_init_index(void) {
+  server_alpn_ex_index = SSL_CTX_get_ex_new_index(0, NULL, NULL, NULL,
+                                                  server_alpn_free);
+}
+
+static int server_alpn_client_has(const unsigned char *in, unsigned int inlen,
+                                  const char *protocol) {
+  size_t wanted = strlen(protocol);
+  unsigned int offset = 0;
+  while (offset < inlen) {
+    unsigned int length = in[offset];
+    if (length == 0 || offset + 1u + length > inlen) return 0;
+    if ((size_t)length == wanted &&
+        memcmp(in + offset + 1u, protocol, wanted) == 0) {
+      return 1;
+    }
+    offset += 1u + length;
+  }
+  return 0;
+}
+
 static int server_alpn_select(SSL *ssl, const unsigned char **out,
                               unsigned char *outlen, const unsigned char *in,
                               unsigned int inlen, void *arg) {
-  static const unsigned char http1[] = {8, 'h', 't', 't', 'p', '/', '1', '.', '1'};
-  (void)ssl;
+  SSL_CTX *ctx = SSL_get_SSL_CTX(ssl);
+  const char *configured;
+  const char *cursor;
   (void)arg;
-  if (SSL_select_next_proto((unsigned char **)out, outlen, http1,
-                            (unsigned int)sizeof(http1), in, inlen) ==
-      OPENSSL_NPN_NEGOTIATED) {
-    return SSL_TLSEXT_ERR_OK;
+  if (ctx == NULL || server_alpn_ex_index < 0) {
+    return SSL_TLSEXT_ERR_ALERT_FATAL;
+  }
+  configured = (const char *)SSL_CTX_get_ex_data(ctx, server_alpn_ex_index);
+  if (configured == NULL) return SSL_TLSEXT_ERR_ALERT_FATAL;
+  cursor = configured;
+  while (*cursor != '\0') {
+    const char *start = cursor;
+    const char *comma;
+    const char *end;
+    while (*start == ' ' || *start == '\t') start += 1;
+    comma = strchr(start, ',');
+    end = comma == NULL ? start + strlen(start) : comma;
+    while (end > start && (end[-1] == ' ' || end[-1] == '\t')) end -= 1;
+    if (end > start) {
+      size_t length = (size_t)(end - start);
+      char protocol[16];
+      if (length < sizeof(protocol)) {
+        memcpy(protocol, start, length);
+        protocol[length] = '\0';
+        if (server_alpn_client_has(in, inlen, protocol)) {
+          unsigned int offset = 0;
+          while (offset < inlen) {
+            unsigned int candidate = in[offset];
+            if ((size_t)candidate == length &&
+                memcmp(in + offset + 1u, protocol, length) == 0) {
+              *out = in + offset + 1u;
+              *outlen = (unsigned char)length;
+              return SSL_TLSEXT_ERR_OK;
+            }
+            offset += 1u + candidate;
+          }
+        }
+      }
+    }
+    if (comma == NULL) break;
+    cursor = comma + 1;
   }
   return SSL_TLSEXT_ERR_ALERT_FATAL;
 }
@@ -371,10 +442,12 @@ static int tls_version_from_code(int code, int fallback, int *out) {
   return 0;
 }
 
-/* Comprueba que la lista ALPN no esté vacía y solo anuncie http/1.1. */
+/* Comprueba que la lista ALPN no esté vacía y solo anuncie h2/http/1.1. */
 static int server_alpn_allowed(const char *alpn) {
   const char *cursor = alpn;
   int count = 0;
+  int saw_h2 = 0;
+  int saw_http1 = 0;
   if (alpn == NULL) return 0;
   while (*cursor != '\0') {
     const char *start = cursor;
@@ -384,7 +457,15 @@ static int server_alpn_allowed(const char *alpn) {
     comma = strchr(start, ',');
     end = comma == NULL ? start + strlen(start) : comma;
     while (end > start && (end[-1] == ' ' || end[-1] == '\t')) end -= 1;
-    if (end - start != 8 || memcmp(start, "http/1.1", 8) != 0) return 0;
+    if (end - start == 2 && memcmp(start, "h2", 2) == 0) {
+      if (saw_h2) return 0;
+      saw_h2 = 1;
+    } else if (end - start == 8 && memcmp(start, "http/1.1", 8) == 0) {
+      if (saw_http1) return 0;
+      saw_http1 = 1;
+    } else {
+      return 0;
+    }
     if (comma != NULL && comma[1] == '\0') return 0;
     count += 1;
     if (comma == NULL) break;
@@ -486,8 +567,10 @@ static SSL_CTX *tls_server_context_new(const char *cert_pem, size_t cert_len,
                                        const char *key_pem, size_t key_len,
                                        const char *client_ca_pem,
                                        size_t client_ca_len, int min_version,
-                                       int max_version, int *kind_out) {
+                                       int max_version, const char *alpn,
+                                       int *kind_out) {
   SSL_CTX *ctx;
+  char *alpn_copy;
   int min_code;
   int max_code;
 
@@ -523,6 +606,15 @@ static SSL_CTX *tls_server_context_new(const char *cert_pem, size_t cert_len,
                        NULL);
   } else {
     SSL_CTX_set_verify(ctx, SSL_VERIFY_NONE, NULL);
+  }
+  pthread_once(&server_alpn_once, server_alpn_init_index);
+  if (server_alpn_ex_index < 0) goto backend_failure;
+  alpn_copy = (char *)malloc(strlen(alpn) + 1);
+  if (alpn_copy == NULL) goto backend_failure;
+  memcpy(alpn_copy, alpn, strlen(alpn) + 1);
+  if (SSL_CTX_set_ex_data(ctx, server_alpn_ex_index, alpn_copy) != 1) {
+    free(alpn_copy);
+    goto backend_failure;
   }
   SSL_CTX_set_alpn_select_cb(ctx, server_alpn_select, NULL);
   ERR_clear_error();
@@ -894,7 +986,7 @@ tinta_server_bind_result tinta_server_bind_tls(
   }
   ctx = tls_server_context_new(cert_text, cert_len, key_text, key_len, ca_text,
                                client_ca_len, min_version, max_version,
-                               &ctx_kind);
+                               alpn_text, &ctx_kind);
   if (ctx == NULL) {
     kind = ctx_kind;
     goto done;
@@ -1358,8 +1450,9 @@ tinta_server_status tinta_server_close(int64_t handle) {
    * Despierta una lectura/escritura bloqueada antes de esperar el lock del
    * slot. Sin esto un cierre forzado tendría que aguardar el timeout de E/S.
    */
-  if (kind == TINTA_SERVER_SLOT_CONNECTION && slot->fd >= 0) {
-    (void)shutdown(slot->fd, SHUT_RDWR);
+  if (kind == TINTA_SERVER_SLOT_CONNECTION) {
+    tinta_h2_server_transport_closing(handle);
+    if (slot->fd >= 0) (void)shutdown(slot->fd, SHUT_RDWR);
   }
   pthread_mutex_lock(&slot->lock);
   if (!slot->closed) slot_close_fd(slot);

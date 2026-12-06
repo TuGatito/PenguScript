@@ -6,10 +6,10 @@ HTTP en **PenguScript**. `tinta` es una sola librería con dos capas explícitas
   `Url`, `Headers`, `Body`, `Request`, `Response` y errores. Compila en C++ y
   JavaScript, no importa `extern`, `link`, `meld` ni `std/js/*`.
 - **Transporte C++** (`src/cpp.pengu`): cliente bloqueante sobre shims TCP,
-  TLS, zlib, llhttp y nghttp2 POSIX, y servidor HTTP/1.1 básico sobre un shim
+  TLS, zlib, llhttp y nghttp2 POSIX, y servidor HTTP/1.1 y HTTP/2 sobre un shim
   POSIX propio. Solo C++.
 
-Este corte es **F11.B.4b**. Implementa HTTP/1.1 en claro, TLS cliente, un
+Este corte es **F11.B.4c**. Implementa HTTP/1.1 en claro, TLS cliente, un
 servidor HTTP/1.1 con acceptor `poll`, pool acotado de workers de transporte,
 handler serializado, keep-alive, HTTP/1.0 mínimo, `Connection: close`, timeout
 idle, límite de peticiones por conexión, chunked de entrada/salida con
@@ -30,13 +30,16 @@ HTTP/1.1 y h2c de conocimiento previo; HTTP/1.1 sigue siendo el protocolo por
 defecto y activar HTTP/2 es explícito. F11.B.4b añade **TLS servidor** sobre
 OpenSSL 3 al acceptor y a los workers: cadena de certificados PEM, clave
 privada PEM, mTLS con CA de cliente explícita, TLS 1.2/1.3, timeout de
-handshake y ALPN `http/1.1`; un handshake fallido cierra la conexión con un
-error estable sin tumbar el servidor. No hay TLS contra el proxy (`Https`),
-autenticación de proxy, servidor HTTP/2, multiplexación HTTP/2, HTTP/3,
-streaming de petición, cookies globales, pool global, compresión de servidor
-ni compresión de peticiones. El cliente JavaScript con `fetch`/`Promise` llega
-en un corte posterior; las APIs de servidor, `open_stream` nativo y HTTP/2
-nativo no existen en JavaScript (`E0812`).
+handshake y ALPN `http/1.1`/`h2`; un handshake fallido cierra la conexión con
+un error estable sin tumbar el servidor. F11.B.4c añade el **servidor HTTP/2**
+sobre nghttp2: ALPN `h2`, h2c de conocimiento previo, HEADERS/DATA/trailers,
+SETTINGS, flow control, RST_STREAM, GOAWAY y routing con `umbral`; los streams
+de una conexión se atienden en secuencia. No hay TLS contra el proxy
+(`Https`), autenticación de proxy, pool/multiplexación de cliente HTTP/2,
+HTTP/3, streaming de petición, cookies globales, pool global, compresión de
+servidor ni compresión de peticiones. El cliente JavaScript con
+`fetch`/`Promise` llega en un corte posterior; las APIs de servidor,
+`open_stream` nativo y HTTP/2 nativo no existen en JavaScript (`E0812`).
 
 ## Problema
 
@@ -142,7 +145,7 @@ Modos de `Http2Options`:
   upgrade por cabecera. No hay h2c implícito ni upgrade.
 - `with_max_concurrent_streams(n)` (1..1000) y `with_initial_window(bytes)`
   (16 KiB..16 MiB) fijan los SETTINGS locales. La petición sigue usando un solo
-  stream: la multiplexación entre peticiones concurrentes queda para B.4b.
+  stream: la multiplexación y el pool de cliente quedan para B.4d.
 
 `Response.trailers()` y `Response.trailer(name)` exponen los trailers de
 respuesta. `max_header`, `max_body`, timeouts y la verificación de certificado
@@ -402,10 +405,10 @@ calcular `Content-Length`; el servidor omite el cuerpo al serializar.
 
 `ServerTlsOptions` añade TLS servidor al acceptor y a los workers existentes.
 El certificado y la clave se pasan como **contenido PEM**, no como rutas; una
-aplicación puede leerlos con `std/fs`. La lista ALPN por defecto es
-`http/1.1`; en este corte el servidor HTTP/2 no existe, así que pedir `h2` es
-un `invalid_alpn` explícito en vez de negociar un protocolo que no se habla.
-No hay modo inseguro ni forma de desactivar la verificación.
+aplicación puede leerlos con `std/fs`. La lista ALPN por defecto sigue siendo
+`http/1.1`; desde F11.B.4c `with_alpn("h2")` o `with_alpn("h2,http/1.1")`
+negocian el servidor HTTP/2 nativo. No hay modo inseguro ni forma de desactivar
+la verificación.
 
 ```pengu
 invoke "std/fs"
@@ -455,6 +458,62 @@ siguen funcionando.
 configuración. El modo secuencial `accept_request` también hace el handshake y
 devuelve el error estable en lugar de entregar una `Request` inventada.
 
+### Servidor HTTP/2 (F11.B.4c)
+
+El servidor HTTP/2 usa nghttp2 1.71.0 y el mismo TLS, acceptor y despachador
+que HTTP/1.1. Hay dos modos explícitos:
+
+- **h2 sobre TLS:** `server_tls(cert, key).with_alpn("h2")` exige ALPN `h2`;
+  `with_alpn("h2,http/1.1")` acepta ambos y conserva HTTP/1.1 para clientes que
+  no negocien h2. Sin intersección ALPN el handshake falla.
+- **h2c de conocimiento previo:** `ServerConfig.with_http2_prior_knowledge(true)`
+  habla HTTP/2 en claro desde el primer byte. No hay `Upgrade` ni
+  `HTTP2-Settings`, y no se combina con TLS.
+
+```pengu
+invoke "std/fs"
+invoke "std/io"
+invoke "std/os"
+invoke "tinta/cpp"
+
+atender = (pedido: tinta::Request) -> tinta::Response
+  base = tinta::response_new(200).value()
+  base.with_body(tinta::text_body("h2 ruta=#{pedido.path()}"))
+
+main = -> void
+  argumentos = os::args()
+  cert = fs::read_to_string(argumentos[1]).value_or("")
+  clave = fs::read_to_string(argumentos[2]).value_or("")
+  tls = tinta::server_tls(cert, clave).with_alpn("h2,http/1.1")
+  config = tinta::server_config().with_port(8443).with_tls(tls)
+  mut servidor = tinta::server(config)
+  if servidor.bind().is_some()
+    return
+  io::println("puerto=#{servidor.local_port()}")
+  io::flush()
+  error = servidor.serve_until(atender, 0)
+  if error.is_some()
+    io::println("error=#{error.value().kind().name()}")
+  cierre = servidor.shutdown(1000)
+  io::println("atendidas=#{servidor.served_requests()} forzadas=#{cierre.forced()}")
+```
+
+Cada conexión tiene una sesión nghttp2 con HEADERS/DATA/trailers, HPACK,
+SETTINGS, flow control, RST_STREAM y GOAWAY. Se anuncian 100 streams
+concurrentes y una ventana inicial de 65535 bytes; `MAX_HEADER_LIST_SIZE` toma
+`max_header` y el servidor no envía `ENABLE_PUSH` (RFC 9113 lo prohíbe en
+servidores) ni emite PUSH_PROMISE. Los streams de una conexión se atienden en
+**secuencia**: un worker entrega una petición y vuelve a la cola, el
+despachador ejecuta el handler y responde antes de devolver la conexión. No se
+promete concurrencia de handlers. Los trailers de respuesta se envían después
+del cuerpo; los trailers de petición se validan, pero `Request` no los expone.
+
+`umbral::Router` funciona igual que en HTTP/1.1: 404, 405 con `Allow`, HEAD
+sobre GET, OPTIONS, middleware y error handler. La parada ordenada envía
+GOAWAY, termina los streams activos hasta `drain_timeout_ms` y cierra. Superar
+`max_header`/`max_body` produce RST_STREAM con `PROTOCOL_ERROR` o
+`ENHANCE_YOUR_CALM`.
+
 En el monorepo, el ejemplo equivalente usa
 `invoke "../src/cpp"` desde `packages/tinta/examples/client.pengu` y
 `packages/tinta/examples/server.pengu`:
@@ -470,12 +529,14 @@ pengu run examples/server.pengu -- 8080 8
 pengu run examples/server.pengu -- 0 8          # puerto efímero impreso
 pengu run examples/server_serve.pengu -- 0 0 4 # acceptor + workers, SIGTERM
 pengu run examples/server_tls.pengu -- ruta/a/cert.pem ruta/a/key.pem - 8443
+pengu run examples/server_h2.pengu -- ruta/a/cert.pem ruta/a/key.pem h2 8443
 pengu run benchmarks/client_bench.pengu -- http://127.0.0.1:8080 100
 pengu run benchmarks/pool_bench.pengu -- http://127.0.0.1:8080 100
 pengu run benchmarks/stream_bench.pengu -- http://127.0.0.1:8080 100
 pengu run benchmarks/server_bench.pengu -- 0 500
 pengu run benchmarks/server_loop_bench.pengu -- 0 500 4
 pengu run benchmarks/server_tls_bench.pengu -- cert.pem key.pem - 0 500 4
+pengu run benchmarks/server_h2_bench.pengu -- h2c - - 0 500 4
 pengu run benchmarks/tls_bench.pengu -- https://localhost:8443 ruta/a/ca.pem 25
 pengu run benchmarks/http2_bench.pengu -- https://localhost:8443 ruta/a/ca.pem 100
 ```
@@ -759,9 +820,12 @@ cuerpo, el chunked y el framing siguen en PenguScript en este corte. El shim
 `native/src/tinta_server.c` usa `getaddrinfo`/`bind`/`listen`/`accept`, con
 `poll` para el timeout de accept, y solo transporta bytes; desde F11.B.4b
 también crea el `SSL_CTX` de servidor, hace `SSL_accept` no bloqueante y usa
-`SSL_read`/`SSL_write` sobre el mismo handle. Los handles son
-opacos y se validan en una tabla con generación; un handle inventado devuelve
-`closed` y no se desreferencia.
+`SSL_read`/`SSL_write` sobre el mismo handle. Desde F11.B.4c
+`native/src/tinta_h2.c` mantiene una sesión `nghttp2_session_server_new2` por
+conexión y mueve HEADERS/DATA/trailers, SETTINGS, WINDOW_UPDATE, RST_STREAM y
+GOAWAY; libera la sesión cuando `tinta_server` cierra la conexión. Los handles
+son opacos y se validan en una tabla con generación; un handle inventado
+devuelve `closed` y no se desreferencia.
 
 - La capa nativa es POSIX (Linux y macOS). Windows queda fuera de B.2h.
 - El paquete declara `[binding.upstreams.openssl]` con OpenSSL 3.0.0 como
@@ -826,12 +890,16 @@ librería criptográfica o fingir que `sello-tls` aplica plazos que no tiene.
   agotado es `too_many_redirects`. Cada salto abre una conexión nueva.
 - TLS servidor exige certificado y clave PEM válidos; no hay modo inseguro.
   El rango por defecto es TLS 1.2..TLS 1.3 y el timeout de handshake es
-  explícito. Solo se anuncia ALPN `http/1.1`; `h2` es `invalid_alpn`. mTLS de
-  servidor exige una CA de cliente; el cliente de `tinta` todavía no presenta
-  certificado propio.
-- No hay streaming de petición, backpressure, servidor HTTP/2, multiplexación
-  HTTP/2, HTTP/3, WebSocket, SSE, multipart, proxy de servidor, TLS contra el
-  proxy, compresión de servidor, compresión de peticiones ni pool de workers. El streaming de respuesta es bloqueante y
+  explícito. ALPN admite `http/1.1` y `h2`; el orden configurado es la
+  preferencia y una lista vacía, duplicada o con otro protocolo es
+  `invalid_alpn`. mTLS de servidor exige una CA de cliente; el cliente de
+  `tinta` todavía no presenta certificado propio.
+- HTTP/2 servidor acepta varios streams por conexión, pero los atiende en
+  secuencia: no hay handler concurrente ni multiplexación de respuesta. Los
+  trailers de petición se validan pero `Request` no los expone. No hay
+  pool/multiplexación de cliente HTTP/2, prioridades, push, HTTP/3, WebSocket,
+  SSE, multipart, proxy de servidor, TLS contra el proxy, compresión de
+  servidor, compresión de peticiones ni pool de workers. El streaming de respuesta es bloqueante y
   explícito: `read(max_bytes)` no devuelve `WouldBlock`; el hilo espera al
   socket hasta el timeout o hasta que haya bytes. Las cookies solo existen en
   `CookieJar`/`ClientSession`; no hay jar global ni persistencia en disco. No se
@@ -859,11 +927,13 @@ pengu run examples/server.pengu -- 8080 8
 pengu run examples/server.pengu -- 0 8
 pengu run examples/server_serve.pengu -- 0 0 4
 pengu run examples/server_tls.pengu -- ruta/a/cert.pem ruta/a/key.pem - 8443
+pengu run examples/server_h2.pengu -- ruta/a/cert.pem ruta/a/key.pem h2 8443
 pengu run benchmarks/bench.pengu
 pengu run benchmarks/client_bench.pengu -- http://127.0.0.1:8080 100
 pengu run benchmarks/pool_bench.pengu -- http://127.0.0.1:8080 100
 pengu run benchmarks/stream_bench.pengu -- http://127.0.0.1:8080 100
 pengu run benchmarks/server_tls_bench.pengu -- cert.pem key.pem - 0 500 4
+pengu run benchmarks/server_h2_bench.pengu -- h2c - - 0 500 4
 pengu run benchmarks/tls_bench.pengu -- https://localhost:8443 ruta/a/ca.pem 25
 pengu run benchmarks/http2_bench.pengu -- https://localhost:8443 ruta/a/ca.pem 100
 pengu audit
@@ -875,7 +945,15 @@ pengu audit
 `tests/fixtures/tls/`. Cubre CA correcta, CA incorrecta, hostname distinto,
 cliente en claro contra el puerto TLS, timeout de handshake, mTLS aceptado y
 rechazado, keep-alive TLS, cuerpo grande, SIGTERM con drenaje, cliente nativo
-de `tinta`, bindgen y `pengu audit`. No hay servidor HTTP/2 en este corte.
+de `tinta`, bindgen y `pengu audit`.
+
+`tests/packages/tinta_server_h2.test.ts` levanta el servidor HTTP/2 real de
+`tests/fixtures/serve_h2.pengu` con `node:http2`: h2c y TLS con ALPN, fallback
+HTTP/1.1, h2-only, CA/hostname, mTLS, SETTINGS, GET/POST, trailers,
+404/405/HEAD/OPTIONS, middleware, ocho streams en una conexión, cuerpo de
+300 KB con flow control, límites, RST_STREAM, GOAWAY, SIGTERM con drenaje y
+los símbolos `nghttp2_session_server_new2`, `nghttp2_submit_response2` y
+`tinta_h2_server_*`.
 
 `tests/packages/tinta_http2.test.ts` levanta un servidor HTTP/2 sobre TLS con
 ALPN `h2`, un servidor h2c y un servidor TLS que solo habla HTTP/1.1. Cubre

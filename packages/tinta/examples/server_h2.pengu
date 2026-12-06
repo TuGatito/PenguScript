@@ -1,0 +1,64 @@
+invoke "std/fs"
+invoke "std/io"
+invoke "std/os"
+invoke "std/string"
+invoke "../src/cpp"
+
+-- Servidor HTTP/2 de `tinta` (F11.B.4c).
+--
+-- Uso TLS:
+--   pengu run examples/server_h2.pengu -- h2 cert.pem key.pem h2 8443
+--   pengu run examples/server_h2.pengu -- h2 cert.pem key.pem h2,http/1.1 8443
+--
+-- Uso h2c de conocimiento previo (sin TLS):
+--   pengu run examples/server_h2.pengu -- h2c - - - 8080
+--
+-- Con `h2` estricto, un cliente HTTP/1.1 sin ALPN `h2` no es aceptado. El
+-- handler se ejecuta serializado; varios streams de una conexión se responden
+-- en secuencia.
+
+leer = (ruta: string) -> string
+  if ruta == "-"
+    return ""
+  fs::read_to_string(ruta).value_or("")
+
+atender = (pedido: tinta::Request) -> tinta::Response
+  base = tinta::response_new(200).value()
+  con_tipo = tinta::response_with_header(base, "Content-Type", "text/plain; charset=utf-8").value()
+  con_extra = tinta::response_with_header(con_tipo, "X-Tinta", "h2").value()
+  if pedido.path() == "/eco"
+    datos = tinta::body_as_bytes(pedido.body()).value_or(vector<uint8_t>[])
+    return con_extra.with_body(tinta::Body::Bytes(datos))
+  con_extra.with_body(tinta::text_body("hola desde HTTP/2: #{pedido.path()}"))
+
+main = -> void
+  argumentos = os::args()
+  if argumentos.size() < 6
+    io::println("uso: server_h2 h2|h2c cert.pem key.pem alpn puerto")
+    io::flush()
+    return
+  modo = argumentos[1]
+  cert = leer(argumentos[2])
+  clave = leer(argumentos[3])
+  alpn = argumentos[4]
+  puerto = argumentos[5].to_int().value_or(0)
+  mut config = tinta::server_config().with_port(puerto).with_workers(4).with_drain_timeout(2000)
+  if modo == "h2c"
+    config = config.with_http2_prior_knowledge( true)
+  else
+    tls = tinta::server_tls(cert, clave).with_alpn(alpn)
+    config = config.with_tls(tls)
+  mut servidor = tinta::server(config)
+  fallo = servidor.bind()
+  if fallo.is_some()
+    io::println("bind_error=#{fallo.value().kind().name()}")
+    io::flush()
+    return
+  io::println("modo=#{modo} puerto=#{servidor.local_port()}")
+  io::flush()
+  error = servidor.serve_until(atender, 0)
+  if error.is_some()
+    io::println("serve_error=#{error.value().kind().name()}")
+  cierre = servidor.shutdown(2000)
+  io::println("atendidas=#{servidor.served_requests()} forzadas=#{cierre.forced()}")
+  io::flush()

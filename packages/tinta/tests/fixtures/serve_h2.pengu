@@ -1,0 +1,132 @@
+invoke "std/fs"
+invoke "std/int"
+invoke "std/io"
+invoke "std/os"
+invoke "std/string"
+invoke "std/vector"
+invoke "../../src/cpp"
+invoke "../../../umbral/src/umbral"
+invoke "../../../umbral/src/server"
+
+leer_pem = (ruta: string) -> string
+  contenido = fs::read_to_string(ruta)
+  if contenido.is_none()
+    io::println("pem_error=#{ruta}")
+    io::flush()
+    return ""
+  contenido.value()
+
+salud = (c: ref<umbral::Context>) -> tinta::Response
+  c.text("ok")
+
+obtener = (c: ref<umbral::Context>) -> tinta::Response
+  base = tinta::response_new(200).value()
+  con_tipo = tinta::response_with_header(base, "Content-Type", "text/plain; charset=utf-8").value()
+  con_extra = tinta::response_with_header(con_tipo, "X-Tinta", "h2").value()
+  con_extra.with_body(tinta::text_body("hola h2"))
+
+eco = (c: ref<umbral::Context>) -> tinta::Response
+  datos = tinta::body_as_bytes(c.request().body()).value_or(vector<uint8_t>[])
+  base = tinta::response_new(200).value()
+  con_tipo = tinta::response_with_header(base, "Content-Type", "application/octet-stream").value()
+  con_tipo.with_body(tinta::Body::Bytes(datos))
+
+trailers = (c: ref<umbral::Context>) -> tinta::Response
+  base = c.text("cuerpo con trailer")
+  mut con_trailers = base
+  mut cabeceras = tinta::headers_new()
+  agregada = cabeceras.add("x-trailer", "si")
+  if agregada.is_ok()
+    con_trailers.set_trailers(cabeceras)
+  con_trailers
+
+trailers_vacios = (c: ref<umbral::Context>) -> tinta::Response
+  base = c.text("")
+  mut con_trailers = base
+  mut cabeceras = tinta::headers_new()
+  agregada = cabeceras.add("x-trailer", "vacio")
+  if agregada.is_ok()
+    con_trailers.set_trailers(cabeceras)
+  con_trailers
+
+grande = (c: ref<umbral::Context>) -> tinta::Response
+  mut texto = ""
+  mut i = 0
+  while i < 4096
+    texto += "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n"
+    i += 1
+  base = tinta::response_new(200).value()
+  con_tipo = tinta::response_with_header(base, "Content-Type", "text/plain; charset=utf-8").value()
+  con_tipo.with_body(tinta::text_body(texto))
+
+usuario = (c: ref<umbral::Context>) -> tinta::Response
+  c.text("usuario:#{c.param("id").value_or("")}")
+
+vigia = (c: ref<umbral::Context>) -> umbral::MiddlewareDecision
+  if c.query("bloqueado").is_some()
+    return umbral::respond_decision(c.text("bloqueado"))
+  umbral::continue_decision()
+
+no_encontrado = (c: ref<umbral::Context>) -> tinta::Response
+  base = c.status(404).value()
+  con_tipo = tinta::response_with_header(base, "Content-Type", "text/plain; charset=utf-8").value()
+  con_tipo.with_body(tinta::text_body("ruta desconocida"))
+
+no_permitido = (c: ref<umbral::Context>) -> tinta::Response
+  base = c.status(405).value()
+  con_allow = tinta::response_with_header(base, "Allow", umbral::allow_value(c.allowed())).value()
+  con_allow.with_body(tinta::text_body("método no permitido"))
+
+main = -> void
+  argumentos = os::args()
+  if argumentos.size() < 8
+    io::println("uso=serve_h2 modo(tls|h2c) cert key alpn peticiones max_body max_header [ca]")
+    io::flush()
+    return
+  modo = argumentos[1]
+  peticiones = argumentos[5].to_int().value_or(0)
+  max_body = argumentos[6].to_int().value_or(16777216)
+  max_header = argumentos[7].to_int().value_or(65536)
+  mut config = tinta::server_config().with_port(0).with_workers(4).with_drain_timeout(300).with_max_connections(128).with_max_body(size_t::from(max_body)).with_max_header(size_t::from(max_header))
+  if modo == "tls"
+    cert = leer_pem(argumentos[2])
+    clave = leer_pem(argumentos[3])
+    if cert.is_empty() or clave.is_empty()
+      return
+    alpn = argumentos[4]
+    mut tls = tinta::server_tls(cert, clave)
+    if argumentos.size() >= 9 and argumentos[8] != "-"
+      ca = leer_pem(argumentos[8])
+      if ca.is_empty()
+        return
+      tls = tinta::server_tls_mutual(cert, clave, ca)
+    tls = tls.with_alpn(alpn)
+    config = config.with_tls(tls)
+  else
+    config = config.with_http2_prior_knowledge( true)
+  mut servidor = tinta::server(config)
+  fallo = servidor.bind()
+  if fallo.is_some()
+    io::println("bind_error=#{fallo.value().kind().name()}")
+    io::flush()
+    return
+  mut router = umbral::router()
+  router.use(vigia)
+  router.get("/salud", salud)
+  router.get("/get", obtener)
+  router.post("/eco", eco)
+  router.get("/trailers", trailers)
+  router.get("/trailers-empty", trailers_vacios)
+  router.get("/large", grande)
+  router.get("/users/:id", usuario)
+  router.not_found(no_encontrado)
+  router.method_not_allowed(no_permitido)
+  io::println("puerto=#{servidor.local_port()}")
+  io::flush()
+  error = umbral::serve_router( mut servidor, router, peticiones)
+  if error.is_some()
+    io::println("serve_error=#{error.value().kind().name()}")
+  activas = servidor.active_connections()
+  cierre = servidor.shutdown(1000)
+  io::println("atendidas=#{servidor.served_requests()} forzadas=#{cierre.forced()} activas=#{activas}")
+  io::flush()

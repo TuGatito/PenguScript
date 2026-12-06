@@ -1,0 +1,453 @@
+realm tinta
+
+-- Servidor HTTP/2 nativo de `tinta` (F11.B.4c).
+--
+-- Una sesión nghttp2 vive por conexión y la atiende el trabajador de
+-- transporte que tenga la conexión en ese momento. El trabajador entrega una
+-- petición completa al despachador serializado; el despachador ejecuta el
+-- handler y responde antes de devolver la conexión al trabajador. Los streams
+-- de una misma conexión se atienden en secuencia: no se finge concurrencia de
+-- handlers. El cuerpo completo se bufferiza con los límites del servidor.
+
+invoke "std/assert"
+invoke "std/encoding"
+invoke "std/ffi"
+invoke "std/int"
+invoke "std/integers"
+invoke "std/string"
+invoke "std/vector"
+invoke "../bindings/tinta/tinta_h2"
+invoke "./tinta"
+invoke "./server_types"
+invoke "./server_native"
+invoke "./server_support"
+
+const SERVER_H2_FIELD_METHOD = 0
+const SERVER_H2_FIELD_SCHEME = 1
+const SERVER_H2_FIELD_AUTHORITY = 2
+const SERVER_H2_FIELD_PATH = 3
+const SERVER_H2_FIELD_HEADERS = 4
+const SERVER_H2_FIELD_BODY = 5
+const SERVER_H2_FIELD_TRAILERS = 6
+
+const SERVER_H2_MAX_CONCURRENT_STREAMS = 100
+const SERVER_H2_INITIAL_WINDOW = 65535
+const SERVER_H2_POLL_MS = 100
+
+const SERVER_H2_OK = 0
+const SERVER_H2_INVALID_ARGUMENT = 1
+const SERVER_H2_TIMEOUT = 2
+const SERVER_H2_CLOSED = 3
+const SERVER_H2_IO_FAILURE = 4
+const SERVER_H2_PROTOCOL = 5
+const SERVER_H2_GOAWAY = 6
+const SERVER_H2_STREAM_RESET = 7
+const SERVER_H2_REFUSED_STREAM = 8
+const SERVER_H2_BODY_TOO_LARGE = 9
+const SERVER_H2_HEADER_TOO_LARGE = 10
+const SERVER_H2_INVALID_HEADER = 11
+const SERVER_H2_BACKEND_FAILURE = 12
+const SERVER_H2_UNSUPPORTED = 13
+
+server_h2_error_kind = (kind: int) -> HttpErrorKind
+  if kind == SERVER_H2_TIMEOUT
+    HttpErrorKind::Timeout
+  else if kind == SERVER_H2_CLOSED
+    HttpErrorKind::Closed
+  else if kind == SERVER_H2_BODY_TOO_LARGE
+    HttpErrorKind::BodyTooLarge
+  else if kind == SERVER_H2_HEADER_TOO_LARGE
+    HttpErrorKind::HeaderTooLarge
+  else if kind == SERVER_H2_INVALID_HEADER
+    HttpErrorKind::InvalidRequest
+  else if kind == SERVER_H2_GOAWAY
+    HttpErrorKind::Http2Goaway
+  else if kind == SERVER_H2_STREAM_RESET or kind == SERVER_H2_REFUSED_STREAM
+    HttpErrorKind::Http2StreamReset
+  else if kind == SERVER_H2_UNSUPPORTED
+    HttpErrorKind::Http2Unsupported
+  else
+    HttpErrorKind::IoFailure
+
+server_h2_error_message = (kind: int) -> string
+  if kind == SERVER_H2_TIMEOUT
+    "la sesión HTTP/2 agotó su plazo"
+  else if kind == SERVER_H2_CLOSED
+    "la sesión HTTP/2 ya está cerrada"
+  else if kind == SERVER_H2_BODY_TOO_LARGE
+    "el cuerpo HTTP/2 supera el límite configurado"
+  else if kind == SERVER_H2_HEADER_TOO_LARGE
+    "las cabeceras HTTP/2 superan el límite configurado"
+  else if kind == SERVER_H2_INVALID_HEADER
+    "una cabecera o pseudo-cabecera HTTP/2 no es válida"
+  else if kind == SERVER_H2_GOAWAY
+    "el cliente envió GOAWAY"
+  else if kind == SERVER_H2_STREAM_RESET or kind == SERVER_H2_REFUSED_STREAM
+    "el stream HTTP/2 fue reiniciado"
+  else if kind == SERVER_H2_PROTOCOL
+    "el frame HTTP/2 no es válido"
+  else
+    "el transporte HTTP/2 del servidor falló"
+
+server_h2_error = (kind: int) -> HttpError
+  HttpError(server_h2_error_kind(kind), server_h2_error_message(kind), "#{kind}")
+
+rune ServerH2Session
+  _handle: int64_t
+  _error: HttpError?
+  _ok: bool
+
+  constructor(handle: int64_t, error: HttpError?, ok: bool)
+    @_handle = handle
+    @_error = error
+    @_ok = ok
+
+enchanting ServerH2Session
+  is_ok = -> bool
+    @_ok
+
+  is_err = -> bool
+    not @_ok
+
+  handle = -> int64_t
+    if not @_ok
+      assert::fail("ServerH2Session::handle sobre un error")
+    @_handle
+
+  error = -> HttpError
+    if @_ok
+      assert::fail("ServerH2Session::error sobre un valor")
+    @_error.value()
+
+rune ServerH2Next
+  _stream_id: int32_t
+  _timed_out: bool
+  _closed: bool
+  _goaway: bool
+  _method_needed: size_t
+  _scheme_needed: size_t
+  _authority_needed: size_t
+  _path_needed: size_t
+  _headers_needed: size_t
+  _body_needed: size_t
+  _trailers_needed: size_t
+  _error: HttpError?
+
+  constructor(stream_id: int32_t, timed_out: bool, closed: bool, goaway: bool, error: HttpError?, method_needed: size_t = size_t::from(0), scheme_needed: size_t = size_t::from(0), authority_needed: size_t = size_t::from(0), path_needed: size_t = size_t::from(0), headers_needed: size_t = size_t::from(0), body_needed: size_t = size_t::from(0), trailers_needed: size_t = size_t::from(0))
+    @_stream_id = stream_id
+    @_timed_out = timed_out
+    @_closed = closed
+    @_goaway = goaway
+    @_method_needed = method_needed
+    @_scheme_needed = scheme_needed
+    @_authority_needed = authority_needed
+    @_path_needed = path_needed
+    @_headers_needed = headers_needed
+    @_body_needed = body_needed
+    @_trailers_needed = trailers_needed
+    @_error = error
+
+enchanting ServerH2Next
+  is_ok = -> bool
+    @_error.is_none() and @_stream_id > 0
+
+  is_err = -> bool
+    @_error.is_some()
+
+  is_timed_out = -> bool
+    @_timed_out
+
+  is_closed = -> bool
+    @_closed
+
+  saw_goaway = -> bool
+    @_goaway
+
+  stream_id = -> int32_t
+    @_stream_id
+
+  method_needed = -> size_t
+    @_method_needed
+
+  scheme_needed = -> size_t
+    @_scheme_needed
+
+  authority_needed = -> size_t
+    @_authority_needed
+
+  path_needed = -> size_t
+    @_path_needed
+
+  headers_needed = -> size_t
+    @_headers_needed
+
+  body_needed = -> size_t
+    @_body_needed
+
+  trailers_needed = -> size_t
+    @_trailers_needed
+
+  error = -> HttpError
+    if @_error.is_none()
+      assert::fail("ServerH2Next::error sin error")
+    @_error.value()
+
+-- Adjunta una sesión nghttp2 a una conexión ya aceptada. Es idempotente por
+-- conexión; el llamador debe estar en el worker que la tiene en exclusiva.
+server_h2_attach = (connection: int64_t, config: ServerConfig) -> ServerH2Session
+  resultado = tinta_native::tinta_h2_server_attach(connection, config.max_header_bytes(), config.max_body_bytes(), SERVER_H2_MAX_CONCURRENT_STREAMS, SERVER_H2_INITIAL_WINDOW, config.max_requests())
+  if resultado.ok == 0
+    return ServerH2Session(0, server_h2_error(resultado.kind), false)
+  ServerH2Session(resultado.handle, none, true)
+
+server_h2_empty_next = (stream_id: int32_t, timed_out: bool, closed: bool, goaway: bool, error: HttpError?) -> ServerH2Next
+  ServerH2Next(stream_id, timed_out, closed, goaway, error, size_t::from(0), size_t::from(0), size_t::from(0), size_t::from(0), size_t::from(0), size_t::from(0), size_t::from(0))
+
+server_h2_next = (session: int64_t, timeout_ms: int) -> ServerH2Next
+  resultado = tinta_native::tinta_h2_server_next(session, timeout_ms)
+  if resultado.ok == 0
+    return server_h2_empty_next(0, false, false, false, server_h2_error(resultado.kind))
+  if resultado.timed_out != 0
+    return server_h2_empty_next(0, true, false, false, none)
+  if resultado.closed != 0
+    return server_h2_empty_next(0, false, true, resultado.goaway != 0, none)
+  if resultado.stream_id <= 0
+    return server_h2_empty_next(0, false, false, false, server_h2_error(SERVER_H2_PROTOCOL))
+  ServerH2Next(resultado.stream_id, false, false, resultado.goaway != 0, none, resultado.method_needed, resultado.scheme_needed, resultado.authority_needed, resultado.path_needed, resultado.headers_needed, resultado.body_needed, resultado.trailers_needed)
+
+server_h2_decode_text = (texto: string) -> string?
+  decodificado = encoding::hex_to_bytes(texto)
+  if decodificado.is_none()
+    return none
+  encoding::bytes_text_raw(decodificado.value())
+
+server_h2_decode_bytes = (texto: string) -> vector<uint8_t>
+  decodificado = encoding::hex_to_bytes(texto)
+  if decodificado.is_none()
+    return vector<uint8_t>[]
+  server_byte_vector_to_uint8(decodificado.value())
+
+server_h2_field_text = (session: int64_t, stream_id: int32_t, field: int, needed: size_t) -> string?
+  if int::try_from(needed).value_or(0) <= 1
+    return ""
+  mut buffer = ffi::cstring("", needed)
+  copiado = tinta_native::tinta_h2_server_field(session, stream_id, field, mut ref(buffer), needed)
+  if copiado.ok == 0
+    return none
+  server_h2_decode_text(buffer.text())
+
+server_h2_field_bytes = (session: int64_t, stream_id: int32_t, needed: size_t) -> vector<uint8_t>?
+  if int::try_from(needed).value_or(0) <= 1
+    return vector<uint8_t>[]
+  mut buffer = ffi::cstring("", needed)
+  copiado = tinta_native::tinta_h2_server_field(session, stream_id, SERVER_H2_FIELD_BODY, mut ref(buffer), needed)
+  if copiado.ok == 0
+    return none
+  server_h2_decode_bytes(buffer.text())
+
+rune ServerH2Request
+  _stream_id: int32_t
+  _method: string
+  _scheme: string
+  _authority: string
+  _path: string
+  _headers: string
+  _body: vector<uint8_t>
+  _trailers: string
+
+  constructor(stream_id: int32_t, method: string, scheme: string, authority: string, path: string, headers: string, body: vector<uint8_t>, trailers: string)
+    @_stream_id = stream_id
+    @_method = method
+    @_scheme = scheme
+    @_authority = authority
+    @_path = path
+    @_headers = headers
+    @_body = body
+    @_trailers = trailers
+
+enchanting ServerH2Request
+  stream_id = -> int32_t
+    @_stream_id
+
+  method = -> string
+    @_method
+
+  scheme = -> string
+    @_scheme
+
+  authority = -> string
+    @_authority
+
+  path = -> string
+    @_path
+
+  headers = -> string
+    @_headers
+
+  body = -> vector<uint8_t>
+    @_body
+
+  trailers = -> string
+    @_trailers
+
+server_h2_read_request = (session: int64_t, stream_id: int32_t, resultado: ServerH2Next) -> ServerH2Request?
+  metodo = server_h2_field_text(session, stream_id, SERVER_H2_FIELD_METHOD, resultado.method_needed())
+  if metodo.is_none()
+    return none
+  esquema = server_h2_field_text(session, stream_id, SERVER_H2_FIELD_SCHEME, resultado.scheme_needed())
+  if esquema.is_none()
+    return none
+  autoridad = server_h2_field_text(session, stream_id, SERVER_H2_FIELD_AUTHORITY, resultado.authority_needed())
+  if autoridad.is_none()
+    return none
+  camino = server_h2_field_text(session, stream_id, SERVER_H2_FIELD_PATH, resultado.path_needed())
+  if camino.is_none()
+    return none
+  cabeceras = server_h2_field_text(session, stream_id, SERVER_H2_FIELD_HEADERS, resultado.headers_needed())
+  if cabeceras.is_none()
+    return none
+  cuerpo = server_h2_field_bytes(session, stream_id, resultado.body_needed())
+  if cuerpo.is_none()
+    return none
+  trailers = server_h2_field_text(session, stream_id, SERVER_H2_FIELD_TRAILERS, resultado.trailers_needed())
+  if trailers.is_none()
+    return none
+  ServerH2Request(stream_id, metodo.value(), esquema.value(), autoridad.value(), camino.value(), cabeceras.value(), cuerpo.value(), trailers.value())
+
+-- Envoltura de cola: stream y campos binarios en hexadecimal. La sesión se
+-- recupera de la conexión con `server_h2_attach`, porque su handle de 64 bits no
+-- cabe en el parser decimal de `std/string`. HTTP/2 no tiene línea de petición.
+server_h2_envelope = (pedido: ServerH2Request) -> string
+  cabeceras_hex = encoding::hex_bytes(server_string_to_bytes(pedido.headers()))
+  cuerpo_hex = encoding::hex_bytes(server_uint8_to_byte_vector(pedido.body()))
+  trailers_hex = encoding::hex_bytes(server_string_to_bytes(pedido.trailers()))
+  "#{int::try_from(pedido.stream_id()).value_or(0)}|#{encoding::hex_bytes(server_string_to_bytes(pedido.method()))}|#{encoding::hex_bytes(server_string_to_bytes(pedido.scheme()))}|#{encoding::hex_bytes(server_string_to_bytes(pedido.authority()))}|#{encoding::hex_bytes(server_string_to_bytes(pedido.path()))}|#{cabeceras_hex}|#{cuerpo_hex}|#{trailers_hex}"
+
+server_string_to_bytes = (texto: string) -> vector<byte>
+  encoding::bytes(texto)
+
+rune ServerH2Envelope
+  _stream_id: int32_t
+  _method: string
+  _scheme: string
+  _authority: string
+  _path: string
+  _headers: string
+  _body: vector<uint8_t>
+  _trailers: string
+
+  constructor(stream_id: int32_t, method: string, scheme: string, authority: string, path: string, headers: string, body: vector<uint8_t>, trailers: string)
+    @_stream_id = stream_id
+    @_method = method
+    @_scheme = scheme
+    @_authority = authority
+    @_path = path
+    @_headers = headers
+    @_body = body
+    @_trailers = trailers
+
+enchanting ServerH2Envelope
+  stream_id = -> int32_t
+    @_stream_id
+
+  method = -> string
+    @_method
+
+  scheme = -> string
+    @_scheme
+
+  authority = -> string
+    @_authority
+
+  path = -> string
+    @_path
+
+  headers = -> string
+    @_headers
+
+  body = -> vector<uint8_t>
+    @_body
+
+  trailers = -> string
+    @_trailers
+
+server_h2_decode_envelope = (texto: string) -> ServerH2Envelope?
+  partes = texto.split("|")
+  if #partes != 8
+    return none
+  stream = partes[0].to_int()
+  if stream.is_none()
+    return none
+  metodo = server_h2_decode_text(partes[1])
+  if metodo.is_none()
+    return none
+  esquema = server_h2_decode_text(partes[2])
+  if esquema.is_none()
+    return none
+  autoridad = server_h2_decode_text(partes[3])
+  if autoridad.is_none()
+    return none
+  camino = server_h2_decode_text(partes[4])
+  if camino.is_none()
+    return none
+  cabeceras = server_h2_decode_text(partes[5])
+  if cabeceras.is_none()
+    return none
+  cuerpo = server_h2_decode_bytes(partes[6])
+  trailers = server_h2_decode_text(partes[7])
+  if trailers.is_none()
+    return none
+  ServerH2Envelope(int32_t::try_from(stream.value()).value_or(0), metodo.value(), esquema.value(), autoridad.value(), camino.value(), cabeceras.value(), cuerpo, trailers.value())
+
+-- Convierte la envoltura en el `Request` del núcleo. Las cabeceras ya vienen
+-- validadas por nghttp2 y por `server_h2`; se reparsean para construir `Headers`
+-- y se sintetiza `Host` desde `:authority` si el cliente no lo envió.
+server_h2_request_from_envelope = (sobre: ServerH2Envelope) -> Request?
+  metodo = method_from_text(sobre.method())
+  if metodo.is_none()
+    return none
+  if sobre.authority().is_empty() or sobre.path().is_empty()
+    return none
+  url = parse_url("#{sobre.scheme()}://#{sobre.authority()}#{sobre.path()}")
+  if url.is_err()
+    return none
+  cabeceras = parse_server_headers("GET / HTTP/1.1\r\n#{sobre.headers()}")
+  if cabeceras.is_none()
+    return none
+  mut valores = cabeceras.value()
+  if not valores.has("host")
+    mut puesto = valores.set("host", sobre.authority())
+    if puesto.is_err()
+      return none
+  Request(metodo.value(), url.value(), valores, Body::Bytes(sobre.body()), "HTTP/2")
+
+server_h2_header_block = (cabeceras: Headers) -> string
+  mut salida = ""
+  for entrada in cabeceras.entries()
+    salida += "#{entrada.name()}: #{entrada.value()}\r\n"
+  salida
+
+server_h2_respond = (session: int64_t, stream_id: int32_t, metodo: Method, respuesta: Response, goaway: bool, timeout_ms: int) -> HttpError?
+  cabeceras = server_h2_header_block(respuesta.headers())
+  mut trailers = ""
+  envia_cuerpo = server_response_has_body(respuesta.status()) and metodo != Method::Head
+  if envia_cuerpo
+    trailers = server_h2_header_block(respuesta.trailers())
+  cuerpo = body_as_bytes(respuesta.body()).value_or(vector<uint8_t>[])
+  texto = encoding::bytes_text_raw(server_uint8_to_byte_vector(cuerpo))
+  mut bandera_cuerpo = 0
+  if envia_cuerpo
+    bandera_cuerpo = 1
+  mut bandera_goaway = 0
+  if goaway
+    bandera_goaway = 1
+  resultado = tinta_native::tinta_h2_server_respond(session, stream_id, respuesta.status(), cabeceras, #cabeceras, texto, #texto, bandera_cuerpo, trailers, #trailers, bandera_goaway, timeout_ms)
+  if resultado.ok == 0
+    return server_h2_error(resultado.kind)
+  none
+
+server_h2_goaway = (session: int64_t, timeout_ms: int) -> HttpError?
+  resultado = tinta_native::tinta_h2_server_goaway(session, timeout_ms)
+  if resultado.ok == 0
+    return server_h2_error(resultado.kind)
+  none

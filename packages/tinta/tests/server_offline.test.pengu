@@ -88,8 +88,8 @@ main = -> void
   servidor.close()
   test::equal<string>(servidor.accept_request(100).error().kind().name(), "closed")
 
-  -- TLS servidor: configuración explícita, sin modo inseguro y sin servidor
-  -- HTTP/2. Los errores se devuelven al ligar, no se lanzan.
+  -- TLS servidor y HTTP/2: configuración explícita, sin modo inseguro, ALPN
+  -- real y h2c de conocimiento previo. Los errores se devuelven al ligar.
   test::is_false(config.tls().is_some())
   tls = tinta::server_tls("certificado-pem", "clave-pem")
   test::equal<string>(tls.alpn(), "http/1.1")
@@ -106,14 +106,20 @@ main = -> void
   con_tls = config.with_tls(mutual)
   test::is_true(con_tls.tls().is_some())
   test::is_false(con_tls.with_tls( none).tls().is_some())
-  test::is_some(tinta::validate_server_tls_options(tls.with_alpn("h2")))
+  test::is_none(tinta::validate_server_tls_options(tls.with_alpn("h2")))
+  test::is_none(tinta::validate_server_tls_options(tls.with_alpn("h2,http/1.1")))
   test::is_none(tinta::validate_server_tls_options(tls))
+  test::is_some(tinta::validate_server_tls_options(tls.with_alpn("h3")))
+  test::is_some(tinta::validate_server_tls_options(tls.with_alpn("h2,h2")))
   test::is_some(tinta::validate_server_tls_options(tls.with_min_version(tinta::TlsVersion::Tls13).with_max_version(tinta::TlsVersion::Tls12)))
   test::is_some(tinta::validate_server_tls_options(tls.with_handshake_timeout(0)))
   mut tls_malo = tinta::server(config.with_port(0).with_tls(tls))
   test::equal<string>(tls_malo.bind().value().kind().name(), "tls_certificate_invalid")
-  mut alpn_malo = tinta::server(config.with_port(0).with_tls(tls.with_alpn("h2")))
+  mut alpn_malo = tinta::server(config.with_port(0).with_tls(tls.with_alpn("h3")))
   test::equal<string>(alpn_malo.bind().value().kind().name(), "invalid_alpn")
+  test::is_false(config.http2_prior_knowledge())
+  test::is_true(config.with_http2_prior_knowledge().http2_prior_knowledge())
+  test::is_some(tinta::validate_server_config(config.with_http2_prior_knowledge( true).with_tls(mutual)))
   test::equal<int>(tinta::server_status_for_error(tinta::HttpErrorKind::TlsClientAuthFailed), 400)
   test::equal<string>(tinta::HttpErrorKind::TlsCertificateInvalid.name(), "tls_certificate_invalid")
   test::equal<string>(tinta::HttpErrorKind::TlsClientAuthFailed.name(), "tls_client_auth_failed")

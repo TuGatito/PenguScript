@@ -19,9 +19,11 @@ sin shims. F11.B.4a añade nghttp2 1.71.0 vendorizado, el shim `tinta_h2.c` para
 el cliente HTTP/2 de un solo stream y la extensión ALPN negociada del shim TLS.
 F11.B.4b añade TLS servidor OpenSSL 3 al shim `tinta_server.c` (certificado,
 clave, mTLS y ALPN `http/1.1`) reutilizando el upstream OpenSSL ya fijado, sin
-upstream ni `.d.pengu` nuevos aparte del propio `tinta_server.h`; el reactor
-libuv completo, el servidor HTTP/2 y la multiplexación HTTP/2 siguen
-pendientes.**
+upstream ni `.d.pengu` nuevos aparte del propio `tinta_server.h`. F11.B.4c
+añade el servidor HTTP/2 al mismo shim nghttp2 (`nghttp2_session_server_new2`,
+SETTINGS, flow control y respuesta) y ALPN `h2` al TLS servidor, sin upstream
+nuevo; el pool/multiplexación de cliente HTTP/2 y el reactor libuv completo
+siguen pendientes.**
 Este documento define qué debe demostrar un binding de PenguScript antes de
 considerarse confiable. No sustituye a `docs/ffi.md`, que explica la mecánica
 de `.d.pengu`, `pengu bindgen` y el codegen; aquí se fija qué se puede
@@ -323,7 +325,12 @@ pública no expone `raw<T>`, `unsafe` ni `extern`. F11.B.4a añade
 `vendored = "third_party/nghttp2"`; se audita como árbol vendorizado íntegro.
 El shim `native/src/tinta_h2.c` usa nghttp2 para HEADERS/DATA, HPACK, SETTINGS,
 flow control, trailers, GOAWAY y RST_STREAM, y se fija en
-`bindings/tinta/tinta_h2.d.pengu`. El shim TLS amplía su resultado con el ALPN
+`bindings/tinta/tinta_h2.d.pengu`. Desde B.4c la misma cabecera expone
+`tinta_h2_server_attach`, `tinta_h2_server_next`, `tinta_h2_server_field`,
+`tinta_h2_server_respond`, `tinta_h2_server_goaway` y
+`tinta_h2_server_transport_closing`; las sesiones se validan por generación y
+se liberan con el cierre de la conexión. El shim de transporte incluye
+`tinta_h2.h` para liberar la sesión al cerrar el socket, sin exponer punteros. El shim TLS amplía su resultado con el ALPN
 negociado y una función `tinta_tls_connect_negotiated` para exigir `h2` o
 aceptar `h2,http/1.1`; el ALPN `http/1.1` histórico se conserva. La release
 oficial de nghttp2 espera un `config.h` generado; `third_party/nghttp2/nghttp2_posix.c`

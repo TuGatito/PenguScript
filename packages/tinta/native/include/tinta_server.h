@@ -20,9 +20,10 @@ extern "C" {
  * una tabla interna con generación: un identificador inventado no se
  * desreferencia.
  *
- * B.4b no implementa HTTP/2 servidor. La lista ALPN del servidor solo admite
- * `http/1.1`; pedir `h2` devuelve `invalid_alpn` en lugar de negociar un
- * protocolo que este servidor no habla.
+ * B.4c implementa HTTP/2 servidor sobre el shim nghttp2. La lista ALPN admite
+ * `http/1.1` y `h2`; el callback de OpenSSL selecciona solo protocolos que el
+ * servidor anuncia. Este shim sigue transportando bytes: la sesión nghttp2 y
+ * el framing viven en `tinta_h2.c`.
  */
 
 typedef struct tinta_server_status {
@@ -215,8 +216,9 @@ tinta_server_bind_result tinta_server_bind(const char *host, size_t host_len,
  * vacío desactiva la autenticación de cliente; si no está vacío, el handshake
  * exige un certificado de cliente firmado por esa CA. `min_version` y
  * `max_version` usan los códigos TINTA_SERVER_TLS_VERSION_*; 0 pide el rango
- * por defecto TLS 1.2..TLS 1.3. `alpn` es una lista separada por comas; en
- * B.4b solo se admite `http/1.1` porque el servidor HTTP/2 no existe.
+ * por defecto TLS 1.2..TLS 1.3. `alpn` es una lista separada por comas que
+ * solo admite `http/1.1` y `h2`; el orden expresa la preferencia del servidor.
+ * Sin ALPN del cliente, el worker decide si HTTP/1.1 es aceptable.
  *
  * No hay modo inseguro: sin certificado y clave válidos el bind falla. El
  * handshake se hace por conexión con `tinta_server_tls_handshake` y su fallo
