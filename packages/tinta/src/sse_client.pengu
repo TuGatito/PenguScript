@@ -1,0 +1,304 @@
+realm tinta
+
+-- Cliente SSE bloqueante de `tinta` (F11.B.5b).
+--
+-- `EventStream.connect(url, SseOptions)` usa `Client.open_stream`, es decir, el
+-- mismo transporte HTTP/1.1/TLS, proxy, redirects y streaming de B.2e. No
+-- abre sockets por su cuenta ni expone handles. Exige estado 200 y
+-- `Content-Type: text/event-stream` (con parámetros permitidos); un 3xx no se
+-- sigue en silencio porque el streaming no sigue redirects. La reconexión es
+-- explícita (`with_reconnect(true)`), acotada por `max_reconnects` y usa el
+-- `retry` del servidor con un tope y backoff exponencial. Un `close()`, un
+-- timeout o un límite detienen el flujo; no hay bucle infinito.
+--
+-- Solo C++: con `--target js` el selector de capa responde `E0812`. El parser
+-- y el formateador portables viven en `sse.pengu`.
+
+invoke "std/assert"
+invoke "std/int"
+invoke "std/string"
+invoke "std/vector"
+invoke "./tinta"
+invoke "./client"
+invoke "./client_stream"
+invoke "./client_types"
+invoke "./redirect"
+invoke "./tls_types"
+invoke "./proxy"
+invoke "./sse_support"
+invoke "./sse"
+invoke "./sse_client_support"
+
+-- Resultado de `EventStream.next_event`. Distingue evento, EOF limpio y error.
+rune SseEventResult
+  _event: SseEvent?
+  _error: HttpError?
+  _eof: bool
+
+  constructor(event: SseEvent?, error: HttpError?, eof: bool)
+    @_event = event
+    @_error = error
+    @_eof = eof
+
+enchanting SseEventResult
+  is_ok = -> bool
+    @_event.is_some()
+
+  is_event = -> bool
+    @_event.is_some()
+
+  is_err = -> bool
+    @_error.is_some()
+
+  is_eof = -> bool
+    @_eof
+
+  value = -> SseEvent
+    if @_event.is_none()
+      assert::fail("SseEventResult::value sin evento")
+    @_event.value()
+
+  event = -> SseEvent?
+    @_event
+
+  error = -> HttpError
+    if @_error.is_none()
+      assert::fail("SseEventResult::error sin error")
+    @_error.value()
+
+-- Lector SSE bloqueante. Es un valor explícito: hay que consumirlo o llamar a
+-- `close`. No hay destructor implícito ni hilos internos. Copiarlo comparte el
+-- handle y el estado del parser; el contrato es no copiarlo mientras esté
+-- abierto.
+rune EventStream
+  _url: Url
+  _options: SseOptions
+  _stream: ResponseStream?
+  _parser: SseParser
+  _status: int
+  _headers: Headers
+  _closed: bool
+  _eof: bool
+  _error: HttpError?
+  _reconnects: int
+  _last_event_id: string
+  _retry_ms: int
+
+  constructor(url: Url, options: SseOptions, stream: ResponseStream?, parser: SseParser, status: int, headers: Headers, closed: bool, eof: bool, error: HttpError?, reconnects: int, last_event_id: string, retry_ms: int)
+    @_url = url
+    @_options = options
+    @_stream = stream
+    @_parser = parser
+    @_status = status
+    @_headers = headers
+    @_closed = closed
+    @_eof = eof
+    @_error = error
+    @_reconnects = reconnects
+    @_last_event_id = last_event_id
+    @_retry_ms = retry_ms
+
+enchanting EventStream
+  status = -> int
+    @_status
+
+  headers = -> Headers
+    @_headers
+
+  url = -> Url
+    @_url
+
+  is_closed = -> bool
+    @_closed
+
+  is_eof = -> bool
+    @_eof
+
+  last_error = -> HttpError?
+    @_error
+
+  last_event_id = -> string
+    @_last_event_id
+
+  retry_ms = -> int
+    @_retry_ms
+
+  reconnects = -> int
+    @_reconnects
+
+  -- Bloquea hasta el siguiente evento completo. En EOF limpio con reconexión
+  -- desactivada devuelve `is_eof()`. Un timeout, un límite o un error de
+  -- transporte se devuelven como error y cierran el stream. `receive` es un
+  -- alias del mismo camino.
+  mut next_event = -> SseEventResult
+    while true
+      if @_error.is_some()
+        return SseEventResult( none, @_error, true)
+      if @_closed
+        return SseEventResult( none, none, true)
+      if @_parser.error().is_some()
+        fallo = @_parser.error().value()
+        @._fail(fallo)
+        return SseEventResult( none, fallo, true)
+      evento = @_parser.next_event()
+      if evento.is_some()
+        actual = evento.value()
+        @_last_event_id = actual.last_event_id()
+        @_retry_ms = @_parser.retry_ms()
+        return SseEventResult(actual, none, false)
+      if @_stream.is_none()
+        fallo = @._reconnect()
+        if fallo.is_some()
+          return SseEventResult( none, fallo, true)
+        continue
+      mut stream = @_stream.value()
+      lectura = stream.read(SSE_READ_CHUNK)
+      @_stream = stream
+      if lectura.is_err()
+        fallo = lectura.error()
+        if fallo.kind() == HttpErrorKind::Timeout
+          @._shutdown()
+          @_closed = true
+          @_error = fallo
+          return SseEventResult( none, fallo, true)
+        @._fail(fallo)
+        return SseEventResult( none, fallo, true)
+      if lectura.eof()
+        ignorado = @_parser.finish()
+        @_retry_ms = @_parser.retry_ms()
+        @_eof = true
+        @_stream = none
+        -- Puede quedar un evento completo en la cola aunque el cuerpo acabara.
+        pendiente = @_parser.next_event()
+        if pendiente.is_some()
+          actual = pendiente.value()
+          @_last_event_id = actual.last_event_id()
+          @_retry_ms = @_parser.retry_ms()
+          return SseEventResult(actual, none, false)
+        fallo = @._reconnect()
+        if fallo.is_some()
+          return SseEventResult( none, fallo, true)
+        if @_closed
+          return SseEventResult( none, none, true)
+        continue
+      fallo = @_parser.feed(lectura.value())
+      @_retry_ms = @_parser.retry_ms()
+      if fallo.is_some()
+        @._fail(fallo.value())
+        return SseEventResult( none, fallo, true)
+    SseEventResult( none, HttpError(HttpErrorKind::IoFailure, "el EventStream no pudo avanzar", ""), true)
+
+  mut receive = -> SseEventResult
+    @.next_event()
+
+  -- Cierra el stream de forma idempotente. No reconecta después.
+  mut close = -> void
+    @_closed = true
+    @._shutdown()
+
+  mut _shutdown = -> void
+    if @_stream.is_some()
+      mut stream = @_stream.value()
+      stream.close()
+      @_stream = none
+
+  mut _fail = (fallo: HttpError) -> void
+    @_error = fallo
+    @_closed = true
+    @._shutdown()
+
+  mut _reconnect = -> HttpError?
+    if not @_options.reconnect()
+      @_closed = true
+      return none
+    mut intentos = @_reconnects
+    mut espera = @_retry_ms
+    mut ultimo: HttpError? = none
+    mientras = @_options.max_reconnects()
+    while intentos < mientras
+      intentos += 1
+      @_reconnects += 1
+      tope = @_options.retry_cap_ms()
+      if espera > tope
+        espera = tope
+      if espera > 0
+        time::sleep_millis(espera)
+      fallo = @._open()
+      if fallo.is_none()
+        @_eof = false
+        return none
+      ultimo = fallo
+      espera = espera * 2
+      if espera <= 0
+        espera = 1
+    @_closed = true
+    if ultimo.is_some()
+      @_error = ultimo
+      return ultimo
+    none
+
+  mut _open = -> HttpError?
+    cliente = sse_client(@_url, @_options, @_last_event_id)
+    abierto = cliente.open_stream(Method::Get, @_url.to_string(), empty_body())
+    if abierto.is_err()
+      return abierto.error()
+    mut stream = abierto.value()
+    fallo = validate_sse_response(stream)
+    if fallo.is_some()
+      stream.close()
+      return fallo
+    @_stream = stream
+    @_status = stream.status()
+    @_headers = stream.headers()
+    @_parser = SseParser(@_options.max_line_bytes(), @_options.max_event_bytes(), @_options.max_field_bytes(), @_options.max_buffered_bytes(), @_retry_ms, @_last_event_id)
+    none
+
+-- Resultado de `EventStream.connect`.
+rune EventStreamResult
+  _stream: EventStream?
+  _error: HttpError?
+
+  constructor(stream: EventStream?, error: HttpError?)
+    @_stream = stream
+    @_error = error
+
+enchanting EventStreamResult
+  is_ok = -> bool
+    @_stream.is_some()
+
+  is_err = -> bool
+    @_error.is_some()
+
+  value = -> EventStream
+    if @_stream.is_none()
+      assert::fail("EventStreamResult::value sin stream")
+    @_stream.value()
+
+  error = -> HttpError
+    if @_stream.is_some()
+      assert::fail("EventStreamResult::error sobre un valor")
+    @_error.value()
+
+-- Conecta al flujo SSE. `url` debe ser una URL absoluta http o https; no se
+-- sigue ningún redirect. La respuesta se valida antes de devolver el lector.
+event_stream_connect = (url_texto: string, opciones: SseOptions = sse_options()) -> EventStreamResult
+  fallo_opciones = validate_sse_options(opciones)
+  if fallo_opciones.is_some()
+    return EventStreamResult( none, fallo_opciones)
+  parseada = url_parse(url_texto)
+  if parseada.is_err()
+    return EventStreamResult( none, parseada.error())
+  url = parseada.value()
+  if url.scheme() != "http" and url.scheme() != "https"
+    return EventStreamResult( none, HttpError(HttpErrorKind::UnsupportedScheme, "SSE solo habla http o https", url.scheme()))
+  parser = SseParser(opciones.max_line_bytes(), opciones.max_event_bytes(), opciones.max_field_bytes(), opciones.max_buffered_bytes(), opciones.retry_ms(), opciones.last_event_id())
+  mut stream = EventStream(url, opciones, none, parser, 0, headers_new(), false, false, none, 0, opciones.last_event_id(), opciones.retry_ms())
+  fallo = stream._open()
+  if fallo.is_some()
+    stream._fail(fallo.value())
+    return EventStreamResult( none, fallo)
+  EventStreamResult(stream, none)
+
+-- Alias con la forma de la API pública documentada.
+sse_connect = (url_texto: string, opciones: SseOptions = sse_options()) -> EventStreamResult
+  event_stream_connect(url_texto, opciones)

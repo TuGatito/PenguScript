@@ -1,0 +1,49 @@
+invoke "std/int"
+invoke "std/io"
+invoke "std/os"
+invoke "std/string"
+invoke "../src/cpp"
+
+-- Cliente SSE de `tinta` (F11.B.5b).
+--
+-- Uso:
+--   pengu run examples/client_sse.pengu -- http://host:puerto/eventos [last-event-id] [ca.pem]
+--
+-- Lee hasta cinco eventos y muestra tipo, id y datos. La reconexión está
+-- activada de forma explícita y acotada a dos intentos; el parser y el
+-- formateador portables se pueden usar con `--target js`, pero este ejemplo
+-- usa la capa C++ y responde `E0812` en JavaScript.
+
+main = -> void
+  argumentos = os::args()
+  if argumentos.size() < 2
+    io::println("uso: client_sse http://host:puerto/eventos [last-event-id] [ca.pem]")
+    io::flush()
+    return
+  url = argumentos[1]
+  mut opciones = tinta::sse_options().with_timeout(5000).with_reconnect( true).with_max_reconnects(2)
+  if argumentos.size() >= 3 and not argumentos[2].is_empty()
+    opciones = opciones.with_last_event_id(argumentos[2])
+  if argumentos.size() >= 4
+    opciones = opciones.with_ca_file(argumentos[3])
+  abierto = tinta::event_stream_connect(url, opciones)
+  if abierto.is_err()
+    io::println("connect_error=#{abierto.error().kind().name()} #{abierto.error().to_string()}")
+    io::flush()
+    return
+  mut stream = abierto.value()
+  io::println("conectado=#{stream.status()}")
+  mut leidos = 0
+  while leidos < 5
+    resultado = stream.next_event()
+    if resultado.is_err()
+      io::println("error=#{resultado.error().kind().name()} #{resultado.error().to_string()}")
+      break
+    if resultado.is_eof()
+      io::println("eof last_event_id=#{stream.last_event_id()}")
+      break
+    evento = resultado.value()
+    io::println("evento=#{evento.event()} id=#{evento.id()} last=#{evento.last_event_id()} data=#{evento.data()}")
+    leidos += 1
+  stream.close()
+  io::flush()

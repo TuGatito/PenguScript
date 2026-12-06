@@ -27,8 +27,11 @@ mismo `tinta_h2.c`, sin upstream nuevo. F11.B.5a añade el códec WebSocket RFC
 6455 en `tinta_ws.c` y su `.d.pengu`: no hay upstream nuevo porque reutiliza
 OpenSSL 3 para SHA-1, base64 y aleatoriedad, y los shims TCP/TLS/servidor
 existentes. El shim no posee sockets ni hace E/S; recibe bytes y devuelve
-frames, y compila con `-Wall -Wextra -Werror`. El reactor libuv completo, SSE,
-multipart y WebSocket sobre HTTP/2 siguen pendientes.**
+frames, y compila con `-Wall -Wextra -Werror`. F11.B.5b añade SSE sin código
+nativo nuevo: el parser y el formateador son PenguScript puro y el cliente
+reutiliza los handles de `tinta_tcp.c`/`tinta_tls.c`, llhttp y nghttp2; no hay
+upstream ni `.d.pengu` nuevos. El reactor libuv completo, multipart, WebSocket
+sobre HTTP/2 y el streaming de servidor con backpressure siguen pendientes.**
 Este documento define qué debe demostrar un binding de PenguScript antes de
 considerarse confiable. No sustituye a `docs/ffi.md`, que explica la mecánica
 de `.d.pengu`, `pengu bindgen` y el codegen; aquí se fija qué se puede

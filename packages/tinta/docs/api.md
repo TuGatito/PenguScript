@@ -85,6 +85,16 @@ convención.
 - atender(pedido: tinta::Request) -> tinta::Response
 - main() -> void
 
+## `benchmarks/sse_bench.pengu`
+
+### Constantes y estado
+
+- const iteraciones
+
+### Funciones
+
+- main() -> void
+
 ## `benchmarks/stream_bench.pengu`
 
 ### Funciones
@@ -241,6 +251,12 @@ Realm: `tinta_native`.
 
 - main() -> void
 
+## `examples/client_sse.pengu`
+
+### Funciones
+
+- main() -> void
+
 ## `examples/client_stream.pengu`
 
 ### Funciones
@@ -311,6 +327,12 @@ Realm: `tinta_native`.
 - leer(ruta: string) -> string
 - no_encontrado() -> tinta::Response
 - atender_websocket(mut ws: tinta::WebSocket) -> int
+- main() -> void
+
+## `examples/sse_response.pengu`
+
+### Funciones
+
 - main() -> void
 
 ## `src/base.pengu`
@@ -1254,6 +1276,98 @@ Realm: `tinta`.
 - `enchanting ServerConnectionCount` — `handle() -> int64_t`, `count() -> int`, `with_count(peticiones: int) -> ServerConnectionCount`
 - `enchanting ServerShutdownResult` — `served() -> int`, `forced() -> int`, `is_ok() -> bool`, `is_err() -> bool`, `error() -> HttpError`
 
+## `src/sse.pengu`
+
+Realm: `tinta`.
+
+### Constantes y estado
+
+- const SSE_DEFAULT_TIMEOUT_MS
+- const SSE_DEFAULT_MAX_LINE
+- const SSE_DEFAULT_MAX_EVENT
+- const SSE_DEFAULT_MAX_FIELD
+- const SSE_DEFAULT_MAX_BUFFER
+- const SSE_DEFAULT_MAX_TOTAL
+- const SSE_DEFAULT_RETRY_MS
+- const SSE_DEFAULT_RETRY_CAP_MS
+- const SSE_MAX_RECONNECTS
+
+### Funciones
+
+- sse_options() -> SseOptions
+- validate_sse_options(opciones: SseOptions) -> HttpError?
+- sse_event(data: string) -> SseEvent
+- sse_named_event(event: string, data: string) -> SseEvent
+- sse_format_event(evento: SseEvent) -> string?
+- sse_format_events(eventos: vector<SseEvent>) -> string?
+- sse_format_comment(texto: string) -> string?
+- sse_response_headers(extra: Headers = …) -> Headers
+
+### Runes
+
+- `rune SseOptions` — campos: `_timeout_ms: int`, `_max_line: size_t`, `_max_event: size_t`, `_max_field: size_t`, `_max_buffer: size_t`, `_max_total: size_t`, `_retry_ms: int`, `_retry_cap_ms: int`, `_max_reconnects: int`, `_reconnect: bool`, `_ca_file: string`, `_last_event_id: string`, `_proxy: Proxy`, `_http2: Http2Options`; constructor `SseOptions(timeout_ms: int = 30000, max_line: size_t = …, max_event: size_t = …, max_field: size_t = …, max_buffer: size_t = …, max_total: size_t = …, retry_ms: int = 3000, retry_cap_ms: int = 30000, max_reconnects: int = 3, reconnect: bool = false, ca_file: string = "", last_event_id: string = "", proxy: Proxy = …, http2: Http2Options = …)`
+- `rune SseEvent` — campos: `_data: string`, `_event: string`, `_id: string`, `_has_id: bool`, `_retry: int?`, `_last_event_id: string`; constructor `SseEvent(data: string, event: string, id: string, has_id: bool, retry: int?, last_event_id: string)`
+- `rune SseParser` — campos: `_max_line: size_t`, `_max_event: size_t`, `_max_field: size_t`, `_max_buffer: size_t`, `_buffer: vector<uint8_t>`, `_data: string`, `_event: string`, `_id: string`, `_has_id: bool`, `_retry: int?`, `_retry_ms: int`, `_last_event_id: string`, `_data_bytes: int`, `_events: vector<SseEvent>`, `_skip_lf: bool`, `_at_start: bool`, `_error: HttpError?`, `_eof: bool`; constructor `SseParser(max_line: size_t = …, max_event: size_t = …, max_field: size_t = …, max_buffer: size_t = …, initial_retry_ms: int = 3000, initial_last_event_id: string = "")`
+
+### Métodos (enchantings)
+
+- `enchanting SseOptions` — `timeout_ms() -> int`, `max_line_bytes() -> size_t`, `max_event_bytes() -> size_t`, `max_field_bytes() -> size_t`, `max_buffered_bytes() -> size_t`, `max_total_bytes() -> size_t`, `retry_ms() -> int`, `retry_cap_ms() -> int`, `max_reconnects() -> int`, `reconnect() -> bool`, `ca_file() -> string`, `last_event_id() -> string`, `proxy() -> Proxy`, `http2() -> Http2Options`, `with_timeout(ms: int) -> SseOptions`, `with_max_line(bytes: size_t) -> SseOptions`, `with_max_event(bytes: size_t) -> SseOptions`, `with_max_field(bytes: size_t) -> SseOptions`, `with_max_buffer(bytes: size_t) -> SseOptions`, `with_max_total(bytes: size_t) -> SseOptions`, `with_retry(ms: int) -> SseOptions`, `with_retry_cap(ms: int) -> SseOptions`, `with_max_reconnects(n: int) -> SseOptions`, `with_reconnect(activo: bool) -> SseOptions`, `with_ca_file(ruta: string) -> SseOptions`, `with_last_event_id(valor: string) -> SseOptions`, `with_proxy(configuracion: Proxy) -> SseOptions`, `with_http2(opciones: Http2Options) -> SseOptions`
+- `enchanting SseEvent` — `data() -> string`, `event() -> string`, `id() -> string`, `has_id() -> bool`, `retry() -> int?`, `last_event_id() -> string`
+- `enchanting SseParser` — `error() -> HttpError?`, `is_eof() -> bool`, `last_event_id() -> string`, `retry_ms() -> int`, `has_event() -> bool`, `buffered_bytes() -> size_t`, `mut next_event() -> SseEvent?`, `mut feed(datos: vector<uint8_t>) -> HttpError?`, `mut feed_text(texto: string) -> HttpError?`, `mut finish() -> HttpError?`, `mut _fail(fallo: HttpError) -> HttpError?`, `mut _strip_bom() -> void`, `mut _process_line(linea: vector<uint8_t>) -> HttpError?`, `mut _dispatch() -> void`, `mut _reset_block() -> void`
+
+## `src/sse_client.pengu`
+
+Realm: `tinta`.
+
+### Funciones
+
+- event_stream_connect(url_texto: string, opciones: SseOptions = …) -> EventStreamResult
+- sse_connect(url_texto: string, opciones: SseOptions = …) -> EventStreamResult
+
+### Runes
+
+- `rune SseEventResult` — campos: `_event: SseEvent?`, `_error: HttpError?`, `_eof: bool`; constructor `SseEventResult(event: SseEvent?, error: HttpError?, eof: bool)`
+- `rune EventStream` — campos: `_url: Url`, `_options: SseOptions`, `_stream: ResponseStream?`, `_parser: SseParser`, `_status: int`, `_headers: Headers`, `_closed: bool`, `_eof: bool`, `_error: HttpError?`, `_reconnects: int`, `_last_event_id: string`, `_retry_ms: int`; constructor `EventStream(url: Url, options: SseOptions, stream: ResponseStream?, parser: SseParser, status: int, headers: Headers, closed: bool, eof: bool, error: HttpError?, reconnects: int, last_event_id: string, retry_ms: int)`
+- `rune EventStreamResult` — campos: `_stream: EventStream?`, `_error: HttpError?`; constructor `EventStreamResult(stream: EventStream?, error: HttpError?)`
+
+### Métodos (enchantings)
+
+- `enchanting SseEventResult` — `is_ok() -> bool`, `is_event() -> bool`, `is_err() -> bool`, `is_eof() -> bool`, `value() -> SseEvent`, `event() -> SseEvent?`, `error() -> HttpError`
+- `enchanting EventStream` — `status() -> int`, `headers() -> Headers`, `url() -> Url`, `is_closed() -> bool`, `is_eof() -> bool`, `last_error() -> HttpError?`, `last_event_id() -> string`, `retry_ms() -> int`, `reconnects() -> int`, `mut next_event() -> SseEventResult`, `mut receive() -> SseEventResult`, `mut close() -> void`, `mut _shutdown() -> void`, `mut _fail(fallo: HttpError) -> void`, `mut _reconnect() -> HttpError?`, `mut _open() -> HttpError?`
+- `enchanting EventStreamResult` — `is_ok() -> bool`, `is_err() -> bool`, `value() -> EventStream`, `error() -> HttpError`
+
+## `src/sse_client_support.pengu`
+
+Realm: `tinta`.
+
+### Funciones
+
+- sse_client(url: Url, options: SseOptions, last_event_id: string) -> Client
+- validate_sse_response(stream: ResponseStream) -> HttpError?
+- is_event_stream_type(valor: string) -> bool
+
+## `src/sse_support.pengu`
+
+Realm: `tinta`.
+
+### Constantes y estado
+
+- const SSE_READ_CHUNK
+- const SSE_MAX_HEADER
+
+### Funciones
+
+- sse_text_bytes(texto: string) -> vector<uint8_t>
+- sse_bytes_text(datos: vector<uint8_t>) -> string?
+- sse_byte_to_uint8(datos: vector<byte>) -> vector<uint8_t>
+- sse_uint8_to_byte(datos: vector<uint8_t>) -> vector<byte>
+- sse_slice_bytes(datos: vector<uint8_t>, inicio: int, cantidad: int) -> vector<uint8_t>
+- sse_append_bytes(destino: vector<uint8_t>, origen: vector<uint8_t>) -> vector<uint8_t>
+- sse_contains_nul(texto: string) -> bool
+- sse_all_digits(texto: string) -> bool
+- sse_field_safe(texto: string) -> bool
+- sse_data_safe(texto: string) -> bool
+
 ## `src/stream.pengu`
 
 Realm: `tinta`.
@@ -1669,6 +1783,26 @@ Realm: `tinta`.
 ### Funciones
 
 - texto_stream(mut stream: tinta::ResponseStream, maximo: int) -> string
+- main() -> void
+
+## `tests/sse_integration.pengu`
+
+### Funciones
+
+- opciones_base() -> tinta::SseOptions
+- conectar(url: string, opciones: tinta::SseOptions) -> tinta::EventStreamResult
+- esperar_evento(resultado: tinta::SseEventResult) -> tinta::SseEvent
+- comprobar_basico(url: string, opciones: tinta::SseOptions) -> void
+- comprobar_reconexion(url: string, base: tinta::SseOptions) -> void
+- comprobar_id_inicial(url: string, opciones: tinta::SseOptions) -> void
+- comprobar_trailing(url: string, opciones: tinta::SseOptions) -> void
+- comprobar_solo_comentarios(url: string, opciones: tinta::SseOptions) -> void
+- comprobar_error(url: string, esperado: string, opciones: tinta::SseOptions) -> void
+- comprobar_error_evento(url: string, esperado: string, opciones: tinta::SseOptions) -> void
+- comprobar_timeout(url: string, opciones: tinta::SseOptions) -> void
+- comprobar_limite_linea(url: string, opciones: tinta::SseOptions) -> void
+- comprobar_limite_evento(url: string, opciones: tinta::SseOptions) -> void
+- comprobar_cierre(url: string, opciones: tinta::SseOptions) -> void
 - main() -> void
 
 ## `tests/websocket_integration.pengu`

@@ -9,7 +9,7 @@ HTTP en **PenguScript**. `tinta` es una sola librería con dos capas explícitas
   TLS, zlib, llhttp y nghttp2 POSIX, y servidor HTTP/1.1 y HTTP/2 sobre un shim
   POSIX propio. Solo C++.
 
-Este corte es **F11.B.5a**. Implementa HTTP/1.1 en claro, TLS cliente, un
+Este corte es **F11.B.5b**. Implementa HTTP/1.1 en claro, TLS cliente, un
 servidor HTTP/1.1 con acceptor `poll`, pool acotado de workers de transporte,
 handler serializado, keep-alive, HTTP/1.0 mínimo, `Connection: close`, timeout
 idle, límite de peticiones por conexión, chunked de entrada/salida con
@@ -43,14 +43,24 @@ servidor sobre HTTP/1.1 y TLS (`ws`/`wss`): handshake completo, frames con
 masking, fragmentación, ping/pong, close, UTF-8 estricto y límites explícitos
 de frame, mensaje, cabeceras y timeout. El servidor hace el upgrade desde
 `Server::accept_websocket` sin callback C y atiende las conexiones en
-secuencia; el cliente es bloqueante. No hay permessage-deflate, subprotocolos,
-extensiones, proxy WebSocket, HTTP/2 extended CONNECT ni reconexión automática.
-Tampoco hay TLS contra el proxy (`Https`), autenticación de proxy, HTTP/3,
-streaming de petición, handlers concurrentes, cookies globales, pool global,
-compresión de servidor ni compresión de peticiones. El cliente JavaScript con
-`fetch`/`Promise` llega en un corte posterior; las APIs de servidor,
-`open_stream` nativo, `send_batch`, HTTP/2 y WebSocket nativos no existen en
-JavaScript (`E0812`).
+secuencia; el cliente es bloqueante. F11.B.5b añade **Server-Sent Events**:
+`SseParser` y `SseEvent` son portables (C++ y JS) e implementan el flujo
+`text/event-stream` del HTML Standard con BOM, CRLF/LF/CR, comentarios,
+multilínea, `retry`, `id`, `Last-Event-ID`, UTF-8 estricto, descarte del evento
+incompleto al EOF y límites explícitos. `EventStream.connect` es un cliente
+nativo bloqueante sobre HTTP/1.1/TLS (y HTTP/2 explícito) que exige `200` y
+`Content-Type: text/event-stream`, no sigue redirects y solo reconecta si se
+activa, con `retry` acotado, backoff y `max_reconnects`. No hay
+permessage-deflate, subprotocolos, extensiones, proxy WebSocket, HTTP/2 extended
+CONNECT ni reconexión automática de WebSocket. Tampoco hay TLS contra el proxy
+(`Https`), autenticación de proxy, HTTP/3, streaming de petición, handlers
+concurrentes, cookies globales, pool global, compresión de servidor ni
+compresión de peticiones. El cliente JavaScript con `fetch`/`Promise` llega en
+un corte posterior; las APIs de servidor, `open_stream` nativo, `send_batch`,
+HTTP/2, WebSocket y `EventStream` nativos no existen en JavaScript (`E0812`).
+El servidor sigue siendo bufferizado: el helper SSE construye cabeceras y
+cuerpos finitos, pero el streaming incremental en vivo con backpressure queda
+para B.5d.
 
 ## Uso de WebSocket
 
@@ -96,6 +106,60 @@ mensaje y 64 KiB de handshake. Un frame o mensaje mayor devuelve
 devuelven `invalid_response`; nunca se trunca en silencio. `wss` usa la
 verificación TLS obligatoria del cliente; no hay modo inseguro. El servidor
 WebSocket no se ofrece sobre HTTP/2 ni h2c en este corte.
+
+## Uso de Server-Sent Events
+
+```pengu
+invoke "std/io"
+invoke "tinta/cpp"
+
+main = ->
+  opciones = tinta::sse_options().with_timeout(5000).with_reconnect( true).with_max_reconnects(2)
+  abierto = tinta::event_stream_connect("https://localhost:8443/eventos", opciones.with_ca_file("ruta/a/ca.pem"))
+  if abierto.is_err()
+    io::println("error=#{abierto.error().kind().name()}")
+    return
+  mut stream = abierto.value()
+  while true
+    resultado = stream.next_event()
+    if resultado.is_err()
+      io::println("error=#{resultado.error().kind().name()}")
+      break
+    if resultado.is_eof()
+      break
+    evento = resultado.value()
+    io::println("evento=#{evento.event()} id=#{evento.id()} data=#{evento.data()}")
+  stream.close()
+```
+
+El parser y el formateador también están disponibles sin red y compilan con
+`--target js`:
+
+```pengu
+invoke "std/io"
+invoke "tinta"
+
+main = ->
+  evento = tinta::SseEvent("hola\nmundo", "saludo", "7", true, 1500, "7")
+  formateado = tinta::sse_format_event(evento)
+  if formateado.is_some()
+    io::print(formateado.value())
+```
+
+`EventStream` exige estado `200` y `Content-Type: text/event-stream`
+(parámetros permitidos), no sigue redirects y no reconecta en silencio: por
+defecto `reconnect = false`; con `with_reconnect(true)` respeta el `retry` del
+servidor con tope `retry_cap_ms`, envía `Last-Event-ID` y se detiene al agotar
+`max_reconnects`, con `close()`, timeout o límite. `SseOptions` fija timeout,
+`max_line`, `max_field`, `max_event`, `max_buffer`, `max_total`, `retry`,
+`retry_cap_ms`, `max_reconnects`, CA, `Last-Event-ID` inicial, proxy y HTTP/2
+explícito. Sobre HTTP/2 `max_total` se limita a 16 MiB. El parser descarta el
+evento incompleto al llegar al EOF, como manda el estándar.
+
+Para el servidor, `sse_response_headers` devuelve `Content-Type` y
+`Cache-Control: no-cache`, y `sse_format_events` construye un cuerpo finito. El
+servidor actual es bufferizado: no hay streaming incremental en vivo ni
+callbacks C hacia closures; ese trabajo queda para B.5d/backpressure.
 
 ## Problema
 
@@ -788,6 +852,20 @@ de F11.B en
   `is_open`, `is_closed`, `close_code` y `close_reason`. `receive` es
   bloqueante, atiende ping/pong/close y devuelve `WebSocketReceiveResult` con
   `WebSocketMessage` de texto, binario o close. El cliente nativo es solo C++.
+- `sse_options() -> SseOptions` con `with_timeout`, `with_max_line`,
+  `with_max_event`, `with_max_field`, `with_max_buffer`, `with_max_total`,
+  `with_retry`, `with_retry_cap`, `with_max_reconnects`, `with_reconnect`,
+  `with_ca_file`, `with_last_event_id`, `with_proxy` y `with_http2`;
+  `validate_sse_options` devuelve `invalid_timeout`/`invalid_limit`.
+  `SseEvent` expone `data`, `event`, `id`, `has_id`, `retry` y
+  `last_event_id`; `SseParser.feed`/`feed_text`, `next_event`, `finish`,
+  `error`, `last_event_id` y `retry_ms` implementan el flujo portable.
+  `sse_format_event`, `sse_format_events`, `sse_format_comment` y
+  `sse_response_headers` construyen cuerpos y cabeceras.
+  `event_stream_connect(url, SseOptions)` (alias `sse_connect`) devuelve
+  `EventStreamResult`; `EventStream.next_event()`/`receive()` devuelven
+  `SseEventResult` con evento, EOF o error. El cliente es solo C++ y `--target
+  js` responde `E0812`; el parser/formateador sí es portable.
 
 ### Servidor
 
@@ -1012,11 +1090,14 @@ librería criptográfica o fingir que `sello-tls` aplica plazos que no tiene.
   `tinta` todavía no presenta certificado propio.
 - HTTP/2 servidor acepta varios streams por conexión, pero los atiende en
   secuencia: no hay handler concurrente ni multiplexación de respuesta. Los
-  trailers de petición se validan pero `Request` no los expone. No hay
-  pool/multiplexación de cliente HTTP/2, prioridades, push, HTTP/3, WebSocket
-  sobre HTTP/2, SSE, multipart, proxy WebSocket, reconexión automática, TLS
-  contra el proxy, compresión de servidor, compresión de peticiones ni pool de
-  workers. El streaming de respuesta es bloqueante y
+  trailers de petición se validan pero `Request` no los expone. El cliente
+  HTTP/2 tiene pool y multiplexación (B.4d). No hay prioridades, push, HTTP/3,
+  WebSocket sobre HTTP/2, multipart, proxy WebSocket, reconexión automática de
+  WebSocket, TLS contra el proxy, compresión de servidor, compresión de
+  peticiones ni pool de workers. SSE exige `200` y
+  `Content-Type: text/event-stream`, no sigue redirects y solo reconecta de
+  forma explícita y acotada; el streaming de servidor en vivo con backpressure
+  queda para B.5d. El streaming de respuesta es bloqueante y
   explícito: `read(max_bytes)` no devuelve `WouldBlock`; el hilo espera al
   socket hasta el timeout o hasta que haya bytes. Las cookies solo existen en
   `CookieJar`/`ClientSession`; no hay jar global ni persistencia en disco. No se
@@ -1030,6 +1111,8 @@ librería criptográfica o fingir que `sello-tls` aplica plazos que no tiene.
 cd packages/tinta
 pengu test .
 pengu run --target js tests/tinta.test.pengu
+pengu run --target js tests/sse.test.pengu
+bun test tests/packages/tinta_sse.test.ts
 pengu run tests/integration.pengu -- <puerto_http> <puerto_rechazado> <puerto_tls> <ca> <wrong_ca> <puerto_caducado> <ca_caducada>
 pengu run tests/http2_integration.pengu -- <puerto_h2_tls> <puerto_h2c> <puerto_h1_tls> <ca> <wrong_ca>
 pengu run examples/demo.pengu

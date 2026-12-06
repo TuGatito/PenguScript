@@ -4,6 +4,54 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 11.B.5b: Server-Sent Events en `tinta`
+
+- **Parser y formateador portables:** `SseParser` implementa el flujo
+  `text/event-stream` del HTML Standard: BOM inicial, CRLF/LF/CR, comentarios,
+  campos `data`, `event`, `id` y `retry`, línea en blanco como despacho,
+  unión de `data` con LF, UTF-8 estricto, `Last-Event-ID` y descarte del evento
+  incompleto al llegar al EOF. `SseEvent` expone `data`, `event`, `id`,
+  `has_id`, `retry` y `last_event_id`; `sse_format_event`,
+  `sse_format_events` y `sse_format_comment` serializan sin permitir inyectar
+  líneas. Los límites `max_line`, `max_field`, `max_event` y `max_buffer` son
+  explícitos y devuelven `body_too_large`; un UTF-8 inválido devuelve
+  `invalid_response`. Este núcleo compila en C++ y en `--target js`.
+- **Cliente nativo:** `EventStream.connect(url, SseOptions)` usa
+  `Client.open_stream` sobre HTTP/1.1/TLS, proxy y el pool/streaming
+  existentes, y exige estado `200` y `Content-Type: text/event-stream`
+  (parámetros permitidos). Un 3xx no se sigue: el streaming no sigue redirects
+  y se devuelve `invalid_response`. `next_event()`/`receive()` son bloqueantes
+  y devuelven `SseEventResult`; `close()` es idempotente y `last_event_id()`,
+  `retry_ms()` y `reconnects()` quedan visibles. `SseOptions` añade timeout,
+  CA, proxy, `Last-Event-ID` inicial y HTTP/2 explícito (h2/h2c vía
+  `open_stream`); sobre HTTP/2 `max_total` se limita a 16 MiB.
+- **Reconexión explícita y acotada:** por defecto no se reintenta. Con
+  `with_reconnect(true)` se usa el `retry` del servidor (o el inicial) con
+  tope `retry_cap_ms` y backoff exponencial, se envía `Last-Event-ID` si no
+  está vacío y se corta al agotar `max_reconnects`, al llamar a `close()`, ante
+  un timeout o ante un límite. No hay bucle infinito ni reconexión silenciosa.
+- **Servidor:** `sse_response_headers` construye `Content-Type` y
+  `Cache-Control: no-cache` conservando cabeceras extra; el formateador
+  produce cuerpos finitos. El servidor de `tinta` sigue siendo bufferizado: no
+  se finge streaming incremental en vivo ni callbacks C hacia closures; el
+  streaming de servidor con backpressure queda para B.5d.
+- **JavaScript:** el parser y el formateador son portables y se prueban en C++
+  y JavaScript. `EventStream` es solo C++; `--target js` responde `E0812`. No
+  se simula `EventSource` con `fetch`.
+- **Sin upstream nuevo ni diagnósticos nuevos:** se reutilizan OpenSSL 3,
+  llhttp, nghttp2 y los shims TCP/TLS. Los errores usan `invalid_response`,
+  `invalid_request`, `unsupported_scheme`, `invalid_timeout`, `invalid_limit`,
+  `body_too_large`, `timeout`, `closed` e `io_failure`.
+- **Tests y documentación:** `tests/packages/tinta_sse.test.ts` usa sockets
+  HTTP/1.1 y h2c crudos como fixture y cubre fragmentación, multilínea,
+  comentarios, CRLF, retry/id, Last-Event-ID, reconexión, EOF, UTF-8 inválido,
+  límites, content-type, estado, redirect, timeout, close, wss, h2c y símbolos
+  nativos. `tests/sse.test.pengu` cubre el parser/formateador portable en C++
+  y JavaScript; `tests/sse_offline.test.pengu` cubre opciones y errores sin
+  fixture. Se añaden `examples/client_sse.pengu`,
+  `examples/sse_response.pengu` y `benchmarks/sse_bench.pengu`, sin cifras
+  inventadas.
+
 ## Fase 11.B.5a: WebSocket RFC 6455 en `tinta`
 
 - **Cliente y servidor:** `websocket_connect(url, WebSocketOptions)` habla

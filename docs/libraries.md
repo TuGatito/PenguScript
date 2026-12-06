@@ -24,8 +24,11 @@ SETTINGS, GOAWAY y drenaje; F11.B.4d completado: pool de sesiones HTTP/2
 persistentes por origen, multiplexación real de streams, `send_batch` y
 streaming de respuesta con flow control en el cliente; F11.B.5a completado:
 cliente y servidor WebSocket RFC 6455 sobre HTTP/1.1 y TLS (`ws`/`wss`) con
-límites explícitos, sin extensiones ni subprotocolos. HTTP/3 queda para
-F11.B.6. SSE, multipart, WebSocket sobre HTTP/2, backpressure bidireccional
+límites explícitos, sin extensiones ni subprotocolos; F11.B.5b completado:
+parser y formateador SSE portables, cliente nativo bloqueante con
+`Last-Event-ID` y reconexión acotada, y helper de respuesta para el servidor
+bufferizado. HTTP/3 queda para F11.B.6. Multipart, WebSocket sobre HTTP/2,
+streaming incremental de servidor con backpressure, backpressure bidireccional
 completa, el reactor no bloqueante completo, el handler concurrente y el
 streaming de petición quedan explícitamente pendientes**.
 F8 fijó la constitución
@@ -1380,7 +1383,7 @@ ecosistema habitual (stdlib más la librería madura de facto), no una única AP
 | TLS 1.2/1.3 | `tls` | `ssl` | `crypto/tls` | OpenSSL 3, verificación de cadena y nombre siempre activa en el cliente; certificado, clave y bounds en el servidor | B.2/B.4b |
 | mTLS | `tls` con `requestCert`/`pfx` | `ssl` con `verify_mode` y cadena de cliente | `tls.Config.ClientAuth` | Certificado de cliente y CA de confianza explícitos; servidor con CA de cliente y handshake obligatorio | B.2/B.4b |
 | WebSocket | `ws`, `undici` | `websockets` | `gorilla/websocket`, `coder/websocket` | Cliente y servidor RFC 6455 | B.5 |
-| SSE | `EventSource`/lectura manual | `sseclient`, lectura manual | Lectura manual de `text/event-stream` | Parser de cliente y helper de servidor | B.5 |
+| SSE | `EventSource`/lectura manual | `sseclient`, lectura manual | Lectura manual de `text/event-stream` | Parser y formateador portables, cliente bloqueante con reconexión acotada y helper de respuesta; servidor en vivo queda para B.5d | B.5b |
 | Streaming | `Readable`/`Writable` y `fetch` streams | `io`/async iterables | `io.Reader`/`io.Writer` | Cuerpos de petición y respuesta por bloques | B.2/B.3 |
 | Backpressure | Streams con `highWaterMark` | `asyncio` y `io` | `io.Reader`/`Writer`; el bloqueo es explícito | Agua alta/baja, `WouldBlock`, sin colas ilimitadas | B.2–B.5 |
 | Cookies | `undici`/`tough-cookie` | `http.cookiejar`, `httpx` | `net/http/cookiejar` | `Cookie`, `CookieJar` y política explícita | B.2c |
@@ -1431,7 +1434,7 @@ el cliente JS en un navegador—, `tinta` documenta la divergencia en
 | B.2 | Cliente HTTP/1.1 real: DNS, TCP, TLS, llhttp, redirects, cookies, proxy, pool, gzip/deflate y streaming de respuesta. B.2a entrega redirects; B.2b entrega gzip/deflate; B.2c entrega cookies; B.2d entrega el pool keep-alive de `ClientSession`; B.2e entrega streaming de respuesta; B.2f entrega proxy HTTP para `http://`; B.2g entrega `CONNECT` y TLS sobre el túnel para `https://`; B.2h adopta llhttp 9.5.0 para la línea inicial y las cabeceras de cliente y servidor; streaming de petición queda fuera de este corte | Pruebas locales de cliente, timeouts, certificados, proxy y límites; streaming de respuesta bloqueante; paridad JS documentada |
 | B.3 | Servidor HTTP/1.1: acceptor `poll`, pool acotado de workers de transporte, routing con `umbral`, límites y graceful shutdown. B.3a entrega acceptor/workers/límites/parada; B.3b entrega routing. El reactor libuv completo, el handler concurrente y el cuerpo por bloques quedan pendientes y documentados | Servidor local bajo carga, 404/405, drenaje, cancelación y ausencia de fugas; el keep-alive secuencial ya está en B.1.2d; E0812 en JS |
 | B.4 | HTTP/2 cliente y servidor con nghttp2: ALPN, multiplexación, flow control, trailers y h2c explícito. B.4a entrega el cliente de un stream; B.4b entrega TLS servidor; B.4c el servidor HTTP/2; B.4d cierra el pool/multiplexación de cliente y el streaming | Interoperabilidad con un servidor/cliente de referencia, límites de streams y pruebas de flujo; B.4d cierra sesión persistente, lote, GOAWAY, RST_STREAM, reintento idempotente y flow control de streaming |
-| B.5 | WebSocket, SSE, multipart y streaming bidireccional con backpressure. B.5a entrega WebSocket RFC 6455 cliente y servidor sobre HTTP/1.1 y TLS; B.5b/B.5c reservan SSE, multipart y backpressure bidireccional completa | Handshake, frames, fragmentación, cierre, límites y pruebas adversariales; B.5a cierra `ws`/`wss`, masking, ping/pong, close, UTF-8, timeout y servidor secuencial |
+| B.5 | WebSocket, SSE, multipart y streaming bidireccional con backpressure. B.5a entrega WebSocket RFC 6455 cliente y servidor sobre HTTP/1.1 y TLS; B.5b entrega SSE portable y cliente nativo; B.5c/B.5d reservan multipart, streaming de servidor y backpressure bidireccional completa | Handshake, frames, fragmentación, cierre, límites y pruebas adversariales; B.5a cierra `ws`/`wss`, masking, ping/pong, close, UTF-8, timeout y servidor secuencial; B.5b cierra parser, formateador, cliente SSE, reconexión acotada y límites |
 | B.6 | HTTP/3 con ngtcp2 + nghttp3, Brotli/Zstd opcionales, c-ares opcional, hooks de observabilidad y puerta final | Interoperabilidad QUIC, compresión opcional, auditoría multi-upstream, benchmarks, docs y CI |
 
 No se empieza un corte si el anterior no ha cerrado su puerta. Una fase no se
@@ -1464,7 +1467,7 @@ F11.A. Ninguna firma de esta sección se anuncia como disponible hasta su corte.
 | `WebSocket` | `rune` con estado y transporte | `websocket_connect(url, WebSocketOptions) -> Result<WebSocket, TransportError>`, `send_text(string)`, `send_binary(vector<uint8_t>)`, `ping(vector<uint8_t>)`, `mut receive(int) -> WebSocketReceiveResult`, `mut close(int, string)`, `is_open()`, `is_closed()`, `close_code()`, `close_reason()`. Implementado en B.5a para C++ |
 | `WebSocketOptions` | `rune` con timeout, límites, CA y Origin | `websocket_options()`, `with_timeout(int)`, `with_max_frame(size_t)`, `with_max_message(size_t)`, `with_max_header(size_t)`, `with_ca_file(string)`, `with_origin(string)`. Por defecto 30 s, 1 MiB de frame, 16 MiB de mensaje y 64 KiB de handshake |
 | `WebSocketMessage` / `WebSocketReceiveResult` | `rune` con mensaje completo o error | `kind()`, `is_text()`, `is_binary()`, `is_close()`, `text()`, `bytes()`, `close_code()`, `close_reason()`; el resultado distingue mensaje, error y cierre. `Server::accept_websocket(Request, WebSocketOptions)` hace el upgrade desde HTTP/1.1/TLS |
-| `SseEvent` / `SseReader` | `rune` con evento y lector | `SseReader::next() -> Result<SseEvent?, TransportError>`, `retry()`, `last_event_id()` |
+| `SseEvent` / `SseParser` / `EventStream` | `rune` con evento, parser portable y lector nativo | `SseEvent` expone `data()`, `event()`, `id()`, `has_id()`, `retry()` y `last_event_id()`; `SseParser.feed`/`feed_text`, `next_event()`, `finish()`, `error()`, `last_event_id()` y `retry_ms()`; `EventStream.connect(url, SseOptions)`, `mut next_event()`/`receive()`, `close()`, `last_event_id()`, `retry_ms()` y `reconnects()`. Parser/formateador en C++ y JS; cliente solo C++ (B.5b) |
 | `Limits` | `rune` con cotas explícitas | `default()`, `with_max_header_bytes(size_t)`, `with_max_body_bytes(size_t)`, `with_max_connections(size_t)`, `with_timeouts(Timeouts)` |
 | `TransportErrorKind` | `omen` con `Dns`, `Connect`, `Tls`, `Timeout`, `Protocol`, `Limit`, `Closed`, `Io`, `Proxy`, `Upgrade`, `Unsupported` | `name()` |
 | `TransportError` | `rune` con tipo, mensaje, detalle y origen | `kind()`, `message()`, `detail()`, `source()`, `to_string()` |
@@ -2731,6 +2734,73 @@ backpressure bidireccional completa, handlers concurrentes ni HTTP/3.
   URL. `pengu audit`, `pengu bindgen --check`, `pengu test .`,
   `pengu fmt --check` y la suite completa cierran la puerta. SSE, multipart,
   reconexión y backpressure bidireccional completa quedan para B.5b/B.5c.
+
+#### 10.11.29 F11.B.5b — Server-Sent Events
+
+B.5b añade Server-Sent Events a `tinta`: un parser y un formateador portables y
+un cliente nativo bloqueante sobre el transporte HTTP/1.1/TLS/HTTP/2 existente.
+No añade multipart, WebSocket sobre HTTP/2, HTTP/3, backpressure bidireccional
+ni streaming incremental de servidor.
+
+- **Parser portable:** `SseParser` y `EventStream` cubren el `SseReader` que
+  reservaba el contrato B.0. `SseParser` sigue el flujo `text/event-stream` del HTML
+  Standard (WHATWG, consultado en diciembre de 2026): un BOM inicial se ignora;
+  las líneas terminan en CRLF, LF o CR; una línea vacía despacha; una línea que
+  empieza por `:` es un comentario; los campos se comparan literalmente y solo
+  `data`, `event`, `id` y `retry` tienen efecto. Varias líneas `data` se unen
+  con LF y se elimina el LF final; un evento sin datos no se despacha; un `id`
+  con U+0000 se ignora; un `id` vacío resetea el `Last-Event-ID`; `retry` solo
+  acepta dígitos ASCII. Al llegar al EOF el evento incompleto se descarta, como
+  exige la especificación. El parser valida UTF-8 y es incremental: acepta el
+  flujo byte a byte y conserva el estado entre llamadas.
+- **Límites:** `max_line` (64 KiB), `max_field` (64 KiB), `max_event` (1 MiB) y
+  `max_buffer` (2 MiB) son explícitos y se miden en bytes UTF-8. Superarlos
+  devuelve `body_too_large`; un UTF-8 inválido devuelve `invalid_response`. El
+  parser no trunca en silencio.
+- **Formateador:** `sse_format_event`, `sse_format_events` y
+  `sse_format_comment` serializan `data` (una línea `data:` por línea), `event`,
+  `id`, `retry` y la línea en blanco final. `event` e `id` con CR, LF o NUL
+  devuelven `none`: no se permite inyectar líneas de campo.
+- **Cliente nativo:** `EventStream.connect(url, SseOptions)` acepta `http://` y
+  `https://`, usa `Client.open_stream` (HTTP/1.1 o HTTP/2 explícito) y exige
+  estado `200` y `Content-Type: text/event-stream` con parámetros permitidos.
+  Un 3xx no se sigue: `open_stream` no sigue redirects y el cliente devuelve
+  `invalid_response`; no hay un redirect inseguro silencioso. `next_event()` y
+  `receive()` son bloqueantes; `close()` es idempotente. `Client` no tiene pool
+  para `EventStream`: cada conexión se cierra al terminar y una reconexión abre
+  una nueva. `SseOptions.with_http2` reutiliza el cliente HTTP/2 existente; sobre
+  HTTP/2 `max_total` se limita a 16 MiB porque es el máximo por submit del shim.
+- **Last-Event-ID y retry:** el cliente guarda el `Last-Event-ID` vigente y lo
+  envía al reconectar si no está vacío. Un `retry` del servidor actualiza el
+  tiempo de reconexión; `retry_cap_ms` lo acota y el backoff se duplica en cada
+  intento fallido.
+- **Reconexión explícita:** por defecto `reconnect = false`; no hay reintentos
+  silenciosos. Con `with_reconnect(true)`, `max_reconnects` (por defecto 3, como
+  máximo 1000) limita los intentos de por vida del `EventStream`; al agotarlos,
+  al llamar a `close()`, ante un timeout o un límite se devuelve EOF/error y el
+  flujo queda cerrado. No hay bucle infinito.
+- **Timeout y proxy:** el timeout es el del cliente de streaming; un timeout de
+  lectura devuelve `timeout` y cierra el `EventStream`. El proxy usa la
+  configuración existente (`Proxy::None` por defecto, sin variables de entorno);
+  no hay un camino de proxy nuevo para SSE.
+- **Servidor:** `sse_response_headers` devuelve `Content-Type:
+  text/event-stream; charset=utf-8` y `Cache-Control: no-cache`, conservando
+  cabeceras extra. El servidor de B.3/B.4 sigue siendo bufferizado: se puede
+  construir un cuerpo finito con el formateador y enviarlo como respuesta, pero
+  no se finge streaming incremental en vivo ni se añade un callback C hacia
+  closures. El streaming de servidor con backpressure queda para B.5d.
+- **JavaScript:** el parser y el formateador son portables y se ejecutan con
+  `--target js`. `EventStream` y el transporte nativo son solo C++; un programa
+  que pida `invoke "tinta/cpp"` con `--target js` responde `E0812`. No se simula
+  `EventSource` con `fetch`.
+- **Cierre de B.5b:** `tests/packages/tinta_sse.test.ts` usa sockets crudos y
+  h2c como fixture y cubre fragmentación, multilínea, comentarios, CRLF,
+  retry/id, `Last-Event-ID`, reconexión, EOF, UTF-8 inválido, límites,
+  content-type, estado, redirect, timeout, close, wss, h2c y símbolos nativos.
+  `tests/sse.test.pengu` prueba el parser/formateador portable en C++ y JS;
+  `tests/sse_offline.test.pengu` cubre opciones y errores. `pengu audit`,
+  `pengu bindgen --check`, `pengu test .`, `pengu fmt --check` y la suite
+  completa cierran la puerta.
 
 ## 11. Roadmap
 

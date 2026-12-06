@@ -1,0 +1,79 @@
+realm tinta
+
+-- Utilidades internas del parser SSE portable (F11.B.5b). Viven en un módulo
+-- anterior a `sse.pengu` para que el codegen C++ emita sus declaraciones antes
+-- de los métodos de `SseParser`, igual que `base.pengu` hace con las
+-- validaciones de cabeceras.
+
+invoke "std/char"
+invoke "std/encoding"
+invoke "std/int"
+invoke "std/string"
+invoke "std/vector"
+
+const SSE_READ_CHUNK = 16384
+const SSE_MAX_HEADER = 65536
+
+sse_text_bytes = (texto: string) -> vector<uint8_t>
+  sse_byte_to_uint8(encoding::bytes(texto))
+
+sse_bytes_text = (datos: vector<uint8_t>) -> string?
+  encoding::from_bytes(sse_uint8_to_byte(datos))
+
+sse_byte_to_uint8 = (datos: vector<byte>) -> vector<uint8_t>
+  mut salida = vector<uint8_t>[]
+  for valor in datos
+    salida.push(uint8_t::try_from(int::try_from(valor).value_or(0)).value())
+  salida
+
+sse_uint8_to_byte = (datos: vector<uint8_t>) -> vector<byte>
+  mut salida = vector<byte>[]
+  for valor in datos
+    salida.push(byte::try_from(int::try_from(valor).value_or(0)).value())
+  salida
+
+sse_slice_bytes = (datos: vector<uint8_t>, inicio: int, cantidad: int) -> vector<uint8_t>
+  mut salida = vector<uint8_t>[]
+  if cantidad <= 0
+    return salida
+  total = int::try_from(#datos).value_or(0)
+  mut i = 0
+  while i < cantidad and inicio + i < total
+    salida.push(datos[inicio + i])
+    i += 1
+  salida
+
+sse_append_bytes = (destino: vector<uint8_t>, origen: vector<uint8_t>) -> vector<uint8_t>
+  mut salida = destino
+  for valor in origen
+    salida.push(valor)
+  salida
+
+sse_contains_nul = (texto: string) -> bool
+  for caracter in texto.chars()
+    if caracter.code() == 0
+      return true
+  false
+
+sse_all_digits = (texto: string) -> bool
+  if texto.is_empty()
+    return false
+  for caracter in texto.chars()
+    if caracter < '0' or caracter > '9'
+      return false
+  true
+
+sse_field_safe = (texto: string) -> bool
+  for caracter in texto.chars()
+    codigo = caracter.code()
+    if codigo == 0 or codigo == 10 or codigo == 13
+      return false
+  true
+
+-- Los datos se separan por LF; un CR o NUL suelto rompería el framing.
+sse_data_safe = (texto: string) -> bool
+  for caracter in texto.chars()
+    codigo = caracter.code()
+    if codigo == 0 or codigo == 13
+      return false
+  true

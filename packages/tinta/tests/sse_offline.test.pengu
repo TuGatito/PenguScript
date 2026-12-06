@@ -1,0 +1,48 @@
+invoke "std/int"
+invoke "std/string"
+invoke "std/test"
+invoke "std/vector"
+invoke "../src/cpp"
+
+-- Pruebas sin fixture de red del cliente SSE de F11.B.5b: opciones, URL,
+-- validación y errores rápidos que no dependen de un servidor. La integración
+-- real vive en `tests/sse_integration.pengu` y
+-- `tests/packages/tinta_sse.test.ts`.
+
+main = -> void
+  opciones = tinta::sse_options()
+  test::is_none(tinta::validate_sse_options(opciones))
+  test::is_false(opciones.reconnect())
+  test::equal<int>(opciones.max_reconnects(), 3)
+
+  -- URL relativa, esquema no HTTP y opciones inválidas: error antes de abrir
+  -- red.
+  test::equal<string>(tinta::event_stream_connect("/eventos").error().kind().name(), "relative_url")
+  test::equal<string>(tinta::event_stream_connect("ftp://example.com/eventos").error().kind().name(), "unsupported_scheme")
+  test::equal<string>(tinta::event_stream_connect("http://127.0.0.1:1/eventos", opciones.with_timeout(0)).error().kind().name(), "invalid_timeout")
+  test::equal<string>(tinta::event_stream_connect("http://127.0.0.1:1/eventos", opciones.with_max_line(size_t::from(0))).error().kind().name(), "invalid_limit")
+  test::equal<string>(tinta::event_stream_connect("http://127.0.0.1:1/eventos", opciones.with_max_event(size_t::from(0))).error().kind().name(), "invalid_limit")
+  test::equal<string>(tinta::event_stream_connect("http://127.0.0.1:1/eventos", opciones.with_max_field(size_t::from(0))).error().kind().name(), "invalid_limit")
+  test::equal<string>(tinta::event_stream_connect("http://127.0.0.1:1/eventos", opciones.with_max_buffer(size_t::from(0))).error().kind().name(), "invalid_limit")
+  test::equal<string>(tinta::event_stream_connect("http://127.0.0.1:1/eventos", opciones.with_max_total(size_t::from(0))).error().kind().name(), "invalid_limit")
+  test::equal<string>(tinta::event_stream_connect("http://127.0.0.1:1/eventos", opciones.with_retry(-1)).error().kind().name(), "invalid_timeout")
+  test::equal<string>(tinta::event_stream_connect("http://127.0.0.1:1/eventos", opciones.with_max_reconnects(-1)).error().kind().name(), "invalid_limit")
+
+  -- Conexión rechazada: el transporte devuelve un error estable.
+  rechazada = tinta::event_stream_connect("http://127.0.0.1:1/eventos", opciones.with_timeout(500))
+  test::is_true(rechazada.is_err())
+  if rechazada.is_err()
+    test::equal<string>(rechazada.error().kind().name(), "connection_refused")
+
+  -- Alias documentado y resultado de evento sin red.
+  rechazada_alias = tinta::sse_connect("http://127.0.0.1:1/eventos", opciones.with_timeout(500))
+  test::is_true(rechazada_alias.is_err())
+
+  vacio = tinta::SseEventResult( none, none, true)
+  test::is_true(vacio.is_eof())
+  test::is_false(vacio.is_ok())
+  test::is_false(vacio.is_err())
+  test::is_none(vacio.event())
+  error = tinta::SseEventResult( none, tinta::HttpError(tinta::HttpErrorKind::Timeout, "timeout", ""), true)
+  test::is_true(error.is_err())
+  test::equal<string>(error.error().kind().name(), "timeout")

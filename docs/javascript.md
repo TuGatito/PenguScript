@@ -88,6 +88,19 @@ Las diferencias están cubiertas por `tests/e2e/js_parity.test.ts` y
 `tests/e2e/js_std_parity.test.ts`, que compilan el mismo fuente con los dos
 backends y comparan la salida byte a byte.
 
+### Server-Sent Events en `tinta`
+
+El parser y el formateador de `text/event-stream` de F11.B.5b (`SseParser`,
+`SseEvent`, `sse_format_event`, `sse_format_events` y
+`sse_response_headers`) son portables y compilan con `--target js`. El cliente
+de red `EventStream` y `EventStream.connect` son exclusivos de C++ porque usan
+el transporte nativo; con `--target js` el selector de `tinta/cpp` responde
+`E0812`. No se implementa un `EventSource` simulado con `fetch`: si se necesita
+SSE en JavaScript, el host debe usar su propia API o `fetch` directamente, sin
+prometer la misma semántica de reconexión, `Last-Event-ID` y límites.
+`tests/packages/tinta_sse.test.ts` compara el parser/formateador C++ y JS y
+comprueba la divergencia del cliente nativo.
+
 Las closures capturan por copia en ambos backends. En JavaScript la captura se
 materializa con una IIFE que recibe los valores al crear la closure; para
 primitivos coincide con C++. Un objeto capturado conserva su identidad porque

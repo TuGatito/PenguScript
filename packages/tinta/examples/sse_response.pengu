@@ -1,0 +1,27 @@
+invoke "std/io"
+invoke "std/int"
+invoke "std/string"
+invoke "std/vector"
+invoke "../src/tinta"
+
+-- Respuesta SSE finita con el formateador y las cabeceras portables de
+-- F11.B.5b. Compila y se ejecuta con C++ y con `--target js`. El servidor de
+-- `tinta` es bufferizado en este corte: este ejemplo construye cuerpo y
+-- cabeceras para una respuesta completa; el streaming incremental en vivo
+-- queda para B.5d/backpressure.
+
+main = -> void
+  mut eventos = vector<tinta::SseEvent>[]
+  eventos.push(tinta::SseEvent("hola", "saludo", "1", true, none, "1"))
+  eventos.push(tinta::SseEvent("primera linea\nsegunda linea", "message", "", false, none, "1"))
+  eventos.push(tinta::SseEvent("{\"ok\":true}", "datos", "2", true, none, "2"))
+  cuerpo = tinta::sse_format_events(eventos)
+  if cuerpo.is_none()
+    io::println("error=invalid_response")
+    io::flush()
+    return
+  cabeceras = tinta::sse_response_headers()
+  io::println("content-type=#{cabeceras.get("content-type").value_or("")}")
+  io::println("cache-control=#{cabeceras.get("cache-control").value_or("")}")
+  io::println("cuerpo=#{cuerpo.value()}")
+  io::flush()

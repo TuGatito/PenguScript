@@ -1,0 +1,53 @@
+invoke "std/int"
+invoke "std/io"
+invoke "std/string"
+invoke "std/time"
+invoke "std/vector"
+invoke "../src/tinta"
+
+-- Benchmark del parser y formateador SSE portables. No publica cifras
+-- universales: mide esta máquina con un flujo fijo. La integración de red se
+-- mide aparte con `tests/packages/tinta_sse.test.ts`; este benchmark no abre
+-- sockets.
+
+iteraciones = 5000
+
+main = -> void
+  mut flujo = ""
+  mut i = 0
+  while i < 10
+    flujo += ": keep-alive\n"
+    flujo += "id: #{i}\n"
+    flujo += "event: dato\n"
+    flujo += "data: linea uno\n"
+    flujo += "data: linea dos\n"
+    flujo += "retry: 25\n\n"
+    i += 1
+
+  inicio = time::monotonic_millis()
+  mut eventos = 0
+  mut j = 0
+  while j < iteraciones
+    mut parser = tinta::SseParser(size_t::from(65536), size_t::from(1048576), size_t::from(65536), size_t::from(2097152), 3000, "")
+    mut ignorado = parser.feed_text(flujo)
+    while true
+      evento = parser.next_event()
+      if evento.is_none()
+        break
+      eventos += 1
+    ignorado = parser.finish()
+    j += 1
+  fin = time::monotonic_millis()
+  io::println("sse-parse: #{iteraciones} flujos de 10 eventos en #{fin - inicio} ms; eventos=#{eventos}")
+
+  evento = tinta::SseEvent("hola\nmundo", "saludo", "7", true, 25, "7")
+  inicio = time::monotonic_millis()
+  mut bytes = 0
+  j = 0
+  while j < iteraciones
+    formateado = tinta::sse_format_event(evento)
+    if formateado.is_some()
+      bytes += #formateado.value()
+    j += 1
+  fin = time::monotonic_millis()
+  io::println("sse-format: #{iteraciones} eventos en #{fin - inicio} ms; bytes=#{bytes}")

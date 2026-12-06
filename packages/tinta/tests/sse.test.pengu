@@ -1,0 +1,235 @@
+invoke "std/int"
+invoke "std/string"
+invoke "std/test"
+invoke "std/vector"
+invoke "../src/tinta"
+
+-- Parser y formateador SSE portables (F11.B.5b). Se ejecutan en C++ y en
+-- `--target js`: no tocan red ni la capa nativa. La integración del cliente
+-- `EventStream` vive en `tests/sse_integration.pengu` y en
+-- `tests/packages/tinta_sse.test.ts`.
+
+main = -> void
+  -- Comentarios y línea en blanco: no despachan nada.
+  mut comentarios = tinta::SseParser(size_t::from(65536), size_t::from(1048576), size_t::from(65536), size_t::from(2097152), 3000, "")
+  test::is_none(comentarios.feed_text(": keep-alive\n\n"))
+  test::is_false(comentarios.has_event())
+  test::equal<string>(comentarios.last_event_id(), "")
+
+  -- data multilínea se une con LF y el espacio tras «:» se elimina una vez.
+  mut parser = tinta::SseParser(size_t::from(65536), size_t::from(1048576), size_t::from(65536), size_t::from(2097152), 3000, "")
+  test::is_none(parser.feed_text("data: primera\ndata:segunda\ndata:  tercera\n\n"))
+  test::is_true(parser.has_event())
+  primero = parser.next_event()
+  test::is_some(primero)
+  if primero.is_some()
+    test::equal<string>(primero.value().data(), "primera\nsegunda\n tercera")
+    test::equal<string>(primero.value().event(), "message")
+    test::is_false(primero.value().has_id())
+    test::equal<string>(primero.value().last_event_id(), "")
+  test::is_false(parser.has_event())
+
+  -- Línea sin «:» equivale a campo con valor vacío; `data` vacío despacha.
+  test::is_none(parser.feed_text("data\n\n"))
+  vacio = parser.next_event()
+  test::is_some(vacio)
+  if vacio.is_some()
+    test::equal<string>(vacio.value().data(), "")
+
+  -- CRLF, LF y CR conviven; un CR al final del trozo espera al LF siguiente.
+  mut saltos = tinta::SseParser(size_t::from(65536), size_t::from(1048576), size_t::from(65536), size_t::from(2097152), 3000, "")
+  test::is_none(saltos.feed_text("data: uno\r"))
+  test::is_none(saltos.feed_text("\ndata: dos\r\ndata: tres\n\n"))
+  unidos = saltos.next_event()
+  test::is_some(unidos)
+  if unidos.is_some()
+    test::equal<string>(unidos.value().data(), "uno\ndos\ntres")
+
+  -- BOM inicial: se ignora una sola vez, no en medio del flujo.
+  mut bom = tinta::SseParser(size_t::from(65536), size_t::from(1048576), size_t::from(65536), size_t::from(2097152), 3000, "")
+  test::is_none(bom.feed_text("\u{FEFF}data: con bom\n\n"))
+  con_bom = bom.next_event()
+  test::is_some(con_bom)
+  if con_bom.is_some()
+    test::equal<string>(con_bom.value().data(), "con bom")
+  test::is_none(bom.feed_text("data: \u{FEFF}interior\n\n"))
+  interior = bom.next_event()
+  test::is_some(interior)
+  if interior.is_some()
+    test::equal<string>(interior.value().data(), "\u{FEFF}interior")
+
+  -- event, id, retry y Last-Event-ID; un id vacío resetea el Last-Event-ID.
+  mut campos = tinta::SseParser(size_t::from(65536), size_t::from(1048576), size_t::from(65536), size_t::from(2097152), 3000, "")
+  test::is_none(campos.feed_text("event: actualizar\nid: 7\nretry: 25\ndata: hola\n\n"))
+  con_id = campos.next_event()
+  test::is_some(con_id)
+  if con_id.is_some()
+    test::equal<string>(con_id.value().event(), "actualizar")
+    test::equal<string>(con_id.value().id(), "7")
+    test::is_true(con_id.value().has_id())
+    test::equal<int>(con_id.value().retry().value_or(-1), 25)
+    test::equal<string>(con_id.value().last_event_id(), "7")
+  test::equal<string>(campos.last_event_id(), "7")
+  test::equal<int>(campos.retry_ms(), 25)
+
+  test::is_none(campos.feed_text("data: sin id\n\n"))
+  sin_id = campos.next_event()
+  test::is_some(sin_id)
+  if sin_id.is_some()
+    test::is_false(sin_id.value().has_id())
+    test::equal<string>(sin_id.value().last_event_id(), "7")
+
+  test::is_none(campos.feed_text("id\ndata: resetea\n\n"))
+  resetea = campos.next_event()
+  test::is_some(resetea)
+  if resetea.is_some()
+    test::is_true(resetea.value().has_id())
+    test::equal<string>(resetea.value().id(), "")
+    test::equal<string>(resetea.value().last_event_id(), "")
+  test::equal<string>(campos.last_event_id(), "")
+
+  -- `retry` solo acepta dígitos ASCII; un valor inválido se ignora.
+  test::is_none(campos.feed_text("retry: 12x\nretry: -4\n\n"))
+  test::equal<int>(campos.retry_ms(), 25)
+  test::is_none(campos.feed_text("retry: 40\n\n"))
+  test::equal<int>(campos.retry_ms(), 40)
+
+  -- Un id con NUL se ignora, como manda el estándar.
+  test::is_none(campos.feed_text("id: mal"))
+  test::is_none(campos.feed(vector<uint8_t>[uint8_t::try_from(0).value(), uint8_t::try_from(111).value(), uint8_t::try_from(10).value()]))
+  test::is_none(campos.feed_text("data: x\n\n"))
+  con_nul = campos.next_event()
+  test::is_some(con_nul)
+  if con_nul.is_some()
+    test::is_false(con_nul.value().has_id())
+    test::equal<string>(con_nul.value().last_event_id(), "")
+
+  -- EOF descarta el evento incompleto; los completos siguen disponibles.
+  mut eof = tinta::SseParser(size_t::from(65536), size_t::from(1048576), size_t::from(65536), size_t::from(2097152), 3000, "")
+  test::is_none(eof.feed_text("data: completo\n\ndata: incompleto\n"))
+  test::is_none(eof.finish())
+  test::is_true(eof.is_eof())
+  completo = eof.next_event()
+  test::is_some(completo)
+  if completo.is_some()
+    test::equal<string>(completo.value().data(), "completo")
+  test::is_none(eof.next_event())
+
+  -- UTF-8 inválido: error estable y el parser no continúa.
+  mut invalido = tinta::SseParser(size_t::from(65536), size_t::from(1048576), size_t::from(65536), size_t::from(2097152), 3000, "")
+  test::is_none(invalido.feed_text("data: "))
+  bytes_malos = vector<uint8_t>[uint8_t::try_from(255).value(), uint8_t::try_from(10).value()]
+  fallo_utf8 = invalido.feed(bytes_malos)
+  test::is_some(fallo_utf8)
+  if fallo_utf8.is_some()
+    test::equal<string>(fallo_utf8.value().kind().name(), "invalid_response")
+  test::is_some(invalido.error())
+
+  -- Límites explícitos: línea, campo, evento y búfer.
+  mut linea = tinta::SseParser(size_t::from(8), size_t::from(1048576), size_t::from(65536), size_t::from(2097152), 3000, "")
+  fallo_linea = linea.feed_text("data: demasiado larga\n")
+  test::is_some(fallo_linea)
+  if fallo_linea.is_some()
+    test::equal<string>(fallo_linea.value().kind().name(), "body_too_large")
+
+  mut campo = tinta::SseParser(size_t::from(65536), size_t::from(1048576), size_t::from(4), size_t::from(2097152), 3000, "")
+  fallo_campo = campo.feed_text("data: abcde\n")
+  test::is_some(fallo_campo)
+  if fallo_campo.is_some()
+    test::equal<string>(fallo_campo.value().kind().name(), "body_too_large")
+
+  mut evento = tinta::SseParser(size_t::from(65536), size_t::from(4), size_t::from(65536), size_t::from(2097152), 3000, "")
+  test::is_none(evento.feed_text("data: abc\n"))
+  fallo_evento = evento.feed_text("data: d\n")
+  test::is_some(fallo_evento)
+  if fallo_evento.is_some()
+    test::equal<string>(fallo_evento.value().kind().name(), "body_too_large")
+
+  mut bufer = tinta::SseParser(size_t::from(65536), size_t::from(1048576), size_t::from(65536), size_t::from(4), 3000, "")
+  fallo_bufer = bufer.feed_text("abcde")
+  test::is_some(fallo_bufer)
+  if fallo_bufer.is_some()
+    test::equal<string>(fallo_bufer.value().kind().name(), "body_too_large")
+
+  -- Formato: data multilínea, event, id y retry; el roundtrip conserva campos.
+  entrada = tinta::SseEvent("linea uno\nlinea dos", "actualizar", "42", true, 1500, "42")
+  formateado = tinta::sse_format_event(entrada)
+  test::is_some(formateado)
+  if formateado.is_some()
+    test::equal<string>(formateado.value(), "event: actualizar\nid: 42\nretry: 1500\ndata: linea uno\ndata: linea dos\n\n")
+    mut vuelta = tinta::SseParser(size_t::from(65536), size_t::from(1048576), size_t::from(65536), size_t::from(2097152), 3000, "")
+    test::is_none(vuelta.feed_text(formateado.value()))
+    releido = vuelta.next_event()
+    test::is_some(releido)
+    if releido.is_some()
+      test::equal<string>(releido.value().data(), "linea uno\nlinea dos")
+      test::equal<string>(releido.value().event(), "actualizar")
+      test::equal<string>(releido.value().id(), "42")
+      test::is_true(releido.value().has_id())
+      test::equal<int>(releido.value().retry().value_or(-1), 1500)
+      test::equal<string>(releido.value().last_event_id(), "42")
+
+  -- data vacío se serializa como una línea data vacía.
+  formateado_vacio = tinta::sse_format_event(tinta::SseEvent("", "message", "", false, none, ""))
+  test::is_some(formateado_vacio)
+  if formateado_vacio.is_some()
+    test::equal<string>(formateado_vacio.value(), "event: message\ndata: \n\n")
+
+  -- Inyección de líneas: event, id y comentario no admiten CR/LF/NUL.
+  test::is_none(tinta::sse_format_event(tinta::SseEvent("x", "a\nb", "", false, none, "")))
+  test::is_none(tinta::sse_format_event(tinta::SseEvent("x", "message", "a\rb", true, none, "")))
+  test::is_none(tinta::sse_format_event(tinta::SseEvent("a\rb", "message", "", false, none, "")))
+  test::equal<string>(tinta::sse_event("solo datos").data(), "solo datos")
+  test::equal<string>(tinta::sse_named_event("tipo", "datos").event(), "tipo")
+  test::is_none(tinta::sse_format_comment("a\nb"))
+  test::is_some(tinta::sse_format_comment("keep-alive"))
+
+  -- Varios eventos en un solo formateo y cabeceras de respuesta.
+  lote = tinta::sse_format_events(vector<tinta::SseEvent>[tinta::SseEvent("uno", "message", "", false, none, ""), tinta::SseEvent("dos", "tipo", "", false, none, "")])
+  test::is_some(lote)
+  if lote.is_some()
+    test::is_true(lote.value().contains("data: uno\n"))
+    test::is_true(lote.value().contains("event: tipo\ndata: dos\n"))
+
+  cabeceras = tinta::sse_response_headers()
+  test::is_true(cabeceras.has("content-type"))
+  test::is_true(cabeceras.get("content-type").value().starts_with("text/event-stream"))
+  test::equal<string>(cabeceras.get("cache-control").value(), "no-cache")
+  mut extra = tinta::headers_new()
+  ignorado = extra.set("x-trace", "abc")
+  con_extra = tinta::sse_response_headers(extra)
+  test::equal<string>(con_extra.get("x-trace").value(), "abc")
+  mut ignorado_dos = extra.set("content-type", "text/event-stream; charset=utf-8")
+  test::equal<string>(tinta::sse_response_headers(extra).get("content-type").value(), "text/event-stream; charset=utf-8")
+
+  -- Opciones portables y validación.
+  opciones = tinta::sse_options()
+  test::equal<int>(opciones.timeout_ms(), 30000)
+  test::equal<int>(int::try_from(opciones.max_line_bytes()).value_or(-1), 65536)
+  test::equal<int>(int::try_from(opciones.max_event_bytes()).value_or(-1), 1048576)
+  test::equal<int>(int::try_from(opciones.max_field_bytes()).value_or(-1), 65536)
+  test::equal<int>(int::try_from(opciones.max_buffered_bytes()).value_or(-1), 2097152)
+  test::equal<int>(int::try_from(opciones.max_total_bytes()).value_or(-1), 67108864)
+  test::equal<int>(opciones.retry_ms(), 3000)
+  test::equal<int>(opciones.retry_cap_ms(), 30000)
+  test::equal<int>(opciones.max_reconnects(), 3)
+  test::is_false(opciones.reconnect())
+  test::is_none(tinta::validate_sse_options(opciones))
+  ajustada = opciones.with_timeout(2500).with_max_line(size_t::from(1024)).with_max_event(size_t::from(2048)).with_max_field(size_t::from(512)).with_max_buffer(size_t::from(4096)).with_max_total(size_t::from(8192)).with_retry(10).with_retry_cap(20).with_max_reconnects(1).with_reconnect( true).with_ca_file("ca.pem").with_last_event_id("9")
+  test::equal<int>(ajustada.timeout_ms(), 2500)
+  test::equal<int>(int::try_from(ajustada.max_line_bytes()).value_or(-1), 1024)
+  test::equal<int>(ajustada.retry_ms(), 10)
+  test::equal<int>(ajustada.retry_cap_ms(), 20)
+  test::equal<int>(ajustada.max_reconnects(), 1)
+  test::is_true(ajustada.reconnect())
+  test::equal<string>(ajustada.ca_file(), "ca.pem")
+  test::equal<string>(ajustada.last_event_id(), "9")
+  test::is_none(tinta::validate_sse_options(ajustada))
+  test::is_some(tinta::validate_sse_options(opciones.with_timeout(0)))
+  test::is_some(tinta::validate_sse_options(opciones.with_max_line(size_t::from(0))))
+  test::is_some(tinta::validate_sse_options(opciones.with_max_event(size_t::from(0))))
+  test::is_some(tinta::validate_sse_options(opciones.with_max_field(size_t::from(0))))
+  test::is_some(tinta::validate_sse_options(opciones.with_max_buffer(size_t::from(0))))
+  test::is_some(tinta::validate_sse_options(opciones.with_max_total(size_t::from(0))))
+  test::is_some(tinta::validate_sse_options(opciones.with_retry(-1)))
+  test::is_some(tinta::validate_sse_options(opciones.with_max_reconnects(-1)))

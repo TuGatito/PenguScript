@@ -1,0 +1,56 @@
+realm tinta
+
+-- Soporte interno del cliente SSE (F11.B.5b): construcción del `Client` y
+-- validación de la respuesta. Vive antes de `sse_client.pengu` para que el
+-- codegen C++ declare estas funciones antes de los métodos de `EventStream`.
+
+invoke "std/int"
+invoke "std/string"
+invoke "./tinta"
+invoke "./client"
+invoke "./client_stream"
+invoke "./client_types"
+invoke "./redirect"
+invoke "./tls_types"
+invoke "./proxy"
+invoke "./http2_types"
+invoke "./sse_support"
+invoke "./sse"
+
+sse_client = (url: Url, options: SseOptions, last_event_id: string) -> Client
+  mut cabeceras = headers_new()
+  mut ignorado = cabeceras.set("accept", "text/event-stream")
+  ignorado = cabeceras.set("cache-control", "no-cache")
+  if not last_event_id.is_empty()
+    ignorado = cabeceras.set("last-event-id", last_event_id)
+  mut cliente = client()
+  cliente = cliente.with_headers(cabeceras)
+  cliente = cliente.with_timeout(options.timeout_ms())
+  cliente = cliente.with_max_header(size_t::from(SSE_MAX_HEADER))
+  cliente = cliente.with_max_body(options.max_total_bytes())
+  cliente = cliente.with_compression( false)
+  cliente = cliente.with_redirects(RedirectPolicy::None)
+  mut alpn = "http/1.1"
+  if options.http2().is_enabled()
+    alpn = "h2,http/1.1"
+  cliente = cliente.with_tls(tls_options(options.ca_file(), alpn))
+  cliente = cliente.with_proxy(options.proxy())
+  cliente = cliente.with_http2(options.http2())
+  cliente
+
+validate_sse_response = (stream: ResponseStream) -> HttpError?
+  if stream.status() != 200
+    return HttpError(HttpErrorKind::InvalidResponse, "SSE exige una respuesta 200", "#{stream.status()}")
+  tipo = stream.headers().get("content-type")
+  if tipo.is_none()
+    return HttpError(HttpErrorKind::InvalidResponse, "SSE exige Content-Type: text/event-stream", "sin content-type")
+  if not is_event_stream_type(tipo.value())
+    return HttpError(HttpErrorKind::InvalidResponse, "SSE exige Content-Type: text/event-stream", tipo.value())
+  none
+
+is_event_stream_type = (valor: string) -> bool
+  mut tipo = valor
+  separador = valor.find(";")
+  if separador.is_some()
+    tipo = valor.substr(0, separador.value())
+  tipo.trim().to_lower() == "text/event-stream"

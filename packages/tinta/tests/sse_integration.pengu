@@ -1,0 +1,226 @@
+invoke "std/int"
+invoke "std/os"
+invoke "std/string"
+invoke "std/test"
+invoke "std/vector"
+invoke "../src/cpp"
+
+-- Integración del cliente SSE nativo (F11.B.5b).
+--
+-- Uso:
+--   sse_integration <modo> <puerto> [ca.pem]
+--
+-- El fixture es `tests/packages/tinta_sse.test.ts` y habla HTTP/1.1 crudo con
+-- cuerpos chunked o Content-Length. Cubre eventos fragmentados, multilínea,
+-- comentarios, CRLF/CR, retry/id, Last-Event-ID, reconexión, EOF, UTF-8
+-- inválido, límites, content-type, estado, redirect, timeout y close.
+
+opciones_base = -> tinta::SseOptions
+  tinta::sse_options().with_timeout(3000)
+
+conectar = (url: string, opciones: tinta::SseOptions) -> tinta::EventStreamResult
+  tinta::event_stream_connect(url, opciones)
+
+esperar_evento = (resultado: tinta::SseEventResult) -> tinta::SseEvent
+  test::is_true(resultado.is_ok(), "se esperaba un evento SSE")
+  if resultado.is_err()
+    test::is_true( false, "error SSE: #{resultado.error().to_string()}")
+    return tinta::SseEvent("", "message", "", false, none, "")
+  resultado.value()
+
+comprobar_basico = (url: string, opciones: tinta::SseOptions) -> void
+  abierto = conectar(url, opciones)
+  if abierto.is_err()
+    test::is_true( false, "connect: #{abierto.error().to_string()}")
+    return
+  test::is_true(abierto.is_ok(), "el connect básico debe funcionar")
+  mut stream = abierto.value()
+  test::equal<int>(stream.status(), 200)
+  test::is_true(stream.headers().get("content-type").value().starts_with("text/event-stream"))
+  primero = esperar_evento(stream.next_event())
+  test::equal<string>(primero.data(), "hola\nmundo")
+  test::equal<string>(primero.event(), "saludo")
+  test::equal<string>(primero.id(), "1")
+  test::is_true(primero.has_id())
+  test::equal<int>(primero.retry().value_or(-1), 20)
+  test::equal<string>(primero.last_event_id(), "1")
+  segundo = esperar_evento(stream.next_event())
+  test::equal<string>(segundo.data(), "siguiente")
+  test::equal<string>(segundo.event(), "message")
+  test::is_false(segundo.has_id())
+  test::equal<string>(segundo.last_event_id(), "1")
+  test::equal<string>(stream.last_event_id(), "1")
+  test::equal<int>(stream.retry_ms(), 20)
+  fin = stream.next_event()
+  test::is_true(fin.is_eof(), "tras el cierre limpio se espera EOF")
+  test::is_false(fin.is_err())
+  stream.close()
+  test::is_true(stream.is_closed(), "timeout-closed")
+
+comprobar_reconexion = (url: string, base: tinta::SseOptions) -> void
+  mut opciones = base.with_reconnect( true).with_max_reconnects(1).with_retry(10).with_retry_cap(20)
+  abierto = conectar(url, opciones)
+  test::is_true(abierto.is_ok(), "el connect de reconexión debe funcionar")
+  if abierto.is_err()
+    return
+  mut stream = abierto.value()
+  antes = esperar_evento(stream.next_event())
+  test::equal<string>(antes.data(), "antes")
+  test::equal<string>(antes.id(), "7")
+  despues = esperar_evento(stream.next_event())
+  test::equal<string>(despues.data(), "despues")
+  test::equal<string>(stream.last_event_id(), "7")
+  test::equal<int>(stream.reconnects(), 1)
+  fin = stream.next_event()
+  test::is_true(fin.is_eof(), "reconnect-eof")
+  stream.close()
+
+comprobar_id_inicial = (url: string, opciones: tinta::SseOptions) -> void
+  abierto = conectar(url, opciones.with_last_event_id("99"))
+  test::is_true(abierto.is_ok(), "el connect con Last-Event-ID debe funcionar")
+  if abierto.is_err()
+    return
+  mut stream = abierto.value()
+  evento = esperar_evento(stream.next_event())
+  test::equal<string>(evento.data(), "inicial")
+  stream.close()
+
+comprobar_trailing = (url: string, opciones: tinta::SseOptions) -> void
+  abierto = conectar(url, opciones)
+  test::is_true(abierto.is_ok(), "el connect trailing debe funcionar")
+  if abierto.is_err()
+    return
+  mut stream = abierto.value()
+  completo = esperar_evento(stream.next_event())
+  test::equal<string>(completo.data(), "completo")
+  fin = stream.next_event()
+  test::is_true(fin.is_eof(), "el evento incompleto no se despacha")
+  test::is_false(fin.is_err())
+  stream.close()
+
+comprobar_solo_comentarios = (url: string, opciones: tinta::SseOptions) -> void
+  abierto = conectar(url, opciones)
+  test::is_true(abierto.is_ok(), "el connect de comentarios debe funcionar")
+  if abierto.is_err()
+    return
+  mut stream = abierto.value()
+  fin = stream.next_event()
+  test::is_true(fin.is_eof(), "solo comentarios no producen eventos")
+  stream.close()
+
+comprobar_error = (url: string, esperado: string, opciones: tinta::SseOptions) -> void
+  abierto = conectar(url, opciones)
+  test::is_true(abierto.is_err(), "el connect debía fallar")
+  if abierto.is_err()
+    test::equal<string>(abierto.error().kind().name(), esperado)
+
+comprobar_error_evento = (url: string, esperado: string, opciones: tinta::SseOptions) -> void
+  abierto = conectar(url, opciones)
+  test::is_true(abierto.is_ok(), "el connect debía abrir el flujo")
+  if abierto.is_err()
+    return
+  mut stream = abierto.value()
+  resultado = stream.next_event()
+  test::is_true(resultado.is_err(), "se esperaba un error SSE")
+  if resultado.is_err()
+    test::equal<string>(resultado.error().kind().name(), esperado)
+  test::is_true(stream.is_closed(), "un error cierra el EventStream")
+
+comprobar_timeout = (url: string, opciones: tinta::SseOptions) -> void
+  abierto = conectar(url, opciones.with_timeout(300))
+  test::is_true(abierto.is_ok(), "el connect de timeout debe funcionar")
+  if abierto.is_err()
+    return
+  mut stream = abierto.value()
+  resultado = stream.next_event()
+  test::is_true(resultado.is_err(), "timeout-err")
+  if resultado.is_err()
+    test::equal<string>(resultado.error().kind().name(), "timeout")
+  test::is_true(stream.is_closed(), "timeout-closed")
+
+comprobar_limite_linea = (url: string, opciones: tinta::SseOptions) -> void
+  abierto = conectar(url, opciones.with_max_line(size_t::from(16)))
+  test::is_true(abierto.is_ok(), "el connect de límite debe funcionar")
+  if abierto.is_err()
+    return
+  mut stream = abierto.value()
+  resultado = stream.next_event()
+  test::is_true(resultado.is_err(), "se esperaba body_too_large por línea")
+  if resultado.is_err()
+    test::equal<string>(resultado.error().kind().name(), "body_too_large")
+
+comprobar_limite_evento = (url: string, opciones: tinta::SseOptions) -> void
+  abierto = conectar(url, opciones.with_max_event(size_t::from(8)))
+  test::is_true(abierto.is_ok(), "el connect de límite de evento debe funcionar")
+  if abierto.is_err()
+    return
+  mut stream = abierto.value()
+  resultado = stream.next_event()
+  test::is_true(resultado.is_err(), "se esperaba body_too_large por evento")
+  if resultado.is_err()
+    test::equal<string>(resultado.error().kind().name(), "body_too_large")
+
+comprobar_cierre = (url: string, opciones: tinta::SseOptions) -> void
+  abierto = conectar(url, opciones)
+  test::is_true(abierto.is_ok(), "el connect de close debe funcionar")
+  if abierto.is_err()
+    return
+  mut stream = abierto.value()
+  stream.close()
+  test::is_true(stream.is_closed(), "timeout-closed")
+  resultado = stream.next_event()
+  test::is_true(resultado.is_eof(), "un stream cerrado no entrega más eventos")
+  test::is_false(resultado.is_err())
+
+main = -> void
+  argumentos = os::args()
+  if argumentos.size() < 3
+    test::is_true( false, "uso: sse_integration <modo> <puerto> [ca.pem]")
+    return
+  modo = argumentos[1]
+  puerto = argumentos[2].to_int().value_or(0)
+  mut esquema = "http"
+  mut anfitrion = "127.0.0.1"
+  mut ca = ""
+  if argumentos.size() >= 4
+    ca = argumentos[3]
+    esquema = "https"
+    anfitrion = "localhost"
+  base = "#{esquema}://#{anfitrion}:#{puerto}"
+  mut opciones = opciones_base()
+  if not ca.is_empty()
+    opciones = opciones.with_ca_file(ca)
+  if modo == "basic"
+    comprobar_basico("#{base}/basic", opciones)
+  else if modo == "plain"
+    comprobar_basico("#{base}/plain", opciones)
+  else if modo == "reconnect"
+    comprobar_reconexion("#{base}/reconnect", opciones)
+  else if modo == "initial-id"
+    comprobar_id_inicial("#{base}/initial-id", opciones)
+  else if modo == "trailing"
+    comprobar_trailing("#{base}/trailing", opciones)
+  else if modo == "comments"
+    comprobar_solo_comentarios("#{base}/comments", opciones)
+  else if modo == "invalid-utf8"
+    comprobar_error_evento("#{base}/invalid-utf8", "invalid_response", opciones)
+  else if modo == "oversize-line"
+    comprobar_limite_linea("#{base}/oversize-line", opciones)
+  else if modo == "oversize-event"
+    comprobar_limite_evento("#{base}/oversize-event", opciones)
+  else if modo == "wrong-content-type"
+    comprobar_error("#{base}/wrong-content-type", "invalid_response", opciones)
+  else if modo == "status"
+    comprobar_error("#{base}/status", "invalid_response", opciones)
+  else if modo == "redirect"
+    comprobar_error("#{base}/redirect", "invalid_response", opciones)
+  else if modo == "timeout"
+    comprobar_timeout("#{base}/timeout", opciones)
+  else if modo == "close"
+    comprobar_cierre("#{base}/close", opciones)
+  else if modo == "wss-plain"
+    comprobar_basico("#{base}/plain", opciones)
+  else if modo == "h2-plain"
+    comprobar_basico("#{base}/plain", opciones.with_http2(tinta::http2_prior_knowledge()).with_max_total(size_t::from(16777216)))
+  else
+    test::is_true( false, "modo desconocido: #{modo}")

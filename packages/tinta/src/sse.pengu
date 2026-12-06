@@ -1,0 +1,530 @@
+realm tinta
+
+-- Server-Sent Events portables (F11.B.5b).
+--
+-- `SseParser` implementa el parser de `text/event-stream` del HTML Standard
+-- (WHATWG): BOM inicial, finales de línea CRLF/LF/CR, comentarios, campos
+-- `data`, `event`, `id` y `retry`, despacho en línea en blanco, UTF-8 estricto,
+-- `Last-Event-ID` y descarte del evento incompleto al llegar al EOF. El parser
+-- y el formateador son puros y compilan con C++ y con `--target js`; el
+-- cliente de red `EventStream` vive en `sse_client.pengu` y solo existe en C++.
+--
+-- Los límites son explícitos y se miden en bytes UTF-8: `max_line` acota una
+-- línea, `max_field` un valor de campo, `max_event` la suma de los datos de un
+-- evento y `max_buffer` los bytes pendientes sin una línea completa. Superarlos
+-- devuelve un error estable; nunca se trunca en silencio.
+
+invoke "std/char"
+invoke "std/encoding"
+invoke "std/int"
+invoke "std/string"
+invoke "std/vector"
+invoke "./types"
+invoke "./http2_types"
+invoke "./sse_support"
+
+const SSE_DEFAULT_TIMEOUT_MS = 30000
+const SSE_DEFAULT_MAX_LINE = 65536
+const SSE_DEFAULT_MAX_EVENT = 1048576
+const SSE_DEFAULT_MAX_FIELD = 65536
+const SSE_DEFAULT_MAX_BUFFER = 2097152
+const SSE_DEFAULT_MAX_TOTAL = 67108864
+const SSE_DEFAULT_RETRY_MS = 3000
+const SSE_DEFAULT_RETRY_CAP_MS = 30000
+const SSE_MAX_RECONNECTS = 1000
+
+-- Opciones del parser y del cliente nativo. El parser puro usa las cotas y el
+-- `retry` inicial; el cliente añade timeout, CA, proxy, `Last-Event-ID` inicial
+-- y política de reconexión. `reconnect` está desactivado por defecto: ninguna
+-- conexión se reintenta en silencio.
+rune SseOptions
+  _timeout_ms: int
+  _max_line: size_t
+  _max_event: size_t
+  _max_field: size_t
+  _max_buffer: size_t
+  _max_total: size_t
+  _retry_ms: int
+  _retry_cap_ms: int
+  _max_reconnects: int
+  _reconnect: bool
+  _ca_file: string
+  _last_event_id: string
+  _proxy: Proxy
+  _http2: Http2Options
+
+  constructor(timeout_ms: int = 30000, max_line: size_t = size_t::from(65536), max_event: size_t = size_t::from(1048576), max_field: size_t = size_t::from(65536), max_buffer: size_t = size_t::from(2097152), max_total: size_t = size_t::from(67108864), retry_ms: int = 3000, retry_cap_ms: int = 30000, max_reconnects: int = 3, reconnect: bool = false, ca_file: string = "", last_event_id: string = "", proxy: Proxy = Proxy::None, http2: Http2Options = http2_disabled())
+    @_timeout_ms = timeout_ms
+    @_max_line = max_line
+    @_max_event = max_event
+    @_max_field = max_field
+    @_max_buffer = max_buffer
+    @_max_total = max_total
+    @_retry_ms = retry_ms
+    @_retry_cap_ms = retry_cap_ms
+    @_max_reconnects = max_reconnects
+    @_reconnect = reconnect
+    @_ca_file = ca_file
+    @_last_event_id = last_event_id
+    @_proxy = proxy
+    @_http2 = http2
+
+enchanting SseOptions
+  timeout_ms = -> int
+    @_timeout_ms
+
+  max_line_bytes = -> size_t
+    @_max_line
+
+  max_event_bytes = -> size_t
+    @_max_event
+
+  max_field_bytes = -> size_t
+    @_max_field
+
+  max_buffered_bytes = -> size_t
+    @_max_buffer
+
+  max_total_bytes = -> size_t
+    @_max_total
+
+  retry_ms = -> int
+    @_retry_ms
+
+  retry_cap_ms = -> int
+    @_retry_cap_ms
+
+  max_reconnects = -> int
+    @_max_reconnects
+
+  reconnect = -> bool
+    @_reconnect
+
+  ca_file = -> string
+    @_ca_file
+
+  last_event_id = -> string
+    @_last_event_id
+
+  proxy = -> Proxy
+    @_proxy
+
+  -- Opciones HTTP/2 explícitas; por defecto HTTP/1.1.
+  http2 = -> Http2Options
+    @_http2
+
+  with_timeout = (ms: int) -> SseOptions
+    SseOptions(ms, @_max_line, @_max_event, @_max_field, @_max_buffer, @_max_total, @_retry_ms, @_retry_cap_ms, @_max_reconnects, @_reconnect, @_ca_file, @_last_event_id, @_proxy, @_http2)
+
+  with_max_line = (bytes: size_t) -> SseOptions
+    SseOptions(@_timeout_ms, bytes, @_max_event, @_max_field, @_max_buffer, @_max_total, @_retry_ms, @_retry_cap_ms, @_max_reconnects, @_reconnect, @_ca_file, @_last_event_id, @_proxy, @_http2)
+
+  with_max_event = (bytes: size_t) -> SseOptions
+    SseOptions(@_timeout_ms, @_max_line, bytes, @_max_field, @_max_buffer, @_max_total, @_retry_ms, @_retry_cap_ms, @_max_reconnects, @_reconnect, @_ca_file, @_last_event_id, @_proxy, @_http2)
+
+  with_max_field = (bytes: size_t) -> SseOptions
+    SseOptions(@_timeout_ms, @_max_line, @_max_event, bytes, @_max_buffer, @_max_total, @_retry_ms, @_retry_cap_ms, @_max_reconnects, @_reconnect, @_ca_file, @_last_event_id, @_proxy, @_http2)
+
+  with_max_buffer = (bytes: size_t) -> SseOptions
+    SseOptions(@_timeout_ms, @_max_line, @_max_event, @_max_field, bytes, @_max_total, @_retry_ms, @_retry_cap_ms, @_max_reconnects, @_reconnect, @_ca_file, @_last_event_id, @_proxy, @_http2)
+
+  with_max_total = (bytes: size_t) -> SseOptions
+    SseOptions(@_timeout_ms, @_max_line, @_max_event, @_max_field, @_max_buffer, bytes, @_retry_ms, @_retry_cap_ms, @_max_reconnects, @_reconnect, @_ca_file, @_last_event_id, @_proxy, @_http2)
+
+  with_retry = (ms: int) -> SseOptions
+    SseOptions(@_timeout_ms, @_max_line, @_max_event, @_max_field, @_max_buffer, @_max_total, ms, @_retry_cap_ms, @_max_reconnects, @_reconnect, @_ca_file, @_last_event_id, @_proxy, @_http2)
+
+  with_retry_cap = (ms: int) -> SseOptions
+    SseOptions(@_timeout_ms, @_max_line, @_max_event, @_max_field, @_max_buffer, @_max_total, @_retry_ms, ms, @_max_reconnects, @_reconnect, @_ca_file, @_last_event_id, @_proxy, @_http2)
+
+  with_max_reconnects = (n: int) -> SseOptions
+    SseOptions(@_timeout_ms, @_max_line, @_max_event, @_max_field, @_max_buffer, @_max_total, @_retry_ms, @_retry_cap_ms, n, @_reconnect, @_ca_file, @_last_event_id, @_proxy, @_http2)
+
+  -- Activa o desactiva la reconexión automática. Solo se reintenta hasta
+  -- `max_reconnects`, con el `retry` del servidor acotado por `retry_cap_ms`.
+  with_reconnect = (activo: bool) -> SseOptions
+    SseOptions(@_timeout_ms, @_max_line, @_max_event, @_max_field, @_max_buffer, @_max_total, @_retry_ms, @_retry_cap_ms, @_max_reconnects, activo, @_ca_file, @_last_event_id, @_proxy, @_http2)
+
+  with_ca_file = (ruta: string) -> SseOptions
+    SseOptions(@_timeout_ms, @_max_line, @_max_event, @_max_field, @_max_buffer, @_max_total, @_retry_ms, @_retry_cap_ms, @_max_reconnects, @_reconnect, ruta, @_last_event_id, @_proxy, @_http2)
+
+  with_last_event_id = (valor: string) -> SseOptions
+    SseOptions(@_timeout_ms, @_max_line, @_max_event, @_max_field, @_max_buffer, @_max_total, @_retry_ms, @_retry_cap_ms, @_max_reconnects, @_reconnect, @_ca_file, valor, @_proxy, @_http2)
+
+  -- Proxy de la capa de streaming existente. `Proxy::None` es la opción por
+  -- defecto; no se leen variables de entorno.
+  with_proxy = (configuracion: Proxy) -> SseOptions
+    SseOptions(@_timeout_ms, @_max_line, @_max_event, @_max_field, @_max_buffer, @_max_total, @_retry_ms, @_retry_cap_ms, @_max_reconnects, @_reconnect, @_ca_file, @_last_event_id, configuracion, @_http2)
+
+  -- Activa HTTP/2 de forma explícita con las mismas reglas que `Client`.
+  with_http2 = (opciones: Http2Options) -> SseOptions
+    SseOptions(@_timeout_ms, @_max_line, @_max_event, @_max_field, @_max_buffer, @_max_total, @_retry_ms, @_retry_cap_ms, @_max_reconnects, @_reconnect, @_ca_file, @_last_event_id, @_proxy, opciones)
+
+sse_options = -> SseOptions
+  SseOptions(SSE_DEFAULT_TIMEOUT_MS, size_t::from(SSE_DEFAULT_MAX_LINE), size_t::from(SSE_DEFAULT_MAX_EVENT), size_t::from(SSE_DEFAULT_MAX_FIELD), size_t::from(SSE_DEFAULT_MAX_BUFFER), size_t::from(SSE_DEFAULT_MAX_TOTAL), SSE_DEFAULT_RETRY_MS, SSE_DEFAULT_RETRY_CAP_MS, 3, false, "", "", Proxy::None, http2_disabled())
+
+validate_sse_options = (opciones: SseOptions) -> HttpError?
+  if opciones.timeout_ms() <= 0 or opciones.timeout_ms() > 600000
+    return HttpError(HttpErrorKind::InvalidTimeout, "el timeout SSE debe estar entre 1 y 600000 ms", "#{opciones.timeout_ms()}")
+  if opciones.max_line_bytes() == size_t::from(0)
+    return HttpError(HttpErrorKind::InvalidLimit, "max_line SSE debe ser mayor que cero", "0")
+  if opciones.max_event_bytes() == size_t::from(0)
+    return HttpError(HttpErrorKind::InvalidLimit, "max_event SSE debe ser mayor que cero", "0")
+  if opciones.max_field_bytes() == size_t::from(0)
+    return HttpError(HttpErrorKind::InvalidLimit, "max_field SSE debe ser mayor que cero", "0")
+  if opciones.max_buffered_bytes() == size_t::from(0)
+    return HttpError(HttpErrorKind::InvalidLimit, "max_buffer SSE debe ser mayor que cero", "0")
+  if opciones.max_total_bytes() == size_t::from(0)
+    return HttpError(HttpErrorKind::InvalidLimit, "max_total SSE debe ser mayor que cero", "0")
+  if opciones.max_line_bytes() > size_t::from(67108864)
+    return HttpError(HttpErrorKind::InvalidLimit, "max_line SSE no puede superar 64 MiB", "#{opciones.max_line_bytes()}")
+  if opciones.max_event_bytes() > size_t::from(1073741824)
+    return HttpError(HttpErrorKind::InvalidLimit, "max_event SSE no puede superar 1 GiB", "#{opciones.max_event_bytes()}")
+  if opciones.max_field_bytes() > size_t::from(67108864)
+    return HttpError(HttpErrorKind::InvalidLimit, "max_field SSE no puede superar 64 MiB", "#{opciones.max_field_bytes()}")
+  if opciones.max_buffered_bytes() > size_t::from(1073741824)
+    return HttpError(HttpErrorKind::InvalidLimit, "max_buffer SSE no puede superar 1 GiB", "#{opciones.max_buffered_bytes()}")
+  if opciones.max_total_bytes() > size_t::from(4294967296)
+    return HttpError(HttpErrorKind::InvalidLimit, "max_total SSE no puede superar 4 GiB por conexión", "#{opciones.max_total_bytes()}")
+  if opciones.retry_ms() < 0 or opciones.retry_ms() > 600000
+    return HttpError(HttpErrorKind::InvalidTimeout, "el retry SSE debe estar entre 0 y 600000 ms", "#{opciones.retry_ms()}")
+  if opciones.retry_cap_ms() < 0 or opciones.retry_cap_ms() > 600000
+    return HttpError(HttpErrorKind::InvalidTimeout, "el tope de retry SSE debe estar entre 0 y 600000 ms", "#{opciones.retry_cap_ms()}")
+  if opciones.max_reconnects() < 0 or opciones.max_reconnects() > SSE_MAX_RECONNECTS
+    return HttpError(HttpErrorKind::InvalidLimit, "max_reconnects SSE debe estar entre 0 y 1000", "#{opciones.max_reconnects()}")
+  if opciones.http2().is_enabled() and opciones.max_total_bytes() > size_t::from(16777216)
+    return HttpError(HttpErrorKind::InvalidLimit, "SSE sobre HTTP/2 limita max_total a 16 MiB", "#{opciones.max_total_bytes()}")
+  validate_http2_options(opciones.http2())
+
+-- Evento completo. `id` es el campo `id` de este bloque (vacío si no aparece);
+-- `has_id` distingue «sin id» de «id vacío», que resetea el Last-Event-ID.
+-- `last_event_id` es el Last-Event-ID vigente al despachar (puede venir de un
+-- bloque anterior). `retry` es el valor del campo `retry` de este bloque, si lo
+-- hubo; `event` es `message` cuando el bloque no trae tipo.
+rune SseEvent
+  _data: string
+  _event: string
+  _id: string
+  _has_id: bool
+  _retry: int?
+  _last_event_id: string
+
+  constructor(data: string, event: string, id: string, has_id: bool, retry: int?, last_event_id: string)
+    @_data = data
+    @_event = event
+    @_id = id
+    @_has_id = has_id
+    @_retry = retry
+    @_last_event_id = last_event_id
+
+enchanting SseEvent
+  data = -> string
+    @_data
+
+  event = -> string
+    @_event
+
+  id = -> string
+    @_id
+
+  has_id = -> bool
+    @_has_id
+
+  retry = -> int?
+    @_retry
+
+  last_event_id = -> string
+    @_last_event_id
+
+-- Constructor abreviado para un evento `message` sin id ni retry. El
+-- constructor completo de `SseEvent` exige todos los campos.
+sse_event = (data: string) -> SseEvent
+  SseEvent(data, "message", "", false, none, "")
+
+-- Constructor abreviado con tipo de evento y datos.
+sse_named_event = (event: string, data: string) -> SseEvent
+  SseEvent(data, event, "", false, none, "")
+
+-- Parser incremental de `text/event-stream`. La cola puede contener varios
+-- eventos; `next_event` los extrae en orden.
+rune SseParser
+  _max_line: size_t
+  _max_event: size_t
+  _max_field: size_t
+  _max_buffer: size_t
+  _buffer: vector<uint8_t>
+  _data: string
+  _event: string
+  _id: string
+  _has_id: bool
+  _retry: int?
+  _retry_ms: int
+  _last_event_id: string
+  _data_bytes: int
+  _events: vector<SseEvent>
+  _skip_lf: bool
+  _at_start: bool
+  _error: HttpError?
+  _eof: bool
+
+  constructor(max_line: size_t = size_t::from(65536), max_event: size_t = size_t::from(1048576), max_field: size_t = size_t::from(65536), max_buffer: size_t = size_t::from(2097152), initial_retry_ms: int = 3000, initial_last_event_id: string = "")
+    @_max_line = max_line
+    @_max_event = max_event
+    @_max_field = max_field
+    @_max_buffer = max_buffer
+    @_buffer = vector<uint8_t>[]
+    @_data = ""
+    @_event = ""
+    @_id = ""
+    @_has_id = false
+    @_retry = none
+    @_retry_ms = initial_retry_ms
+    @_last_event_id = initial_last_event_id
+    @_data_bytes = 0
+    @_events = vector<SseEvent>[]
+    @_skip_lf = false
+    @_at_start = true
+    @_error = none
+    @_eof = false
+
+enchanting SseParser
+  error = -> HttpError?
+    @_error
+
+  is_eof = -> bool
+    @_eof
+
+  last_event_id = -> string
+    @_last_event_id
+
+  retry_ms = -> int
+    @_retry_ms
+
+  has_event = -> bool
+    #@_events > 0
+
+  buffered_bytes = -> size_t
+    size_t::from(#@_buffer)
+
+  -- Extrae el siguiente evento ya despachado. Devuelve `none` si aún no hay
+  -- una línea en blanco completa.
+  mut next_event = -> SseEvent?
+    if #@_events == 0
+      return none
+    primero = @_events[0]
+    @_events = @_events.slice(size_t::from(1), size_t::from(#@_events - 1))
+    primero
+
+  -- Alimenta bytes del flujo. La cola puede contener varios eventos. Un error
+  -- queda fijado y no se puede continuar el parser.
+  mut feed = (datos: vector<uint8_t>) -> HttpError?
+    if @_error.is_some()
+      return @_error
+    if @_eof
+      return HttpError(HttpErrorKind::InvalidRequest, "el parser SSE ya terminó", "")
+    if #datos == 0
+      return none
+    if int::try_from(#@_buffer).value_or(0) + int::try_from(#datos).value_or(0) > int::try_from(@_max_buffer).value_or(0)
+      return @._fail(HttpError(HttpErrorKind::BodyTooLarge, "el búfer SSE supera el límite configurado", "#{int::try_from(#@_buffer).value_or(0) + int::try_from(#datos).value_or(0)} bytes"))
+    @_buffer = sse_append_bytes(@_buffer, datos)
+    @._strip_bom()
+    mut continuar = true
+    while continuar
+      continuar = false
+      mut i = 0
+      mut n = int::try_from(#@_buffer).value_or(0)
+      while i < n
+        if @_skip_lf
+          @_skip_lf = false
+          if @_buffer[i] == 10
+            @_buffer = sse_slice_bytes(@_buffer, 1, n - 1)
+            n -= 1
+            i = 0
+            continue
+        b = @_buffer[i]
+        if b == 13
+          linea = sse_slice_bytes(@_buffer, 0, i)
+          mut consumidos = i + 1
+          if i + 1 < n and @_buffer[i + 1] == 10
+            consumidos += 1
+          else if i + 1 >= n
+            @_skip_lf = true
+          @_buffer = sse_slice_bytes(@_buffer, consumidos, n - consumidos)
+          fallo = @._process_line(linea)
+          if fallo.is_some()
+            return fallo
+          continuar = true
+          break
+        else if b == 10
+          linea = sse_slice_bytes(@_buffer, 0, i)
+          @_buffer = sse_slice_bytes(@_buffer, i + 1, n - i - 1)
+          fallo = @._process_line(linea)
+          if fallo.is_some()
+            return fallo
+          continuar = true
+          break
+        i += 1
+    if int::try_from(#@_buffer).value_or(0) > int::try_from(@_max_line).value_or(0)
+      return @._fail(HttpError(HttpErrorKind::BodyTooLarge, "la línea SSE supera el límite configurado", "#{#@_buffer} bytes sin terminar"))
+    none
+
+  -- Igual que `feed` pero recibe texto ya descodificado. El texto se convierte
+  -- a bytes UTF-8 antes de parsear.
+  mut feed_text = (texto: string) -> HttpError?
+    @.feed(sse_text_bytes(texto))
+
+  -- Marca el EOF. Según la especificación, el evento incompleto se descarta y
+  -- no se despacha. Los eventos ya completos siguen en `next_event()`.
+  mut finish = -> HttpError?
+    if @_error.is_some()
+      return @_error
+    @_eof = true
+    @_buffer = vector<uint8_t>[]
+    @_data = ""
+    @_event = ""
+    @_id = ""
+    @_has_id = false
+    @_retry = none
+    @_data_bytes = 0
+    none
+
+  mut _fail = (fallo: HttpError) -> HttpError?
+    @_error = fallo
+    @_buffer = vector<uint8_t>[]
+    fallo
+
+  mut _strip_bom = -> void
+    if not @_at_start
+      return
+    n = int::try_from(#@_buffer).value_or(0)
+    if n == 0
+      return
+    if n >= 3
+      if @_buffer[0] == 239 and @_buffer[1] == 187 and @_buffer[2] == 191
+        @_buffer = sse_slice_bytes(@_buffer, 3, n - 3)
+      @_at_start = false
+      return
+    if @_buffer[0] != 239
+      @_at_start = false
+      return
+    if n == 2 and @_buffer[1] != 187
+      @_at_start = false
+
+  mut _process_line = (linea: vector<uint8_t>) -> HttpError?
+    largo = int::try_from(#linea).value_or(0)
+    if largo > int::try_from(@_max_line).value_or(0)
+      return @._fail(HttpError(HttpErrorKind::BodyTooLarge, "la línea SSE supera el límite configurado", "#{largo} bytes"))
+    texto = sse_bytes_text(linea)
+    if texto.is_none()
+      return @._fail(HttpError(HttpErrorKind::InvalidResponse, "el flujo SSE no es UTF-8 válido", "#{largo} bytes"))
+    linea_texto = texto.value()
+    if #linea_texto == 0
+      @._dispatch()
+      return none
+    if linea_texto.starts_with(":")
+      return none
+    mut campo = linea_texto
+    mut valor = ""
+    separador = linea_texto.find(":")
+    if separador.is_some()
+      campo = linea_texto.substr(0, separador.value())
+      valor = linea_texto.substr(separador.value() + 1, #linea_texto - separador.value() - 1)
+      if valor.starts_with(" ")
+        valor = valor.substr(1, #valor - 1)
+    if #campo > int::try_from(@_max_field).value_or(0)
+      return @._fail(HttpError(HttpErrorKind::BodyTooLarge, "el nombre del campo SSE supera el límite configurado", "#{#campo} bytes"))
+    bytes_valor = sse_text_bytes(valor)
+    valor_bytes = int::try_from(#bytes_valor).value_or(0)
+    if valor_bytes > int::try_from(@_max_field).value_or(0)
+      return @._fail(HttpError(HttpErrorKind::BodyTooLarge, "el valor del campo SSE supera el límite configurado", "#{valor_bytes} bytes"))
+    if campo == "data"
+      @_data_bytes += valor_bytes + 1
+      if @_data_bytes > int::try_from(@_max_event).value_or(0)
+        return @._fail(HttpError(HttpErrorKind::BodyTooLarge, "los datos del evento SSE superan el límite configurado", "#{@_data_bytes} bytes"))
+      @_data += valor + "\n"
+    else if campo == "event"
+      @_event = valor
+    else if campo == "id"
+      if not sse_contains_nul(valor)
+        @_last_event_id = valor
+        @_id = valor
+        @_has_id = true
+    else if campo == "retry"
+      if sse_all_digits(valor)
+        convertido = valor.to_int()
+        if convertido.is_some() and convertido.value() >= 0
+          @_retry_ms = convertido.value()
+          @_retry = convertido.value()
+    none
+
+  mut _dispatch = -> void
+    if @_data.is_empty()
+      @._reset_block()
+      return
+    mut datos = @_data
+    if datos.ends_with("\n")
+      datos = datos.substr(0, #datos - 1)
+    mut nombre = @_event
+    if nombre.is_empty()
+      nombre = "message"
+    @_events.push(SseEvent(datos, nombre, @_id, @_has_id, @_retry, @_last_event_id))
+    @._reset_block()
+
+  mut _reset_block = -> void
+    @_data = ""
+    @_event = ""
+    @_id = ""
+    @_has_id = false
+    @_retry = none
+    @_data_bytes = 0
+
+-- una línea en blanco.
+sse_format_event = (evento: SseEvent) -> string?
+  if not sse_field_safe(evento.event())
+    return none
+  if evento.has_id() and not sse_field_safe(evento.id())
+    return none
+  if not sse_data_safe(evento.data())
+    return none
+  mut salida = ""
+  if not evento.event().is_empty()
+    salida += "event: #{evento.event()}\n"
+  if evento.has_id()
+    salida += "id: #{evento.id()}\n"
+  retry = evento.retry()
+  if retry.is_some()
+    if retry.value() < 0
+      return none
+    salida += "retry: #{retry.value()}\n"
+  for linea in evento.data().split("\n")
+    salida += "data: #{linea}\n"
+  salida += "\n"
+  salida
+
+sse_format_events = (eventos: vector<SseEvent>) -> string?
+  mut salida = ""
+  for evento in eventos
+    formateado = sse_format_event(evento)
+    if formateado.is_none()
+      return none
+    salida += formateado.value()
+  salida
+
+-- Comentario SSE (`: texto`). Se usa para keep-alive. Devuelve `none` si el
+-- texto contiene CR, LF o NUL.
+sse_format_comment = (texto: string) -> string?
+  if not sse_field_safe(texto)
+    return none
+  ": #{texto}\n"
+
+-- Cabeceras de una respuesta `text/event-stream`. Se conservan las cabeceras
+-- extra y se añaden las obligatorias si faltan. El servidor actual es
+-- bufferizado: esto describe el cuerpo y las cabeceras, pero el streaming
+-- incremental en vivo queda para B.5d/backpressure.
+sse_response_headers = (extra: Headers = headers_new()) -> Headers
+  mut salida = extra
+  if not salida.has("content-type")
+    ignorado = salida.set("content-type", "text/event-stream; charset=utf-8")
+  if not salida.has("cache-control")
+    ignorado = salida.set("cache-control", "no-cache")
+  salida
