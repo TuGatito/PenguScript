@@ -45,8 +45,10 @@ nghttp3 1.19.0 vendorizados, TLS 1.3/ALPN `h3`, Retry, connection IDs, límites,
 GOAWAY y routing con `umbral`; F11.B.6c completado: cliente HTTP/3 explícito,
 directo y solo C++, con TLS 1.3, verificación de certificado/nombre, SNI,
 ALPN `h3`, QUIC/HTTP/3, QPACK, trailers, GOAWAY/RST_STREAM, timeouts y límites,
-sin fallback silencioso a HTTP/1.1/HTTP/2. La compresión de servidor queda
-pendiente después de B.6c.
+sin fallback silencioso a HTTP/1.1/HTTP/2; F11.B.6d completado: compresión de
+respuestas bufferizadas del servidor HTTP/1.1, HTTP/2 y HTTP/3, opt-in, con
+gzip/deflate/Brotli/Zstandard, negociación por qvalues, `Vary: Accept-Encoding`,
+umbrales y límites de salida.
 WebSocket
 sobre HTTP/2, la backpressure
 bidireccional completa, el reactor no bloqueante completo y el handler
@@ -1307,7 +1309,8 @@ F11.B.1.2d, F11.B.2a, F11.B.2b, F11.B.2c, F11.B.2d, F11.B.2e, F11.B.2f,
 F11.B.2g, F11.B.2h, F11.B.3a, F11.B.3b, F11.B.4a, F11.B.4b, F11.B.4c,
 F11.B.4d, F11.B.5a, F11.B.5b, F11.B.5c, F11.B.5d1, F11.B.5d2, F11.B.5d3,
 F11.B.5d4 y F11.B.6a implementados; F11.B.6b implementado (servidor
-HTTP/3); F11.B.6c implementado (cliente HTTP/3)**.
+HTTP/3); F11.B.6c implementado (cliente HTTP/3); F11.B.6d implementado
+(compresión de respuestas bufferizadas del servidor)**.
 B.0 fija el
 contrato, la
 arquitectura,
@@ -1419,7 +1422,7 @@ ecosistema habitual (stdlib más la librería madura de facto), no una única AP
 | Cookies | `undici`/`tough-cookie` | `http.cookiejar`, `httpx` | `net/http/cookiejar` | `Cookie`, `CookieJar` y política explícita | B.2c |
 | Redirects | `undici`/`fetch` con `redirect` | `urllib` y `httpx` | `Client.CheckRedirect` | Política configurable, límite y método preservado según 301/302/303/307/308 | B.2a |
 | Proxy | `ProxyAgent` de undici | `httpx`/`urllib` | `http.Transport.Proxy` | Proxy HTTP para `http://` y túnel `CONNECT`; `NoProxy` explícito, sin variables de entorno | B.2f/B.2g |
-| Compresión | gzip/deflate; Brotli y Zstd por ecosistema | gzip/deflate; Brotli y Zstd por ecosistema | gzip; Brotli/Zstd por ecosistema | gzip y deflate obligatorios; Brotli y Zstd opcionales en el cliente; compresión de servidor pendiente después de B.6c | B.2b/B.6a |
+| Compresión | gzip/deflate; Brotli y Zstd por ecosistema | gzip/deflate; Brotli y Zstd por ecosistema | gzip; Brotli/Zstd por ecosistema | gzip y deflate obligatorios; Brotli y Zstd opcionales en el cliente; compresión de servidor opt-in en respuestas bufferizadas HTTP/1.1, HTTP/2 y HTTP/3, con qvalues, `Vary` y límites | B.2b/B.6a/B.6d |
 | Multipart | `FormData`/`undici` | `email`/`requests`/`httpx` | `mime/multipart` | Parser y constructor `multipart/form-data` con límites y helper de servidor/cliente | B.5c |
 | Pooling | `undici` | `httpx` | `http.Transport` | Keep-alive por origen, límite de idle y cierre ordenado | B.2 |
 | Límites | Configurables por cliente/servidor | Configurables | Configurables | Límites explícitos por mensaje, conexión y pool; nunca truncar en silencio | B.1–B.3 |
@@ -1465,7 +1468,7 @@ el cliente JS en un navegador—, `tinta` documenta la divergencia en
 | B.3 | Servidor HTTP/1.1: acceptor `poll`, pool acotado de workers de transporte, routing con `umbral`, límites y graceful shutdown. B.3a entrega acceptor/workers/límites/parada; B.3b entrega routing. El reactor libuv completo, el handler concurrente y el cuerpo por bloques quedan pendientes y documentados | Servidor local bajo carga, 404/405, drenaje, cancelación y ausencia de fugas; el keep-alive secuencial ya está en B.1.2d; E0812 en JS |
 | B.4 | HTTP/2 cliente y servidor con nghttp2: ALPN, multiplexación, flow control, trailers y h2c explícito. B.4a entrega el cliente de un stream; B.4b entrega TLS servidor; B.4c el servidor HTTP/2; B.4d cierra el pool/multiplexación de cliente y el streaming | Interoperabilidad con un servidor/cliente de referencia, límites de streams y pruebas de flujo; B.4d cierra sesión persistente, lote, GOAWAY, RST_STREAM, reintento idempotente y flow control de streaming |
 | B.5 | WebSocket, SSE, multipart y streaming bidireccional con backpressure. B.5a entrega WebSocket RFC 6455 cliente y servidor sobre HTTP/1.1 y TLS; B.5b entrega SSE portable y cliente nativo; B.5c entrega multipart portable, constructor y helpers de cliente/servidor; B.5d1 entrega respuesta de servidor en vivo HTTP/1.1/TLS con backpressure bloqueante y SSE en vivo; B.5d2 entrega la misma respuesta en vivo sobre HTTP/2 con DATA, flow control, HEAD/204/304, RST_STREAM, GOAWAY, timeout y SSE; B.5d3 entrega streaming de petición HTTP/1.1 chunked y longitud fija con `RequestWriter`, backpressure bloqueante, abort, longitud exacta y política sin replay; B.5d4 entrega el mismo `RequestWriter` sobre HTTP/2 con HEADERS/DATA incrementales, flow control de envío, WINDOW_UPDATE, END_STREAM, RST_STREAM/GOAWAY, timeout, abort, sesiones persistentes y sin replay | Handshake, frames, fragmentación, cierre, límites y pruebas adversariales; B.5a cierra `ws`/`wss`, masking, ping/pong, close, UTF-8, timeout y servidor secuencial; B.5b cierra parser, formateador, cliente SSE, reconexión acotada y límites; B.5c cierra parser, constructor, límites, inyección CRLF, binario, duplicados y roundtrip C++/JS; B.5d1 cierra chunked, longitud fija, HEAD/204/304, TLS, keep-alive, desconexión, timeout, lector lento y SSE real; B.5d2 cierra h2/h2c/TLS, DATA incremental, WINDOW_UPDATE, lector lento, RST_STREAM, GOAWAY, timeout, longitudes y SSE sobre h2; B.5d3 cierra chunked/fijo de petición, 8 MiB/32 MiB, lector lento, desconexión, timeout, abort, redirect sin replay, proxy, cookies, pool y rechazo explícito de h2 en proxy; B.5d4 cierra h2c/TLS, longitud desconocida/fija, 8 MiB, lector lento, WINDOW_UPDATE, END_STREAM, RST_STREAM, GOAWAY, timeout, abort, cookies, pool y ausencia de replay |
-| B.6 | HTTP/3 con ngtcp2 + nghttp3, Brotli/Zstd opcionales, c-ares opcional, hooks de observabilidad y puerta final. B.6a entrega Brotli/Zstd en el cliente; B.6b entrega el servidor HTTP/3; B.6c entrega el cliente HTTP/3 | Servidor probado con `curl --http3-only`; cliente probado contra el servidor B.6b con TLS/QUIC real, límites, timeouts, certificado/hostname y cierre; auditoría multi-upstream, benchmarks, docs y CI. La compresión de servidor queda pendiente después de B.6c |
+| B.6 | HTTP/3 con ngtcp2 + nghttp3, Brotli/Zstd opcionales, c-ares opcional, hooks de observabilidad y puerta final. B.6a entrega Brotli/Zstd en el cliente; B.6b entrega el servidor HTTP/3; B.6c entrega el cliente HTTP/3; B.6d entrega compresión de respuestas bufferizadas del servidor HTTP/1.1, HTTP/2 y HTTP/3 | Servidor probado con `curl --http3-only`; cliente probado contra el servidor B.6b con TLS/QUIC real, límites, timeouts, certificado/hostname y cierre; B.6d probado con `Accept-Encoding` gzip/deflate/br/zstd, qvalues, comodín, cabeceras malformadas, `Vary`, HEAD/204/304, umbrales, límites, h2 y h3 reales; auditoría multi-upstream, benchmarks, docs y CI. c-ares, hooks y la puerta final de B.6 siguen fuera de B.6d |
 
 No se empieza un corte si el anterior no ha cerrado su puerta. Una fase no se
 considera completa porque compile: necesita tests de runtime, pruebas
@@ -1487,7 +1490,7 @@ F11.A. Ninguna firma de esta sección se anuncia como disponible hasta su corte.
 | `RequestWriter` / `BodyFraming` | `rune` con estado de escritura y framing `Chunked`/`Fixed(int)` sobre HTTP/1.1 o HTTP/2 | `url()`, `framing()`, `is_chunked()`, `is_http2()`, `declared_length()`, `bytes_written()`, `is_open()`, `is_finished()`, `is_aborted()`, `is_failed()`, `last_error()`, `jar()`, `mut write(vector<uint8_t>) -> HttpError?`, `mut write_text(string) -> HttpError?`, `mut finish() -> Result<Response, TransportError>`, `mut abort() -> void`. `ClientSession.finish_request(writer)` termina y actualiza el jar. Implementado en B.5d3 para HTTP/1.1 y en B.5d4 para HTTP/2; solo C++ |
 | `Server` | `rune` con configuración, event loop y workers | `server(ServerConfig) -> Result<Server, TransportError>`, `mut serve(Handler) -> Result<void, TransportError>`, `mut shutdown(ShutdownOptions = ...) -> void`, `local_addr() -> SocketAddr?`, `is_running() -> bool` |
 | `Http3Options` / `H3Client` | `rune` con CA, timeouts y límites; cliente HTTP/3 explícito | `http3_options()`, `with_ca_file`, `with_timeout`, `with_idle_timeout`, `with_handshake_timeout`, `with_limits`, `with_max_streams`; `http3_client(Http3Options)`, `http3_available()`, `request`, `send`, `get`, `post`, `put`, `patch`, `delete`, `head`, `options`, `close`, `is_closed`, `last_error`. Solo `https://` directo; sin proxy, redirects, pool, multiplexación ni streaming. Implementado en B.6c para C++ |
-| `ServerConfig` | `rune` con bind, TLS, protocolos, workers y límites | `default()`, `bind(string, int)`, `with_tls(ServerTlsOptions)`, `with_workers(int)`, `with_limits(Limits)`, `with_protocols(Protocols)`, `with_graceful(ShutdownOptions)` |
+| `ServerConfig` | `rune` con bind, TLS, protocolos, workers, límites y compresión | `default()`, `bind(string, int)`, `with_tls(ServerTlsOptions)`, `with_workers(int)`, `with_limits(Limits)`, `with_protocols(Protocols)`, `with_graceful(ShutdownOptions)`, `with_compression(ServerCompressionOptions?)` |
 | `ConnectionInfo` | `rune` con par, TLS, protocolo y SNI | `peer_addr()`, `local_addr()`, `protocol()`, `tls_version()`, `sni()`, `alpn()`, `is_secure()` |
 | `TlsOptions` / `ServerTlsOptions` | `rune` con CA, certificado, clave y mTLS | `system_roots()`, `with_ca_file(string)`, `with_client_identity(string, string)`, `with_min_version(TlsVersion)`; el servidor usa `server_tls(cert_pem, key_pem)`, `server_tls_mutual(cert_pem, key_pem, client_ca_pem)`, `with_client_ca(string)`, `with_alpn(string)`, `with_min_version(TlsVersion)`, `with_max_version(TlsVersion)` y `with_handshake_timeout(int)` |
 | `Cookie` / `CookieJar` | `rune` con pares y política | `cookie_jar_new()`, `CookieJar::add(Cookie)`, `get(string)`, `remove(string)`, `clear()`, `cookies()`, `header_for(url)`, `store_from_response(url, headers)`; `ClientSession` añade `add_cookie`, `remove_cookie`, `clear_cookies` y `cookie_header` |
@@ -1496,6 +1499,7 @@ F11.A. Ninguna firma de esta sección se anuncia como disponible hasta su corte.
 | `PoolOptions` | `rune` con `enabled`, `max_idle_per_origin`, `max_total` e `idle_timeout_ms` | `pool_options()`, `with_enabled(bool)`, `with_max_idle_per_origin(int)`, `with_max_total(int)` y `with_idle_timeout(int)`; por defecto activo, 4 por origen, 8 en total y 30 s. Implementado en B.2d para `ClientSession` |
 | `Compression` | `omen` con `Identity`, `Gzip`, `Deflate`, `Brotli`, `Zstd` | `name()`, `is_required()`, `is_optional()`. Implementado en B.6a para C++ y JS |
 | `CompressionOptions` | `rune` con `gzip`, `deflate`, `brotli` y `zstd` habilitados | `default_compression_options()`, `compression_none()`, `with_coding`, `without_coding`, `with_gzip`, `with_deflate`, `with_brotli`, `with_zstd`, `has`, `allows`, `is_enabled()` y `accept_encoding()`; por defecto gzip/deflate. `Client.with_brotli`/`with_zstd` son opt-in. Implementado en B.6a; la decodificación real es C++ |
+| `ServerCompressionOptions` | `rune` con `CompressionOptions`, `min_size`, `max_size`, `max_output` y `level` | `server_compression()`, `validate_server_compression()`, `with_options`, `with_min_size`, `with_max_size`, `with_max_output`, `with_level`, `with_gzip`, `with_deflate`, `with_brotli`, `with_zstd`; por defecto gzip/deflate, 1 KiB mínimo, 16 MiB máximo, 16 MiB de salida y nivel 6. `ServerConfig.with_compression`/`H3ServerConfig.with_compression` lo activan; sin él no se comprime. Implementado en B.6d para C++ |
 | `Multipart` | `rune` con partes y límites | `multipart_new()`/`multipart_with_boundary(string)`, `add_field(string, string)`, `add_file(string, string, Body)`, `finish() -> MultipartBodyResult`; `MultipartBody` expone `body()`, `content_type()` y `boundary()`. El parser `multipart_parse(string, vector<uint8_t>, MultipartOptions)` devuelve `MultipartParseResult` con `MultipartForm`; `multipart_from_request(Request, MultipartOptions)` es el helper de servidor y `multipart_request`/`multipart_attach` el de cliente. Implementado en B.5c para C++ y JS |
 | `WebSocket` | `rune` con estado y transporte | `websocket_connect(url, WebSocketOptions) -> Result<WebSocket, TransportError>`, `send_text(string)`, `send_binary(vector<uint8_t>)`, `ping(vector<uint8_t>)`, `mut receive(int) -> WebSocketReceiveResult`, `mut close(int, string)`, `is_open()`, `is_closed()`, `close_code()`, `close_reason()`. Implementado en B.5a para C++ |
 | `WebSocketOptions` | `rune` con timeout, límites, CA y Origin | `websocket_options()`, `with_timeout(int)`, `with_max_frame(size_t)`, `with_max_message(size_t)`, `with_max_header(size_t)`, `with_ca_file(string)`, `with_origin(string)`. Por defecto 30 s, 1 MiB de frame, 16 MiB de mensaje y 64 KiB de handshake |
@@ -1566,6 +1570,7 @@ Límites por defecto del contrato (todos configurables; superarlos devuelve
 | Bloque de cabeceras | 64 KiB | Suma de nombres y valores |
 | Número de cabeceras | 100 | Evita amplificación |
 | Cuerpo bufferizado | 16 MiB | El streaming no bufferiza el cuerpo completo |
+| Compresión de servidor | 1 KiB..16 MiB de entrada, 16 MiB de salida | Opt-in; solo respuestas bufferizadas; `min_size`, `max_size`, `max_output` y `level` configurables |
 | Bloque de escritura de petición | 16 MiB | Límite del shim HTTP/1.1 y HTTP/2; un bloque mayor devuelve `invalid_request` |
 | Conexiones concurrentes | 1024 | Por servidor |
 | Backlog de accept | 128 | Configurable por plataforma |
@@ -3457,8 +3462,66 @@ HTTP/1.1/HTTP/2.
   implementados, pero esa interop queda como trabajo de un peer de referencia.
 - **Pendiente después de B.6c:** streaming de respuesta HTTP/3, pool o
   multiplexación de cliente, proxy HTTP/3, redirects, reintentos idempotentes,
-  compresión de respuesta/servidor, c-ares, hooks, 0-RTT, migración, push,
-  prioridades y validación macOS/Windows.
+  c-ares, hooks, 0-RTT, migración, push, prioridades y validación
+  macOS/Windows. La compresión de respuestas bufferizadas del servidor se
+  entrega en B.6d.
+
+#### 10.11.38 F11.B.6d — compresión de respuestas del servidor
+
+B.6d añade compresión opt-in para respuestas **bufferizadas** del servidor
+`tinta` en HTTP/1.1, HTTP/2 y HTTP/3. Reutiliza zlib 1.4, Brotli 1.2.1 y
+Zstandard 1.6.0 ya vendorizados; no añade upstream, no toca el cliente y no
+presenta el streaming como comprimido.
+
+- **Referencias:** la API de compresión se contrastó con Context7
+  (`/madler/zlib`, `/google/brotli` v1.2.1, `/meta/zstd` v1.6.0) y con las
+  cabeceras vendorizadas. La semántica de `Content-Encoding`,
+  `Accept-Encoding`, qvalues, `identity`, `*` y `Vary` se revisó contra
+  RFC 9110 §8.4/§12.5.3/§12.5.5; la prioridad de `Transfer-Encoding` frente a
+  `Content-Length` y los cuerpos HEAD/1xx/204/304, contra RFC 9112 §6.3; y la
+  ausencia de `Transfer-Encoding` y el uso de DATA/`Content-Length` en HTTP/3,
+  contra RFC 9114.
+- **API:** `ServerCompressionOptions` (`CompressionOptions`, `min_size`,
+  `max_size`, `max_output`, `level` y sus `with_*`), `server_compression()`,
+  `validate_server_compression()`, `ServerConfig.with_compression()` y
+  `H3ServerConfig.with_compression()`. El valor por defecto de
+  `ServerConfig`/`H3ServerConfig` es `none`: sin política explícita no se
+  comprime ni se añade `Vary`.
+- **Negociación:** qvalues en milésimas sin coma flotante; entrada explícita
+  gana al comodín; `q=0` excluye; el desempate estable prefiere `br`, luego
+  `zstd`, `gzip` y `deflate`; `identity` o una cabecera ausente/vacía dejan la
+  respuesta sin comprimir. Una cabecera malformada no lanza: la entrada
+  inválida se trata como no aceptada y se sirve `identity` si no queda otra.
+- **Cuerpo y framing:** solo se comprime una respuesta `Response` completa,
+  nunca `ResponseWriter`. Se excluyen HEAD, 1xx, 204, 304, 206, cuerpos vacíos,
+  cuerpos por debajo de `min_size`, cuerpos por encima de `max_size` y
+  respuestas que ya traen `Content-Encoding` distinto de `identity`. El
+  resultado solo sustituye al original si reduce bytes; `Content-Length` pasa
+  al tamaño comprimido, `Transfer-Encoding` se elimina y HTTP/1.1 no usa
+  chunked para una respuesta comprimida. `Vary: Accept-Encoding` se añade a
+  las respuestas elegibles y conserva otros valores.
+- **Límites y fallos:** `max_output` acota el búfer comprimido en el shim y un
+  fallo del codificador (incluido `output_too_large`) cae a `identity` sin
+  cerrar la conexión ni entregar un cuerpo parcial. No hay búfer incremental
+  para streaming: SSE, WebSocket y `ResponseWriter` siguen sin compresión.
+- **Nativo:** `tinta_zlib.h`/`tinta_zlib.c` añaden `tinta_zlib_compress` con
+  handles opacos reutilizando el registro y los límites del decodificador.
+  gzip usa RFC 1952, deflate RFC 1950, Brotli RFC 7932 y Zstandard RFC 8878.
+  Se compilan las fuentes de codificación de Brotli y Zstandard ya
+  vendorizadas; no se enlazan bibliotecas del sistema ni se descargan fuentes.
+  El binding `tinta_zlib.d.pengu` y su checksum se regeneran con bindgen.
+- **Pruebas:** `tests/compression.test.pengu` cubre qvalues, comodín,
+  desempate, `Vary`, límites y round-trip real de las cuatro codificaciones.
+  `tests/packages/tinta_server_compression.test.ts` levanta HTTP/1.1, h2c y
+  HTTP/3 y decodifica con zlib de Node: gzip/deflate/br/zstd, q=0, múltiples
+  codings, comodín, cabeceras malformadas, HEAD/204/304, cuerpo pequeño,
+  respuesta ya codificada, chunked, umbral, `max_output`, política desactivada,
+  `Vary` existente, h2 y h3 reales, y `ResponseWriter` sin compresión.
+- **Límites honestos:** solo respuestas bufferizadas; no hay compresión
+  incremental, de peticiones, de SSE, de WebSocket ni de cuerpos que superen
+  `max_size`. La compresión de servidor es C++; las APIs de servidor en
+  JavaScript siguen devolviendo `E0812`. No se publican cifras de benchmark:
+  el benchmark mide el entorno del usuario.
 
 
 ## 11. Roadmap

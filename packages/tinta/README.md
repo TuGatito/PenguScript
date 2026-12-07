@@ -9,7 +9,7 @@ HTTP en **PenguScript**. `tinta` es una sola librería con dos capas explícitas
   TLS, zlib, llhttp, nghttp2 y ngtcp2/nghttp3 POSIX; servidor HTTP/1.1,
   HTTP/2 y HTTP/3 sobre shims propios. Solo C++.
 
-Este corte es **F11.B.6c**. Implementa HTTP/1.1 en claro, TLS cliente, un
+Este corte es **F11.B.6d**. Implementa HTTP/1.1 en claro, TLS cliente, un
 servidor HTTP/1.1 con acceptor `poll`, pool acotado de workers de transporte,
 handler serializado, keep-alive, HTTP/1.0 mínimo, `Connection: close`, timeout
 idle, límite de peticiones por conexión, chunked de entrada/salida con
@@ -93,7 +93,18 @@ la decodificación es C++. `max_body` se aplica al cuerpo descomprimido, los
 flujos truncados/corruptos/con basura se rechazan y una codificación no
 habilitada devuelve `unsupported_encoding`. El streaming de respuesta conserva
 la política de identidad de B.2e; no hay decodificación incremental de `br`/
-`zstd`. La compresión de servidor sigue fuera de este corte (B.6c).
+`zstd`.
+F11.B.6d añade **compresión de respuestas bufferizadas del servidor** en
+HTTP/1.1, HTTP/2 y HTTP/3. Es opt-in con `ServerCompressionOptions` y
+`ServerConfig.with_compression`/`H3ServerConfig.with_compression`; sin esa
+política no se comprime ni se añade `Vary`. Negocia `Accept-Encoding` por
+qvalues con desempate estable `br` > `zstd` > `gzip` > `deflate`, excluye
+HEAD/1xx/204/304/206, cuerpos vacíos o fuera de `min_size`/`max_size`,
+respuestas ya codificadas y `ResponseWriter` en vivo, y añade
+`Vary: Accept-Encoding`. `max_output` acota el búfer comprimido; un fallo del
+codificador o un resultado que no reduce bytes cae a `identity` sin cerrar la
+conexión. `Content-Length` es el tamaño comprimido y no se usa chunked para
+una respuesta comprimida.
 F11.B.6b añade el **servidor HTTP/3** sobre **ngtcp2 1.26.0** y **nghttp3
 1.19.0** (MIT), vendorizados en `third_party/ngtcp2` y `third_party/nghttp3`:
 socket UDP, handshake QUIC/TLS 1.3 con OpenSSL, SNI, ALPN `h3`, Retry con
@@ -994,6 +1005,7 @@ pengu run benchmarks/server_bench.pengu -- 0 500
 pengu run benchmarks/server_loop_bench.pengu -- 0 500 4
 pengu run benchmarks/server_tls_bench.pengu -- cert.pem key.pem - 0 500 4
 pengu run benchmarks/server_h2_bench.pengu -- h2c - - 0 500 4
+pengu run benchmarks/server_compression_bench.pengu -- 0 100
 pengu run benchmarks/tls_bench.pengu -- https://localhost:8443 ruta/a/ca.pem 25
 pengu run benchmarks/http2_bench.pengu -- https://localhost:8443 ruta/a/ca.pem 100
 pengu run benchmarks/http2_multiplex_bench.pengu -- https://localhost:8443 ruta/a/ca.pem 20 8
@@ -1008,6 +1020,29 @@ pengu run --target js examples/demo.pengu
 ```
 
 La salida del núcleo es determinista y coincide en C++ y JavaScript.
+
+### Compresión de servidor (F11.B.6d)
+
+La compresión es opt-in y solo cubre respuestas bufferizadas (`Response`). Sin
+`with_compression`, el servidor no toca el cuerpo ni añade `Vary`.
+
+```pengu
+mut opciones = tinta::server_compression()
+  .with_brotli(true)
+  .with_zstd(true)
+  .with_min_size(size_t::from(1024))
+  .with_max_output(size_t::from(1048576))
+
+config = tinta::server_config().with_port(8080).with_compression(opciones)
+```
+
+El servidor negocia `Accept-Encoding` por qvalues, prefiere `br`, `zstd`,
+`gzip` y `deflate` en ese orden, añade `Vary: Accept-Encoding`, fija
+`Content-Encoding` y `Content-Length` comprimidos y cae a `identity` si el
+cliente no acepta nada, el cuerpo está fuera de umbral o el codificador falla.
+HEAD, 1xx, 204, 304, 206, cuerpos vacíos y respuestas ya codificadas no se
+comprimen. `ResponseWriter`, SSE y WebSocket siguen sin compresión. Para HTTP/3
+se usa `H3ServerConfig.with_compression` con la misma política.
 
 ### Servidor HTTP/3 (F11.B.6b)
 
@@ -1024,7 +1059,7 @@ atender = (pedido: tinta::Request) -> tinta::Response
 
 main = -> void
   tls = tinta::h3_tls(cert_pem, key_pem)
-  config = tinta::H3ServerConfig("127.0.0.1", 8443, tls, 30000, 60000, size_t::from(65536), size_t::from(16777216), 100, 10000, 2000)
+  config = tinta::H3ServerConfig("127.0.0.1", 8443, tls, 30000, 60000, size_t::from(65536), size_t::from(16777216), 100, 10000, 2000, none)
   mut servidor = tinta::h3_server(config)
   fallo = servidor.bind()
   if fallo.is_some()
@@ -1272,8 +1307,15 @@ de F11.B en
   `drain_timeout_ms()` consultan la configuración; `with_host`, `with_port`,
   `with_backlog`, `with_timeout`, `with_max_header`, `with_max_body`,
   `with_keep_alive`, `with_idle_timeout`, `with_max_requests`, `with_workers`,
-  `with_max_connections`, `with_drain_timeout` y `with_tls` devuelven una
-  copia. `port = 0` pide un puerto efímero.
+  `with_max_connections`, `with_drain_timeout`, `with_tls` y
+  `with_compression` devuelven una copia. `port = 0` pide un puerto efímero.
+  `compression()` devuelve la política o `none`.
+- `ServerCompressionOptions`: `server_compression()`, `validate_server_compression`,
+  `options()`, `min_size()`, `max_size()`, `max_output()`, `level()`,
+  `is_enabled()` y `with_options`, `with_min_size`, `with_max_size`,
+  `with_max_output`, `with_level`, `with_gzip`, `with_deflate`, `with_brotli`
+  y `with_zstd`. Por defecto gzip/deflate, 1 KiB mínimo, 16 MiB máximo, 16 MiB
+  de salida y nivel 6. Sin `with_compression` no se comprime.
 - `ServerTlsOptions`: `server_tls(cert_pem, key_pem)`,
   `server_tls_mutual(cert_pem, key_pem, client_ca_pem)`, `certificate_pem()`,
   `private_key_pem()`, `client_ca_pem()`, `alpn()`, `min_version()`,
@@ -1304,7 +1346,9 @@ de F11.B en
   `Transfer-Encoding: chunked` (si la respuesta se marcó con
   `response_chunked`), omite el cuerpo en `HEAD` y cierra la conexión cuando no
   aplica keep-alive. En una respuesta HTTP/1.0 el chunked se degrada a
-  `Content-Length` porque esa versión no delimita cuerpos así.
+  `Content-Length` porque esa versión no delimita cuerpos así. Si la política
+  de compresión está activa, `send_response` negocia `Accept-Encoding` y
+  escribe el cuerpo comprimido con su `Content-Length`.
 - `Request` del servidor conserva `method()`, `path()`, `query()`,
   `version()`, `headers()` y `body()`. La URL se construye con `Host` y el
   target en forma origen.
@@ -1499,8 +1543,9 @@ librería criptográfica o fingir que `sello-tls` aplica plazos que no tiene.
   se validan pero `Request` no los expone. El cliente HTTP/2 tiene pool y
   multiplexación (B.4d). No hay prioridades, push, HTTP/3,
   WebSocket sobre HTTP/2, proxy WebSocket, reconexión automática de WebSocket,
-  TLS contra el proxy, compresión de servidor, compresión de peticiones ni
-  pool de workers. SSE exige `200` y `Content-Type: text/event-stream`, no
+  TLS contra el proxy, compresión de peticiones ni pool de workers. La
+  compresión de servidor solo cubre respuestas bufferizadas: no hay
+  compresión incremental de `ResponseWriter`, SSE ni WebSocket. SSE exige `200` y `Content-Type: text/event-stream`, no
   sigue redirects y solo reconecta de forma explícita y acotada. Multipart
   funciona con cuerpos completos en memoria y límites explícitos: no hay
   streaming incremental de partes ni escritura automática de ficheros. Las
@@ -1531,6 +1576,8 @@ bun test tests/packages/tinta_sse.test.ts
 bun test tests/packages/tinta_multipart.test.ts
 pengu run tests/integration.pengu -- <puerto_http> <puerto_rechazado> <puerto_tls> <ca> <wrong_ca> <puerto_caducado> <ca_caducada>
 pengu run tests/http2_integration.pengu -- <puerto_h2_tls> <puerto_h2c> <puerto_h1_tls> <ca> <wrong_ca>
+pengu run tests/compression.test.pengu
+bun test tests/packages/tinta_server_compression.test.ts
 pengu run examples/demo.pengu
 pengu run --target js examples/demo.pengu
 pengu run examples/cookies.pengu
@@ -1546,6 +1593,7 @@ pengu run examples/server.pengu -- 0 8
 pengu run examples/server_serve.pengu -- 0 0 4
 pengu run examples/server_tls.pengu -- ruta/a/cert.pem ruta/a/key.pem - 8443
 pengu run examples/server_h2.pengu -- ruta/a/cert.pem ruta/a/key.pem h2 8443
+pengu run examples/server_compression.pengu -- 8080
 pengu run benchmarks/bench.pengu
 pengu run benchmarks/client_bench.pengu -- http://127.0.0.1:8080 100
 pengu run benchmarks/pool_bench.pengu -- http://127.0.0.1:8080 100
@@ -1554,6 +1602,7 @@ pengu run benchmarks/client_request_stream_bench.pengu -- http://127.0.0.1:8080 
 pengu run benchmarks/client_request_h2_stream_bench.pengu -- http://127.0.0.1:8080 "" 20
 pengu run benchmarks/server_tls_bench.pengu -- cert.pem key.pem - 0 500 4
 pengu run benchmarks/server_h2_bench.pengu -- h2c - - 0 500 4
+pengu run benchmarks/server_compression_bench.pengu -- 0 100
 pengu run benchmarks/tls_bench.pengu -- https://localhost:8443 ruta/a/ca.pem 25
 pengu run benchmarks/http2_bench.pengu -- https://localhost:8443 ruta/a/ca.pem 100
 pengu run benchmarks/http2_multiplex_bench.pengu -- https://localhost:8443 ruta/a/ca.pem 20 8

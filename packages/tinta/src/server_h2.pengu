@@ -23,6 +23,7 @@ invoke "./tinta"
 invoke "./server_types"
 invoke "./server_native"
 invoke "./server_support"
+invoke "./server_compression"
 
 const SERVER_H2_FIELD_METHOD = 0
 const SERVER_H2_FIELD_SCHEME = 1
@@ -429,13 +430,15 @@ server_h2_header_block = (cabeceras: Headers) -> string
     salida += "#{entrada.name()}: #{entrada.value()}\r\n"
   salida
 
-server_h2_respond = (session: int64_t, stream_id: int32_t, metodo: Method, respuesta: Response, goaway: bool, timeout_ms: int) -> HttpError?
-  cabeceras = server_h2_header_block(respuesta.headers())
+server_h2_respond = (session: int64_t, stream_id: int32_t, metodo: Method, request_headers: Headers, respuesta: Response, goaway: bool, timeout_ms: int, compression: ServerCompressionOptions? = none) -> HttpError?
+  comprimida = server_compress_response(compression, request_headers, respuesta, metodo == Method::Head)
+  servida = comprimida.response()
+  cabeceras = server_h2_header_block(servida.headers())
   mut trailers = ""
-  envia_cuerpo = server_response_has_body(respuesta.status()) and metodo != Method::Head
+  envia_cuerpo = server_response_has_body(servida.status()) and metodo != Method::Head
   if envia_cuerpo
-    trailers = server_h2_header_block(respuesta.trailers())
-  cuerpo = body_as_bytes(respuesta.body()).value_or(vector<uint8_t>[])
+    trailers = server_h2_header_block(servida.trailers())
+  cuerpo = body_as_bytes(servida.body()).value_or(vector<uint8_t>[])
   texto = encoding::bytes_text_raw(server_uint8_to_byte_vector(cuerpo))
   mut bandera_cuerpo = 0
   if envia_cuerpo
@@ -443,7 +446,7 @@ server_h2_respond = (session: int64_t, stream_id: int32_t, metodo: Method, respu
   mut bandera_goaway = 0
   if goaway
     bandera_goaway = 1
-  resultado = tinta_native::tinta_h2_server_respond(session, stream_id, respuesta.status(), cabeceras, #cabeceras, texto, #texto, bandera_cuerpo, trailers, #trailers, bandera_goaway, timeout_ms)
+  resultado = tinta_native::tinta_h2_server_respond(session, stream_id, servida.status(), cabeceras, #cabeceras, texto, #texto, bandera_cuerpo, trailers, #trailers, bandera_goaway, timeout_ms)
   if resultado.ok == 0
     return server_h2_error(resultado.kind)
   none

@@ -115,7 +115,7 @@ enchanting H3Server
         @_served += 1
         continue
       respuesta = manejador(pedido.value())
-      fallo = h3_send_response(@_handle, paso, pedido.value(), respuesta, @_config.timeout_ms())
+      fallo = h3_send_response(@_handle, paso, pedido.value(), respuesta, @_config.timeout_ms(), @_config.compression())
       if fallo.is_some()
         @_error = fallo
         return fallo

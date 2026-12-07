@@ -40,7 +40,7 @@ main = -> void
   clave = leer(argumentos[2])
   puerto = argumentos[3].to_int().value_or(0)
   tls = tinta::h3_tls(cert, clave)
-  config = tinta::H3ServerConfig("127.0.0.1", puerto, tls, 30000, 60000, size_t::from(65536), size_t::from(16777216), 100, 10000, 2000)
+  config = tinta::H3ServerConfig("127.0.0.1", puerto, tls, 30000, 60000, size_t::from(65536), size_t::from(16777216), 100, 10000, 2000, none)
   mut servidor = tinta::h3_server(config)
   fallo = servidor.bind()
   if fallo.is_some()

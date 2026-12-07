@@ -167,8 +167,9 @@ rune ServerConfig
   _drain_timeout_ms: int
   _tls: ServerTlsOptions?
   _http2_prior_knowledge: bool
+  _compression: ServerCompressionOptions?
 
-  constructor(servidor: string = "127.0.0.1", port: int = 8080, backlog: int = 128, timeout_ms: int = 30000, max_header: size_t = size_t::from(65536), max_body: size_t = size_t::from(16777216), keep_alive: bool = true, idle_timeout_ms: int = 60000, max_requests: int = 100, workers: int = 4, max_connections: int = 1024, drain_timeout_ms: int = 10000, tls: ServerTlsOptions? = none, http2_prior_knowledge: bool = false)
+  constructor(servidor: string = "127.0.0.1", port: int = 8080, backlog: int = 128, timeout_ms: int = 30000, max_header: size_t = size_t::from(65536), max_body: size_t = size_t::from(16777216), keep_alive: bool = true, idle_timeout_ms: int = 60000, max_requests: int = 100, workers: int = 4, max_connections: int = 1024, drain_timeout_ms: int = 10000, tls: ServerTlsOptions? = none, http2_prior_knowledge: bool = false, compression: ServerCompressionOptions? = none)
     @_host = servidor
     @_port = port
     @_backlog = backlog
@@ -183,6 +184,7 @@ rune ServerConfig
     @_drain_timeout_ms = drain_timeout_ms
     @_tls = tls
     @_http2_prior_knowledge = http2_prior_knowledge
+    @_compression = compression
 
 enchanting ServerConfig
   host_name = -> string
@@ -236,56 +238,66 @@ enchanting ServerConfig
   http2_prior_knowledge = -> bool
     @_http2_prior_knowledge
 
+  -- Política de compresión de respuestas bufferizadas, o `none` para no
+  -- comprimir. Es opt-in; el valor por defecto es `none`.
+  compression = -> ServerCompressionOptions?
+    @_compression
+
   with_host = (servidor: string) -> ServerConfig
-    ServerConfig(servidor, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests, @_workers, @_max_connections, @_drain_timeout_ms, @_tls, @_http2_prior_knowledge)
+    ServerConfig(servidor, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests, @_workers, @_max_connections, @_drain_timeout_ms, @_tls, @_http2_prior_knowledge, @_compression)
 
   with_port = (port: int) -> ServerConfig
-    ServerConfig(@_host, port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests, @_workers, @_max_connections, @_drain_timeout_ms, @_tls, @_http2_prior_knowledge)
+    ServerConfig(@_host, port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests, @_workers, @_max_connections, @_drain_timeout_ms, @_tls, @_http2_prior_knowledge, @_compression)
 
   with_backlog = (backlog: int) -> ServerConfig
-    ServerConfig(@_host, @_port, backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests, @_workers, @_max_connections, @_drain_timeout_ms, @_tls, @_http2_prior_knowledge)
+    ServerConfig(@_host, @_port, backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests, @_workers, @_max_connections, @_drain_timeout_ms, @_tls, @_http2_prior_knowledge, @_compression)
 
   with_timeout = (timeout_ms: int) -> ServerConfig
-    ServerConfig(@_host, @_port, @_backlog, timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests, @_workers, @_max_connections, @_drain_timeout_ms, @_tls, @_http2_prior_knowledge)
+    ServerConfig(@_host, @_port, @_backlog, timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests, @_workers, @_max_connections, @_drain_timeout_ms, @_tls, @_http2_prior_knowledge, @_compression)
 
   with_max_header = (bytes: size_t) -> ServerConfig
-    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, bytes, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests, @_workers, @_max_connections, @_drain_timeout_ms, @_tls, @_http2_prior_knowledge)
+    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, bytes, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests, @_workers, @_max_connections, @_drain_timeout_ms, @_tls, @_http2_prior_knowledge, @_compression)
 
   with_max_body = (bytes: size_t) -> ServerConfig
-    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, bytes, @_keep_alive, @_idle_timeout_ms, @_max_requests, @_workers, @_max_connections, @_drain_timeout_ms, @_tls, @_http2_prior_knowledge)
+    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, bytes, @_keep_alive, @_idle_timeout_ms, @_max_requests, @_workers, @_max_connections, @_drain_timeout_ms, @_tls, @_http2_prior_knowledge, @_compression)
 
   with_keep_alive = (activo: bool) -> ServerConfig
-    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, activo, @_idle_timeout_ms, @_max_requests, @_workers, @_max_connections, @_drain_timeout_ms, @_tls, @_http2_prior_knowledge)
+    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, activo, @_idle_timeout_ms, @_max_requests, @_workers, @_max_connections, @_drain_timeout_ms, @_tls, @_http2_prior_knowledge, @_compression)
 
   with_idle_timeout = (timeout_ms: int) -> ServerConfig
-    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, timeout_ms, @_max_requests, @_workers, @_max_connections, @_drain_timeout_ms, @_tls, @_http2_prior_knowledge)
+    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, timeout_ms, @_max_requests, @_workers, @_max_connections, @_drain_timeout_ms, @_tls, @_http2_prior_knowledge, @_compression)
 
   with_max_requests = (peticiones: int) -> ServerConfig
-    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, peticiones, @_workers, @_max_connections, @_drain_timeout_ms, @_tls, @_http2_prior_knowledge)
+    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, peticiones, @_workers, @_max_connections, @_drain_timeout_ms, @_tls, @_http2_prior_knowledge, @_compression)
 
   with_workers = (workers: int) -> ServerConfig
-    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests, workers, @_max_connections, @_drain_timeout_ms, @_tls, @_http2_prior_knowledge)
+    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests, workers, @_max_connections, @_drain_timeout_ms, @_tls, @_http2_prior_knowledge, @_compression)
 
   with_max_connections = (max_connections: int) -> ServerConfig
-    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests, @_workers, max_connections, @_drain_timeout_ms, @_tls, @_http2_prior_knowledge)
+    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests, @_workers, max_connections, @_drain_timeout_ms, @_tls, @_http2_prior_knowledge, @_compression)
 
   with_drain_timeout = (timeout_ms: int) -> ServerConfig
-    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests, @_workers, @_max_connections, timeout_ms, @_tls, @_http2_prior_knowledge)
+    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests, @_workers, @_max_connections, timeout_ms, @_tls, @_http2_prior_knowledge, @_compression)
 
   -- Activa TLS servidor. Un `none` mantiene el servidor en claro.
   with_tls = (opciones: ServerTlsOptions?) -> ServerConfig
-    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests, @_workers, @_max_connections, @_drain_timeout_ms, opciones, @_http2_prior_knowledge)
+    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests, @_workers, @_max_connections, @_drain_timeout_ms, opciones, @_http2_prior_knowledge, @_compression)
 
   -- Activa h2c de conocimiento previo en un listener en claro.
   with_http2_prior_knowledge = (activo: bool = true) -> ServerConfig
-    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests, @_workers, @_max_connections, @_drain_timeout_ms, @_tls, activo)
+    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests, @_workers, @_max_connections, @_drain_timeout_ms, @_tls, activo, @_compression)
+
+  -- Activa o desactiva la compresión de respuestas bufferizadas. `none`
+  -- mantiene el comportamiento de texto plano.
+  with_compression = (opciones: ServerCompressionOptions?) -> ServerConfig
+    ServerConfig(@_host, @_port, @_backlog, @_timeout_ms, @_max_header, @_max_body, @_keep_alive, @_idle_timeout_ms, @_max_requests, @_workers, @_max_connections, @_drain_timeout_ms, @_tls, @_http2_prior_knowledge, opciones)
 
 -- Configuración por defecto: 127.0.0.1:8080, backlog 128, 30 s de E/S,
 -- 64 KiB de cabeceras, 16 MiB de cuerpo, keep-alive HTTP/1.1, 60 s de idle,
 -- 100 peticiones por conexión, 4 workers, 1024 conexiones, 10 s de drenaje y
 -- sin TLS.
 server_config = -> ServerConfig
-  ServerConfig(SERVER_DEFAULT_HOST, SERVER_DEFAULT_PORT, SERVER_DEFAULT_BACKLOG, SERVER_DEFAULT_TIMEOUT_MS, size_t::from(SERVER_DEFAULT_MAX_HEADER), size_t::from(SERVER_DEFAULT_MAX_BODY), true, SERVER_DEFAULT_IDLE_TIMEOUT_MS, SERVER_DEFAULT_MAX_REQUESTS, SERVER_DEFAULT_WORKERS, SERVER_DEFAULT_MAX_CONNECTIONS, SERVER_DEFAULT_DRAIN_TIMEOUT_MS, none, false)
+  ServerConfig(SERVER_DEFAULT_HOST, SERVER_DEFAULT_PORT, SERVER_DEFAULT_BACKLOG, SERVER_DEFAULT_TIMEOUT_MS, size_t::from(SERVER_DEFAULT_MAX_HEADER), size_t::from(SERVER_DEFAULT_MAX_BODY), true, SERVER_DEFAULT_IDLE_TIMEOUT_MS, SERVER_DEFAULT_MAX_REQUESTS, SERVER_DEFAULT_WORKERS, SERVER_DEFAULT_MAX_CONNECTIONS, SERVER_DEFAULT_DRAIN_TIMEOUT_MS, none, false, none)
 
 validate_server_config = (config: ServerConfig) -> HttpError?
   if config.host_name().is_empty()
@@ -313,7 +325,11 @@ validate_server_config = (config: ServerConfig) -> HttpError?
   if config.http2_prior_knowledge() and config.tls().is_some()
     return HttpError(HttpErrorKind::InvalidRequest, "h2c de conocimiento previo no se combina con TLS; usa ALPN h2", "")
   if config.tls().is_some()
-    return validate_server_tls_options(config.tls().value())
+    fallo_tls = validate_server_tls_options(config.tls().value())
+    if fallo_tls.is_some()
+      return fallo_tls
+  if config.compression().is_some()
+    return validate_server_compression(config.compression().value())
   none
 
 rune ServerBindResult

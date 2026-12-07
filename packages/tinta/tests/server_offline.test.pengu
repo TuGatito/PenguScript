@@ -22,6 +22,12 @@ main = -> void
   test::equal<int>(config.workers(), 4)
   test::equal<int>(config.max_connections(), 1024)
   test::equal<int>(config.drain_timeout_ms(), 10000)
+  test::is_none(config.compression())
+  con_compresion = config.with_compression(tinta::server_compression())
+  test::is_some(con_compresion.compression())
+  test::is_none(tinta::validate_server_config(con_compresion))
+  test::is_some(tinta::validate_server_config(config.with_compression(tinta::server_compression().with_level(10))))
+  test::is_none(config.with_compression( none).compression())
 
   ajustada = config.with_host("0.0.0.0").with_port(0).with_backlog(8).with_timeout(100).with_max_header(size_t::from(128)).with_max_body(size_t::from(256)).with_keep_alive( true).with_idle_timeout(50).with_max_requests(3).with_workers(2).with_max_connections(16).with_drain_timeout(250)
   test::equal<string>(ajustada.host_name(), "0.0.0.0")

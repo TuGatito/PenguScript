@@ -1,0 +1,64 @@
+invoke "std/int"
+invoke "std/io"
+invoke "std/os"
+invoke "std/string"
+invoke "std/time"
+invoke "../src/cpp"
+
+-- Benchmark del servidor HTTP/1.1 con compresión de respuestas (F11.B.6d).
+--
+-- Uso:
+--   pengu run benchmarks/server_compression_bench.pengu -- [puerto] [peticiones]
+--   curl --compressed -H 'Accept-Encoding: br' http://127.0.0.1:<puerto>/grande
+--
+-- Mide el ciclo handler + compresión + escritura para un cuerpo repetitivo.
+-- No publica cifras universales: el resultado depende del cliente, la CPU y el
+-- nivel de compresión. El puerto 0 elige uno efímero y el proceso imprime
+-- `puerto=<n>`.
+
+texto_grande = -> string
+  mut texto = ""
+  mut i = 0
+  while i < 4096
+    texto += "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n"
+    i += 1
+  texto
+
+respuesta_grande = -> tinta::Response
+  base = tinta::response_new(200).value()
+  con_tipo = tinta::response_with_header(base, "Content-Type", "text/plain; charset=utf-8").value()
+  con_tipo.with_body(tinta::text_body(texto_grande()))
+
+atender = (pedido: tinta::Request) -> tinta::Response
+  respuesta_grande()
+
+main = -> void
+  argumentos = os::args()
+  mut puerto = 0
+  if argumentos.size() >= 2
+    puerto = argumentos[1].to_int().value_or(0)
+  mut peticiones = 100
+  if argumentos.size() >= 3
+    peticiones = argumentos[2].to_int().value_or(100)
+  if peticiones <= 0
+    peticiones = 1
+
+  opciones = tinta::server_compression().with_brotli( true).with_zstd( true)
+  config = tinta::server_config().with_port(puerto).with_compression(opciones)
+  mut servidor = tinta::server(config)
+  fallo = servidor.bind()
+  if fallo.is_some()
+    io::println("bind_error=#{fallo.value().kind().name()}")
+    io::flush()
+    return
+  io::println("puerto=#{servidor.local_port()}")
+  io::flush()
+  inicio = time::monotonic_millis()
+  error = servidor.serve_until(atender, peticiones)
+  fin = time::monotonic_millis()
+  if error.is_some()
+    io::println("serve_error=#{error.value().kind().name()}")
+  io::println("server-compression: #{servidor.served_requests()} peticiones en #{fin - inicio} ms")
+  cierre = servidor.shutdown(1000)
+  io::println("forzadas=#{cierre.forced()}")
+  io::flush()

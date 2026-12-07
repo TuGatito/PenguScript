@@ -33,6 +33,33 @@ const ZLIB_BROTLI = 3
 const ZLIB_ZSTD = 4
 const ZLIB_READ_CHUNK = 65536
 
+rune CompressedResult
+  _data: vector<uint8_t>
+  _error: HttpError?
+  _ok: bool
+
+  constructor(data: vector<uint8_t>, error: HttpError?, ok: bool)
+    @_data = data
+    @_error = error
+    @_ok = ok
+
+enchanting CompressedResult
+  is_ok = -> bool
+    @_ok
+
+  is_err = -> bool
+    not @_ok
+
+  value = -> vector<uint8_t>
+    if not @_ok
+      assert::fail("CompressedResult::value sobre un error")
+    @_data
+
+  error = -> HttpError
+    if @_ok
+      assert::fail("CompressedResult::error sobre un valor")
+    @_error.value()
+
 rune DecompressedResult
   _data: vector<uint8_t>
   _error: HttpError?
@@ -149,3 +176,52 @@ decompress_body = (codificacion: string, datos: vector<uint8_t>, limite: size_t)
   if cierre.ok == 0
     return DecompressedResult(vector<uint8_t>[], zlib_error(cierre.kind), false)
   DecompressedResult(salida, none, true)
+
+-- Comprime `datos` con `codificacion` ("gzip", "deflate", "br" o "zstd").
+-- `limite` acota el tamaño comprimido; `nivel` se acota en el shim por
+-- backend. Un fallo del codificador se devuelve como `HttpError` y nunca se
+-- entrega un búfer parcial.
+compress_body = (codificacion: string, datos: vector<uint8_t>, limite: size_t, nivel: int) -> CompressedResult
+  modo = zlib_encoding_mode(codificacion)
+  if modo == 0
+    return CompressedResult(vector<uint8_t>[], HttpError(HttpErrorKind::UnsupportedEncoding, "la codificación de contenido no está soportada", codificacion), false)
+  if #datos == 0
+    return CompressedResult(vector<uint8_t>[], none, true)
+
+  texto = encoding::bytes_text_raw(zlib_bytes_to_byte(datos))
+  comprimido = tinta_native::tinta_zlib_compress(modo, texto, #texto, nivel, limite)
+  if comprimido.ok == 0
+    return CompressedResult(vector<uint8_t>[], zlib_error(comprimido.kind), false)
+
+  total = int::try_from(comprimido.out_len).value_or(-1)
+  if total < 0
+    tinta_native::tinta_zlib_output_close(comprimido.handle)
+    return CompressedResult(vector<uint8_t>[], zlib_error(ZLIB_INVALID_ARGUMENT), false)
+
+  mut salida = vector<uint8_t>[]
+  mut offset = 0
+  while offset < total
+    mut cantidad = ZLIB_READ_CHUNK
+    if total - offset < cantidad
+      cantidad = total - offset
+    medido = tinta_native::tinta_zlib_output_measure(comprimido.handle, size_t::from(offset), size_t::from(cantidad))
+    if medido.ok == 0
+      tinta_native::tinta_zlib_output_close(comprimido.handle)
+      return CompressedResult(vector<uint8_t>[], zlib_error(medido.kind), false)
+    mut buffer = ffi::cstring("", medido.needed)
+    leido = tinta_native::tinta_zlib_output_read(comprimido.handle, size_t::from(offset), size_t::from(cantidad), mut ref(buffer), medido.needed)
+    if leido.ok == 0
+      tinta_native::tinta_zlib_output_close(comprimido.handle)
+      return CompressedResult(vector<uint8_t>[], zlib_error(leido.kind), false)
+    trozo = encoding::hex_to_bytes(buffer.text())
+    if trozo.is_none()
+      tinta_native::tinta_zlib_output_close(comprimido.handle)
+      return CompressedResult(vector<uint8_t>[], HttpError(HttpErrorKind::InvalidResponse, "el codificador de compresión devolvió bytes hexadecimales inválidos", ""), false)
+    for valor in zlib_byte_to_uint8(trozo.value())
+      salida.push(valor)
+    offset += cantidad
+
+  cierre = tinta_native::tinta_zlib_output_close(comprimido.handle)
+  if cierre.ok == 0
+    return CompressedResult(vector<uint8_t>[], zlib_error(cierre.kind), false)
+  CompressedResult(salida, none, true)

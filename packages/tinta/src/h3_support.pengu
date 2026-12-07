@@ -12,6 +12,7 @@ invoke "./tinta"
 invoke "./h3_types"
 invoke "./h3_native"
 invoke "./server_support"
+invoke "./server_compression"
 
 validate_h3_config = (config: H3ServerConfig) -> HttpError?
   if config.host_name().is_empty()
@@ -32,6 +33,10 @@ validate_h3_config = (config: H3ServerConfig) -> HttpError?
     return HttpError(HttpErrorKind::InvalidLimit, "max_header HTTP/3 no puede ser cero", "")
   if config.max_body_bytes() == size_t::from(0)
     return HttpError(HttpErrorKind::InvalidLimit, "max_body HTTP/3 no puede ser cero", "")
+  if config.compression().is_some()
+    fallo_compresion = validate_server_compression(config.compression().value())
+    if fallo_compresion.is_some()
+      return fallo_compresion
   tls = config.tls()
   if tls.is_none()
     return HttpError(HttpErrorKind::TlsUnsupported, "el servidor HTTP/3 exige TLS 1.3 con certificado y clave", "usa h3_tls(cert, key)")
@@ -124,12 +129,14 @@ h3_response_header_block = (respuesta: Response) -> string
     salida += "#{entrada.name()}: #{entrada.value()}\r\n"
   salida
 
-h3_send_response = (handle: int64_t, paso: H3Next, pedido: Request, respuesta: Response, timeout_ms: int) -> HttpError?
-  bloque = h3_response_header_block(respuesta)
-  cuerpo = body_as_bytes(respuesta.body()).value_or(vector<uint8_t>[])
+h3_send_response = (handle: int64_t, paso: H3Next, pedido: Request, respuesta: Response, timeout_ms: int, compression: ServerCompressionOptions? = none) -> HttpError?
+  comprimida = server_compress_response(compression, pedido.headers(), respuesta, pedido.method() == Method::Head)
+  servida = comprimida.response()
+  bloque = h3_response_header_block(servida)
+  cuerpo = body_as_bytes(servida.body()).value_or(vector<uint8_t>[])
   texto = encoding::bytes_text_raw(server_uint8_to_byte_vector(cuerpo))
-  envio = server_response_has_body(respuesta.status()) and pedido.method() != Method::Head
-  h3_respond_native(handle, paso.connection(), paso.stream_id(), respuesta.status(), bloque, texto, #texto, envio, timeout_ms)
+  envio = server_response_has_body(servida.status()) and pedido.method() != Method::Head
+  h3_respond_native(handle, paso.connection(), paso.stream_id(), servida.status(), bloque, texto, #texto, envio, timeout_ms)
 
 -- Respuesta mínima cuando el evento no se puede convertir en `Request`
 -- (por ejemplo, un target que el router no puede representar). No se deja al

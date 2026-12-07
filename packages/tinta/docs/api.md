@@ -96,6 +96,15 @@ convención.
 
 - main() -> void
 
+## `benchmarks/server_compression_bench.pengu`
+
+### Funciones
+
+- texto_grande() -> string
+- respuesta_grande() -> tinta::Response
+- atender(pedido: tinta::Request) -> tinta::Response
+- main() -> void
+
 ## `benchmarks/server_h2_bench.pengu`
 
 ### Funciones
@@ -277,6 +286,7 @@ Realm: `tinta_native`.
 - `rune tinta_zlib_status` — campos: `ok: int`, `kind: int`, `needed: size_t`
 - `rune tinta_zlib_decode_result` — campos: `ok: int`, `kind: int`, `handle: int64_t`, `out_len: size_t`
 - `rune tinta_zlib_read_result` — campos: `ok: int`, `kind: int`, `needed: size_t`, `written: size_t`
+- `rune tinta_zlib_compress_result` — campos: `ok: int`, `kind: int`, `handle: int64_t`, `out_len: size_t`
 
 ## `examples/client.pengu`
 
@@ -388,6 +398,15 @@ Realm: `tinta_native`.
 - cabeceras_repetidas() -> tinta::Response
 - eco(pedido: tinta::Request) -> tinta::Response
 - detalle_peticion(pedido: tinta::Request) -> string
+- atender(pedido: tinta::Request) -> tinta::Response
+- main() -> void
+
+## `examples/server_compression.pengu`
+
+### Funciones
+
+- texto_grande() -> string
+- respuesta_texto(texto: string) -> tinta::Response
 - atender(pedido: tinta::Request) -> tinta::Response
 - main() -> void
 
@@ -687,15 +706,30 @@ Realm: `tinta`.
 
 Realm: `tinta`.
 
+### Constantes y estado
+
+- const SERVER_COMPRESSION_DEFAULT_MIN
+- const SERVER_COMPRESSION_DEFAULT_MAX
+- const SERVER_COMPRESSION_DEFAULT_OUTPUT
+- const SERVER_COMPRESSION_DEFAULT_LEVEL
+
 ### Funciones
 
 - default_compression_options() -> CompressionOptions
 - compression_none() -> CompressionOptions
 - compression_from_bool(activa: bool) -> CompressionOptions
+- server_compression() -> ServerCompressionOptions
+- validate_server_compression(opciones: ServerCompressionOptions) -> HttpError?
+- server_parse_qvalue(texto: string) -> int
+- server_encoding_quality(valores: vector<string>, codificacion: string) -> int
+- server_choose_encoding(valores: vector<string>, opciones: ServerCompressionOptions) -> Compression
+- server_vary_accept_encoding(cabeceras: Headers) -> Headers
+- server_response_is_encoded(cabeceras: Headers) -> bool
 
 ### Runes
 
 - `rune CompressionOptions` — campos: `_gzip: bool`, `_deflate: bool`, `_brotli: bool`, `_zstd: bool`; constructor `CompressionOptions(gzip: bool = true, deflate: bool = true, brotli: bool = false, zstd: bool = false)`
+- `rune ServerCompressionOptions` — campos: `_options: CompressionOptions`, `_min_size: size_t`, `_max_size: size_t`, `_max_output: size_t`, `_level: int`; constructor `ServerCompressionOptions(options: CompressionOptions = …, min_size: size_t = …, max_size: size_t = …, max_output: size_t = …, level: int = 6)`
 
 ### Omens
 
@@ -705,6 +739,7 @@ Realm: `tinta`.
 
 - `enchanting Compression` — `name() -> string`, `is_required() -> bool`, `is_optional() -> bool`
 - `enchanting CompressionOptions` — `is_enabled() -> bool`, `gzip_enabled() -> bool`, `deflate_enabled() -> bool`, `brotli_enabled() -> bool`, `zstd_enabled() -> bool`, `has(codificacion: Compression) -> bool`, `allows(codificacion: string) -> bool`, `with_coding(codificacion: Compression) -> CompressionOptions`, `without_coding(codificacion: Compression) -> CompressionOptions`, `with_gzip(activa: bool) -> CompressionOptions`, `with_deflate(activa: bool) -> CompressionOptions`, `with_brotli(activa: bool) -> CompressionOptions`, `with_zstd(activa: bool) -> CompressionOptions`, `accept_encoding() -> string`
+- `enchanting ServerCompressionOptions` — `options() -> CompressionOptions`, `min_size() -> size_t`, `max_size() -> size_t`, `max_output() -> size_t`, `level() -> int`, `is_enabled() -> bool`, `gzip_enabled() -> bool`, `deflate_enabled() -> bool`, `brotli_enabled() -> bool`, `zstd_enabled() -> bool`, `with_options(options: CompressionOptions) -> ServerCompressionOptions`, `with_min_size(bytes: size_t) -> ServerCompressionOptions`, `with_max_size(bytes: size_t) -> ServerCompressionOptions`, `with_max_output(bytes: size_t) -> ServerCompressionOptions`, `with_level(nivel: int) -> ServerCompressionOptions`, `with_gzip(activa: bool) -> ServerCompressionOptions`, `with_deflate(activa: bool) -> ServerCompressionOptions`, `with_brotli(activa: bool) -> ServerCompressionOptions`, `with_zstd(activa: bool) -> ServerCompressionOptions`
 
 ## `src/cookie_support.pengu`
 
@@ -987,7 +1022,7 @@ Realm: `tinta`.
 - h3_request_from_event(handle: int64_t, paso: H3Next) -> Request?
 - h3_read_request(handle: int64_t, paso: H3Next) -> Request?
 - h3_response_header_block(respuesta: Response) -> string
-- h3_send_response(handle: int64_t, paso: H3Next, pedido: Request, respuesta: Response, timeout_ms: int) -> HttpError?
+- h3_send_response(handle: int64_t, paso: H3Next, pedido: Request, respuesta: Response, timeout_ms: int, compression: ServerCompressionOptions? = …) -> HttpError?
 - h3_reject_request(handle: int64_t, paso: H3Next, status: int, timeout_ms: int) -> HttpError?
 
 ## `src/h3_types.pengu`
@@ -1005,11 +1040,11 @@ Realm: `tinta`.
 
 ### Runes
 
-- `rune H3ServerConfig` — campos: `_host: string`, `_port: int`, `_tls: ServerTlsOptions?`, `_timeout_ms: int`, `_idle_timeout_ms: int`, `_max_header: size_t`, `_max_body: size_t`, `_max_streams: int`, `_handshake_timeout_ms: int`, `_drain_timeout_ms: int`; constructor `H3ServerConfig(servidor: string = "127.0.0.1", port: int = 4433, tls: ServerTlsOptions? = …, timeout_ms: int = 30000, idle_timeout_ms: int = 60000, max_header: size_t = …, max_body: size_t = …, max_streams: int = 100, handshake_timeout_ms: int = 10000, drain_timeout_ms: int = 10000)`
+- `rune H3ServerConfig` — campos: `_host: string`, `_port: int`, `_tls: ServerTlsOptions?`, `_timeout_ms: int`, `_idle_timeout_ms: int`, `_max_header: size_t`, `_max_body: size_t`, `_max_streams: int`, `_handshake_timeout_ms: int`, `_drain_timeout_ms: int`, `_compression: ServerCompressionOptions?`; constructor `H3ServerConfig(servidor: string = "127.0.0.1", port: int = 4433, tls: ServerTlsOptions? = …, timeout_ms: int = 30000, idle_timeout_ms: int = 60000, max_header: size_t = …, max_body: size_t = …, max_streams: int = 100, handshake_timeout_ms: int = 10000, drain_timeout_ms: int = 10000, compression: ServerCompressionOptions? = …)`
 
 ### Métodos (enchantings)
 
-- `enchanting H3ServerConfig` — `host_name() -> string`, `port() -> int`, `tls() -> ServerTlsOptions?`, `timeout_ms() -> int`, `idle_timeout_ms() -> int`, `max_header_bytes() -> size_t`, `max_body_bytes() -> size_t`, `max_streams() -> int`, `handshake_timeout_ms() -> int`, `drain_timeout_ms() -> int`, `with_host(servidor: string) -> H3ServerConfig`, `with_port(port: int) -> H3ServerConfig`, `with_tls(tls: ServerTlsOptions) -> H3ServerConfig`, `with_timeout(timeout_ms: int) -> H3ServerConfig`, `with_idle_timeout(timeout_ms: int) -> H3ServerConfig`, `with_limits(max_header: size_t, max_body: size_t) -> H3ServerConfig`, `with_max_streams(max_streams: int) -> H3ServerConfig`, `with_handshake_timeout(timeout_ms: int) -> H3ServerConfig`, `with_drain_timeout(timeout_ms: int) -> H3ServerConfig`
+- `enchanting H3ServerConfig` — `host_name() -> string`, `port() -> int`, `tls() -> ServerTlsOptions?`, `timeout_ms() -> int`, `idle_timeout_ms() -> int`, `max_header_bytes() -> size_t`, `max_body_bytes() -> size_t`, `max_streams() -> int`, `handshake_timeout_ms() -> int`, `drain_timeout_ms() -> int`, `compression() -> ServerCompressionOptions?`, `with_host(servidor: string) -> H3ServerConfig`, `with_port(port: int) -> H3ServerConfig`, `with_tls(tls: ServerTlsOptions) -> H3ServerConfig`, `with_timeout(timeout_ms: int) -> H3ServerConfig`, `with_idle_timeout(timeout_ms: int) -> H3ServerConfig`, `with_limits(max_header: size_t, max_body: size_t) -> H3ServerConfig`, `with_max_streams(max_streams: int) -> H3ServerConfig`, `with_handshake_timeout(timeout_ms: int) -> H3ServerConfig`, `with_drain_timeout(timeout_ms: int) -> H3ServerConfig`, `with_compression(opciones: ServerCompressionOptions?) -> H3ServerConfig`
 
 ## `src/headers.pengu`
 
@@ -1403,11 +1438,28 @@ Realm: `tinta`.
 
 ### Runes
 
-- `rune Server` — campos: `_config: ServerConfig`, `_handle: int64_t`, `_local_port: int`, `_connection: int64_t`, `_pending_head: bool`, `_buffered: vector<uint8_t>`, `_request_version: string`, `_request_keep_alive: bool`, `_request_count: int`, `_error: HttpError?`, `_closed: bool`, `_serving: bool`, `_served: int`, `_forced: int`, `_last_shutdown: ServerShutdownResult?`; constructor `Server(config: ServerConfig, handle: int64_t, local_port: int, connection: int64_t, pending_head: bool, buffered: vector<uint8_t>, request_version: string, request_keep_alive: bool, request_count: int, error: HttpError?, closed: bool, serving: bool = false, served: int = 0, forced: int = 0, last_shutdown: ServerShutdownResult? = …)`
+- `rune Server` — campos: `_config: ServerConfig`, `_handle: int64_t`, `_local_port: int`, `_connection: int64_t`, `_pending_head: bool`, `_buffered: vector<uint8_t>`, `_request_version: string`, `_request_keep_alive: bool`, `_request_count: int`, `_error: HttpError?`, `_closed: bool`, `_serving: bool`, `_served: int`, `_forced: int`, `_last_shutdown: ServerShutdownResult?`, `_request_headers: Headers`; constructor `Server(config: ServerConfig, handle: int64_t, local_port: int, connection: int64_t, pending_head: bool, buffered: vector<uint8_t>, request_version: string, request_keep_alive: bool, request_count: int, error: HttpError?, closed: bool, serving: bool = false, served: int = 0, forced: int = 0, last_shutdown: ServerShutdownResult? = …, request_headers: Headers = …)`
 
 ### Métodos (enchantings)
 
 - `enchanting Server` — `config() -> ServerConfig`, `is_bound() -> bool`, `is_tls() -> bool`, `is_closed() -> bool`, `local_port() -> int`, `last_error() -> HttpError?`, `has_connection() -> bool`, `requests_on_connection() -> int`, `is_running() -> bool`, `served_requests() -> int`, `forced_connections() -> int`, `last_shutdown() -> ServerShutdownResult?`, `local_addr() -> string`, `active_connections() -> size_t`, `mut bind() -> HttpError?`, `mut record_request(pedido: Request, sobrante: vector<uint8_t>) -> ServerAcceptResult`, `mut accept_request(timeout_ms: int) -> ServerAcceptResult`, `mut accept_existing(timeout_ms: int) -> ServerAcceptResult`, `mut accept_new(timeout_ms: int) -> ServerAcceptResult`, `mut send_response(respuesta: Response) -> HttpError?`, `mut accept_websocket(pedido: Request, opciones: WebSocketOptions = …) -> WebSocketResult`, `mut close_connection() -> HttpError?`, `mut serve_until(accion: function<(Request) -> Response>, max_requests: int) -> HttpError?`, `mut serve(accion: function<(Request) -> Response>) -> HttpError?`, `mut serve_stream_until(accion: function<(Request, ResponseWriter) -> ResponseWriter>, max_requests: int) -> HttpError?`, `mut serve_stream(accion: function<(Request, ResponseWriter) -> ResponseWriter>) -> HttpError?`, `mut shutdown(drain_timeout_ms: int) -> ServerShutdownResult`, `mut close() -> void`
+
+## `src/server_compression.pengu`
+
+Realm: `tinta`.
+
+### Funciones
+
+- server_compression_has_body(status: int) -> bool
+- server_compress_response(opciones: ServerCompressionOptions?, request_headers: Headers, respuesta: Response, head_request: bool) -> ServerCompressedResponse
+
+### Runes
+
+- `rune ServerCompressedResponse` — campos: `_response: Response?`, `_applied: bool`, `_coding: string`, `_error: HttpError?`; constructor `ServerCompressedResponse(response: Response?, applied: bool, coding: string, error: HttpError?)`
+
+### Métodos (enchantings)
+
+- `enchanting ServerCompressedResponse` — `response() -> Response`, `applied() -> bool`, `coding() -> string`, `error() -> HttpError?`
 
 ## `src/server_h2.pengu`
 
@@ -1458,7 +1510,7 @@ Realm: `tinta`.
 - server_h2_decode_envelope(texto: string) -> ServerH2Envelope?
 - server_h2_request_from_envelope(sobre: ServerH2Envelope) -> Request?
 - server_h2_header_block(cabeceras: Headers) -> string
-- server_h2_respond(session: int64_t, stream_id: int32_t, metodo: Method, respuesta: Response, goaway: bool, timeout_ms: int) -> HttpError?
+- server_h2_respond(session: int64_t, stream_id: int32_t, metodo: Method, request_headers: Headers, respuesta: Response, goaway: bool, timeout_ms: int, compression: ServerCompressionOptions? = …) -> HttpError?
 - server_h2_goaway(session: int64_t, timeout_ms: int) -> HttpError?
 - server_h2_begin(session: int64_t, stream_id: int32_t, status: int, cabeceras: Headers, declared: int, send_body: bool, timeout_ms: int) -> HttpError?
 - server_h2_write(session: int64_t, stream_id: int32_t, datos: vector<uint8_t>, timeout_ms: int) -> HttpError?
@@ -1524,7 +1576,7 @@ Realm: `tinta`.
 - server_h2_worker_step(config: ServerConfig, listener: int64_t, connection: int64_t, request_queue: int64_t, timeout_ms: int) -> void
 - server_worker_loop(config: ServerConfig, listener: int64_t, connection_queue: int64_t, request_queue: int64_t) -> void
 - server_request_keep_alive(config: ServerConfig, pedido: Request, peticiones: int) -> bool
-- server_write_response(handle: int64_t, config: ServerConfig, version: string, pending_head: bool, keep_alive: bool, respuesta: Response) -> HttpError?
+- server_write_response(handle: int64_t, config: ServerConfig, version: string, pending_head: bool, keep_alive: bool, request_headers: Headers, respuesta: Response) -> HttpError?
 - server_counter_bump(mut contadores: vector<ServerConnectionCount>, handle: int64_t) -> int
 
 ### Runes
@@ -1698,7 +1750,7 @@ Realm: `tinta`.
 ### Runes
 
 - `rune ServerTlsOptions` — campos: `_certificate_pem: string`, `_private_key_pem: string`, `_client_ca_pem: string`, `_alpn: string`, `_min_version: TlsVersion`, `_max_version: TlsVersion`, `_handshake_timeout_ms: int`; constructor `ServerTlsOptions(certificate_pem: string, private_key_pem: string, client_ca_pem: string = "", alpn: string = "http/1.1", min_version: TlsVersion = …, max_version: TlsVersion = …, handshake_timeout_ms: int = 10000)`
-- `rune ServerConfig` — campos: `_host: string`, `_port: int`, `_backlog: int`, `_timeout_ms: int`, `_max_header: size_t`, `_max_body: size_t`, `_keep_alive: bool`, `_idle_timeout_ms: int`, `_max_requests: int`, `_workers: int`, `_max_connections: int`, `_drain_timeout_ms: int`, `_tls: ServerTlsOptions?`, `_http2_prior_knowledge: bool`; constructor `ServerConfig(servidor: string = "127.0.0.1", port: int = 8080, backlog: int = 128, timeout_ms: int = 30000, max_header: size_t = …, max_body: size_t = …, keep_alive: bool = true, idle_timeout_ms: int = 60000, max_requests: int = 100, workers: int = 4, max_connections: int = 1024, drain_timeout_ms: int = 10000, tls: ServerTlsOptions? = …, http2_prior_knowledge: bool = false)`
+- `rune ServerConfig` — campos: `_host: string`, `_port: int`, `_backlog: int`, `_timeout_ms: int`, `_max_header: size_t`, `_max_body: size_t`, `_keep_alive: bool`, `_idle_timeout_ms: int`, `_max_requests: int`, `_workers: int`, `_max_connections: int`, `_drain_timeout_ms: int`, `_tls: ServerTlsOptions?`, `_http2_prior_knowledge: bool`, `_compression: ServerCompressionOptions?`; constructor `ServerConfig(servidor: string = "127.0.0.1", port: int = 8080, backlog: int = 128, timeout_ms: int = 30000, max_header: size_t = …, max_body: size_t = …, keep_alive: bool = true, idle_timeout_ms: int = 60000, max_requests: int = 100, workers: int = 4, max_connections: int = 1024, drain_timeout_ms: int = 10000, tls: ServerTlsOptions? = …, http2_prior_knowledge: bool = false, compression: ServerCompressionOptions? = …)`
 - `rune ServerBindResult` — campos: `_handle: int64_t`, `_port: int`, `_error: HttpError?`, `_ok: bool`; constructor `ServerBindResult(handle: int64_t, port: int, error: HttpError?, ok: bool)`
 - `rune ServerConnectionResult` — campos: `_handle: int64_t`, `_error: HttpError?`, `_timed_out: bool`, `_ok: bool`; constructor `ServerConnectionResult(handle: int64_t, error: HttpError?, timed_out: bool, ok: bool)`
 - `rune ServerTlsHandshakeResult` — campos: `_error: HttpError?`, `_protocol: int`, `_ok: bool`; constructor `ServerTlsHandshakeResult(error: HttpError?, protocol: int, ok: bool)`
@@ -1719,7 +1771,7 @@ Realm: `tinta`.
 
 - `enchanting TlsVersion` — `name() -> string`, `code() -> int`
 - `enchanting ServerTlsOptions` — `certificate_pem() -> string`, `private_key_pem() -> string`, `client_ca_pem() -> string`, `alpn() -> string`, `min_version() -> TlsVersion`, `max_version() -> TlsVersion`, `handshake_timeout_ms() -> int`, `with_client_ca(pem: string) -> ServerTlsOptions`, `with_alpn(protocolos: string) -> ServerTlsOptions`, `with_min_version(version: TlsVersion) -> ServerTlsOptions`, `with_max_version(version: TlsVersion) -> ServerTlsOptions`, `with_handshake_timeout(timeout_ms: int) -> ServerTlsOptions`
-- `enchanting ServerConfig` — `host_name() -> string`, `port() -> int`, `backlog() -> int`, `timeout_ms() -> int`, `max_header_bytes() -> size_t`, `max_body_bytes() -> size_t`, `keep_alive() -> bool`, `idle_timeout_ms() -> int`, `max_requests() -> int`, `workers() -> int`, `max_connections() -> int`, `drain_timeout_ms() -> int`, `tls() -> ServerTlsOptions?`, `http2_prior_knowledge() -> bool`, `with_host(servidor: string) -> ServerConfig`, `with_port(port: int) -> ServerConfig`, `with_backlog(backlog: int) -> ServerConfig`, `with_timeout(timeout_ms: int) -> ServerConfig`, `with_max_header(bytes: size_t) -> ServerConfig`, `with_max_body(bytes: size_t) -> ServerConfig`, `with_keep_alive(activo: bool) -> ServerConfig`, `with_idle_timeout(timeout_ms: int) -> ServerConfig`, `with_max_requests(peticiones: int) -> ServerConfig`, `with_workers(workers: int) -> ServerConfig`, `with_max_connections(max_connections: int) -> ServerConfig`, `with_drain_timeout(timeout_ms: int) -> ServerConfig`, `with_tls(opciones: ServerTlsOptions?) -> ServerConfig`, `with_http2_prior_knowledge(activo: bool = true) -> ServerConfig`
+- `enchanting ServerConfig` — `host_name() -> string`, `port() -> int`, `backlog() -> int`, `timeout_ms() -> int`, `max_header_bytes() -> size_t`, `max_body_bytes() -> size_t`, `keep_alive() -> bool`, `idle_timeout_ms() -> int`, `max_requests() -> int`, `workers() -> int`, `max_connections() -> int`, `drain_timeout_ms() -> int`, `tls() -> ServerTlsOptions?`, `http2_prior_knowledge() -> bool`, `compression() -> ServerCompressionOptions?`, `with_host(servidor: string) -> ServerConfig`, `with_port(port: int) -> ServerConfig`, `with_backlog(backlog: int) -> ServerConfig`, `with_timeout(timeout_ms: int) -> ServerConfig`, `with_max_header(bytes: size_t) -> ServerConfig`, `with_max_body(bytes: size_t) -> ServerConfig`, `with_keep_alive(activo: bool) -> ServerConfig`, `with_idle_timeout(timeout_ms: int) -> ServerConfig`, `with_max_requests(peticiones: int) -> ServerConfig`, `with_workers(workers: int) -> ServerConfig`, `with_max_connections(max_connections: int) -> ServerConfig`, `with_drain_timeout(timeout_ms: int) -> ServerConfig`, `with_tls(opciones: ServerTlsOptions?) -> ServerConfig`, `with_http2_prior_knowledge(activo: bool = true) -> ServerConfig`, `with_compression(opciones: ServerCompressionOptions?) -> ServerConfig`
 - `enchanting ServerBindResult` — `is_ok() -> bool`, `is_err() -> bool`, `handle() -> int64_t`, `local_port() -> int`, `error() -> HttpError`
 - `enchanting ServerConnectionResult` — `is_ok() -> bool`, `is_err() -> bool`, `is_timed_out() -> bool`, `handle() -> int64_t`, `error() -> HttpError`
 - `enchanting ServerTlsHandshakeResult` — `is_ok() -> bool`, `is_err() -> bool`, `protocol() -> int`, `protocol_name() -> string`, `error() -> HttpError`
@@ -2166,13 +2218,16 @@ Realm: `tinta`.
 - zlib_bytes_to_byte(datos: vector<uint8_t>) -> vector<byte>
 - zlib_byte_to_uint8(datos: vector<byte>) -> vector<uint8_t>
 - decompress_body(codificacion: string, datos: vector<uint8_t>, limite: size_t) -> DecompressedResult
+- compress_body(codificacion: string, datos: vector<uint8_t>, limite: size_t, nivel: int) -> CompressedResult
 
 ### Runes
 
+- `rune CompressedResult` — campos: `_data: vector<uint8_t>`, `_error: HttpError?`, `_ok: bool`; constructor `CompressedResult(data: vector<uint8_t>, error: HttpError?, ok: bool)`
 - `rune DecompressedResult` — campos: `_data: vector<uint8_t>`, `_error: HttpError?`, `_ok: bool`; constructor `DecompressedResult(data: vector<uint8_t>, error: HttpError?, ok: bool)`
 
 ### Métodos (enchantings)
 
+- `enchanting CompressedResult` — `is_ok() -> bool`, `is_err() -> bool`, `value() -> vector<uint8_t>`, `error() -> HttpError`
 - `enchanting DecompressedResult` — `is_ok() -> bool`, `is_err() -> bool`, `value() -> vector<uint8_t>`, `error() -> HttpError`
 
 ## `tests/client_request_h2_integration.pengu`
@@ -2208,6 +2263,45 @@ Realm: `tinta`.
 - sumario(form: tinta::MultipartForm) -> string
 - respuesta_texto(estado: int, texto: string) -> tinta::Response
 - atender(pedido: tinta::Request) -> tinta::Response
+- main() -> void
+
+## `tests/fixtures/serve_compression.pengu`
+
+### Funciones
+
+- texto_grande() -> string
+- respuesta_texto(texto: string) -> tinta::Response
+- respuesta_grande() -> tinta::Response
+- atender(pedido: tinta::Request) -> tinta::Response
+- main() -> void
+
+## `tests/fixtures/serve_compression_h2.pengu`
+
+### Funciones
+
+- texto_grande() -> string
+- respuesta_texto(texto: string) -> tinta::Response
+- respuesta_grande() -> tinta::Response
+- atender(pedido: tinta::Request) -> tinta::Response
+- main() -> void
+
+## `tests/fixtures/serve_compression_h3.pengu`
+
+### Funciones
+
+- leer_pem(ruta: string) -> string
+- texto_grande() -> string
+- respuesta_texto(texto: string) -> tinta::Response
+- respuesta_grande() -> tinta::Response
+- atender(pedido: tinta::Request) -> tinta::Response
+- main() -> void
+
+## `tests/fixtures/serve_compression_stream.pengu`
+
+### Funciones
+
+- bloque() -> vector<uint8_t>
+- atender(pedido: tinta::Request, escritor: tinta::ResponseWriter) -> tinta::ResponseWriter
 - main() -> void
 
 ## `tests/fixtures/serve_h2.pengu`

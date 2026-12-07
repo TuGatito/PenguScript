@@ -24,6 +24,7 @@ invoke "./tinta"
 invoke "./server_types"
 invoke "./server_native"
 invoke "./server_support"
+invoke "./server_compression"
 invoke "./server_h2"
 
 -- Códigos estables para transportar un `HttpErrorKind` por la cola nativa.
@@ -162,7 +163,7 @@ server_h2_worker_step = (config: ServerConfig, listener: int64_t, connection: in
       continue
     pedido = server_h2_read_request(session, paso.stream_id(), paso)
     if pedido.is_none()
-      fallo_lectura = server_h2_respond(session, paso.stream_id(), Method::Get, server_error_response(HttpError(HttpErrorKind::InvalidRequest, "la petición HTTP/2 no se pudo leer", "")), true, 1000)
+      fallo_lectura = server_h2_respond(session, paso.stream_id(), Method::Get, headers_new(), server_error_response(HttpError(HttpErrorKind::InvalidRequest, "la petición HTTP/2 no se pudo leer", "")), true, 1000, none)
       sin_uso_cierre = close_server_stream(connection)
       return
     fallo_cola = server_queue_push_text(request_queue, SERVER_MESSAGE_REQUEST, connection, 0, SERVER_FLAG_H2_REQUEST, server_h2_envelope(pedido.value()), 1000)
@@ -245,26 +246,28 @@ server_request_keep_alive = (config: ServerConfig, pedido: Request, peticiones: 
 
 -- Serializa y escribe una respuesta en un handle concreto. Es la misma
 -- semántica que `Server::send_response`, extraída para el despachador.
-server_write_response = (handle: int64_t, config: ServerConfig, version: string, pending_head: bool, keep_alive: bool, respuesta: Response) -> HttpError?
-  modo = server_transfer_mode(respuesta.headers())
+server_write_response = (handle: int64_t, config: ServerConfig, version: string, pending_head: bool, keep_alive: bool, request_headers: Headers, respuesta: Response) -> HttpError?
+  comprimida = server_compress_response(config.compression(), request_headers, respuesta, pending_head)
+  servida = comprimida.response()
+  modo = server_transfer_mode(servida.headers())
   if modo == "invalid"
     return HttpError(HttpErrorKind::InvalidResponse, "Transfer-Encoding no soportado en una respuesta", "solo se admite chunked o identity")
-  mut chunked = modo == "chunked" and server_response_has_body(respuesta.status())
+  mut chunked = modo == "chunked" and server_response_has_body(servida.status())
   if chunked and version == "HTTP/1.0"
     chunked = false
   timeout = config.timeout_ms()
-  cabeza = server_response_head(respuesta, version, keep_alive, chunked)
+  cabeza = server_response_head(servida, version, keep_alive, chunked)
   escrito = write_server_text(handle, cabeza, timeout)
   if escrito.is_err()
     return escrito.error()
-  if server_response_has_body(respuesta.status()) and not pending_head
+  if server_response_has_body(servida.status()) and not pending_head
     if chunked
-      datos = server_chunked_body(respuesta.body())
+      datos = server_chunked_body(servida.body())
       cuerpo = write_server_all(handle, datos, timeout)
       if cuerpo.is_err()
         return cuerpo.error()
     else
-      datos = body_as_bytes(respuesta.body()).value_or(vector<uint8_t>[])
+      datos = body_as_bytes(servida.body()).value_or(vector<uint8_t>[])
       if #datos > 0
         cuerpo = write_server_all(handle, datos, timeout)
         if cuerpo.is_err()

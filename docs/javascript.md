@@ -355,6 +355,16 @@ JavaScript no decodifica esos cuerpos, no finge soporte y no cambia
 error estable es `unsupported_encoding` cuando el transporte no acepta la
 codificación; no se añade un decodificador JavaScript de Brotli/Zstd.
 
+**F11.B.6d** añade `ServerCompressionOptions`, `server_compression()` y
+`validate_server_compression()` al núcleo portable, pero la compresión real de
+respuestas y su negociación `Accept-Encoding` viven en la capa C++ y en el shim
+zlib/Brotli/Zstandard. No hay servidor JavaScript, ni `ServerConfig` con
+compresión efectiva, ni codificador JS de `gzip`/`deflate`/`br`/`zstd` en
+`tinta`. Un programa que pida `invoke "tinta/cpp"` con `--target js` sigue
+respondiendo `E0812` antes del codegen; la alternativa es la compresión del
+host o del proxy, fuera del contrato de `tinta`. La divergencia es explícita:
+el servidor comprime solo respuestas bufferizadas y solo en C++.
+
 **F11.B.5a** añade WebSocket RFC 6455 solo a la capa C++: `WebSocket`,
 `WebSocketOptions`, `WebSocketMessage`, `WebSocketReceiveResult`,
 `websocket_connect`, `websocket_server_accept` y

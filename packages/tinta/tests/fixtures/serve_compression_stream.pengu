@@ -1,0 +1,51 @@
+invoke "std/int"
+invoke "std/io"
+invoke "std/os"
+invoke "std/string"
+invoke "std/vector"
+invoke "../../src/cpp"
+
+-- Fixture de respuesta en vivo con compresión de servidor activada
+-- (F11.B.6d). Demuestra que `ResponseWriter` no comprime: el cuerpo se envía
+-- tal cual, sin `Content-Encoding`, porque el corte solo cubre respuestas
+-- bufferizadas.
+--
+-- Uso: serve_compression_stream <max_requests>
+
+bloque = -> vector<uint8_t>
+  mut datos = vector<uint8_t>[]
+  mut i = 0
+  while i < 16384
+    datos.push(uint8_t::try_from(65 + (i % 26)).value_or(65))
+    i += 1
+  datos
+
+atender = (pedido: tinta::Request, escritor: tinta::ResponseWriter) -> tinta::ResponseWriter
+  mut salida = escritor
+  ignorado_tipo = salida.set_header("Content-Type", "text/plain; charset=utf-8")
+  ignorado_largo = salida.declare_length(16384)
+  ignorado_cuerpo = salida.write(bloque())
+  ignorado_fin = salida.finish()
+  salida
+
+main = -> void
+  argumentos = os::args()
+  mut limite = 0
+  if argumentos.size() >= 2
+    limite = argumentos[1].to_int().value_or(0)
+  opciones = tinta::server_compression().with_min_size(size_t::from(1)).with_brotli( true).with_zstd( true)
+  config = tinta::server_config().with_port(0).with_workers(2).with_drain_timeout(300).with_max_requests(1000).with_compression(opciones)
+  mut servidor = tinta::server(config)
+  fallo = servidor.bind()
+  if fallo.is_some()
+    io::println("bind_error=#{fallo.value().kind().name()}")
+    io::flush()
+    return
+  io::println("puerto=#{servidor.local_port()}")
+  io::flush()
+  error = servidor.serve_stream_until(atender, limite)
+  if error.is_some()
+    io::println("serve_error=#{error.value().kind().name()}")
+  cierre = servidor.shutdown(1000)
+  io::println("atendidas=#{servidor.served_requests()} forzadas=#{cierre.forced()}")
+  io::flush()

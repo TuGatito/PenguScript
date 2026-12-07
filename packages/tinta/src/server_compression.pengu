@@ -1,0 +1,120 @@
+realm tinta
+
+-- Compresión de respuestas bufferizadas del servidor (F11.B.6d).
+--
+-- Solo se comprimen `Response` completas. El `ResponseWriter` en vivo no pasa
+-- por aquí: comprimir por bloques exigiría un codificador incremental con
+-- framing y backpressure propios, y este corte no lo promete. La política es
+-- opt-in en `ServerConfig`/`H3ServerConfig`; sin ella no se toca ninguna
+-- respuesta.
+--
+-- Reglas:
+--   * `Accept-Encoding` se negocia por qvalue, con desempate estable
+--     `br` > `zstd` > `gzip` > `deflate`. Sin cabecera, vacía o sin ninguna
+--     codificación aceptada se sirve `identity`.
+--   * Nunca se comprime HEAD, 1xx, 204, 304, 206, un cuerpo vacío ni una
+--     respuesta que ya trae `Content-Encoding` distinto de `identity`.
+--   * Los cuerpos menores que `min_size` o mayores que `max_size` se sirven
+--     sin comprimir; el búfer comprimido está acotado por `max_output`.
+--   * Si el codificador falla o el resultado no reduce el tamaño, se sirve el
+--     cuerpo original. Un fallo de compresión no tumba la conexión.
+--   * `Vary: Accept-Encoding` se añade a las respuestas elegibles, incluso si
+--     el cuerpo finalmente no se comprime por umbral o tamaño.
+--   * `Content-Length` se fija al tamaño comprimido porque el cuerpo está
+--     completo en memoria; `Transfer-Encoding` se elimina y HTTP/1.1 no
+--     reutiliza chunked para una respuesta comprimida.
+
+invoke "std/assert"
+invoke "std/int"
+invoke "std/string"
+invoke "std/vector"
+invoke "./tinta"
+invoke "./body"
+invoke "./message"
+invoke "./headers"
+invoke "./compression"
+invoke "./zlib_native"
+
+rune ServerCompressedResponse
+  _response: Response?
+  _applied: bool
+  _coding: string
+  _error: HttpError?
+
+  constructor(response: Response?, applied: bool, coding: string, error: HttpError?)
+    @_response = response
+    @_applied = applied
+    @_coding = coding
+    @_error = error
+
+enchanting ServerCompressedResponse
+  response = -> Response
+    if @_response.is_none()
+      assert::fail("ServerCompressedResponse::response sin respuesta")
+    @_response.value()
+
+  applied = -> bool
+    @_applied
+
+  coding = -> string
+    @_coding
+
+  error = -> HttpError?
+    @_error
+
+server_compression_has_body = (status: int) -> bool
+  if status < 200
+    return false
+  if status == 204 or status == 304 or status == 206
+    return false
+  true
+
+-- Aplica la política de compresión a una respuesta completa. El resultado
+-- conserva trailers y el resto de cabeceras. `head_request` evita comprimir
+-- una respuesta HEAD; el `Content-Length` de HEAD sigue siendo el de la
+-- representación sin comprimir que el handler construyó.
+server_compress_response = (opciones: ServerCompressionOptions?, request_headers: Headers, respuesta: Response, head_request: bool) -> ServerCompressedResponse
+  if opciones.is_none()
+    return ServerCompressedResponse(respuesta, false, "", none)
+  config = opciones.value()
+  if not config.is_enabled()
+    return ServerCompressedResponse(respuesta, false, "", none)
+  if head_request or not server_compression_has_body(respuesta.status())
+    return ServerCompressedResponse(respuesta, false, "", none)
+  if server_response_is_encoded(respuesta.headers())
+    return ServerCompressedResponse(respuesta, false, "", none)
+  datos = body_as_bytes(respuesta.body()).value_or(vector<uint8_t>[])
+  if #datos == 0
+    return ServerCompressedResponse(respuesta, false, "", none)
+
+  con_vary = respuesta.with_headers(server_vary_accept_encoding(respuesta.headers()))
+  tamano = int::try_from(#datos).value_or(-1)
+  if tamano < 0 or tamano < int::try_from(config.min_size()).value_or(0) or tamano > int::try_from(config.max_size()).value_or(0)
+    return ServerCompressedResponse(con_vary, false, "", none)
+
+  valores = request_headers.get_all("accept-encoding")
+  if #valores == 0
+    return ServerCompressedResponse(con_vary, false, "", none)
+  elegida = server_choose_encoding(valores, config)
+  if elegida == Compression::Identity
+    return ServerCompressedResponse(con_vary, false, "", none)
+
+  comprimido = compress_body(elegida.name(), datos, config.max_output(), config.level())
+  if comprimido.is_err()
+    return ServerCompressedResponse(con_vary, false, "", comprimido.error())
+  cuerpo = comprimido.value()
+  if #cuerpo == 0 or #cuerpo >= #datos
+    return ServerCompressedResponse(con_vary, false, "", none)
+
+  mut cabeceras = con_vary.headers()
+  mut sin_largo = cabeceras.remove("content-length")
+  mut sin_te = cabeceras.remove("transfer-encoding")
+  mut sin_encoding = cabeceras.remove("content-encoding")
+  mut puesto_encoding = cabeceras.set("content-encoding", elegida.name())
+  if puesto_encoding.is_err()
+    return ServerCompressedResponse(con_vary, false, "", puesto_encoding.error())
+  mut puesto_largo = cabeceras.set("content-length", "#{#cuerpo}")
+  if puesto_largo.is_err()
+    return ServerCompressedResponse(con_vary, false, "", puesto_largo.error())
+  salida = con_vary.with_headers(cabeceras).with_body(Body::Bytes(cuerpo))
+  ServerCompressedResponse(salida, true, elegida.name(), none)

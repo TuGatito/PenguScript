@@ -1,0 +1,66 @@
+invoke "std/int"
+invoke "std/io"
+invoke "std/os"
+invoke "std/string"
+invoke "../../src/cpp"
+
+-- Fixture h2c de compresión de servidor (F11.B.6d).
+--
+-- Uso: serve_compression_h2 <max_requests>
+--
+-- Respuestas bufferizadas por `serve_until`; el cliente node:http2 recibe
+-- HEADERS/DATA con `Content-Encoding` y `Content-Length` comprimidos.
+
+texto_grande = -> string
+  mut texto = ""
+  mut i = 0
+  while i < 256
+    texto += "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n"
+    i += 1
+  texto
+
+respuesta_texto = (texto: string) -> tinta::Response
+  base = tinta::response_new(200).value()
+  con_tipo = tinta::response_with_header(base, "Content-Type", "text/plain; charset=utf-8").value()
+  con_tipo.with_body(tinta::text_body(texto))
+
+respuesta_grande = -> tinta::Response
+  respuesta_texto(texto_grande())
+
+atender = (pedido: tinta::Request) -> tinta::Response
+  ruta = pedido.path()
+  if ruta == "/text"
+    return respuesta_grande()
+  if ruta == "/small"
+    return respuesta_texto("hola")
+  if ruta == "/encoded"
+    return tinta::response_with_header(respuesta_texto("ya codificado"), "Content-Encoding", "br").value()
+  if ruta == "/vary"
+    return tinta::response_with_header(respuesta_grande(), "Vary", "Origin").value()
+  if ruta == "/empty"
+    return tinta::response_new(204).value().with_body(tinta::text_body("no-se-envia"))
+  if ruta == "/notmod"
+    return tinta::response_new(304).value().with_body(tinta::text_body("no-se-envia"))
+  respuesta_texto("ok")
+
+main = -> void
+  argumentos = os::args()
+  mut limite = 0
+  if argumentos.size() >= 2
+    limite = argumentos[1].to_int().value_or(0)
+  opciones = tinta::server_compression().with_min_size(size_t::from(1)).with_brotli( true).with_zstd( true)
+  config = tinta::server_config().with_port(0).with_workers(2).with_http2_prior_knowledge( true).with_drain_timeout(300).with_max_requests(1000).with_compression(opciones)
+  mut servidor = tinta::server(config)
+  fallo = servidor.bind()
+  if fallo.is_some()
+    io::println("bind_error=#{fallo.value().kind().name()}")
+    io::flush()
+    return
+  io::println("puerto=#{servidor.local_port()}")
+  io::flush()
+  error = servidor.serve_until(atender, limite)
+  if error.is_some()
+    io::println("serve_error=#{error.value().kind().name()}")
+  cierre = servidor.shutdown(1000)
+  io::println("atendidas=#{servidor.served_requests()} forzadas=#{cierre.forced()}")
+  io::flush()

@@ -23,8 +23,15 @@ rune tinta_zlib_read_result
   needed: size_t
   written: size_t
 
+rune tinta_zlib_compress_result
+  ok: int
+  kind: int
+  handle: int64_t
+  out_len: size_t
+
 extern "C"
   tinta_zlib_decode = (encoding: int, data: string, data_len: size_t, max_out: size_t) -> tinta_zlib_decode_result
+  tinta_zlib_compress = (encoding: int, data: string, data_len: size_t, level: int, max_out: size_t) -> tinta_zlib_compress_result
   tinta_zlib_output_measure = (handle: int64_t, offset: size_t, max_bytes: size_t) -> tinta_zlib_status
   tinta_zlib_output_read = (handle: int64_t, offset: size_t, max_bytes: size_t, mut out: ref<ffi::CString>, cap: size_t) -> tinta_zlib_read_result
   tinta_zlib_output_close = (handle: int64_t) -> tinta_zlib_status

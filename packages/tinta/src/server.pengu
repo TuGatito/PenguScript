@@ -56,8 +56,9 @@ rune Server
   _served: int
   _forced: int
   _last_shutdown: ServerShutdownResult?
+  _request_headers: Headers
 
-  constructor(config: ServerConfig, handle: int64_t, local_port: int, connection: int64_t, pending_head: bool, buffered: vector<uint8_t>, request_version: string, request_keep_alive: bool, request_count: int, error: HttpError?, closed: bool, serving: bool = false, served: int = 0, forced: int = 0, last_shutdown: ServerShutdownResult? = none)
+  constructor(config: ServerConfig, handle: int64_t, local_port: int, connection: int64_t, pending_head: bool, buffered: vector<uint8_t>, request_version: string, request_keep_alive: bool, request_count: int, error: HttpError?, closed: bool, serving: bool = false, served: int = 0, forced: int = 0, last_shutdown: ServerShutdownResult? = none, request_headers: Headers = headers_new())
     @_config = config
     @_handle = handle
     @_local_port = local_port
@@ -73,6 +74,7 @@ rune Server
     @_served = served
     @_forced = forced
     @_last_shutdown = last_shutdown
+    @_request_headers = request_headers
 
 enchanting Server
   config = -> ServerConfig
@@ -156,6 +158,7 @@ enchanting Server
   mut record_request = (pedido: Request, sobrante: vector<uint8_t>) -> ServerAcceptResult
     @_pending_head = pedido.method() == Method::Head
     @_request_version = pedido.version()
+    @_request_headers = pedido.headers()
     @_buffered = sobrante
     @_request_count += 1
     mut sigue = @_config.keep_alive()
@@ -207,6 +210,7 @@ enchanting Server
       @_pending_head = false
       @_request_keep_alive = false
       @_request_version = "HTTP/1.1"
+      @_request_headers = headers_new()
       return ServerAcceptResult( none, fallo, false, false)
     @.record_request(parseado.value(), parseado.leftover())
 
@@ -219,6 +223,7 @@ enchanting Server
     @_connection = aceptado.handle()
     @_buffered = vector<uint8_t>[]
     @_request_version = "HTTP/1.1"
+    @_request_headers = headers_new()
     @_request_keep_alive = false
     @_request_count = 0
     @_pending_head = false
@@ -249,7 +254,7 @@ enchanting Server
   mut send_response = (respuesta: Response) -> HttpError?
     if @_connection == 0
       return HttpError(HttpErrorKind::Closed, "no hay una conexión aceptada pendiente", "")
-    fallo = server_write_response(@_connection, @_config, @_request_version, @_pending_head, @_request_keep_alive, respuesta)
+    fallo = server_write_response(@_connection, @_config, @_request_version, @_pending_head, @_request_keep_alive, @_request_headers, respuesta)
     if fallo.is_some()
       @.close_connection()
       return fallo
@@ -275,6 +280,7 @@ enchanting Server
       @_request_keep_alive = false
       @_request_count = 0
       @_request_version = "HTTP/1.1"
+      @_request_headers = headers_new()
     resultado
 
   -- Cierra la conexión pendiente, si existe, y descarta su estado keep-alive.
@@ -286,6 +292,7 @@ enchanting Server
     @_pending_head = false
     @_buffered = vector<uint8_t>[]
     @_request_version = "HTTP/1.1"
+    @_request_headers = headers_new()
     @_request_keep_alive = false
     @_request_count = 0
     if cerrado.is_err()
@@ -389,13 +396,13 @@ enchanting Server
           sigue_h2 = false
         if pedido_h2.is_none()
           error_h2 = server_error_response(HttpError(HttpErrorKind::InvalidRequest, "la petición HTTP/2 no se pudo reconstruir", ""))
-          fallo_h2 = server_h2_respond(sesion_h2, datos_h2.stream_id(), Method::Get, error_h2, not sigue_h2, config.timeout_ms())
+          fallo_h2 = server_h2_respond(sesion_h2, datos_h2.stream_id(), Method::Get, headers_new(), error_h2, not sigue_h2, config.timeout_ms(), config.compression())
           if fallo_h2.is_some()
             close_server_stream(conexion)
             continue
         else
           respuesta_h2 = accion(pedido_h2.value())
-          fallo_h2 = server_h2_respond(sesion_h2, datos_h2.stream_id(), pedido_h2.value().method(), respuesta_h2, not sigue_h2, config.timeout_ms())
+          fallo_h2 = server_h2_respond(sesion_h2, datos_h2.stream_id(), pedido_h2.value().method(), pedido_h2.value().headers(), respuesta_h2, not sigue_h2, config.timeout_ms(), config.compression())
           if fallo_h2.is_some()
             close_server_stream(conexion)
             continue
@@ -410,13 +417,13 @@ enchanting Server
       if mensaje.kind() == SERVER_MESSAGE_REQUEST
         contenido = server_decode_envelope(server_bytes_text(mensaje.payload()))
         if contenido.is_none()
-          fallo_escritura = server_write_response(conexion, config, "HTTP/1.1", false, false, server_error_response(HttpError(HttpErrorKind::InvalidRequest, "el worker entregó una petición ilegible", "")))
+          fallo_escritura = server_write_response(conexion, config, "HTTP/1.1", false, false, headers_new(), server_error_response(HttpError(HttpErrorKind::InvalidRequest, "el worker entregó una petición ilegible", "")))
           close_server_stream(conexion)
           continue
         sobre = contenido.value()
         pedido = server_request_from_parts(sobre.head(), sobre.body(), config.max_header_bytes())
         if pedido.is_none()
-          fallo_escritura = server_write_response(conexion, config, "HTTP/1.1", false, false, server_error_response(HttpError(HttpErrorKind::InvalidRequest, "la petición no se pudo reconstruir", "")))
+          fallo_escritura = server_write_response(conexion, config, "HTTP/1.1", false, false, headers_new(), server_error_response(HttpError(HttpErrorKind::InvalidRequest, "la petición no se pudo reconstruir", "")))
           close_server_stream(conexion)
           continue
         peticiones = server_counter_bump( mut contadores, conexion)
@@ -426,7 +433,7 @@ enchanting Server
         if max_requests > 0 and atendidas + 1 >= max_requests
           sigue = false
         respuesta = accion(pedido.value())
-        fallo_escritura = server_write_response(conexion, config, pedido.value().version(), pedido.value().method() == Method::Head, sigue, respuesta)
+        fallo_escritura = server_write_response(conexion, config, pedido.value().version(), pedido.value().method() == Method::Head, sigue, pedido.value().headers(), respuesta)
         if fallo_escritura.is_some()
           close_server_stream(conexion)
           continue
@@ -439,7 +446,7 @@ enchanting Server
           close_server_stream(conexion)
       else if mensaje.kind() == SERVER_MESSAGE_ERROR
         fallo = server_error_from_code(mensaje.code())
-        fallo_escritura = server_write_response(conexion, config, "HTTP/1.1", false, false, server_error_response(fallo))
+        fallo_escritura = server_write_response(conexion, config, "HTTP/1.1", false, false, headers_new(), server_error_response(fallo))
         close_server_stream(conexion)
       else
         close_server_stream(conexion)
@@ -564,7 +571,7 @@ enchanting Server
           sigue_h2 = false
         if pedido_h2.is_none()
           error_h2 = server_error_response(HttpError(HttpErrorKind::InvalidRequest, "la petición HTTP/2 no se pudo reconstruir", ""))
-          fallo_h2 = server_h2_respond(sesion_h2, datos_h2.stream_id(), Method::Get, error_h2, not sigue_h2, config.timeout_ms())
+          fallo_h2 = server_h2_respond(sesion_h2, datos_h2.stream_id(), Method::Get, headers_new(), error_h2, not sigue_h2, config.timeout_ms(), config.compression())
           atendidas += 1
           if fallo_h2.is_some()
             close_server_stream(conexion)
@@ -594,13 +601,13 @@ enchanting Server
       if mensaje.kind() == SERVER_MESSAGE_REQUEST
         contenido = server_decode_envelope(server_bytes_text(mensaje.payload()))
         if contenido.is_none()
-          fallo_escritura = server_write_response(conexion, config, "HTTP/1.1", false, false, server_error_response(HttpError(HttpErrorKind::InvalidRequest, "el worker entregó una petición ilegible", "")))
+          fallo_escritura = server_write_response(conexion, config, "HTTP/1.1", false, false, headers_new(), server_error_response(HttpError(HttpErrorKind::InvalidRequest, "el worker entregó una petición ilegible", "")))
           close_server_stream(conexion)
           continue
         sobre = contenido.value()
         pedido = server_request_from_parts(sobre.head(), sobre.body(), config.max_header_bytes())
         if pedido.is_none()
-          fallo_escritura = server_write_response(conexion, config, "HTTP/1.1", false, false, server_error_response(HttpError(HttpErrorKind::InvalidRequest, "la petición no se pudo reconstruir", "")))
+          fallo_escritura = server_write_response(conexion, config, "HTTP/1.1", false, false, headers_new(), server_error_response(HttpError(HttpErrorKind::InvalidRequest, "la petición no se pudo reconstruir", "")))
           close_server_stream(conexion)
           continue
         peticiones = server_counter_bump( mut contadores, conexion)
@@ -624,7 +631,7 @@ enchanting Server
           close_server_stream(conexion)
       else if mensaje.kind() == SERVER_MESSAGE_ERROR
         fallo = server_error_from_code(mensaje.code())
-        fallo_escritura = server_write_response(conexion, config, "HTTP/1.1", false, false, server_error_response(fallo))
+        fallo_escritura = server_write_response(conexion, config, "HTTP/1.1", false, false, headers_new(), server_error_response(fallo))
         close_server_stream(conexion)
       else
         close_server_stream(conexion)
@@ -684,7 +691,7 @@ enchanting Server
     @_closed = true
 
 server = (config: ServerConfig) -> Server
-  Server(config, 0, 0, 0, false, vector<uint8_t>[], "HTTP/1.1", false, 0, none, false, false, 0, 0, none)
+  Server(config, 0, 0, 0, false, vector<uint8_t>[], "HTTP/1.1", false, 0, none, false, false, 0, 0, none, headers_new())
 
 server_default = -> Server
   server(server_config())

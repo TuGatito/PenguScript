@@ -67,6 +67,15 @@ typedef struct tinta_zlib_read_result {
   size_t written;
 } tinta_zlib_read_result;
 
+typedef struct tinta_zlib_compress_result {
+  int ok;
+  int kind;
+  /* Identificador opaco del búfer comprimido; 0 si falló. */
+  int64_t handle;
+  /* Bytes comprimidos disponibles en el handle. */
+  size_t out_len;
+} tinta_zlib_compress_result;
+
 enum {
   TINTA_ZLIB_OK = 0,
   TINTA_ZLIB_INVALID_ARGUMENT = 1,
@@ -97,6 +106,22 @@ enum {
  */
 tinta_zlib_decode_result tinta_zlib_decode(int encoding, const char *data,
                                            size_t data_len, size_t max_out);
+
+/*
+ * Comprime `data` con la codificación indicada y guarda el resultado en un
+ * handle opaco. `level` se acota por backend: zlib 0..9, Brotli 0..11 y
+ * Zstandard 1..22 (0 usa el nivel por defecto). `max_out` es una cota dura del
+ * tamaño comprimido; superarla devuelve `output_too_large` sin reservar más
+ * memoria que el límite. gzip usa RFC 1952, deflate RFC 1950, Brotli RFC 7932
+ * y Zstandard RFC 8878.
+ *
+ * El llamador debe cerrar el handle con `tinta_zlib_output_close` incluso si
+ * no lee la salida. Un fallo del codificador se devuelve como error estable;
+ * nunca se entrega un búfer parcial.
+ */
+tinta_zlib_compress_result tinta_zlib_compress(int encoding, const char *data,
+                                               size_t data_len, int level,
+                                               size_t max_out);
 
 /* Bytes que necesita `tinta_zlib_output_read` para `max_bytes` en hexadecimal. */
 tinta_zlib_status tinta_zlib_output_measure(int64_t handle, size_t offset,

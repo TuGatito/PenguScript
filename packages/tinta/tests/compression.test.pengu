@@ -1,0 +1,86 @@
+invoke "std/int"
+invoke "std/string"
+invoke "std/test"
+invoke "std/vector"
+invoke "../src/cpp"
+
+-- Pruebas sin red de la política de compresión de servidor y del codificador
+-- nativo (F11.B.6d). No levantan sockets: negocian cabeceras, validan límites
+-- y hacen round-trip real gzip/deflate/br/zstd con el shim.
+
+datos_texto = -> vector<uint8_t>
+  mut datos = vector<uint8_t>[]
+  for valor in tinta::body_as_bytes(tinta::text_body("hola compresión\n")).value_or(vector<uint8_t>[])
+    datos.push(valor)
+  datos
+
+main = -> void
+  -- qvalues deterministas, sin coma flotante.
+  test::equal<int>(tinta::server_parse_qvalue("0"), 0)
+  test::equal<int>(tinta::server_parse_qvalue("1"), 1000)
+  test::equal<int>(tinta::server_parse_qvalue("0.5"), 500)
+  test::equal<int>(tinta::server_parse_qvalue(".5"), 500)
+  test::equal<int>(tinta::server_parse_qvalue("1.0"), 1000)
+  test::equal<int>(tinta::server_parse_qvalue("0.001"), 1)
+  test::equal<int>(tinta::server_parse_qvalue("1.5"), -1)
+  test::equal<int>(tinta::server_parse_qvalue("abc"), -1)
+  test::equal<int>(tinta::server_parse_qvalue("0.0001"), -1)
+
+  -- qvalues, comodín y entradas explícitas.
+  test::equal<int>(tinta::server_encoding_quality(vector<string>["gzip;q=0.5, br;q=0.8"], "br"), 800)
+  test::equal<int>(tinta::server_encoding_quality(vector<string>["gzip;q=0, *;q=1"], "gzip"), 0)
+  test::equal<int>(tinta::server_encoding_quality(vector<string>["gzip;q=0, *;q=1"], "br"), 1000)
+  test::equal<int>(tinta::server_encoding_quality(vector<string>["gzip;q=abc"], "gzip"), 0)
+
+  todas = tinta::server_compression().with_brotli( true).with_zstd( true)
+  solo_deflate = tinta::server_compression().with_gzip( false).with_brotli( false).with_zstd( false)
+  test::equal<string>(tinta::server_choose_encoding(vector<string>["gzip, deflate"], todas).name(), "gzip")
+  test::equal<string>(tinta::server_choose_encoding(vector<string>["br, gzip"], todas).name(), "br")
+  test::equal<string>(tinta::server_choose_encoding(vector<string>["gzip;q=1, br;q=1"], todas).name(), "br")
+  test::equal<string>(tinta::server_choose_encoding(vector<string>["gzip;q=0.5, br;q=0.4"], todas).name(), "gzip")
+  test::equal<string>(tinta::server_choose_encoding(vector<string>["*;q=1"], todas).name(), "br")
+  test::equal<string>(tinta::server_choose_encoding(vector<string>["*;q=1"], solo_deflate).name(), "deflate")
+  test::equal<string>(tinta::server_choose_encoding(vector<string>["identity"], todas).name(), "identity")
+  test::equal<string>(tinta::server_choose_encoding(vector<string>[], todas).name(), "identity")
+  test::equal<string>(tinta::server_choose_encoding(vector<string>["gzip;q=abc, deflate"], todas).name(), "deflate")
+  test::equal<string>(tinta::server_choose_encoding(vector<string>["gzip;q=0, *;q=0"], todas).name(), "identity")
+
+  -- Vary se conserva y no se duplica.
+  mut cabeceras = tinta::headers_new()
+  ignorada = cabeceras.set("vary", "Origin, Accept-Encoding")
+  con_vary = tinta::server_vary_accept_encoding(cabeceras)
+  test::equal<string>(con_vary.get("vary").value_or(""), "Origin, Accept-Encoding")
+  mut sin_vary = tinta::headers_new()
+  test::equal<string>(tinta::server_vary_accept_encoding(sin_vary).get("vary").value_or(""), "Accept-Encoding")
+
+  -- Respuestas ya codificadas no se recomprimen.
+  mut codificada = tinta::headers_new()
+  ignorado = codificada.set("content-encoding", "gzip")
+  test::is_true(tinta::server_response_is_encoded(codificada))
+  mut identidad = tinta::headers_new()
+  ignorado_id = identidad.set("content-encoding", "identity")
+  test::is_false(tinta::server_response_is_encoded(identidad))
+
+  -- Límites de la política.
+  test::is_some(tinta::validate_server_compression(tinta::server_compression().with_min_size(size_t::from(2048)).with_max_size(size_t::from(1024))))
+  test::is_some(tinta::validate_server_compression(tinta::server_compression().with_max_output(size_t::from(0))))
+  test::is_some(tinta::validate_server_compression(tinta::server_compression().with_level(10)))
+  test::is_none(tinta::validate_server_compression(tinta::server_compression().with_brotli( true).with_zstd( true)))
+
+  -- Round-trip real de las cuatro codificaciones.
+  original = datos_texto()
+  for codificacion in vector<string>["gzip", "deflate", "br", "zstd"]
+    comprimido = tinta::compress_body(codificacion, original, size_t::from(1048576), 6)
+    test::is_true(comprimido.is_ok(), codificacion)
+    descomprimido = tinta::decompress_body(codificacion, comprimido.value(), size_t::from(1048576))
+    test::is_true(descomprimido.is_ok(), codificacion)
+    test::equal<string>(tinta::body_bytes_text(descomprimido.value()).value_or(""), "hola compresión\n")
+
+  -- Un límite de salida pequeño falla de forma estable, no entrega un búfer
+  -- parcial ni desborda.
+  fallo = tinta::compress_body("gzip", original, size_t::from(2), 6)
+  test::is_true(fallo.is_err())
+  test::equal<string>(fallo.error().kind().name(), "body_too_large")
+  no_soportada = tinta::compress_body("compress", original, size_t::from(1024), 6)
+  test::is_true(no_soportada.is_err())
+  test::equal<string>(no_soportada.error().kind().name(), "unsupported_encoding")

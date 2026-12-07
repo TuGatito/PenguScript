@@ -25,8 +25,9 @@ rune H3ServerConfig
   _max_streams: int
   _handshake_timeout_ms: int
   _drain_timeout_ms: int
+  _compression: ServerCompressionOptions?
 
-  constructor(servidor: string = "127.0.0.1", port: int = 4433, tls: ServerTlsOptions? = none, timeout_ms: int = 30000, idle_timeout_ms: int = 60000, max_header: size_t = size_t::from(65536), max_body: size_t = size_t::from(16777216), max_streams: int = 100, handshake_timeout_ms: int = 10000, drain_timeout_ms: int = 10000)
+  constructor(servidor: string = "127.0.0.1", port: int = 4433, tls: ServerTlsOptions? = none, timeout_ms: int = 30000, idle_timeout_ms: int = 60000, max_header: size_t = size_t::from(65536), max_body: size_t = size_t::from(16777216), max_streams: int = 100, handshake_timeout_ms: int = 10000, drain_timeout_ms: int = 10000, compression: ServerCompressionOptions? = none)
     @_host = servidor
     @_port = port
     @_tls = tls
@@ -37,6 +38,7 @@ rune H3ServerConfig
     @_max_streams = max_streams
     @_handshake_timeout_ms = handshake_timeout_ms
     @_drain_timeout_ms = drain_timeout_ms
+    @_compression = compression
 
 enchanting H3ServerConfig
   host_name = -> string
@@ -69,29 +71,37 @@ enchanting H3ServerConfig
   drain_timeout_ms = -> int
     @_drain_timeout_ms
 
+  -- Política de compresión de respuestas bufferizadas, o `none`.
+  compression = -> ServerCompressionOptions?
+    @_compression
+
   with_host = (servidor: string) -> H3ServerConfig
-    H3ServerConfig(servidor, @_port, @_tls, @_timeout_ms, @_idle_timeout_ms, @_max_header, @_max_body, @_max_streams, @_handshake_timeout_ms, @_drain_timeout_ms)
+    H3ServerConfig(servidor, @_port, @_tls, @_timeout_ms, @_idle_timeout_ms, @_max_header, @_max_body, @_max_streams, @_handshake_timeout_ms, @_drain_timeout_ms, @_compression)
 
   with_port = (port: int) -> H3ServerConfig
-    H3ServerConfig(@_host, port, @_tls, @_timeout_ms, @_idle_timeout_ms, @_max_header, @_max_body, @_max_streams, @_handshake_timeout_ms, @_drain_timeout_ms)
+    H3ServerConfig(@_host, port, @_tls, @_timeout_ms, @_idle_timeout_ms, @_max_header, @_max_body, @_max_streams, @_handshake_timeout_ms, @_drain_timeout_ms, @_compression)
 
   with_tls = (tls: ServerTlsOptions) -> H3ServerConfig
-    H3ServerConfig(@_host, @_port, tls, @_timeout_ms, @_idle_timeout_ms, @_max_header, @_max_body, @_max_streams, @_handshake_timeout_ms, @_drain_timeout_ms)
+    H3ServerConfig(@_host, @_port, tls, @_timeout_ms, @_idle_timeout_ms, @_max_header, @_max_body, @_max_streams, @_handshake_timeout_ms, @_drain_timeout_ms, @_compression)
 
   with_timeout = (timeout_ms: int) -> H3ServerConfig
-    H3ServerConfig(@_host, @_port, @_tls, timeout_ms, @_idle_timeout_ms, @_max_header, @_max_body, @_max_streams, @_handshake_timeout_ms, @_drain_timeout_ms)
+    H3ServerConfig(@_host, @_port, @_tls, timeout_ms, @_idle_timeout_ms, @_max_header, @_max_body, @_max_streams, @_handshake_timeout_ms, @_drain_timeout_ms, @_compression)
 
   with_idle_timeout = (timeout_ms: int) -> H3ServerConfig
-    H3ServerConfig(@_host, @_port, @_tls, @_timeout_ms, timeout_ms, @_max_header, @_max_body, @_max_streams, @_handshake_timeout_ms, @_drain_timeout_ms)
+    H3ServerConfig(@_host, @_port, @_tls, @_timeout_ms, timeout_ms, @_max_header, @_max_body, @_max_streams, @_handshake_timeout_ms, @_drain_timeout_ms, @_compression)
 
   with_limits = (max_header: size_t, max_body: size_t) -> H3ServerConfig
-    H3ServerConfig(@_host, @_port, @_tls, @_timeout_ms, @_idle_timeout_ms, max_header, max_body, @_max_streams, @_handshake_timeout_ms, @_drain_timeout_ms)
+    H3ServerConfig(@_host, @_port, @_tls, @_timeout_ms, @_idle_timeout_ms, max_header, max_body, @_max_streams, @_handshake_timeout_ms, @_drain_timeout_ms, @_compression)
 
   with_max_streams = (max_streams: int) -> H3ServerConfig
-    H3ServerConfig(@_host, @_port, @_tls, @_timeout_ms, @_idle_timeout_ms, @_max_header, @_max_body, max_streams, @_handshake_timeout_ms, @_drain_timeout_ms)
+    H3ServerConfig(@_host, @_port, @_tls, @_timeout_ms, @_idle_timeout_ms, @_max_header, @_max_body, max_streams, @_handshake_timeout_ms, @_drain_timeout_ms, @_compression)
 
   with_handshake_timeout = (timeout_ms: int) -> H3ServerConfig
-    H3ServerConfig(@_host, @_port, @_tls, @_timeout_ms, @_idle_timeout_ms, @_max_header, @_max_body, @_max_streams, timeout_ms, @_drain_timeout_ms)
+    H3ServerConfig(@_host, @_port, @_tls, @_timeout_ms, @_idle_timeout_ms, @_max_header, @_max_body, @_max_streams, timeout_ms, @_drain_timeout_ms, @_compression)
 
   with_drain_timeout = (timeout_ms: int) -> H3ServerConfig
-    H3ServerConfig(@_host, @_port, @_tls, @_timeout_ms, @_idle_timeout_ms, @_max_header, @_max_body, @_max_streams, @_handshake_timeout_ms, timeout_ms)
+    H3ServerConfig(@_host, @_port, @_tls, @_timeout_ms, @_idle_timeout_ms, @_max_header, @_max_body, @_max_streams, @_handshake_timeout_ms, timeout_ms, @_compression)
+
+  -- Activa o desactiva la compresión de respuestas bufferizadas HTTP/3.
+  with_compression = (opciones: ServerCompressionOptions?) -> H3ServerConfig
+    H3ServerConfig(@_host, @_port, @_tls, @_timeout_ms, @_idle_timeout_ms, @_max_header, @_max_body, @_max_streams, @_handshake_timeout_ms, @_drain_timeout_ms, opciones)

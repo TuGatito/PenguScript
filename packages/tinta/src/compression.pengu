@@ -14,6 +14,8 @@ realm tinta
 -- el orden anunciado es el orden en que se aceptan las codificaciones y una
 -- codificación deshabilitada no se anuncia ni se decodifica.
 
+invoke "std/char"
+invoke "std/int"
 invoke "std/string"
 invoke "std/vector"
 invoke "./base"
@@ -168,3 +170,251 @@ compression_from_bool = (activa: bool) -> CompressionOptions
   if activa
     return default_compression_options()
   compression_none()
+
+-- Política de compresión del servidor (F11.B.6d). Es explícita y opt-in: un
+-- `ServerConfig`/`H3ServerConfig` sin este valor no comprime nada. `options`
+-- elige las codificaciones habilitadas; `min_size` evita comprimir cuerpos
+-- pequeños; `max_size` evita duplicar en memoria cuerpos enormes; `max_output`
+-- es una cota dura del búfer comprimido; `level` se acota por backend (zlib
+-- 0..9, Brotli 0..11, Zstandard 1..22).
+--
+-- Solo se comprimen respuestas bufferizadas (`Response`). El escritor en vivo
+-- `ResponseWriter` no comprime: no hay un codificador incremental seguro en
+-- este corte y no se finge lo contrario.
+const SERVER_COMPRESSION_DEFAULT_MIN = 1024
+const SERVER_COMPRESSION_DEFAULT_MAX = 16777216
+const SERVER_COMPRESSION_DEFAULT_OUTPUT = 16777216
+const SERVER_COMPRESSION_DEFAULT_LEVEL = 6
+
+rune ServerCompressionOptions
+  _options: CompressionOptions
+  _min_size: size_t
+  _max_size: size_t
+  _max_output: size_t
+  _level: int
+
+  constructor(options: CompressionOptions = CompressionOptions( true, true, false, false), min_size: size_t = size_t::from(1024), max_size: size_t = size_t::from(16777216), max_output: size_t = size_t::from(16777216), level: int = 6)
+    @_options = options
+    @_min_size = min_size
+    @_max_size = max_size
+    @_max_output = max_output
+    @_level = level
+
+enchanting ServerCompressionOptions
+  options = -> CompressionOptions
+    @_options
+
+  min_size = -> size_t
+    @_min_size
+
+  max_size = -> size_t
+    @_max_size
+
+  max_output = -> size_t
+    @_max_output
+
+  level = -> int
+    @_level
+
+  is_enabled = -> bool
+    @_options.is_enabled()
+
+  gzip_enabled = -> bool
+    @_options.gzip_enabled()
+
+  deflate_enabled = -> bool
+    @_options.deflate_enabled()
+
+  brotli_enabled = -> bool
+    @_options.brotli_enabled()
+
+  zstd_enabled = -> bool
+    @_options.zstd_enabled()
+
+  with_options = (options: CompressionOptions) -> ServerCompressionOptions
+    ServerCompressionOptions(options, @_min_size, @_max_size, @_max_output, @_level)
+
+  with_min_size = (bytes: size_t) -> ServerCompressionOptions
+    ServerCompressionOptions(@_options, bytes, @_max_size, @_max_output, @_level)
+
+  with_max_size = (bytes: size_t) -> ServerCompressionOptions
+    ServerCompressionOptions(@_options, @_min_size, bytes, @_max_output, @_level)
+
+  with_max_output = (bytes: size_t) -> ServerCompressionOptions
+    ServerCompressionOptions(@_options, @_min_size, @_max_size, bytes, @_level)
+
+  with_level = (nivel: int) -> ServerCompressionOptions
+    ServerCompressionOptions(@_options, @_min_size, @_max_size, @_max_output, nivel)
+
+  with_gzip = (activa: bool) -> ServerCompressionOptions
+    ServerCompressionOptions(@_options.with_gzip(activa), @_min_size, @_max_size, @_max_output, @_level)
+
+  with_deflate = (activa: bool) -> ServerCompressionOptions
+    ServerCompressionOptions(@_options.with_deflate(activa), @_min_size, @_max_size, @_max_output, @_level)
+
+  with_brotli = (activa: bool) -> ServerCompressionOptions
+    ServerCompressionOptions(@_options.with_brotli(activa), @_min_size, @_max_size, @_max_output, @_level)
+
+  with_zstd = (activa: bool) -> ServerCompressionOptions
+    ServerCompressionOptions(@_options.with_zstd(activa), @_min_size, @_max_size, @_max_output, @_level)
+
+-- Política de servidor por defecto: gzip y deflate, 1 KiB mínimo, 16 MiB
+-- máximo y 16 MiB de salida. Brotli/Zstandard son opt-in.
+server_compression = -> ServerCompressionOptions
+  ServerCompressionOptions(default_compression_options(), size_t::from(SERVER_COMPRESSION_DEFAULT_MIN), size_t::from(SERVER_COMPRESSION_DEFAULT_MAX), size_t::from(SERVER_COMPRESSION_DEFAULT_OUTPUT), SERVER_COMPRESSION_DEFAULT_LEVEL)
+
+validate_server_compression = (opciones: ServerCompressionOptions) -> HttpError?
+  if opciones.min_size() > opciones.max_size()
+    return HttpError(HttpErrorKind::InvalidLimit, "el tamaño mínimo de compresión no puede superar el máximo", "#{opciones.min_size()} > #{opciones.max_size()}")
+  if opciones.max_output() == size_t::from(0)
+    return HttpError(HttpErrorKind::InvalidLimit, "el límite de salida comprimida debe ser mayor que cero", "0")
+  if opciones.level() < 0 or opciones.level() > 9
+    return HttpError(HttpErrorKind::InvalidLimit, "el nivel de compresión del servidor debe estar entre 0 y 9", "#{opciones.level()}")
+  none
+
+-- Parsea una qvalue HTTP (0..1 con hasta tres decimales) a milésimas
+-- (0..1000). Devuelve -1 si no es válida. No usa coma flotante para que el
+-- resultado sea determinista en C++ y JavaScript.
+server_parse_qvalue = (texto: string) -> int
+  valor = texto.trim()
+  caracteres = valor.chars()
+  total = int::try_from(#caracteres).value_or(0)
+  if total == 0
+    return -1
+  mut i = 0
+  mut entero = 0
+  mut tiene_entero = false
+  while i < total and caracteres[i].is_digit()
+    entero = entero * 10 + caracteres[i].digit_value()
+    if entero > 1
+      return -1
+    tiene_entero = true
+    i += 1
+  mut fraccion = 0
+  mut escala = 1
+  mut tiene_fraccion = false
+  if i < total and caracteres[i] == '.'
+    i += 1
+    while i < total and caracteres[i].is_digit()
+      if escala >= 1000
+        return -1
+      fraccion = fraccion * 10 + caracteres[i].digit_value()
+      escala *= 10
+      tiene_fraccion = true
+      i += 1
+  if i != total
+    return -1
+  if not tiene_entero and not tiene_fraccion
+    return -1
+  if entero == 1 and fraccion != 0
+    return -1
+  mut milesimas = fraccion
+  while escala < 1000
+    milesimas *= 10
+    escala *= 10
+  entero * 1000 + milesimas
+
+-- Calidad (0..1000) que el cliente asigna a `codificacion`. Una entrada
+-- explícita gana al comodín; `*` cubre las codificaciones no listadas. Un
+-- parámetro q inválido se trata como q=0 (no aceptado), nunca como crash.
+server_encoding_quality = (valores: vector<string>, codificacion: string) -> int
+  mut explicito = -1
+  mut comodin = -1
+  for valor in valores
+    for parte in valor.split(",")
+      item = parte.trim()
+      if item.is_empty()
+        continue
+      trozos = item.split(";")
+      token = trozos[0].trim().to_lower()
+      if token.is_empty()
+        continue
+      mut q = 1000
+      mut invalido = false
+      total_trozos = int::try_from(#trozos).value_or(0)
+      mut i = 1
+      while i < total_trozos
+        parametro = trozos[i].trim()
+        if parametro.to_lower().starts_with("q=")
+          q = server_parse_qvalue(parametro.substr(2, #parametro - 2))
+          if q < 0
+            invalido = true
+        i += 1
+      if invalido
+        q = 0
+      if token == codificacion
+        if q > explicito
+          explicito = q
+      else if token == "*"
+        if q > comodin
+          comodin = q
+  if explicito >= 0
+    return explicito
+  if comodin >= 0
+    return comodin
+  0
+
+-- Elige la codificación con mayor qvalue entre las habilitadas. El desempate
+-- es estable y prefiere `br`, luego `zstd`, `gzip` y `deflate`. Sin
+-- `Accept-Encoding` o con un valor vacío devuelve `Identity`: comprimir sin
+-- negociación queda fuera de este corte.
+server_choose_encoding = (valores: vector<string>, opciones: ServerCompressionOptions) -> Compression
+  mut mejor = Compression::Identity
+  mut mejor_q = 0
+  if opciones.brotli_enabled()
+    q = server_encoding_quality(valores, "br")
+    if q > mejor_q
+      mejor_q = q
+      mejor = Compression::Brotli
+  if opciones.zstd_enabled()
+    q = server_encoding_quality(valores, "zstd")
+    if q > mejor_q
+      mejor_q = q
+      mejor = Compression::Zstd
+  if opciones.gzip_enabled()
+    q = server_encoding_quality(valores, "gzip")
+    if q > mejor_q
+      mejor_q = q
+      mejor = Compression::Gzip
+  if opciones.deflate_enabled()
+    q = server_encoding_quality(valores, "deflate")
+    if q > mejor_q
+      mejor_q = q
+      mejor = Compression::Deflate
+  mejor
+
+-- Añade `Accept-Encoding` a `Vary` sin duplicarlo y conservando otros campos.
+server_vary_accept_encoding = (cabeceras: Headers) -> Headers
+  mut salida = cabeceras
+  mut partes = vector<string>[]
+  mut tiene_comodin = false
+  mut tiene_accept = false
+  for valor in salida.get_all("vary")
+    for parte in valor.split(",")
+      limpio = parte.trim()
+      if limpio.is_empty()
+        continue
+      if limpio == "*"
+        tiene_comodin = true
+      if limpio.to_lower() == "accept-encoding"
+        tiene_accept = true
+      if not partes.contains(limpio)
+        partes.push(limpio)
+  if not tiene_comodin and not tiene_accept
+    partes.push("Accept-Encoding")
+  mut borrado = salida.remove("vary")
+  if not partes.is_empty()
+    mut puesto = salida.set("vary", partes.join(", "))
+  salida
+
+-- Verdadero si la respuesta ya trae una codificación de contenido distinta de
+-- identity. En ese caso no se vuelve a comprimir.
+server_response_is_encoded = (cabeceras: Headers) -> bool
+  for valor in cabeceras.get_all("content-encoding")
+    for parte in valor.split(",")
+      token = parte.trim().to_lower()
+      if token.is_empty()
+        continue
+      if token != "identity"
+        return true
+  false

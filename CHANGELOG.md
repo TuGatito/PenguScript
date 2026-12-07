@@ -4,6 +4,50 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 11.B.6d: compresión de respuestas del servidor en `tinta`
+
+- **Compresión opt-in del servidor:** `ServerCompressionOptions`,
+  `server_compression()`, `validate_server_compression()`,
+  `ServerConfig.with_compression()` y `H3ServerConfig.with_compression()`
+  añaden gzip, deflate, Brotli y Zstandard a las respuestas bufferizadas de
+  HTTP/1.1, HTTP/2 y HTTP/3. Sin política explícita no se comprime ni se añade
+  `Vary`.
+- **Negociación real:** `Accept-Encoding` se parsea por qvalues en milésimas,
+  sin coma flotante; la entrada explícita gana al comodín, `q=0` excluye y el
+  desempate estable prefiere `br`, `zstd`, `gzip` y `deflate`. Una cabecera
+  ausente, vacía, sin codificación aceptada o malformada cae a `identity` sin
+  lanzar. Se añade `Vary: Accept-Encoding` a las respuestas elegibles y se
+  conservan otros valores.
+- **Framing y exclusiones:** solo se comprimen `Response` completas. Se
+  excluyen HEAD, 1xx, 204, 304, 206, cuerpos vacíos, cuerpos fuera de
+  `min_size`/`max_size`, respuestas ya codificadas y `ResponseWriter` en vivo.
+  El cuerpo comprimido sustituye al original solo si reduce bytes;
+  `Content-Length` pasa a ser el tamaño comprimido, `Transfer-Encoding` se
+  elimina y HTTP/1.1 no usa chunked para una respuesta comprimida. Un fallo del
+  codificador o un `max_output` insuficiente cae a `identity` sin cerrar la
+  conexión ni entregar un cuerpo parcial.
+- **Nativo reutilizado:** `tinta_zlib.h`/`tinta_zlib.c` añaden
+  `tinta_zlib_compress` con handles opacos y `max_out` duro. gzip usa RFC 1952,
+  deflate RFC 1950, Brotli RFC 7932 y Zstandard RFC 8878. Se compilan las
+  fuentes de codificación de Brotli 1.2.1 y Zstandard 1.6.0 ya vendorizadas;
+  no hay upstream nuevo, enlace a bibliotecas del sistema ni scripts de
+  instalación. `tinta_zlib.d.pengu` y su checksum se regeneran con bindgen.
+- **Pruebas:** `tests/compression.test.pengu` cubre qvalues, comodín,
+  desempate, `Vary`, límites y round-trip real de las cuatro codificaciones.
+  `tests/packages/tinta_server_compression.test.ts` levanta HTTP/1.1, h2c y
+  HTTP/3 y decodifica con zlib de Node: gzip/deflate/br/zstd, q=0, múltiples
+  codings, comodín, cabeceras malformadas, HEAD/204/304, umbral, `max_output`,
+  política desactivada, respuesta ya codificada, chunked, `Vary` existente, h2
+  y h3 reales, y `ResponseWriter` sin compresión. Los shims compilan con
+  `-Wall -Wextra -Werror`.
+- **Límites honestos:** no hay compresión incremental de `ResponseWriter`,
+  SSE ni WebSocket, ni compresión de peticiones. El cliente y el backend
+  JavaScript no cambian; las APIs de servidor en JS siguen devolviendo
+  `E0812`. No se publican cifras de benchmark: ejemplo y benchmark miden el
+  entorno del usuario.
+- **Documentación:** se actualizan `docs/libraries.md`, `docs/bindings.md`,
+  `docs/javascript.md`, README, API generada, ejemplo y benchmark.
+
 ## Fase 11.B.6c: cliente HTTP/3 en `tinta`
 
 - **Cliente HTTP/3 real:** `H3Client`, `Http3Options`, `http3_options()` y

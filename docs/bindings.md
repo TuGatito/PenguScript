@@ -413,6 +413,19 @@ es `ZSTD_DISABLE_ASM` en `portability_macros.h`, documentado en
 `.S`. `[binding.generated]` no cambia porque las firmas del shim no cambian;
 `pengu bindgen --check` y `pengu audit` lo verifican.
 
+F11.B.6d amplía la misma frontera con `tinta_zlib_compress`: recibe la
+codificación, el nivel y un `max_out` duro, y devuelve un handle opaco con el
+búfer comprimido. No expone punteros, `raw<T>`, `unsafe` ni `extern` nuevos;
+`tinta_zlib.d.pengu` se regenera con `pengu bindgen` y su SHA-256 se actualiza
+en `[binding.generated]`. Se añaden a `[native].c_sources` las fuentes de
+codificación de Brotli 1.2.1 y Zstandard 1.6.0 que ya estaban vendorizadas en
+`third_party/`; no se enlazan bibliotecas del sistema, no se descargan fuentes
+y no se ejecuta ningún script de instalación. gzip/deflate usan zlib 1.4 con
+envoltorio RFC 1952/1950, Brotli usa RFC 7932 con ventana 22 y Zstandard usa
+RFC 8878 con ventana 20 para que el propio decodificador acotado por
+`max_out` acepte el frame. `pengu audit`, `pengu bindgen --check` y la
+compilación del shim con `-Wall -Wextra -Werror` cierran la frontera.
+
 ## 3. `.d.pengu` reproducible y `bindgen --check`
 
 El archivo generado es parte del contrato, no un artefacto desechable:
