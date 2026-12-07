@@ -147,7 +147,8 @@ describe("docs/libraries.md — contrato F11.B.0", () => {
 
   test("el servidor JS y async/await C++ quedan fuera", () => {
     expect(flat).toContain("servidor HTTP es solo C++");
-    expect(flat).toContain("Cliente HTTP con `fetch`/`Promise`");
+    expect(flat).toContain("No hay capa de transporte propia en F11.B");
+    expect(flat).toContain("el host usa su `fetch` directamente");
     expect(flat).toContain("no se añade `async/await` a C++");
     expect(flat).toContain("Las APIs de servidor son solo C++");
     expect(javascript_flat).toContain("F11.B: `tinta` híbrida en JavaScript");

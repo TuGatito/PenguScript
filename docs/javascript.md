@@ -295,8 +295,9 @@ Esta API no existe en JavaScript: `Client.open_stream`, `ClientSession`,
 `invoke "tinta/cpp"` no compila con `--target js`. La alternativa documentada
 es `fetch`/`Promise` y los streams del host (Node, Bun o navegador), sin
 `ResponseStream` de `tinta` ni pool controlable. La capa JS conserva el error
-`tls_unsupported` del núcleo y el cliente JavaScript con `fetch`/`Promise`
-llegará en un corte posterior. **F11.B.2f** añade `Proxy` al núcleo portable
+`tls_unsupported` del núcleo; F11.B cierra **sin** un wrapper de cliente
+`fetch`/`Promise` de `tinta`, así que la aplicación usa el `fetch` del host
+directamente y no se promete la semántica de `tinta`. **F11.B.2f** añade `Proxy` al núcleo portable
 (`None`, `Http(Url)`, `Https(Url)` y `NoProxy(vector<string>)`) con
 `proxy_name`, `proxy_url`, `proxy_mode`, `proxy_bypasses` y `validate_proxy`;
 el tipo y el matching compilan en JavaScript, pero el transporte que aplica el
@@ -416,6 +417,16 @@ que pida `invoke "tinta/cpp"` con `--target js` responde `E0812` antes del
 codegen. No se fabrican eventos de un servidor ni de un cliente que no existen
 en JS, ni se conecta un `fetch` del host a un registro global.
 
+**F11.B.6f** cierra F11.B sin añadir capacidad JavaScript nueva. La capa JS
+sigue siendo el núcleo portable: no hay cliente de transporte, servidor,
+HTTP/2/HTTP/3, WebSocket nativo, SSE de red, compresión nativa, multipart de
+red ni hooks de transporte en JS. c-ares se difiere a F12 y el cliente C++
+sigue usando `getaddrinfo` bloqueante; no existe `DnsOptions` en la API
+implementada. La aplicación JavaScript que necesite red usa el `fetch` del host
+y asume sus límites, sin presentarlos como paridad de `tinta`. La superficie
+cerrada y sus límites están en
+[`docs/libraries.md`](libraries.md#101140-f11b6f--puerta-final-y-cierre-de-f11b).
+
 **F11.B.5d3** añade `open_request`, `BodyFraming`, `RequestWriter` y
 `finish_request` al cliente C++ para enviar el cuerpo de una petición HTTP/1.1
 por bloques. **F11.B.5d4** extiende el mismo `RequestWriter` a HTTP/2 (DATA
@@ -435,10 +446,10 @@ serializado en el hilo de `serve`; no hay pool de handlers en JavaScript ni en
 C++. Mantiene keep-alive, cierre por `Connection: close`, timeout idle, límite
 de peticiones y parada ordenada. No se añade `async/await` a C++. El cliente y el servidor C++
 decodifican y emiten respuestas chunked con extensión y trailer; en JavaScript
-no existe servidor ni `ResponseStream` y el cliente `fetch`/`Promise` llegará en
-un corte posterior. Las capacidades del cliente JS dependerán del host (Node,
-Bun o navegador) y se documentarán como divergencia, no como paridad total. El
-contrato de F11.B, la matriz de paridad y los límites están en
+no existe servidor ni `ResponseStream`, y F11.B cierra sin un wrapper de cliente
+`fetch`/`Promise` de `tinta`. Las capacidades del host (Node, Bun o navegador)
+se documentan como divergencia, no como paridad total. El contrato de F11.B, la
+matriz de paridad y los límites están en
 [`docs/libraries.md`](libraries.md#1011-fase-11b--contrato-de-tinta-completa).
 
 ## Opciones

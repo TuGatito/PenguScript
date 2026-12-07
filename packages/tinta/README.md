@@ -9,7 +9,7 @@ HTTP en **PenguScript**. `tinta` es una sola librería con dos capas explícitas
   TLS, zlib, llhttp, nghttp2 y ngtcp2/nghttp3 POSIX; servidor HTTP/1.1,
   HTTP/2 y HTTP/3 sobre shims propios. Solo C++.
 
-Este corte es **F11.B.6e**. Implementa HTTP/1.1 en claro, TLS cliente, un
+Este corte es **F11.B.6f: F11.B queda cerrada**. Implementa HTTP/1.1 en claro, TLS cliente, un
 servidor HTTP/1.1 con acceptor `poll`, pool acotado de workers de transporte,
 handler serializado, keep-alive, HTTP/1.0 mínimo, `Connection: close`, timeout
 idle, límite de peticiones por conexión, chunked de entrada/salida con
@@ -141,12 +141,15 @@ devuelven `http3_unsupported` y el resto de `tinta` sigue compilando.
 No hay permessage-deflate, subprotocolos, extensiones, proxy WebSocket,
 HTTP/2 extended CONNECT ni reconexión automática de WebSocket. Tampoco hay TLS
 contra el proxy (`Https`), autenticación de proxy, pool o multiplexación
-HTTP/3, handlers concurrentes, cookies globales, pool global, compresión de
-servidor ni compresión de peticiones. El cliente JavaScript con
-`fetch`/`Promise` llega en un corte posterior; las APIs de servidor,
-`open_stream` nativo, `open_request`, `send_batch`, HTTP/2, HTTP/3, WebSocket y
-`EventStream` nativos no
-existen en JavaScript (`E0812`).
+HTTP/3, 0-RTT, migración, push, prioridades, mTLS de servidor HTTP/3, streaming
+de respuesta o de petición HTTP/3, handlers concurrentes, cookies globales,
+pool global, compresión de peticiones, compresión incremental de respuestas ni
+c-ares/DNS asíncrono; el cliente sigue usando `getaddrinfo` bloqueante. El
+cliente JavaScript con `fetch`/`Promise` no se empaqueta en F11.B: la
+aplicación usa el `fetch` del host y las APIs nativas (`open_stream`,
+`open_request`, `send_batch`, HTTP/2, HTTP/3, WebSocket y `EventStream`)
+responden `E0812` en JavaScript. La puerta final, la integración local y el
+runner `scripts/bench_f11b.sh` se documentan en `docs/libraries.md` §10.11.40.
 
 ## Uso de WebSocket
 
@@ -1592,9 +1595,11 @@ librería criptográfica o fingir que `sello-tls` aplica plazos que no tiene.
   respuesta puede escribirse por bloques (B.5d2) con flow control y END_STREAM;
   el cuerpo de la petición se bufferiza con límites. Los trailers de petición
   se validan pero `Request` no los expone. El cliente HTTP/2 tiene pool y
-  multiplexación (B.4d). No hay prioridades, push, HTTP/3,
-  WebSocket sobre HTTP/2, proxy WebSocket, reconexión automática de WebSocket,
-  TLS contra el proxy, compresión de peticiones ni pool de workers. La
+  multiplexación (B.4d). HTTP/3 tiene cliente y servidor explícitos (B.6b/
+  B.6c), pero sin multiplexación, pool, 0-RTT, migración, push, prioridades,
+  mTLS de servidor ni streaming de petición/respuesta. No hay
+  WebSocket sobre HTTP/2/HTTP/3, proxy WebSocket, reconexión automática de
+  WebSocket, TLS contra el proxy, compresión de peticiones ni pool de workers. La
   compresión de servidor solo cubre respuestas bufferizadas: no hay
   compresión incremental de `ResponseWriter`, SSE ni WebSocket. SSE exige `200` y `Content-Type: text/event-stream`, no
   sigue redirects y solo reconecta de forma explícita y acotada. Multipart
@@ -1613,7 +1618,8 @@ librería criptográfica o fingir que `sello-tls` aplica plazos que no tiene.
   `CookieJar`/`ClientSession`; no hay jar global ni persistencia en disco. No se
   implementa una lista de sufijos públicos ni se aplica `SameSite` como política
   de navegador.
-- No se promete seguridad sobre el sistema operativo, OpenSSL, zlib, llhttp ni nghttp2.
+- No se promete seguridad sobre el sistema operativo, OpenSSL, zlib, Brotli,
+  Zstandard, llhttp, nghttp2, ngtcp2, nghttp3 ni el resolvedor `getaddrinfo`.
 
 ## Tests y benchmarks
 

@@ -24,7 +24,7 @@ main = -> void
     flujo += "retry: 25\n\n"
     i += 1
 
-  inicio = time::monotonic_millis()
+  mut inicio = time::monotonic_millis()
   mut eventos = 0
   mut j = 0
   while j < iteraciones
@@ -37,7 +37,7 @@ main = -> void
       eventos += 1
     ignorado = parser.finish()
     j += 1
-  fin = time::monotonic_millis()
+  mut fin = time::monotonic_millis()
   io::println("sse-parse: #{iteraciones} flujos de 10 eventos en #{fin - inicio} ms; eventos=#{eventos}")
 
   evento = tinta::SseEvent("hola\nmundo", "saludo", "7", true, 25, "7")

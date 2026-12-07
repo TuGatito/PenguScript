@@ -11,6 +11,7 @@ import { run_bindgen } from "../../src/cli/bindgen_command.ts";
 import { parse_args } from "../../src/cli/args.ts";
 import { find_clang } from "../../src/bindgen/clang_ast.ts";
 import { compile_file } from "../../src/driver/compile.ts";
+import { format_text } from "../../src/formatter/format_tokens.ts";
 import { build_object, c_compiler } from "./native.ts";
 
 const HEADER = [
@@ -45,9 +46,10 @@ describe("bindgen buffers", () => {
       expect(generated.exit_code).toBe(0);
       const text = readFileSync(binding, "utf8");
       expect(text).toContain('invoke "std/ffi"');
-      expect(text).toContain("rellenar = (mut texto: ref<ffi::CString>, n: int) -> void");
+      expect(text).toContain("rellenar = ( mut texto: ref<ffi::CString>, n: int) -> void");
       expect(text).toContain("medir = (texto: string) -> int");
-      expect(text).toContain("copiar = (mut destino: ref<ffi::CString>, origen: string) -> void");
+      expect(text).toContain("copiar = ( mut destino: ref<ffi::CString>, origen: string) -> void");
+      expect(format_text(binding, text)).toBe(text);
 
       const object = build_object(compiler, dir, "chars", IMPLEMENTATION);
 

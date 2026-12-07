@@ -314,7 +314,10 @@ export function render_bindings(
       continue;
     }
     if (fn.variadic) params.push("...resto: any");
-    lines.push(`  ${fn.name} = (${params.join(", ")}) -> ${result.pengu}`);
+    // El formateador separa `(` de una palabra clave (`( mut out:`), igual que
+    // el resto del código. El bindgen debe emitir el `.d.pengu` ya canónico.
+    const leading = params.length > 0 && params[0]?.startsWith("mut ") === true ? " " : "";
+    lines.push(`  ${fn.name} = (${leading}${params.join(", ")}) -> ${result.pengu}`);
     emitted += 1;
   }
 

@@ -8,6 +8,7 @@ Utilidades para compilar e instalar PenguScript sin depender del shell que uses.
 | `vsix.sh` / `vsix.ps1` | Empaquetan la extensión de VS Code como `.vsix` y la instalan con el CLI `code`. |
 | `bench_backends.sh` | Compara el mismo bucle aritmético compilado a C++20 y a JavaScript (`--target js`). |
 | `bench_f10.sh` | Ejecuta los benchmarks reales de los ocho paquetes F10 (`bruma`, `bruma-yaml`, `sello`, `sello-aes`, `sello-sign`, `sello-tls`, `eco`, `vela`). |
+| `bench_f11b.sh` | Ejecuta el benchmark agregado de la superficie cerrada de `tinta` en F11.B: HTTP/1.1, TLS, HTTP/2, HTTP/3, WebSocket, SSE, multipart, compresión, streaming y hooks, con fixtures locales. |
 | `embed_std.ts` | Regenera `std_bundle.ts` con las fuentes de `std/` (lo exige un test). |
 | `build_release.ts` | Construye un standalone por target (`--target linux-x64…`) reutilizando `embed_std.ts`. |
 | `release_contract.ts` | Valida el tag `vX.Y.Z` contra `VERSION` y concentra la matriz de releases. |
@@ -58,6 +59,22 @@ bindings necesitan su cadena nativa (libyaml vendorizado u OpenSSL 3 del
 sistema). El script no guarda cifras ni las compara entre máquinas; la puerta y
 los límites están en
 [`docs/libraries.md`](../docs/libraries.md#910-puerta-de-librerías-10-para-f10).
+
+## Medir la superficie F11.B
+
+```sh
+./scripts/bench_f11b.sh
+```
+
+Compila fixtures locales de `tinta`, los arranca en `127.0.0.1`/`localhost` y
+mide núcleo portable, multipart, SSE, hooks, HTTP/1.1 cliente/servidor, TLS,
+compresión, HTTP/2, HTTP/3 y WebSocket. No usa red externa ni guarda cifras
+universales. HTTP/3 necesita OpenSSL >= 3.5 (API QUIC TLS); si no está
+disponible, el cliente imprime `http3_unsupported` y el script lo declara. Los
+benchmarks de servidor h2/h3/TLS/compresión y de proxy `CONNECT` siguen siendo
+entradas manuales documentadas en sus propios archivos. La puerta y los límites
+están en
+[`docs/libraries.md`](../docs/libraries.md#101140-f11b6f--puerta-final-y-cierre-de-f11b).
 
 ## Empaquetar e instalar la extensión
 

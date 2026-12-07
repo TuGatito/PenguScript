@@ -131,19 +131,22 @@ pura sin depender de `tinta`. `examples/f11_integration` compone los tres sin
 red con paridad C++/JavaScript, y `scripts/bench_f11.sh` ejecuta sus
 benchmarks.
 
-F11.B.0 fija el contrato de `tinta` completa sin implementar todavía el
-transporte. `tinta` sigue siendo una sola librería y pasa a `kind = "hybrid"`
-en F11.B: cliente C++ bloqueante, servidor C++ con event loop y pool de
-workers, y cliente JavaScript con `fetch`/`Promise`. El servidor JavaScript no
-existe y responde `E0812`; `async/await` en C++ queda fuera. La matriz de
+F11.B.0 fijó el contrato de `tinta` completa. F11.B ya está cerrada: `tinta`
+sigue siendo una sola librería y pasó a `kind = "hybrid"` con cliente C++
+bloqueante, servidor C++ con acceptor `poll` y pool de workers, y núcleo
+portable que compila en JavaScript. No hay un wrapper de cliente
+`fetch`/`Promise` ni servidor JavaScript: el host usa su propio `fetch` y las
+APIs nativas responden `E0812`; `async/await` en C++ queda fuera. La matriz de
 paridad frente a Node/Python/Go, los no objetivos, las fases B.0–B.6, los
 upstreams con sus licencias y los límites están en
 [docs/libraries.md](docs/libraries.md#10-fase-11--red-y-observabilidad), con
-el detalle de este corte en
-[docs/libraries.md](docs/libraries.md#1011-fase-11b--contrato-de-tinta-completa);
-la metadata multi-upstream y la auditoría propuesta, en
+el detalle del contrato en
+[docs/libraries.md](docs/libraries.md#1011-fase-11b--contrato-de-tinta-completa)
+y la puerta final en
+[docs/libraries.md](docs/libraries.md#101140-f11b6f--puerta-final-y-cierre-de-f11b);
+la metadata multi-upstream y la auditoría, en
 [docs/bindings.md](docs/bindings.md#21-bindings-agregados-varios-upstreams).
-`umbral` pasa a híbrido en F11.B porque depende de `tinta`; `faro` sigue puro.
+`umbral` pasó a híbrido en F11.B porque depende de `tinta`; `faro` sigue puro.
 
 F11.B.1.2a entrega el primer corte nativo de `tinta`: `kind = "hybrid"`, shim
 TCP POSIX y cliente HTTP/1.1 en claro con GET/POST, cabeceras, `Content-Length`,
@@ -198,14 +201,32 @@ idempotentes. F11.B.5d3 añade streaming de petición HTTP/1.1 chunked y de
 longitud fija con `RequestWriter`, backpressure bloqueante, abort y sin replay;
 F11.B.5d4 extiende el mismo escritor a HTTP/2 con DATA incremental, flow
 control de envío, END_STREAM, RST_STREAM/GOAWAY y sesiones persistentes.
-HTTP/1.1 sigue siendo el protocolo por defecto; no hay HTTP/3,
-autenticación de proxy, reactor libuv completo ni handlers concurrentes.
+HTTP/1.1 sigue siendo el protocolo por defecto. F11.B.6a añade Brotli y
+Zstandard opt-in al cliente; F11.B.6b entrega el servidor HTTP/3 y F11.B.6c el
+cliente HTTP/3 explícito sobre ngtcp2/nghttp3; F11.B.6d comprime respuestas
+bufferizadas del servidor en HTTP/1.1, HTTP/2 y HTTP/3; F11.B.6e añade hooks
+explícitos de observabilidad. No hay autenticación de proxy, reactor libuv
+completo, c-ares/DNS asíncrono ni handlers concurrentes.
 `tinta` declara `[binding.upstreams.openssl]` para el TLS nativo,
-`[binding.upstreams.zlib]` para la compresión,
-`[binding.upstreams.llhttp]` para el parser HTTP/1.1 y
-`[binding.upstreams.nghttp2]` para HTTP/2 cliente y servidor, vendorizados.
-`umbral` queda
-reclasificado como híbrido y conserva su router portable. El detalle está en
+`[binding.upstreams.zlib]` para gzip/deflate, `[binding.upstreams.llhttp]` para
+el parser HTTP/1.1, `[binding.upstreams.brotli]` y `[binding.upstreams.zstd]`
+para las codificaciones opcionales, `[binding.upstreams.nghttp2]` para HTTP/2 y
+`[binding.upstreams.ngtcp2]`/`[binding.upstreams.nghttp3]` para HTTP/3.
+`umbral` queda reclasificado como híbrido y conserva su router portable.
+
+F11.B.6f cierra la fase con la puerta auditada: servidor HTTP/3 probado con
+`curl --http3-only` y cliente HTTP/3 contra el servidor B.6b donde el toolchain
+expone OpenSSL >= 3.5; compresión h1/h2/h3; hooks h1/h2/h3; auditoría de ocho
+upstreams y 8/8 `.d.pengu`; integración local multi-protocolo en
+`tests/packages/f11b_integration.test.ts`; y benchmark agregado
+`scripts/bench_f11b.sh`. c-ares se difiere a F12 y el cliente sigue usando
+`getaddrinfo` bloqueante. Quedan fuera de F11.B el handler concurrente, el
+reactor no bloqueante, la multiplexación/pool/0-RTT/migración/push/prioridades/
+mTLS de HTTP/3, el streaming de respuesta y petición HTTP/3, WebSocket sobre
+HTTP/2/HTTP/3, la compresión incremental y un servidor HTTP en JavaScript. El
+detalle y los límites están en
+[docs/libraries.md §10.11.40](docs/libraries.md#101140-f11b6f--puerta-final-y-cierre-de-f11b).
+El detalle histórico de cada corte está en
 [packages/tinta/README.md](packages/tinta/README.md),
 [docs/libraries.md](docs/libraries.md#101113-f11b12c--servidor-http11-básico),
 [docs/libraries.md](docs/libraries.md#101114-f11b12d--keep-alive-y-chunked),
@@ -222,6 +243,7 @@ reclasificado como híbrido y conserva su router portable. El detalle está en
 ```sh
 scripts/bench_f10.sh              # los ocho paquetes
 scripts/bench_f10.sh bruma vela   # solo los indicados
+scripts/bench_f11b.sh             # superficie cerrada de tinta F11.B
 ```
 
 ### Pruebas

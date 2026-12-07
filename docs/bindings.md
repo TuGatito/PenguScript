@@ -1,55 +1,21 @@
 # Bindings confiables
 
-Estado: **F11.B.1.1, metadata multi-upstream implementada en el manifiesto y
-en `pengu audit`; F11.B.1.2a usa sockets del sistema, F11.B.1.2b fija OpenSSL 3
-en `[binding.upstreams.openssl]` para el TLS cliente de `tinta`, F11.B.1.2c
-añade el shim POSIX `tinta_server.c`, F11.B.1.2d completa el parser HTTP/1.1
-(keep-alive y chunked), F11.B.2a añade redirects del cliente, F11.B.2b añade
-gzip/deflate y F11.B.2c añade cookies portables con sesión nativa; F11.B.2d
-añade el pool de conexiones de `ClientSession` reutilizando los handles TCP/TLS
-existentes y F11.B.2e añade streaming de respuesta con esos mismos handles.
-F11.B.2f añade proxy HTTP con la misma capa TCP, sin upstream ni shim nuevos.
-F11.B.2g añade `CONNECT` y TLS sobre el descriptor ya conectado: amplía el
-shim TLS con `tinta_tls_connect_adopted` y una transferencia interna de
-propiedad desde `tinta_tcp.c`, sin upstream nuevo. F11.B.2h añade llhttp 9.5.0
-vendorizado y el shim `tinta_http.c` para la línea inicial y las cabeceras de
-cliente y servidor. F11.B.3a añade colas acotadas, acceptor `poll` y cierre
-forzado al shim `tinta_server.c`, sin upstream nuevo; F11.B.3b conecta `umbral`
-sin shims. F11.B.4a añade nghttp2 1.71.0 vendorizado, el shim `tinta_h2.c` para
-el cliente HTTP/2 de un solo stream y la extensión ALPN negociada del shim TLS.
-F11.B.4b añade TLS servidor OpenSSL 3 al shim `tinta_server.c` (certificado,
-clave, mTLS y ALPN `http/1.1`) reutilizando el upstream OpenSSL ya fijado, sin
-upstream ni `.d.pengu` nuevos aparte del propio `tinta_server.h`. F11.B.4c
-añade el servidor HTTP/2 al mismo shim nghttp2 (`nghttp2_session_server_new2`,
-SETTINGS, flow control y respuesta) y ALPN `h2` al TLS servidor, sin upstream
-nuevo. F11.B.4d añade el pool y la multiplexación de cliente HTTP/2 sobre el
-mismo `tinta_h2.c`, sin upstream nuevo. F11.B.5a añade el códec WebSocket RFC
-6455 en `tinta_ws.c` y su `.d.pengu`: no hay upstream nuevo porque reutiliza
-OpenSSL 3 para SHA-1, base64 y aleatoriedad, y los shims TCP/TLS/servidor
-existentes. El shim no posee sockets ni hace E/S; recibe bytes y devuelve
-frames, y compila con `-Wall -Wextra -Werror`. F11.B.5b añade SSE sin código
-nativo nuevo: el parser y el formateador son PenguScript puro y el cliente
-reutiliza los handles de `tinta_tcp.c`/`tinta_tls.c`, llhttp y nghttp2; no hay
-upstream ni `.d.pengu` nuevos. F11.B.5c añade `multipart/form-data` sin código
-nativo nuevo: parser, constructor y helpers de `Request` son PenguScript puro y
-se ejecutan en C++ y JavaScript; el transporte sigue siendo el existente.
-F11.B.5d1 añade respuesta de servidor en vivo HTTP/1.1/TLS sin código nativo
-nuevo: `ResponseWriter` usa `tinta_server_write` (que ya bloquea con timeout y
-detecta `EPIPE`/`ECONNRESET`) y el framing chunked/fijo vive en PenguScript.
-F11.B.5d2 añade streaming de respuesta sobre HTTP/2 en el shim nghttp2
-existente: `tinta_h2_server_begin`, `tinta_h2_server_write` y
-`tinta_h2_server_end` envían HEADERS y DATA con flow control real, sin upstream
-nuevo, y regeneran `tinta_h2.d.pengu`. F11.B.5d3 añade el streaming de
-petición HTTP/1.1 sin código nativo nuevo: `RequestWriter` usa los mismos shims
-TCP/TLS y el parser existente; el streaming de petición HTTP/2 queda para
-B.5d4. F11.B.6a añade Brotli 1.2.1 y Zstandard 1.6.0 vendorizados para la
-decodificación del cliente. F11.B.6b añade ngtcp2 1.26.0 y nghttp3 1.19.0
-vendorizados, el shim `tinta_h3.c`, el `.d.pengu` `tinta_h3.d.pengu` y el
-servidor HTTP/3. F11.B.6c añade el cliente HTTP/3 al mismo shim y al mismo
-`.d.pengu`, sin upstream nuevo: TLS 1.3 con verificación obligatoria, SNI,
-ALPN `h3`, QUIC, QPACK, trailers, GOAWAY/RST y límites. El reactor libuv
-completo, el pool/multiplexación HTTP/3 y WebSocket sobre HTTP/2 siguen
-pendientes.**
+Estado: **F11.B completada; B.6f cerró la puerta del binding agregado de
+`tinta`.** La metadata multi-upstream `[binding.upstreams.<id>]` está
+implementada en el manifiesto y en `pengu audit`. El manifiesto final fija ocho
+upstreams reales: OpenSSL 3 (TLS), zlib (gzip/deflate), Brotli 1.2.1, Zstandard
+1.6.0, llhttp 9.5.0, nghttp2 1.71.0, ngtcp2 1.26.0 y nghttp3 1.19.0. OpenSSL y
+zlib son checksums declarativos; los otros seis se auditan como árbol
+vendorizado íntegro. `libuv` no se enlaza (acceptor `poll` + workers) y
+`c-ares` se difiere a F12 (DNS bloqueante con `getaddrinfo`); ninguno aparece
+como upstream activo. Los shims cubren TCP, TLS cliente/servidor, zlib/Brotli/
+Zstandard, llhttp, nghttp2, ngtcp2/nghttp3 y WebSocket; el pool, la
+multiplexación, el streaming y los hooks reutilizan esos shims sin punteros ni
+`unsafe` en la API pública. El reactor libuv completo, el handler concurrente,
+el pool/multiplexación HTTP/3, 0-RTT, migración, push, prioridades, mTLS de
+servidor HTTP/3, WebSocket sobre HTTP/2/HTTP/3 y la compresión incremental
+siguen pendientes y se documentan como límites en
+`docs/libraries.md` §10.11.40.**
 
 HTTP/3 usa una frontera distinta de las anteriores: ngtcp2 1.26.0 y
 nghttp3 1.19.0 se vendorizan completos en lo que se compila (`lib/` y el
@@ -670,11 +636,15 @@ Además:
   árboles `vendored` y los `.d.pengu` declarados; no inspecciona cabeceras
   nativas, ABI ni símbolos.
 - La metadata `[binding.upstreams.<id>]` está implementada en F11.B.1.1 y
-  `tinta` la usa desde F11.B.1.2b para OpenSSL 3, desde F11.B.2b para zlib,
-  desde F11.B.2h para llhttp, desde F11.B.4a para nghttp2 y desde F11.B.6a
-  para Brotli y Zstandard; el checksum de OpenSSL y zlib es declarativo porque
-  no hay árbol vendorizado, y el de llhttp, nghttp2, Brotli y Zstandard es el
-  árbol vendorizado real.
+  `tinta` la usa para OpenSSL 3, zlib, llhttp, nghttp2, Brotli, Zstandard,
+  ngtcp2 y nghttp3. El checksum de OpenSSL y zlib es declarativo porque no hay
+  árbol vendorizado; el de llhttp, nghttp2, Brotli, Zstandard, ngtcp2 y
+  nghttp3 es el árbol vendorizado real. Son ocho upstreams, cada uno con su
+  versión, licencia y checksum independientes.
+- `libuv` no se enlaza en F11.B: el servidor usa `poll` y un pool acotado de
+  workers. `c-ares` se difiere a F12 y el cliente sigue usando `getaddrinfo`
+  bloqueante. IDNA/punycode no está implementado. Ninguno de los tres aparece
+  como upstream activo en el manifiesto; no se finge que existan.
 - Sin `vendored`, el checksum del upstream es declarativo: no se descarga ni se
   verifica contra el artefacto remoto.
 - El checksum del árbol usa el mismo recorrido que `pengu.lock`: excluye
@@ -695,6 +665,10 @@ Además:
   objetos del host JavaScript, no de ABI de C.
 - No hay firma criptográfica de binarios nativos ni verificación de símbolos de
   una `.so`/`.dll` ya compilada.
+- F11.B.6f cierra el binding con ocho upstreams auditados, 8/8 `.d.pengu`
+  íntegros y la verificación real de `pengu audit`/`pengu bindgen --check`. Los
+  límites de protocolo y de runtime no pertenecen a esta frontera y se
+  documentan en `docs/libraries.md` §10.11.40.
 
 Estos límites no se tapan con documentación optimista: si una garantía no está
 implementada, se dice.

@@ -45,7 +45,7 @@ describe("docs/libraries.md — contrato F11.A", () => {
     expect(f11).toContain("F11.B — transporte y bindings");
     expect(flat).toContain("Sockets, TLS, HTTP/1.1 de wire, HTTP/2");
     expect(flat).toContain("No se crea `tinta-core`");
-    expect(flat).toContain("`tinta` seguirá siendo una sola librería");
+    expect(flat).toContain("`tinta` siguió siendo una sola librería");
   });
 
   test("declara las dependencias correctas y la pureza de los tres paquetes", () => {

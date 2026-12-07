@@ -23,7 +23,7 @@ rune tinta_ws_result
 
 extern "C"
   tinta_ws_accept_key = (key: string, key_len: size_t, mut out: ref<ffi::CString>, cap: size_t) -> tinta_ws_status
-  tinta_ws_random_key = (mut out: ref<ffi::CString>, cap: size_t) -> tinta_ws_status
+  tinta_ws_random_key = ( mut out: ref<ffi::CString>, cap: size_t) -> tinta_ws_status
   tinta_ws_parser_new = (is_client: int, max_frame: size_t, max_message: size_t) -> int64_t
   tinta_ws_parser_free = (parser: int64_t) -> tinta_ws_status
   tinta_ws_feed = (parser: int64_t, data: string, len: size_t) -> tinta_ws_status

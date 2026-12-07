@@ -1,61 +1,20 @@
 # Librerías y bindings de PenguScript
 
-Estado: **F10.7 completado; F11.A completada; F11.B.0 completado: contrato de
-`tinta` completa; F11.B.1.1 completado: metadata multi-upstream y auditoría por
-upstream; F11.B.1.2a completado: cliente HTTP/1.1 nativo sin TLS; F11.B.1.2b
-completado: TLS cliente con OpenSSL; F11.B.1.2c completado: servidor HTTP/1.1
-básico en C++/POSIX; F11.B.1.2d completado: keep-alive y chunked; F11.B.2a
-completado: redirects del cliente; F11.B.2b completado: gzip y deflate en el
-cliente; F11.B.2c completado: cookies de cliente con `CookieJar` portable y
-`ClientSession`; F11.B.2d completado: pool de conexiones keep-alive de
-`ClientSession`; F11.B.2e completado: streaming de respuesta en el cliente
-nativo; F11.B.2f completado: proxy HTTP para peticiones `http://`; F11.B.2g
-completado: túnel `CONNECT` y TLS de extremo a extremo para `https://` sobre
-un proxy HTTP; F11.B.2h completado: llhttp 9.5.0 vendorizado como parser de
-línea inicial y cabeceras en cliente y servidor; F11.B.3a completado: acceptor
-`poll`, pool acotado de workers de transporte, límites y parada ordenada;
-F11.B.3b completado: routing real con `umbral`; F11.B.4a completado: cliente
-HTTP/2 de un solo stream sobre nghttp2 1.71.0 vendorizado, con ALPN `h2`,
-fallback explícito a HTTP/1.1 y h2c de conocimiento previo; F11.B.4b completado:
-TLS servidor sobre OpenSSL 3 con certificado, clave, mTLS y ALPN `http/1.1`;
-F11.B.4c completado: servidor HTTP/2 sobre nghttp2 1.71.0 con ALPN `h2`, h2c
-de conocimiento previo, streams secuenciales, trailers, flow control,
-SETTINGS, GOAWAY y drenaje; F11.B.4d completado: pool de sesiones HTTP/2
-persistentes por origen, multiplexación real de streams, `send_batch` y
-streaming de respuesta con flow control en el cliente; F11.B.5a completado:
-cliente y servidor WebSocket RFC 6455 sobre HTTP/1.1 y TLS (`ws`/`wss`) con
-límites explícitos, sin extensiones ni subprotocolos; F11.B.5b completado:
-parser y formateador SSE portables, cliente nativo bloqueante con
-`Last-Event-ID` y reconexión acotada, y helper de respuesta para el servidor
-bufferizado; F11.B.5c completado: parser y constructor `multipart/form-data`
-portables, helper de servidor y envío de formularios por el cliente nativo;
-F11.B.5d1 completado: respuesta de servidor en vivo HTTP/1.1/TLS con
-backpressure bloqueante y SSE en vivo; F11.B.5d2 completado: respuesta de
-servidor en vivo sobre HTTP/2 con DATA incremental, flow control y SSE; F11.B.5d3
-completado: streaming de petición HTTP/1.1 chunked y de longitud fija con
-backpressure bloqueante, abort, sin replay y proxy/CONNECT explícitos; F11.B.5d4
-completado: streaming de petición HTTP/2 con HEADERS/DATA incrementales, flow
-control de envío, WINDOW_UPDATE, END_STREAM, RST_STREAM/GOAWAY, timeout, abort,
-sesiones persistentes y la misma política sin replay; F11.B.6a completado:
-Brotli 1.2.1 y Zstandard 1.6.0 opt-in en el cliente nativo, con decodificación
-`br`/`zstd`, `max_body` sobre la salida descomprimida, rechazo de truncación,
-corrupción, codificaciones concatenadas y no habilitadas, y vendorización
-auditada; F11.B.6b completado: servidor HTTP/3 sobre QUIC con ngtcp2 1.26.0 y
-nghttp3 1.19.0 vendorizados, TLS 1.3/ALPN `h3`, Retry, connection IDs, límites,
-GOAWAY y routing con `umbral`; F11.B.6c completado: cliente HTTP/3 explícito,
-directo y solo C++, con TLS 1.3, verificación de certificado/nombre, SNI,
-ALPN `h3`, QUIC/HTTP/3, QPACK, trailers, GOAWAY/RST_STREAM, timeouts y límites,
-sin fallback silencioso a HTTP/1.1/HTTP/2; F11.B.6d completado: compresión de
-respuestas bufferizadas del servidor HTTP/1.1, HTTP/2 y HTTP/3, opt-in, con
-gzip/deflate/Brotli/Zstandard, negociación por qvalues, `Vary: Accept-Encoding`,
-umbrales y límites de salida; F11.B.6e completado: hooks explícitos de
-observabilidad en cliente y servidor HTTP/1.1, HTTP/2 y HTTP/3, sin registro
-global y sin Prometheus/OTLP.
-WebSocket
-sobre HTTP/2, la backpressure
-bidireccional completa, el reactor no bloqueante completo y el handler
-concurrente quedan explícitamente pendientes**.
-F8 fijó la constitución
+Estado: **F10.7 completado; F11.A completada; F11.B completada con la puerta
+B.6f cerrada**. `tinta` es una sola librería híbrida: núcleo portable C++/JS y
+transporte C++ con cliente y servidor HTTP/1.1, HTTP/2 y HTTP/3, TLS cliente y
+servidor, mTLS, WebSocket RFC 6455, SSE, `multipart/form-data`, compresión
+gzip/deflate/Brotli/Zstandard de cliente y de respuestas bufferizadas del
+servidor, cookies, redirects, proxy HTTP y `CONNECT`, pool y multiplexación
+HTTP/2, streaming de respuesta y de petición, hooks explícitos de observabilidad
+y routing con `umbral`. B.6f cierra la puerta con la auditoría de cada gate, una
+integración local determinista, un benchmark agregado, la decisión explícita
+sobre c-ares y el handoff a F12. **Siguen fuera de F11.B**: handler concurrente,
+reactor no bloqueante completo, DNS asíncrono con c-ares, multiplexación/pool/
+0-RTT/migración/push/prioridades/mTLS de HTTP/3, streaming de respuesta y de
+petición HTTP/3, WebSocket sobre HTTP/2/HTTP/3, compresión incremental de
+respuestas y un servidor HTTP en JavaScript. Nada de eso se presenta como
+implementado. F8 fijó la constitución
 del ecosistema: qué es una librería pura, un binding y una capa híbrida. F10.0
 clasifica las familias oficiales de la fase 10, su inclusión condicional y el
 contrato de API. `bruma` existe como paquete `kind = "pengu"` en
@@ -908,7 +867,7 @@ Límites transversales de la puerta:
 
 ## 10. Fase 11 — red y observabilidad
 
-Estado de F11.A.4: **F11.A completada**. `tinta`, `umbral` y `faro` están entregados y probados; F11.B queda pendiente para el transporte real. F11.A.0 fijó el alcance, la API, las
+Estado de F11.A.4: **F11.A completada**. `tinta`, `umbral` y `faro` están entregados y probados; F11.B completó después el transporte real y cerró su puerta en B.6f. F11.A.0 fijó el alcance, la API, las
 dependencias, los límites y los criterios de aceptación de `tinta`, `umbral` y
 `faro`. No implementa paquetes, no añade código nativo, no crea diagnósticos
 nuevos y no anuncia una API como disponible antes de su corte y sus tests.
@@ -924,8 +883,8 @@ F11 se divide en dos mitades con una frontera explícita:
   `unsafe` al usuario.
 - **F11.B — transporte y bindings.** Sockets, TLS, HTTP/1.1 de wire, HTTP/2,
   HTTP/3, servidor, cliente real y cualquier binding nativo quedan fuera de
-  F11.A. `tinta` seguirá siendo una sola librería: F11.B completará su
-  transporte sin renombrarla ni crear `tinta-core`.
+  F11.A. `tinta` siguió siendo una sola librería: F11.B completó su transporte
+  sin renombrarla ni crear `tinta-core`; el cierre está en §10.11.40.
 
 La regla es la de F10: un paquete puro no depende de un binding y no disfraza
 código nativo. `faro` no depende de `tinta` ni de `umbral`: observabilidad y
@@ -1247,15 +1206,16 @@ paquetes vacíos ni anuncia APIs implementadas.
   librerías.
 - No se promete seguridad sobre una futura capa nativa de F11.B.
 
-### 10.9 Qué queda para F11.B
+### 10.9 Qué quedaba para F11.B
 
-F11.B completará `tinta` con el transporte real (cliente y servidor, sockets,
-TLS, HTTP/1.1 de wire y, si se decide, HTTP/2/3), sin renombrar el paquete ni
-duplicar tipos. Esa capa será explícita: o un binding nativo documentado o un
-módulo puro separado con límites propios; nunca se presentará como parte del
-núcleo puro de F11.A. `umbral` y `faro` conservarán su API pura y podrán
-integrarse con el transporte cuando exista. La decisión sobre Prometheus/OTLP
-y sobre un servidor TLS también pertenece a F11.B o posterior.
+F11.B completó `tinta` con el transporte real (cliente y servidor, sockets,
+TLS, HTTP/1.1 de wire y HTTP/2/3), sin renombrar el paquete ni duplicar tipos.
+Esta sección conserva el alcance histórico de F11.A.4; el estado final, la
+puerta y los límites restantes están en §10.11.40. La capa es explícita: un
+binding nativo documentado, nunca presentado como núcleo puro. `umbral` y
+`faro` conservaron su API pura y pueden integrarse con el transporte. La
+decisión sobre Prometheus/OTLP y sobre un servidor TLS se resolvió en F11.B
+(servidor TLS sí; exportadores remotos no).
 
 ### 10.10 Puerta de librerías F11.A
 
@@ -1306,80 +1266,40 @@ F11.B deberá fijar versión/checksum si introduce un binding.
 
 ### 10.11 Fase 11.B — contrato de `tinta` completa
 
-Estado: **F11.B.0 completado; F11.B.1.2a, F11.B.1.2b, F11.B.1.2c,
-F11.B.1.2d, F11.B.2a, F11.B.2b, F11.B.2c, F11.B.2d, F11.B.2e, F11.B.2f,
-F11.B.2g, F11.B.2h, F11.B.3a, F11.B.3b, F11.B.4a, F11.B.4b, F11.B.4c,
-F11.B.4d, F11.B.5a, F11.B.5b, F11.B.5c, F11.B.5d1, F11.B.5d2, F11.B.5d3,
-F11.B.5d4 y F11.B.6a implementados; F11.B.6b implementado (servidor
-HTTP/3); F11.B.6c implementado (cliente HTTP/3); F11.B.6d implementado
-(compresión de respuestas bufferizadas del servidor); F11.B.6e implementado
-(hooks explícitos de observabilidad)**.
-B.0 fija el
-contrato, la
-arquitectura,
-la paridad funcional, las licencias y la metadata de `tinta` completa. B.1.2a
-convierte
-`packages/tinta` en `kind = "hybrid"`, añade el shim TCP POSIX, el cliente
-HTTP/1.1 nativo y reclasifica `umbral` como híbrido. B.1.2b añade TLS cliente
-sobre OpenSSL 3 con verificación de cadena y nombre siempre activa, SNI, CA del
-sistema o archivo PEM, ALPN y los mismos timeouts y límites. B.1.2c añade un
-servidor HTTP/1.1 básico en C++/POSIX, una conexión por vez y sin callback C.
-B.1.2d completa el servidor con keep-alive secuencial, HTTP/1.0, `Connection:
-close`, timeout idle, límite de peticiones por conexión, chunked de entrada y
-salida (extensiones y trailers con límites) y decodificación chunked en el
-cliente. B.2a añade redirects configurables al cliente: `RedirectPolicy` con
-`None`, `Manual` y `Follow(n)`, resolución relativa/absoluta, método y cuerpo
-según 301/302/303/307/308, detección de bucles y límite de saltos. B.2b añade
-compresión de respuesta con zlib: `Accept-Encoding: gzip, deflate` por
-defecto, decodificación gzip y deflate (zlib o crudo), `max_body` aplicado al
-cuerpo descomprimido, verificación CRC/tamaño de gzip y error
-`unsupported_encoding` para codificaciones no soportadas. B.2c añade cookies
-de cliente: `Cookie`, `CookieJar` y `SameSite` portables, parser `Set-Cookie`,
-matching de dominio/path/secure, expiración y `ClientSession` nativa con jar
-explícito. B.2d añade un pool de conexiones keep-alive **propio de cada
-`ClientSession`**: reutiliza `HttpStream` por esquema, host, puerto y
-configuración TLS relevante, solo si la respuesta no pide `Connection: close`
-y el cuerpo se leyó completo; aplica límites de idle por origen y total, plazo
-idle y cierre ordenado. **No implementa proxy, `CONNECT`, streaming
-incremental, HTTP/2, HTTP/3, WebSocket, SSE, servidor TLS, event loop, pool de
-workers ni compresión de servidor.** B.2h vendoriza llhttp 9.5.0 y lo usa para
-parsear la línea inicial y las cabeceras de cliente y servidor; conserva el
-parser histórico solo como compatibilidad para formas que llhttp rechaza y
-`tinta` aceptaba. El núcleo portable de F11.A sigue
-compilando en C++ y JavaScript; cliente y servidor nativos son solo C++.
-B.3a añade un acceptor `poll` con cola acotada, un pool acotado de workers de
-transporte, límites de conexión y una parada ordenada con SIGTERM/SIGINT; el
-handler se ejecuta serializado en el hilo de `serve`, no dentro de un worker.
-B.3b conecta `umbral::Router::dispatch_wire` con ese servidor para 404, 405,
-HEAD sobre GET, OPTIONS, middleware y error handler. No se añade un reactor
-libuv completo ni streaming de petición: el cuerpo se bufferiza hasta
-`max_body` y el worker queda ocupado mientras lee un cuerpo lento.
-B.4a añade un cliente HTTP/2 nativo de un solo stream sobre nghttp2 1.71.0,
-vendorizado y auditado, con ALPN `h2` obligatorio en modo `Tls`, fallback
-explícito a HTTP/1.1 en modo `TlsFallback`, h2c de conocimiento previo en modo
-`PriorKnowledge`, trailers en `Response`, SETTINGS de streams/ventana,
-flow control, GOAWAY, RST_STREAM, timeouts y límites. HTTP/1.1 sigue siendo el
-protocolo por defecto. B.4b añade TLS servidor sobre OpenSSL 3 al acceptor y a
-los workers existentes: cadena de certificados PEM, clave privada PEM, mTLS con
-CA de cliente explícita, límites TLS 1.2/1.3, timeout de handshake y ALPN
-`http/1.1`. Un handshake fallido cierra el socket con un código estable y sin
-tumbar el servidor. B.4c añade el servidor HTTP/2 sobre nghttp2 1.71.0: ALPN
-`h2` sobre TLS, h2c de conocimiento previo, una sesión nghttp2 por conexión,
-HEADERS/DATA/trailers, SETTINGS, flow control explícito, RST_STREAM, GOAWAY,
-drenaje y routing con `umbral`. Los streams de una conexión se atienden en
-secuencia; el handler no es concurrente. B.4d añade el pool de sesiones
-HTTP/2 del cliente, la multiplexación real de streams en una conexión, un
-`send_batch` bloqueante y `open_stream` HTTP/2 con flow control. El handler del
-servidor sigue siendo serializado; la concurrencia de B.4d es de streams de
-cliente, no de handlers. B.5d2 extiende `serve_stream` a HTTP/2 con DATA
-incremental, flow control, END_STREAM, RST_STREAM, GOAWAY y SSE; el cuerpo de
-la petición sigue bufferizado en el servidor. B.5d3 añade el streaming de
-petición del cliente sobre HTTP/1.1 chunked y longitud fija con
-`RequestWriter`, backpressure bloqueante, abort, longitud exacta y sin replay.
-B.5d4 cierra el streaming de petición sobre HTTP/2 con HEADERS sin END_STREAM,
-DATA incremental sobre la ventana del par, WINDOW_UPDATE, END_STREAM,
-RST_STREAM/GOAWAY, timeout, abort y sesiones persistentes que solo vuelven al
-pool tras enmarcar el cuerpo y la respuesta.
+Estado: **F11.B completada; la puerta B.6f está cerrada**. B.0 fijó el
+contrato, la arquitectura, la paridad funcional, las licencias y la metadata de
+`tinta` completa. B.1 convirtió `packages/tinta` en `kind = "hybrid"` y entregó
+el shim TCP POSIX, el cliente HTTP/1.1, TLS cliente, un servidor HTTP/1.1 con
+keep-alive, HTTP/1.0, `Connection: close`, timeout idle, límite de peticiones y
+chunked con extensiones y trailers. B.2 añadió redirects, gzip/deflate,
+cookies y `CookieJar`, `ClientSession` con pool keep-alive, streaming de
+respuesta, proxy HTTP y `CONNECT` con TLS de extremo a extremo, y adoptó
+llhttp 9.5.0. B.3 entregó el acceptor `poll`, las colas acotadas, el pool de
+workers de transporte, la parada ordenada y el routing con `umbral`. B.4 añadió
+HTTP/2 cliente y servidor sobre nghttp2 1.71.0, TLS servidor, mTLS, h2c de
+conocimiento previo, multiplexación, lotes y streaming con flow control. B.5
+añadió WebSocket RFC 6455, SSE, `multipart/form-data`, respuesta de servidor en
+vivo con backpressure y streaming de petición HTTP/1.1 y HTTP/2. B.6a añadió
+Brotli 1.2.1 y Zstandard 1.6.0 opt-in al cliente; B.6b el servidor HTTP/3 sobre
+ngtcp2 1.26.0 y nghttp3 1.19.0; B.6c el cliente HTTP/3 real; B.6d la compresión
+de respuestas bufferizadas del servidor en HTTP/1.1, HTTP/2 y HTTP/3; B.6e los
+hooks explícitos de observabilidad; y B.6f cierra la fase con la auditoría de
+cada gate, la integración local multi-protocolo, el benchmark agregado, la
+decisión de diferir c-ares a F12 y el handoff de los límites restantes.
+
+La superficie cerrada es la que sigue: HTTP/1.1 y HTTP/2 cliente/servidor con
+TLS, ALPN y h2c; HTTP/3 cliente/servidor con QUIC y TLS 1.3; WebSocket
+cliente/servidor sobre HTTP/1.1 y TLS; SSE portable y cliente nativo; multipart
+portable; compresión de cliente gzip/deflate/Brotli/Zstandard y compresión
+opt-in de respuestas bufferizadas del servidor; cookies, redirects, proxy y
+`CONNECT`; pool y multiplexación HTTP/2; streaming de respuesta y de petición;
+límites explícitos, graceful shutdown y hooks. **No se implementan** el handler
+concurrente, el reactor no bloqueante completo, c-ares/DNS asíncrono, la
+multiplexación o el pool HTTP/3, 0-RTT, migración de conexión, push,
+prioridades, mTLS de servidor HTTP/3, streaming de respuesta o de petición
+HTTP/3, WebSocket sobre HTTP/2/HTTP/3, compresión incremental de respuestas ni
+un servidor HTTP en JavaScript. El detalle de la puerta y de los límites está
+en §10.11.40.
 
 #### 10.11.1 Una sola `tinta`, ahora híbrida
 
@@ -1392,13 +1312,13 @@ capas explícitas:
 | --- | --- | --- | --- |
 | Núcleo portable | `Method`, `Url`, `Headers`, `Body`, `Request`, `Response`, errores, cookies, opciones, políticas de redirect y límites | C++ y JS | Conserva la API de F11.A; se amplía sin romperla |
 | Transporte C++ | Cliente bloqueante con event loop interno, servidor con event loop y pool de workers, TLS, HTTP/1.1, HTTP/2, HTTP/3, WebSocket y SSE | Solo C++ | Nativo y auditado; no se presenta como código puro |
-| Cliente JS | Cliente HTTP con `fetch`/`Promise` y las capacidades que el host permita | Solo JS | Sin servidor; las APIs de servidor responden `E0812` |
+| Cliente JS | No hay capa de transporte propia en F11.B; el núcleo portable compila en JS y el host usa su `fetch` directamente | Solo JS | Sin wrapper de `tinta`, sin servidor y sin HTTP/2/3/WS/SSE de red; las APIs C++ responden `E0812` |
 
 La frontera se documenta en el README de `tinta`, en `docs/bindings.md` y en
 `docs/javascript.md`. El núcleo portable no expone `unsafe`, `raw<T>` ni
 `extern`; las APIs que solo existen en C++ sí deben decirlo y responder con un
 error claro en el backend JavaScript. No se promete seguridad sobre OpenSSL,
-libuv, llhttp, nghttp2, nghttp3, ngtcp2, zlib, Brotli, Zstandard ni c-ares.
+llhttp, nghttp2, nghttp3, ngtcp2, zlib, Brotli, Zstandard ni c-ares.
 
 `umbral` también pasa a `kind = "hybrid"` en F11.B porque su capa C++ sirve
 handlers al servidor de `tinta` y su capa JS acompaña al cliente `fetch`. Su
@@ -1415,7 +1335,7 @@ ecosistema habitual (stdlib más la librería madura de facto), no una única AP
 | --- | --- | --- | --- | --- | --- |
 | HTTP/1.1 | `http`, `undici`: cliente y servidor | `http.client`/`http.server`; `httpx` para cliente moderno | Cliente y servidor | Cliente y servidor; `CONNECT` para proxy | B.2/B.3 |
 | HTTP/2 | `http2`: cliente y servidor, incluido h2c | `httpx[http2]`/`h2`; la stdlib no lo trae | `net/http` con TLS/ALPN; h2c con `x/net/http2` | Cliente persistente con multiplexación, pool, lotes y streaming; h2c de conocimiento previo explícito; servidor h2/h2c con streams secuenciales | B.4a/B.4c/B.4d |
-| HTTP/3 | Fuera de la stdlib; ecosistema QUIC | `aioquic`/`httpx` experimental | Fuera de la stdlib; `quic-go` | Cliente y servidor QUIC/HTTP/3 con ngtcp2 + nghttp3; cliente directo, sin proxy, pool, redirects ni streaming | B.6b/B.6c |
+| HTTP/3 | Fuera de la stdlib; ecosistema QUIC | `aioquic`/`httpx` experimental | Fuera de la stdlib; `quic-go` | Cliente y servidor QUIC/HTTP/3 con ngtcp2 + nghttp3; cliente directo, sin proxy, pool, redirects ni streaming | B.6b/B.6c/B.6f |
 | TLS 1.2/1.3 | `tls` | `ssl` | `crypto/tls` | OpenSSL 3, verificación de cadena y nombre siempre activa en el cliente; certificado, clave y bounds en el servidor | B.2/B.4b |
 | mTLS | `tls` con `requestCert`/`pfx` | `ssl` con `verify_mode` y cadena de cliente | `tls.Config.ClientAuth` | Certificado de cliente y CA de confianza explícitos; servidor con CA de cliente y handshake obligatorio | B.2/B.4b |
 | WebSocket | `ws`, `undici` | `websockets` | `gorilla/websocket`, `coder/websocket` | Cliente y servidor RFC 6455 | B.5 |
@@ -1425,12 +1345,12 @@ ecosistema habitual (stdlib más la librería madura de facto), no una única AP
 | Cookies | `undici`/`tough-cookie` | `http.cookiejar`, `httpx` | `net/http/cookiejar` | `Cookie`, `CookieJar` y política explícita | B.2c |
 | Redirects | `undici`/`fetch` con `redirect` | `urllib` y `httpx` | `Client.CheckRedirect` | Política configurable, límite y método preservado según 301/302/303/307/308 | B.2a |
 | Proxy | `ProxyAgent` de undici | `httpx`/`urllib` | `http.Transport.Proxy` | Proxy HTTP para `http://` y túnel `CONNECT`; `NoProxy` explícito, sin variables de entorno | B.2f/B.2g |
-| Compresión | gzip/deflate; Brotli y Zstd por ecosistema | gzip/deflate; Brotli y Zstd por ecosistema | gzip; Brotli/Zstd por ecosistema | gzip y deflate obligatorios; Brotli y Zstd opcionales en el cliente; compresión de servidor opt-in en respuestas bufferizadas HTTP/1.1, HTTP/2 y HTTP/3, con qvalues, `Vary` y límites | B.2b/B.6a/B.6d |
+| Compresión | gzip/deflate; Brotli y Zstd por ecosistema | gzip/deflate; Brotli y Zstd por ecosistema | gzip; Brotli/Zstd por ecosistema | gzip y deflate obligatorios; Brotli y Zstd opcionales en el cliente; compresión de servidor opt-in en respuestas bufferizadas HTTP/1.1, HTTP/2 y HTTP/3, con qvalues, `Vary` y límites | B.2b/B.6a/B.6d/B.6f |
 | Multipart | `FormData`/`undici` | `email`/`requests`/`httpx` | `mime/multipart` | Parser y constructor `multipart/form-data` con límites y helper de servidor/cliente | B.5c |
 | Pooling | `undici` | `httpx` | `http.Transport` | Keep-alive por origen, límite de idle y cierre ordenado | B.2 |
 | Límites | Configurables por cliente/servidor | Configurables | Configurables | Límites explícitos por mensaje, conexión y pool; nunca truncar en silencio | B.1–B.3 |
 | Graceful shutdown | `server.close`/`closeAllConnections` | `shutdown` del servidor | `Server.Shutdown` | Deja de aceptar, drena, vence el plazo y cierra de forma idempotente | B.3 |
-| Observabilidad | `diagnostics_channel`, hooks | `logging`, instrumentación | `httptrace`, `ConnState` | Hooks de conexión, petición, respuesta y error; sin Prometheus en F11.B | B.6 |
+| Observabilidad | `diagnostics_channel`, hooks | `logging`, instrumentación | `httptrace`, `ConnState` | Hooks de conexión, petición, respuesta y error; sin Prometheus en F11.B | B.6/B.6e/B.6f |
 
 La paridad es funcional, no de API ni de rendimiento. `tinta` no copia los
 nombres de Node, Python o Go. Donde una capacidad depende del host —por ejemplo
@@ -1471,7 +1391,7 @@ el cliente JS en un navegador—, `tinta` documenta la divergencia en
 | B.3 | Servidor HTTP/1.1: acceptor `poll`, pool acotado de workers de transporte, routing con `umbral`, límites y graceful shutdown. B.3a entrega acceptor/workers/límites/parada; B.3b entrega routing. El reactor libuv completo, el handler concurrente y el cuerpo por bloques quedan pendientes y documentados | Servidor local bajo carga, 404/405, drenaje, cancelación y ausencia de fugas; el keep-alive secuencial ya está en B.1.2d; E0812 en JS |
 | B.4 | HTTP/2 cliente y servidor con nghttp2: ALPN, multiplexación, flow control, trailers y h2c explícito. B.4a entrega el cliente de un stream; B.4b entrega TLS servidor; B.4c el servidor HTTP/2; B.4d cierra el pool/multiplexación de cliente y el streaming | Interoperabilidad con un servidor/cliente de referencia, límites de streams y pruebas de flujo; B.4d cierra sesión persistente, lote, GOAWAY, RST_STREAM, reintento idempotente y flow control de streaming |
 | B.5 | WebSocket, SSE, multipart y streaming bidireccional con backpressure. B.5a entrega WebSocket RFC 6455 cliente y servidor sobre HTTP/1.1 y TLS; B.5b entrega SSE portable y cliente nativo; B.5c entrega multipart portable, constructor y helpers de cliente/servidor; B.5d1 entrega respuesta de servidor en vivo HTTP/1.1/TLS con backpressure bloqueante y SSE en vivo; B.5d2 entrega la misma respuesta en vivo sobre HTTP/2 con DATA, flow control, HEAD/204/304, RST_STREAM, GOAWAY, timeout y SSE; B.5d3 entrega streaming de petición HTTP/1.1 chunked y longitud fija con `RequestWriter`, backpressure bloqueante, abort, longitud exacta y política sin replay; B.5d4 entrega el mismo `RequestWriter` sobre HTTP/2 con HEADERS/DATA incrementales, flow control de envío, WINDOW_UPDATE, END_STREAM, RST_STREAM/GOAWAY, timeout, abort, sesiones persistentes y sin replay | Handshake, frames, fragmentación, cierre, límites y pruebas adversariales; B.5a cierra `ws`/`wss`, masking, ping/pong, close, UTF-8, timeout y servidor secuencial; B.5b cierra parser, formateador, cliente SSE, reconexión acotada y límites; B.5c cierra parser, constructor, límites, inyección CRLF, binario, duplicados y roundtrip C++/JS; B.5d1 cierra chunked, longitud fija, HEAD/204/304, TLS, keep-alive, desconexión, timeout, lector lento y SSE real; B.5d2 cierra h2/h2c/TLS, DATA incremental, WINDOW_UPDATE, lector lento, RST_STREAM, GOAWAY, timeout, longitudes y SSE sobre h2; B.5d3 cierra chunked/fijo de petición, 8 MiB/32 MiB, lector lento, desconexión, timeout, abort, redirect sin replay, proxy, cookies, pool y rechazo explícito de h2 en proxy; B.5d4 cierra h2c/TLS, longitud desconocida/fija, 8 MiB, lector lento, WINDOW_UPDATE, END_STREAM, RST_STREAM, GOAWAY, timeout, abort, cookies, pool y ausencia de replay |
-| B.6 | HTTP/3 con ngtcp2 + nghttp3, Brotli/Zstd opcionales, c-ares opcional, hooks de observabilidad y puerta final. B.6a entrega Brotli/Zstd en el cliente; B.6b entrega el servidor HTTP/3; B.6c entrega el cliente HTTP/3; B.6d entrega compresión de respuestas bufferizadas del servidor HTTP/1.1, HTTP/2 y HTTP/3; B.6e entrega hooks explícitos de conexión, petición, respuesta y error en cliente y servidor HTTP/1.1, HTTP/2 y HTTP/3, con cola nativa acotada y descarte explícito | Servidor probado con `curl --http3-only`; cliente probado contra el servidor B.6b con TLS/QUIC real, límites, timeouts, certificado/hostname y cierre; B.6d probado con `Accept-Encoding` gzip/deflate/br/zstd, qvalues, comodín, cabeceras malformadas, `Vary`, HEAD/204/304, umbrales, límites, h2 y h3 reales; B.6e probado con hooks desactivados por defecto, eventos de conexión nativos, orden, bytes, duración, errores, ausencia de secretos, fallo de hook, desbordamiento de cola y servidor h1/h2/h3 real; auditoría multi-upstream, benchmarks, docs y CI. c-ares y la puerta final de B.6 siguen fuera de B.6e |
+| B.6 | HTTP/3 con ngtcp2 + nghttp3, Brotli/Zstd opcionales, c-ares opcional, hooks de observabilidad y puerta final. B.6a entrega Brotli/Zstd en el cliente; B.6b entrega el servidor HTTP/3; B.6c entrega el cliente HTTP/3; B.6d entrega compresión de respuestas bufferizadas del servidor HTTP/1.1, HTTP/2 y HTTP/3; B.6e entrega hooks explícitos de conexión, petición, respuesta y error en cliente y servidor HTTP/1.1, HTTP/2 y HTTP/3, con cola nativa acotada y descarte explícito; B.6f cierra la puerta con auditoría de gates, integración local, benchmark agregado y decisión de c-ares | Servidor probado con `curl --http3-only`; cliente probado contra el servidor B.6b con TLS/QUIC real, límites, timeouts, certificado/hostname y cierre; B.6d probado con `Accept-Encoding` gzip/deflate/br/zstd, qvalues, comodín, cabeceras malformadas, `Vary`, HEAD/204/304, umbrales, límites, h2 y h3 reales; B.6e probado con hooks desactivados por defecto, eventos de conexión nativos, orden, bytes, duración, errores, ausencia de secretos, fallo de hook, desbordamiento de cola y servidor h1/h2/h3 real; B.6f audita cada afirmación, ejecuta la integración local multi-protocolo y el benchmark agregado, y documenta que c-ares se difiere a F12 porque el cliente sigue siendo bloqueante y usa `getaddrinfo`; auditoría multi-upstream, benchmarks, docs y CI |
 
 No se empieza un corte si el anterior no ha cerrado su puerta. Una fase no se
 considera completa porque compile: necesita tests de runtime, pruebas
@@ -1487,7 +1407,7 @@ F11.A. Ninguna firma de esta sección se anuncia como disponible hasta su corte.
 | Tipo | Forma | Métodos y constructores |
 | --- | --- | --- |
 | `Client` | `rune` con configuración, event loop y pool | `client(ClientConfig) -> Result<Client, TransportError>`, `request(Request, RequestOptions = ...) -> Result<Response, TransportError>`, `open_stream(Request, RequestOptions) -> Result<ResponseStream, TransportError>`, `open_request(Method, string, BodyFraming) -> Result<RequestWriter, TransportError>`, `websocket(Request, WebSocketOptions) -> Result<WebSocket, TransportError>`, `mut close() -> void`, `is_closed() -> bool` |
-| `ClientConfig` | `rune` con TLS, DNS, proxy, límites y pool | `default()`, `with_tls(TlsOptions)`, `with_proxy(Proxy)`, `with_limits(Limits)`, `with_pool(PoolOptions)`, `with_dns(DnsOptions)` |
+| `ClientConfig` | `rune` con TLS, DNS, proxy, límites y pool | `default()`, `with_tls(TlsOptions)`, `with_proxy(Proxy)`, `with_limits(Limits)`, `with_pool(PoolOptions)`, `with_dns(DnsOptions)`. **`DnsOptions`/`with_dns` no se implementan en F11.B**: el cliente usa `getaddrinfo` bloqueante y c-ares se decide en F12 (§10.11.40) |
 | `RequestOptions` | `rune` con timeouts, redirects, cookies, compresión y cuerpo | `default()`, `with_timeout(Duration)`, `with_redirects(RedirectPolicy)`, `with_cookie_jar(ref<CookieJar>)`, `with_compression(Compression)`, `with_max_body(size_t)` |
 | `ResponseStream` | `rune` con estado, cabeceras y lector | `status()`, `headers()`, `mut read(max_bytes: int) -> StreamReadResult`, `mut close() -> void`, `is_eof()`, `is_closed()`, `last_error()`; `eof()` marca el fin del cuerpo. Implementado en B.2e para el cliente C++ |
 | `RequestWriter` / `BodyFraming` | `rune` con estado de escritura y framing `Chunked`/`Fixed(int)` sobre HTTP/1.1 o HTTP/2 | `url()`, `framing()`, `is_chunked()`, `is_http2()`, `declared_length()`, `bytes_written()`, `is_open()`, `is_finished()`, `is_aborted()`, `is_failed()`, `last_error()`, `jar()`, `mut write(vector<uint8_t>) -> HttpError?`, `mut write_text(string) -> HttpError?`, `mut finish() -> Result<Response, TransportError>`, `mut abort() -> void`. `ClientSession.finish_request(writer)` termina y actualiza el jar. Implementado en B.5d3 para HTTP/1.1 y en B.5d4 para HTTP/2; solo C++ |
@@ -1645,7 +1565,7 @@ oculta un upstream dentro de un único checksum.
 | Upstream | Rol | Licencia | Decisión | Versión de referencia verificada |
 | --- | --- | --- | --- | --- |
 | OpenSSL 3 | TLS, X.509, ALPN, mTLS | `Apache-2.0` | Obligatorio | 3.6.5 (última 3.x verificada; los paquetes existentes siguen fijando 3.0.0 como mínimo) |
-| libuv | Event loop, TCP, DNS base, timers | `MIT` | Obligatorio | 1.53.0 |
+| libuv | Event loop, TCP, DNS base, timers | `MIT` | **No enlazado en F11.B**; el servidor usa `poll` + workers y el reactor no bloqueante queda para F12 | 1.53.0 (referencia, sin pin activo) |
 | llhttp | Parser HTTP/1.1 | `MIT` | Obligatorio; vendorizado desde B.2h | 9.5.0 |
 | nghttp2 | HTTP/2 y HPACK | `MIT` | Obligatorio para H2 | 1.71.0 |
 | nghttp3 | HTTP/3 y QPACK | `MIT` | Obligatorio para H3 | 1.19.0 |
@@ -1653,8 +1573,8 @@ oculta un upstream dentro de un único checksum.
 | zlib | gzip/deflate | `Zlib` | Obligatorio | 1.4 |
 | Brotli | `br` | `MIT` | Opcional | 1.2.1 |
 | Zstandard | `zstd` | `BSD-3-Clause` | Opcional; solo la opción BSD, nunca GPL-2.0 | 1.6.0 |
-| c-ares | DNS asíncrono | `MIT` | Opcional | 1.34.9 |
-| IDNA/punycode | Nombres internacionales | Implementación pura de PenguScript | Parte del núcleo portable | Sin upstream |
+| c-ares | DNS asíncrono | `MIT` | **Opcional; diferido a F12** (decisión B.6f) | 1.34.9 (referencia, sin pin activo) |
+| IDNA/punycode | Nombres internacionales | — | **No implementado en F11.B**; el host se pasa tal cual a `getaddrinfo` y F12 decide | Sin upstream |
 
 Las versiones de la tabla se verificaron el **2026-12-04** con la documentación
 resuelta en Context7 y con las releases y los archivos `LICENSE` oficiales de
@@ -1665,6 +1585,16 @@ checksums. OpenSSL 4.x existe, pero B.0 mantiene la línea 3.x que ya usan
 separada con su propia auditoría. Las licencias se aceptan solo si están en la lista cerrada de §9.3.
 Zstandard es dual (`BSD-3-Clause` o `GPL-2.0`); se elige la primera y la segunda
 se rechaza. OpenSSL exige `NOTICE`; los demás conservan su `LICENSE`.
+
+El manifiesto final de `tinta` fija **ocho** upstreams reales:
+`openssl`, `zlib`, `brotli`, `zstd`, `llhttp`, `nghttp2`, `ngtcp2` y
+`nghttp3`. OpenSSL y zlib son checksums declarativos; Brotli, Zstandard,
+llhttp, nghttp2, ngtcp2 y nghttp3 se auditan como árbol vendorizado íntegro.
+`libuv` no se enlaza (el acceptor es `poll` + workers) y `c-ares` no se enlaza
+(DNS bloqueante con `getaddrinfo`); ninguno de los dos aparece como upstream
+activo en el manifiesto. IDNA/punycode no está implementado: un nombre
+internacional se pasa tal cual al resolvedor del sistema y F12 decide si se
+añade. No se finge que estas tres piezas existan.
 
 No se ejecutan scripts de instalación. La compilación nativa se declara en
 `[native]` (incluye `include_dirs`, `links`, `c_sources` y, si aplica,
@@ -1697,23 +1627,29 @@ sistema, y `faro` conserva su independencia.
 
 #### 10.11.9 Paridad JavaScript y `E0812`
 
-El backend JavaScript de `tinta` es un **cliente**:
+El backend JavaScript de `tinta` conserva el **núcleo portable**, pero **no
+incluye una capa de transporte propia en F11.B**:
 
-- Usa `fetch` y `Promise`; no implementa sockets, TLS crudo, HTTP/2 de bajo
-  nivel, HTTP/3, proxy ni mTLS en el navegador.
-- En Node/Bun puede apoyarse en las capacidades del host, pero no se promete
-  más de lo que el host expone; la matriz de `docs/javascript.md` lo detalla.
-- Las APIs de servidor (`server`, `serve`, `shutdown`, `ServerConfig`,
-  `ConnectionInfo` de servidor y `ServerTlsOptions`) responden `E0812` con una
-  nota que indica que el servidor HTTP es solo C++.
+- No hay cliente `fetch`/`Promise` empaquetado por `tinta`, ni sockets, TLS
+  crudo, HTTP/2 de bajo nivel, HTTP/3, proxy, mTLS, servidor, WebSocket nativo,
+  SSE de red ni hooks de transporte en JavaScript. El servidor HTTP es solo C++.
+  La aplicación usa el `fetch` del host directamente y asume su semántica, sin
+  prometer la de `tinta`.
+- El núcleo portable (`Method`, `Url`, `Headers`, `Body`, `Request`, `Response`,
+  errores, cookies, redirects, compresión, multipart, SSE parser y tipos de
+  hooks) sí compila en C++ y JavaScript con paridad funcional.
+- Las APIs C++ nativas responden `E0812` con una nota que indica que el
+  transporte es exclusivo de C++. Esto incluye `Client`, `ClientSession`,
+  `ResponseStream`, `RequestWriter`, `Server`, `ServerConfig`, `H3Server`,
+  `H3Client`, `WebSocket`, `EventStream`, `ResponseWriter` y `with_hooks` de
+  transporte.
 - `Hooks`, `HookEvent`, `HookKind`, `HookDirection` y `HookOutcome` son tipos
   puros y existen en el núcleo portable para que una aplicación JS pueda
-  construir o probar eventos. El transporte nativo no emite hooks en JS:
-  `Client.with_hooks`, `ClientSession.set_hooks`, `ServerConfig.with_hooks`,
-  `H3ServerConfig.with_hooks` y `H3Client.with_hooks` son APIs C++; con
-  `--target js` responden `E0812` en lugar de fingir eventos.
-- No hay `async/await` nuevo en el lenguaje: el cliente JS usa las promesas del
-  host; el cliente C++ sigue siendo bloqueante.
+  construir o probar eventos. El transporte nativo no emite hooks en JS.
+- No hay `async/await` nuevo en el lenguaje: el cliente C++ sigue siendo
+  bloqueante y JavaScript usa las promesas que ya ofrece el host.
+
+La matriz de divergencias está en `docs/javascript.md`.
 
 #### 10.11.10 Criterios de aceptación de F11.B.0
 
@@ -1732,8 +1668,9 @@ F11.B.0 se acepta cuando:
   manifiesto y `E0326` para la integridad del binding.
 - [x] `README.md`, `AGENTS.md` y `CHANGELOG.md` reflejan el corte.
 - [x] `bun run typecheck`, `bun run test:docs` y `git diff --check` pasan.
-- [ ] B.1 no se implementa en este corte; el manifiesto de `packages/tinta`
-  sigue siendo `kind = "pengu"`.
+- [x] B.1 no se implementó en el corte B.0; el manifiesto de `packages/tinta`
+  era `kind = "pengu"` entonces y B.1.2a lo convirtió en `kind = "hybrid"`
+  (estado final en §10.11).
 
 #### 10.11.11 F11.B.1.2a — cliente HTTP/1.1 nativo
 
@@ -3602,6 +3539,141 @@ HookOutcome>?` que el usuario conecta con `with_hooks`; el valor por defecto
   conexión y no un evento `Error`; no se inventa el error que el worker no
   publicó. Los hooks no prometen aislamiento de un `panic` del usuario.
 
+#### 10.11.40 F11.B.6f — puerta final y cierre de F11.B
+
+B.6f no añade protocolos ni capacidad de red. Audita las afirmaciones de la
+puerta B.6 contra código y tests, añade una integración local determinista, un
+runner de benchmarks agregado y la decisión explícita sobre c-ares, y cierra
+F11.B con los límites que quedan para F12.
+
+##### Auditoría de la puerta B.6
+
+| Afirmación | Dónde se verifica | Resultado |
+| --- | --- | --- |
+| Servidor HTTP/3 con `curl --http3-only` | `tests/packages/tinta_server_h3.test.ts` | Cubre GET, POST de 1 MiB, HEAD, OPTIONS, 404/405, 266 KiB, 413, 431, mensaje malformado y SIGTERM. Ejecutado en Linux con curl 8.21 y OpenSSL 4.0.3. Si curl no trae HTTP/3, el test declara el fallback y no finge interop |
+| Cliente HTTP/3 contra el servidor B.6b con QUIC/TLS real, límites, timeouts, certificado/hostname y cierre | `tests/packages/tinta_h3_client.test.ts` | GET, POST/eco de 1 MiB, 404/405, 266 KiB, `max_body`, `tls_certificate_invalid`, `hostname_mismatch`, `timeout`, repetición secuencial y cierre. Si OpenSSL < 3.5, `http3_available()` es falso y el test declara `http3_unsupported` |
+| Compresión de servidor gzip/deflate/br/zstd, qvalues, comodín, cabeceras malformadas, `Vary`, HEAD/204/304, umbrales, límites, h2 y h3 reales | `tests/packages/tinta_server_compression.test.ts` | HTTP/1.1, h2c y HTTP/3 reales; round-trip con zlib de Node; `q=0`, desempate, `max_output`, umbral, política desactivada, `ResponseWriter` sin compresión. La rama h3 requiere curl con HTTP/3 |
+| Hooks desactivados por defecto, eventos de conexión nativos, orden, bytes, duración, errores, ausencia de secretos, fallo de hook, desbordamiento y servidor h1/h2/h3 real | `tests/packages/tinta_hooks.test.ts`, `tests/hooks_unit.pengu` | h1, h2c y h3 reales en Linux; cinco conexiones concurrentes; cola nativa y descarte; h3 no inventa cierre de conexión || Auditoría multi-upstream | `pengu audit` y tests de manifiesto | Ocho upstreams: `openssl` y `zlib` declarativos; `brotli`, `zstd`, `llhttp`, `nghttp2`, `ngtcp2` y `nghttp3` vendorizados íntegros; 8/8 `.d.pengu` íntegros |
+| Benchmarks | `scripts/bench_f11b.sh` | Ejecuta núcleo portable, multipart, SSE, hooks, HTTP/1.1 cliente/servidor, compresión, HTTP/2, HTTP/3 y WebSocket. No publica cifras universales |
+| Documentación y CI | este documento, `docs/bindings.md`, `docs/javascript.md`, README, CHANGELOG y `.github/workflows/ci.yml` | CI ejecuta la suite por shards. La interop H3 real solo se ejercita donde el runner tiene OpenSSL >= 3.5 y curl con HTTP/3; en el resto se declara el fallback |
+
+La puerta no se considera verde por compilar: las filas anteriores son pruebas
+de runtime reales ejecutadas en Linux. **El CI de Ubuntu no garantiza
+OpenSSL >= 3.5 ni curl con HTTP/3**; por eso la suite declara
+`http3_unsupported` en ese entorno en lugar de afirmar una interop que no
+ocurrió. macOS y Windows no tienen validación nativa de HTTP/3 en F11.B.
+
+##### Integración local multi-protocolo
+
+`tests/packages/f11b_integration.test.ts` es la integración agregada de la
+superficie cerrada. Compila fixtures locales y los arranca en
+`127.0.0.1`/`localhost` con la PKI de `tests/fixtures/tls`; no usa red externa.
+En una sola suite ejercita:
+
+- HTTP/1.1 sobre TLS con `examples/client.pengu`;
+- HTTP/2 h2c con `examples/client_http2.pengu` y routing de `umbral`;
+- HTTP/3 real contra `serve_h3_router.pengu`, incluidos `max_body`,
+  certificado incorrecto, hostname incorrecto, timeout y una petición posterior
+  que demuestra que el servidor sigue vivo;
+- WebSocket `ws` con eco de texto y binario;
+- SSE en vivo y streaming de respuesta HTTP/1.1;
+- `multipart/form-data` cliente-servidor;
+- compresión negociada, streaming de petición y hooks en HTTP/1.1;
+- un marcador final que exige cada superficie y distingue `h3` real de
+  `h3_fallback`.
+
+La suite no repite toda la matriz adversarial de cada corte —eso lo hacen los
+tests específicos—; su función es demostrar que las piezas cerradas conviven en
+un flujo local determinista. Si el toolchain no expone QUIC/TLS, el marcador de
+H3 es `h3_fallback` y el test lo declara.
+
+##### Decisión sobre c-ares
+
+**c-ares se difiere a F12; no se implementa en F11.B.** La razón no es pereza:
+el cliente C++ es bloqueante por contrato, `getaddrinfo` ya resuelve en el hilo
+que llama y F11.B no tiene un reactor asíncrono completo. Integrar c-ares
+exigiría un event loop de DNS compartido por HTTP/1.1, HTTP/2 y HTTP/3, un
+upstream vendorizado nuevo, su auditoría y una semántica clara para timeouts y
+cancelación. Un resolver a medias sería peor que el actual: añadiría una caja
+negra sin mejorar la garantía. Por eso:
+
+- no existe `DnsOptions` ni `with_dns` en la API implementada;
+- el cliente sigue usando `getaddrinfo` bloqueante con los timeouts de conexión
+  existentes;
+- no se declara `[binding.upstreams.c-ares]` ni se vendoriza nada;
+- F12 decidirá si un reactor asíncrono justifica c-ares o si el DNS bloqueante
+  sigue siendo suficiente.
+
+##### Cobertura final
+
+| Capacidad | Implementación F11.B | Prueba de puerta | Límite que permanece |
+| --- | --- | --- | --- |
+| HTTP/1.1 cliente/servidor | Cliente bloqueante, servidor `poll` + workers, keep-alive, chunked, límites y parada ordenada | `tinta_client.test.ts`, `tinta_server*.test.ts`, `tinta_server_loop.test.ts` | Handler serializado; sin reactor no bloqueante |
+| TLS y mTLS | OpenSSL 3 cliente y servidor, SNI, verificación obligatoria, ALPN, CA y certificado de cliente | `tinta_client.test.ts`, `tinta_server_tls.test.ts` | Sin OCSP/CRL; sin validación macOS/Windows de H3 |
+| HTTP/2 | Cliente con pool/multiplexación; servidor h2/h2c con SETTINGS, flow control, trailers, GOAWAY y RST_STREAM | `tinta_http2.test.ts`, `tinta_server_h2.test.ts` | Sin push; streams de servidor secuenciales; sin WebSocket sobre h2 |
+| HTTP/3 | Servidor y cliente QUIC/HTTP/3 con ngtcp2/nghttp3, TLS 1.3, QPACK, límites y GOAWAY/RST | `tinta_server_h3.test.ts`, `tinta_h3_client.test.ts` | Sin multiplexación, pool, 0-RTT, migración, push, prioridades, mTLS ni streaming |
+| WebSocket | RFC 6455 cliente/servidor `ws`/`wss`, masking, fragmentación, ping/pong, close y UTF-8 | `tinta_websocket.test.ts` | Sin extensiones, subprotocolos ni permessage-deflate; sin h2/h3 |
+| SSE | Parser/formateador portable, cliente nativo con `Last-Event-ID` y reconexión, SSE en vivo | `tinta_sse.test.ts` | Sin SSE sobre h3; el cliente nativo es C++ |
+| Multipart | Parser, constructor y helpers de servidor/cliente | `tinta_multipart.test.ts` | Sin streaming de partes; cuerpo bufferizado |
+| Compresión | Cliente gzip/deflate/br/zstd; servidor opt-in en respuestas bufferizadas h1/h2/h3 | `tinta_client.test.ts`, `tinta_server_compression.test.ts` | Sin compresión incremental, de peticiones, SSE ni WebSocket |
+| Streaming y backpressure | Respuesta h1/TLS/h2 y petición h1/h2 con escritura bloqueante y flow control | `tinta_server_stream.test.ts`, `tinta_client_request*.test.ts` | Sin `WouldBlock`; sin streaming de petición/respuesta h3 |
+| Cookies, redirects, proxy y pool | `CookieJar`, `ClientSession`, `RedirectPolicy`, proxy y `CONNECT`, pool h1/h2 | `tinta_client.test.ts`, `tinta_client_request.test.ts` | Sin PSL; sin proxy h3; sin redirects h3 |
+| Observabilidad | Hooks explícitos, cola nativa acotada y adaptador a `faro` | `tinta_hooks.test.ts`, `hooks_unit.pengu` | Sin Prometheus/OTLP, sampling, exportador remoto ni hooks por bloque |
+| DNS | `getaddrinfo` bloqueante | Pruebas de conexión locales | Sin c-ares ni IDNA/punycode |
+
+##### Límites que F11.B deja explícitos
+
+- No hay handler concurrente ni pool de handlers: el despachador es serializado
+  en el hilo de `serve`. `ThreadSafe` sigue rechazando capturar
+  `function<...>` (`E0609`), así que no se finge un pool de closures.
+- No hay reactor no bloqueante completo ni libuv enlazado. El acceptor es
+  `poll` y los workers de transporte están acotados.
+- HTTP/3 no tiene multiplexación de peticiones, pool, 0-RTT, migración de
+  conexión, push, prioridades, mTLS de servidor ni streaming de respuesta o de
+  petición. Tampoco hay proxy, redirects ni reintentos automáticos.
+- La compresión de servidor es bufferizada: no cubre `ResponseWriter`, SSE,
+  WebSocket ni cuerpos por encima de `max_size`; un fallo del codificador cae a
+  `identity`.
+- Los hooks no capturan `panic`, no emiten eventos por bloque, no inventan un
+  cierre de conexión HTTP/3 que la API no expone y no existen en JavaScript.
+- `ClientSession` no emite eventos de conexión cuando el pool reutiliza; el
+  cliente HTTP/3 solo abre una conexión por petición.
+- El cliente y el servidor nativos son solo C++. En JavaScript no hay sockets,
+  servidor, HTTP/2, HTTP/3, WebSocket nativo, SSE de red ni hooks de transporte;
+  las APIs correspondientes responden `E0812`.
+- No se promete seguridad sobre los upstreams nativos ni sobre `getaddrinfo`.
+  La garantía alcanza al código PenguScript y a la frontera documentada.
+
+##### Handoff a F12
+
+F12 hereda, sin ambigüedad: decidir c-ares y el reactor no bloqueante; valorar
+un pool/multiplexación HTTP/3, 0-RTT, migración y mTLS de servidor HTTP/3;
+decidir si WebSocket sobre HTTP/2/HTTP/3 y compresión incremental entran en
+1.0; resolver el handler concurrente; y completar la validación multiplataforma
+de QUIC. Ninguna de esas piezas se anuncia como implementada en F11.B.
+
+##### Verificación reproducible
+
+```sh
+bun run typecheck
+bun run test:docs
+bun test tests/packages/f11b_integration.test.ts tests/docs/f11b_gate.test.ts
+bun test tests/packages/tinta_server_compression.test.ts \
+  tests/packages/tinta_server_h3.test.ts \
+  tests/packages/tinta_h3_client.test.ts \
+  tests/packages/tinta_hooks.test.ts
+(cd packages/tinta && pengu test . && pengu audit && pengu fmt --check .)
+(cd packages/tinta && pengu bindgen native/include/tinta_h3.h --realm tinta_native \
+  --out bindings/tinta/tinta_h3.d.pengu --check)
+scripts/bench_f11b.sh
+```
+
+**Resultado:** F11.B queda cerrada con la puerta B.6f, la integración local
+multi-protocolo y el benchmark agregado. Las afirmaciones de interop HTTP/3 se
+limitan al entorno Linux donde OpenSSL >= 3.5 y curl con HTTP/3 están
+disponibles; en CI se declara el fallback. No se afirma que c-ares, el handler
+concurrente, la multiplexación HTTP/3 ni el resto de límites existan.
+
 ## 11. Roadmap
 
 - **F8 — Constitución del ecosistema**: este documento, `AGENTS.md`, grimorio,
@@ -3611,12 +3683,13 @@ HookOutcome>?` que el usuario conecta con `with_hooks`; el valor por defecto
 - **F10 — Familias oficiales**: contrato F10.0 y entregas F10.1–F10.7 de
   `bruma` (JSON/TOML/CSV + `bruma-yaml`), `sello` (núcleo puro + `sello-tls`,
   `sello-aes`, `sello-sign`), `eco` y `vela`, en ese orden.
-- **F11 — Red y observabilidad**: F11.A entrega `tinta` (núcleo HTTP puro),
-  `umbral` (routing y middleware puros) y `faro` (observabilidad pura) sin
-  red; F11.B completará el transporte y decidirá bindings.
+- **F11 — Red y observabilidad**: F11.A entregó `tinta` (núcleo HTTP puro),
+  `umbral` (routing y middleware puros) y `faro` (observabilidad pura) sin red;
+  F11.B completó el transporte híbrido hasta HTTP/3, WebSocket, SSE, multipart,
+  compresión, streaming y hooks, y cerró su puerta en B.6f.
 - **F12 — Puerta 1.0**: test/doc/audit/semver/registro, CI multiplataforma,
-  política de versiones y deprecación, FFI documentada y benchmarks
-  reproducibles.
+  política de versiones y deprecación, FFI documentada, benchmarks
+  reproducibles y decisión sobre c-ares, reactor no bloqueante y límites H3.
 
 ## 12. Decisiones abiertas
 
@@ -3645,8 +3718,8 @@ Siguen abiertas:
 - ¿El registro remoto y las firmas entran en 1.0 o después?
 - ¿`std/json`, `std/crypto` y `std/log` migran a sus familias en F12 o se
   mantienen como capas compatibles?
-- ¿Qué capacidades de `tinta` exigen binding nativo en F11.B y cuáles se
-  pueden escribir en PenguScript puro?
+- ¿c-ares y un reactor no bloqueante entran en F12 o se mantiene el DNS
+  bloqueante? F11.B los difiere explícitamente.
 - ¿La política de deprecación de paquetes oficiales se fija en F12?
 
 ## 13. Reglas duras

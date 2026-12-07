@@ -4,6 +4,56 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 11.B.6f: puerta final y cierre de F11.B
+
+- **Puerta B.6 auditada:** se verificaron contra código y tests las
+  afirmaciones de servidor HTTP/3 con `curl --http3-only`, cliente HTTP/3
+  contra el servidor B.6b (QUIC/TLS real, límites, timeouts, certificado,
+  hostname y cierre), compresión de servidor h1/h2/h3, hooks h1/h2/h3,
+  auditoría multi-upstream y benchmark. En Linux con OpenSSL 4.0.3 y curl 8.21
+  con HTTP/3 la interop real se ejecutó; el CI de Ubuntu no garantiza esas
+  dependencias y la suite declara `http3_unsupported` en su lugar. No se
+  presenta el fallback como interop.
+- **Integración local agregada:** `tests/packages/f11b_integration.test.ts`
+  compila fixtures locales y ejercita en una sola suite HTTP/1.1, TLS,
+  HTTP/2 h2c, HTTP/3 real (o fallback declarado), WebSocket, SSE, multipart,
+  compresión, streaming de respuesta y petición, hooks y routing con `umbral`,
+  sin red externa. Un marcador final exige cada superficie y distingue `h3`
+  de `h3_fallback`.
+- **Decisión c-ares:** se difiere a F12. El cliente C++ es bloqueante por
+  contrato, usa `getaddrinfo` y no tiene reactor asíncrono completo; integrar
+  c-ares exigiría un event loop de DNS compartido, un upstream vendorizado
+  nuevo y semántica de cancelación/timeout. No se añade `DnsOptions` ni un
+  resolver a medias. Tampoco se enlaza libuv: el servidor sigue con `poll` y
+  workers. IDNA/punycode no está implementado.
+- **Benchmark agregado:** `scripts/bench_f11b.sh` compila fixtures locales y
+  mide núcleo portable, multipart, SSE, hooks, HTTP/1.1 cliente/servidor,
+  compresión, HTTP/2, HTTP/3 y WebSocket. No guarda ni publica cifras
+  universales. Se corrige `benchmarks/sse_bench.pengu`, que no compilaba por
+  declarar `inicio`/`fin` inmutables antes de reasignarlos.
+- **Bindgen canónico:** `src/bindgen/emit.ts` separa `(` de `mut` cuando el
+  primer parámetro es un buffer escribible, para que el `.d.pengu` generado sea
+  idéntico al que produce `pengu fmt`. Se regenera `tinta_ws.d.pengu`, se
+  actualiza su checksum y el lock; `tests/bindgen/buffers.test.ts` fija que el
+  texto generado ya está formateado.
+- **Documentación de cierre:** `docs/libraries.md` actualiza el estado a
+  F11.B completada, la matriz de cobertura, la tabla de upstreams (ocho
+  activos), la puerta B.6f, los límites restantes y el handoff a F12.
+  `docs/bindings.md` documenta los ocho upstreams auditados y los no enlazados;
+  `docs/javascript.md` aclara que F11.B cierra sin wrapper de cliente
+  `fetch`/`Promise`; README, `packages/tinta/README.md` y `scripts/README.md`
+  reflejan el cierre. Se añade `tests/docs/f11b_gate.test.ts`.
+- **Límites que permanecen:** handler concurrente y pool de handlers, reactor
+  no bloqueante completo, c-ares/DNS asíncrono, multiplexación/pool/0-RTT/
+  migración/push/prioridades/mTLS de servidor HTTP/3, streaming de respuesta y
+  petición HTTP/3, WebSocket sobre HTTP/2/HTTP/3, compresión incremental,
+  `WouldBlock`, Prometheus/OTLP y servidor HTTP en JavaScript. No se anuncia
+  ninguna de esas piezas como implementada.
+- **Verificación:** `bun run typecheck`, `bun run test:docs`, la suite completa
+  o sus shards, `pengu test .`, `pengu audit`, `pengu bindgen --check`,
+  `pengu fmt --check`, los shims con `-Wall -Wextra -Werror` y
+  `scripts/bench_f11b.sh`.
+
 ## Fase 11.B.6e: hooks explícitos de observabilidad en `tinta`
 
 - **Modelo explícito:** `Hooks`, `HookEvent`, `HookKind`, `HookDirection` y
