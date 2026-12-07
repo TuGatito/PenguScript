@@ -1,0 +1,59 @@
+invoke "std/fs"
+invoke "std/io"
+invoke "std/os"
+invoke "std/string"
+invoke "../src/cpp"
+
+-- Servidor HTTP/3 de `tinta` (F11.B.6b).
+--
+-- Uso:
+--   pengu run examples/server_h3.pengu -- cert.pem key.pem 8443
+--
+-- Exige TLS 1.3, ALPN `h3` y un certificado/clave PEM. El listener es UDP y
+-- explícito: no hay fallback a HTTP/1.1/HTTP/2 en el mismo socket. Prueba con
+-- `curl --http3-only --cacert ca.pem https://localhost:8443/`.
+--
+-- Si el binario se compiló contra OpenSSL < 3.5, el bind devuelve
+-- `http3_unsupported`; el ejemplo lo imprime y no abre red.
+
+leer = (ruta: string) -> string
+  if ruta == "-"
+    return ""
+  fs::read_to_string(ruta).value_or("")
+
+atender = (pedido: tinta::Request) -> tinta::Response
+  base = tinta::response_new(200).value()
+  con_tipo = tinta::response_with_header(base, "Content-Type", "text/plain; charset=utf-8").value()
+  con_extra = tinta::response_with_header(con_tipo, "X-Tinta", "h3").value()
+  if pedido.path() == "/eco"
+    datos = tinta::body_as_bytes(pedido.body()).value_or(vector<uint8_t>[])
+    return con_extra.with_body(tinta::Body::Bytes(datos))
+  con_extra.with_body(tinta::text_body("hola desde HTTP/3: #{pedido.path()}"))
+
+main = -> void
+  argumentos = os::args()
+  if argumentos.size() < 4
+    io::println("uso: server_h3 cert.pem key.pem puerto")
+    io::flush()
+    return
+  cert = leer(argumentos[1])
+  clave = leer(argumentos[2])
+  puerto = argumentos[3].to_int().value_or(0)
+  tls = tinta::h3_tls(cert, clave)
+  config = tinta::H3ServerConfig("127.0.0.1", puerto, tls, 30000, 60000, size_t::from(65536), size_t::from(16777216), 100, 10000, 2000)
+  mut servidor = tinta::h3_server(config)
+  fallo = servidor.bind()
+  if fallo.is_some()
+    io::println("bind_error=#{fallo.value().kind().name()}")
+    io::flush()
+    return
+  io::println("modo=h3 puerto=#{servidor.local_port()}")
+  io::flush()
+  error = servidor.serve(atender)
+  if error.is_some()
+    io::println("serve_error=#{error.value().kind().name()}")
+  io::println("atendidas=#{servidor.served_requests()}")
+  fallo_cierre = servidor.close()
+  if fallo_cierre.is_some()
+    io::println("close_error=#{fallo_cierre.value().kind().name()}")
+  io::flush()

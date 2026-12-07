@@ -1,0 +1,76 @@
+invoke "std/fs"
+invoke "std/int"
+invoke "std/io"
+invoke "std/os"
+invoke "std/string"
+invoke "../../src/cpp"
+
+-- Servidor HTTP/3 de integración de `tinta` (F11.B.6b).
+--
+-- Uso:
+--   serve_h3 <cert.pem> <key.pem> <max_peticiones>
+--
+-- Imprime `puerto=<n>` y atiende con `curl --http3-only`.
+
+leer_pem = (ruta: string) -> string
+  contenido = fs::read_to_string(ruta)
+  if contenido.is_none()
+    io::println("pem_error=#{ruta}")
+    io::flush()
+    return ""
+  contenido.value()
+
+atender = (pedido: tinta::Request) -> tinta::Response
+  if pedido.path() == "/"
+    base = tinta::response_new(200).value()
+    con_tipo = tinta::response_with_header(base, "Content-Type", "text/plain; charset=utf-8").value()
+    return con_tipo.with_body(tinta::text_body("hola h3"))
+  if pedido.path() == "/salud"
+    base = tinta::response_new(200).value()
+    con_tipo = tinta::response_with_header(base, "Content-Type", "text/plain; charset=utf-8").value()
+    return con_tipo.with_body(tinta::text_body("ok"))
+  if pedido.method() == tinta::Method::Post and pedido.path() == "/eco"
+    datos = tinta::body_as_bytes(pedido.body()).value_or(vector<uint8_t>[])
+    base = tinta::response_new(200).value()
+    con_tipo = tinta::response_with_header(base, "Content-Type", "application/octet-stream").value()
+    return con_tipo.with_body(tinta::Body::Bytes(datos))
+  if pedido.path() == "/grande"
+    mut texto = ""
+    mut i = 0
+    while i < 4096
+      texto += "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n"
+      i += 1
+    base = tinta::response_new(200).value()
+    con_tipo = tinta::response_with_header(base, "Content-Type", "text/plain; charset=utf-8").value()
+    return con_tipo.with_body(tinta::text_body(texto))
+  tinta::response_new(404).value()
+
+main = -> void
+  argumentos = os::args()
+  if argumentos.size() < 4
+    io::println("uso=serve_h3 cert key peticiones")
+    io::flush()
+    return
+  cert = leer_pem(argumentos[1])
+  clave = leer_pem(argumentos[2])
+  limite = argumentos[3].to_int().value_or(0)
+  if cert.is_empty() or clave.is_empty()
+    return
+  tls = tinta::h3_tls(cert, clave)
+  config = tinta::H3ServerConfig("127.0.0.1", 0, tls, 30000, 60000, size_t::from(65536), size_t::from(16777216), 100, 10000, 3000)
+  mut servidor = tinta::h3_server(config)
+  fallo = servidor.bind()
+  if fallo.is_some()
+    io::println("bind_error=#{fallo.value().kind().name()}")
+    io::flush()
+    return
+  io::println("puerto=#{servidor.local_port()}")
+  io::flush()
+  error = servidor.serve_until(atender, limite)
+  if error.is_some()
+    io::println("serve_error=#{error.value().kind().name()}")
+  io::println("atendidas=#{servidor.served_requests()}")
+  fallo_cierre = servidor.close()
+  if fallo_cierre.is_some()
+    io::println("close_error=#{fallo_cierre.value().kind().name()}")
+  io::flush()

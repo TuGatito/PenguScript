@@ -1,0 +1,89 @@
+invoke "std/fs"
+invoke "std/int"
+invoke "std/string"
+invoke "std/test"
+invoke "../src/cpp"
+
+-- Pruebas sin red del servidor HTTP/3: configuración, validación, TLS
+-- obligatorio, ALPN h3, bind efímero y cierre idempotente. La integración real
+-- con `curl --http3-only` vive en `tests/packages/tinta_server_h3.test.ts`.
+
+leer_pem = (ruta: string) -> string
+  contenido = fs::read_to_string(ruta)
+  if contenido.is_none()
+    return ""
+  contenido.value()
+
+main = -> void
+  tls = tinta::h3_tls("cert", "key")
+  test::equal<string>(tls.alpn(), "h3")
+  test::equal<string>(tls.min_version().name(), "tls1.3")
+  test::equal<string>(tls.max_version().name(), "tls1.3")
+  test::equal<int>(tls.handshake_timeout_ms(), 10000)
+
+  config = tinta::H3ServerConfig("127.0.0.1", 4433, none, 30000, 60000, size_t::from(65536), size_t::from(16777216), 100, 10000, 10000)
+  test::equal<string>(config.host_name(), "127.0.0.1")
+  test::equal<int>(config.port(), 4433)
+  test::is_none(config.tls())
+  test::equal<int>(config.timeout_ms(), 30000)
+  test::equal<int>(config.idle_timeout_ms(), 60000)
+  test::equal<int>(int::try_from(config.max_header_bytes()).value_or(-1), 65536)
+  test::equal<int>(int::try_from(config.max_body_bytes()).value_or(-1), 16777216)
+  test::equal<int>(config.max_streams(), 100)
+  test::equal<int>(config.handshake_timeout_ms(), 10000)
+  test::equal<int>(config.drain_timeout_ms(), 10000)
+
+  ajustada = config.with_host("0.0.0.0").with_port(0).with_tls(tls).with_timeout(100).with_idle_timeout(50).with_limits(size_t::from(128), size_t::from(256)).with_max_streams(7).with_handshake_timeout(250).with_drain_timeout(100)
+  test::equal<string>(ajustada.host_name(), "0.0.0.0")
+  test::equal<int>(ajustada.port(), 0)
+  test::is_some(ajustada.tls())
+  test::equal<int>(ajustada.timeout_ms(), 100)
+  test::equal<int>(ajustada.idle_timeout_ms(), 50)
+  test::equal<int>(ajustada.max_streams(), 7)
+  test::equal<int>(ajustada.handshake_timeout_ms(), 250)
+  test::equal<int>(ajustada.drain_timeout_ms(), 100)
+
+  -- HTTP/3 exige TLS 1.3 y ALPN h3; no hay modo inseguro.
+  mut sin_tls = tinta::h3_server(config.with_port(0))
+  test::equal<string>(sin_tls.bind().value().kind().name(), "tls_unsupported")
+
+  alpn_malo = tinta::h3_tls("cert", "key").with_alpn("http/1.1")
+  mut mal_alpn = tinta::h3_server(config.with_port(0).with_tls(alpn_malo))
+  test::equal<string>(mal_alpn.bind().value().kind().name(), "invalid_alpn")
+
+  certificado_vacio = tinta::h3_tls("", "key")
+  mut vacio = tinta::h3_server(config.with_port(0).with_tls(certificado_vacio))
+  test::equal<string>(vacio.bind().value().kind().name(), "tls_certificate_invalid")
+
+  mut host_malo = tinta::h3_server(config.with_host("").with_tls(tls))
+  test::equal<string>(host_malo.bind().value().kind().name(), "invalid_host")
+  mut puerto_malo = tinta::h3_server(config.with_port(70000).with_tls(tls))
+  test::equal<string>(puerto_malo.bind().value().kind().name(), "invalid_port")
+  mut timeout_malo = tinta::h3_server(config.with_timeout(0).with_tls(tls))
+  test::equal<string>(timeout_malo.bind().value().kind().name(), "invalid_timeout")
+  mut idle_malo = tinta::h3_server(config.with_idle_timeout(0).with_tls(tls))
+  test::equal<string>(idle_malo.bind().value().kind().name(), "invalid_timeout")
+  mut streams_malos = tinta::h3_server(config.with_max_streams(0).with_tls(tls))
+  test::equal<string>(streams_malos.bind().value().kind().name(), "invalid_limit")
+  mut cabecera_mala = tinta::h3_server(config.with_limits(size_t::from(0), size_t::from(1)).with_tls(tls))
+  test::equal<string>(cabecera_mala.bind().value().kind().name(), "invalid_limit")
+  mut cuerpo_malo = tinta::h3_server(config.with_limits(size_t::from(1), size_t::from(0)).with_tls(tls))
+  test::equal<string>(cuerpo_malo.bind().value().kind().name(), "invalid_limit")
+  mut drenaje_malo = tinta::h3_server(config.with_drain_timeout(0).with_tls(tls))
+  test::equal<string>(drenaje_malo.bind().value().kind().name(), "invalid_timeout")
+
+  -- Bind real con el certificado de fixture; si el toolchain no tiene la API
+  -- QUIC TLS de OpenSSL, el error estable es `http3_unsupported`.
+  cert = leer_pem("../../tests/fixtures/tls/server.pem")
+  clave = leer_pem("../../tests/fixtures/tls/server-key.pem")
+  if not cert.is_empty() and not clave.is_empty()
+    mut servidor = tinta::h3_server(config.with_port(0).with_tls(tinta::h3_tls(cert, clave)))
+    fallo = servidor.bind()
+    if fallo.is_some()
+      test::equal<string>(fallo.value().kind().name(), "http3_unsupported")
+    else
+      test::is_true(servidor.is_bound())
+      test::is_true(servidor.local_port() > 0)
+      test::is_none(servidor.close())
+      test::is_true(servidor.is_closed())
+      test::is_none(servidor.close())

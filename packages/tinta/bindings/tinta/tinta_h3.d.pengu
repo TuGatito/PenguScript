@@ -1,0 +1,40 @@
+-- Enlaces generados por «pengu bindgen» desde tinta_h3.h.
+-- Plataforma: linux x64 (LP64).
+-- No edites este archivo a mano: vuelve a ejecutar bindgen.
+
+realm tinta_native
+
+invoke "std/ffi"
+
+rune tinta_h3_bind_result
+  ok: int
+  kind: int
+  handle: int64_t
+  port: int
+
+rune tinta_h3_event
+  ok: int
+  kind: int
+  timed_out: int
+  closed: int
+  connection: int64_t
+  stream_id: int64_t
+  method_needed: size_t
+  scheme_needed: size_t
+  authority_needed: size_t
+  path_needed: size_t
+  headers_needed: size_t
+  body_needed: size_t
+
+rune tinta_h3_status
+  ok: int
+  kind: int
+
+extern "C"
+  tinta_h3_available = () -> int
+  tinta_h3_server_bind = (host_: string, host_len: size_t, port: int, certificate_pem: string, certificate_len: size_t, private_key_pem: string, private_key_len: size_t, max_header: size_t, max_body: size_t, max_streams: int, idle_timeout_ms: int, handshake_timeout_ms: int) -> tinta_h3_bind_result
+  tinta_h3_server_next = (handle: int64_t, timeout_ms: int) -> tinta_h3_event
+  tinta_h3_server_field = (handle: int64_t, connection: int64_t, stream_id: int64_t, field: int, mut out: ref<ffi::CString>, cap: size_t) -> tinta_h3_status
+  tinta_h3_server_respond = (handle: int64_t, connection: int64_t, stream_id: int64_t, status: int, headers: string, headers_len: size_t, body: string, body_len: size_t, send_body: int, timeout_ms: int) -> tinta_h3_status
+  tinta_h3_server_goaway = (handle: int64_t, timeout_ms: int) -> tinta_h3_status
+  tinta_h3_server_close = (handle: int64_t) -> tinta_h3_status

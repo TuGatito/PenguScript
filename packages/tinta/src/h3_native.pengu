@@ -1,0 +1,276 @@
+realm tinta
+
+-- Frontera del servidor HTTP/3 nativo de `tinta` (F11.B.6b).
+--
+-- El shim `tinta_h3.c` posee el socket UDP, ngtcp2 1.26.0, nghttp3 1.19.0 y
+-- el TLS 1.3 con OpenSSL. Aquí solo se traducen códigos y buffers
+-- hexadecimales; no se exponen punteros, `raw<T>` ni `unsafe`.
+
+invoke "std/assert"
+invoke "std/encoding"
+invoke "std/ffi"
+invoke "std/int"
+invoke "std/vector"
+invoke "../bindings/tinta/tinta_h3"
+invoke "./server_types"
+
+const H3_OK = 0
+const H3_INVALID_ARGUMENT = 1
+const H3_BIND_FAILED = 2
+const H3_ADDRESS_IN_USE = 3
+const H3_TLS_CERTIFICATE = 4
+const H3_TLS_HANDSHAKE_FAILED = 5
+const H3_IO_FAILURE = 6
+const H3_TIMEOUT = 7
+const H3_CLOSED = 8
+const H3_PROTOCOL = 9
+const H3_BODY_TOO_LARGE = 10
+const H3_HEADER_TOO_LARGE = 11
+const H3_INVALID_REQUEST = 12
+const H3_UNSUPPORTED = 13
+const H3_LIMIT = 14
+
+const H3_FIELD_METHOD = 0
+const H3_FIELD_SCHEME = 1
+const H3_FIELD_AUTHORITY = 2
+const H3_FIELD_PATH = 3
+const H3_FIELD_HEADERS = 4
+const H3_FIELD_BODY = 5
+
+h3_error_kind = (kind: int) -> HttpErrorKind
+  if kind == H3_INVALID_ARGUMENT
+    HttpErrorKind::InvalidRequest
+  else if kind == H3_BIND_FAILED
+    HttpErrorKind::BindFailed
+  else if kind == H3_ADDRESS_IN_USE
+    HttpErrorKind::AddressInUse
+  else if kind == H3_TLS_CERTIFICATE
+    HttpErrorKind::TlsCertificateInvalid
+  else if kind == H3_TLS_HANDSHAKE_FAILED
+    HttpErrorKind::TlsHandshakeFailed
+  else if kind == H3_TIMEOUT
+    HttpErrorKind::Timeout
+  else if kind == H3_CLOSED
+    HttpErrorKind::Closed
+  else if kind == H3_BODY_TOO_LARGE
+    HttpErrorKind::BodyTooLarge
+  else if kind == H3_HEADER_TOO_LARGE
+    HttpErrorKind::HeaderTooLarge
+  else if kind == H3_INVALID_REQUEST
+    HttpErrorKind::InvalidRequest
+  else if kind == H3_PROTOCOL
+    HttpErrorKind::InvalidResponse
+  else if kind == H3_UNSUPPORTED
+    HttpErrorKind::Http3Unsupported
+  else if kind == H3_LIMIT
+    HttpErrorKind::InvalidLimit
+  else
+    HttpErrorKind::IoFailure
+
+h3_error_message = (kind: int) -> string
+  if kind == H3_INVALID_ARGUMENT
+    "el servidor HTTP/3 recibió un argumento inválido"
+  else if kind == H3_BIND_FAILED
+    "no se pudo ligar el servidor HTTP/3 al host y puerto indicados"
+  else if kind == H3_ADDRESS_IN_USE
+    "el puerto UDP ya está ocupado por otro proceso"
+  else if kind == H3_TLS_CERTIFICATE
+    "el certificado o la clave privada PEM del servidor HTTP/3 no son válidos"
+  else if kind == H3_TLS_HANDSHAKE_FAILED
+    "el handshake QUIC/TLS 1.3 del servidor HTTP/3 falló"
+  else if kind == H3_TIMEOUT
+    "la operación del servidor HTTP/3 agotó su plazo"
+  else if kind == H3_CLOSED
+    "el servidor HTTP/3 ya está cerrado"
+  else if kind == H3_BODY_TOO_LARGE
+    "el cuerpo de la petición HTTP/3 supera el límite configurado"
+  else if kind == H3_HEADER_TOO_LARGE
+    "las cabeceras de la petición HTTP/3 superan el límite configurado"
+  else if kind == H3_INVALID_REQUEST
+    "la petición HTTP/3 no es válida"
+  else if kind == H3_UNSUPPORTED
+    "este binario no se compiló con OpenSSL >= 3.5 y su API QUIC TLS; HTTP/3 no está disponible"
+  else if kind == H3_LIMIT
+    "el servidor HTTP/3 alcanzó un límite de conexiones o streams"
+  else
+    "el transporte HTTP/3 del servidor falló"
+
+h3_error = (kind: int) -> HttpError
+  HttpError(h3_error_kind(kind), h3_error_message(kind), "#{kind}")
+
+rune H3BindResult
+  _handle: int64_t
+  _port: int
+  _error: HttpError?
+  _ok: bool
+
+  constructor(handle: int64_t, port: int, error: HttpError?, ok: bool)
+    @_handle = handle
+    @_port = port
+    @_error = error
+    @_ok = ok
+
+enchanting H3BindResult
+  is_ok = -> bool
+    @_ok
+
+  is_err = -> bool
+    not @_ok
+
+  handle = -> int64_t
+    if not @_ok
+      assert::fail("H3BindResult::handle sobre un error")
+    @_handle
+
+  local_port = -> int
+    @_port
+
+  error = -> HttpError
+    if @_ok
+      assert::fail("H3BindResult::error sobre un valor")
+    @_error.value()
+
+rune H3Next
+  _connection: int64_t
+  _stream_id: int64_t
+  _method_needed: size_t
+  _scheme_needed: size_t
+  _authority_needed: size_t
+  _path_needed: size_t
+  _headers_needed: size_t
+  _body_needed: size_t
+  _timed_out: bool
+  _closed: bool
+  _error: HttpError?
+
+  constructor(connection: int64_t, stream_id: int64_t, method_needed: size_t, scheme_needed: size_t, authority_needed: size_t, path_needed: size_t, headers_needed: size_t, body_needed: size_t, timed_out: bool, closed: bool, error: HttpError?)
+    @_connection = connection
+    @_stream_id = stream_id
+    @_method_needed = method_needed
+    @_scheme_needed = scheme_needed
+    @_authority_needed = authority_needed
+    @_path_needed = path_needed
+    @_headers_needed = headers_needed
+    @_body_needed = body_needed
+    @_timed_out = timed_out
+    @_closed = closed
+    @_error = error
+
+enchanting H3Next
+  is_ok = -> bool
+    @_error.is_none() and @_stream_id >= 0
+
+  is_err = -> bool
+    @_error.is_some()
+
+  is_timed_out = -> bool
+    @_timed_out
+
+  is_closed = -> bool
+    @_closed
+
+  connection = -> int64_t
+    @_connection
+
+  stream_id = -> int64_t
+    @_stream_id
+
+  method_needed = -> size_t
+    @_method_needed
+
+  scheme_needed = -> size_t
+    @_scheme_needed
+
+  authority_needed = -> size_t
+    @_authority_needed
+
+  path_needed = -> size_t
+    @_path_needed
+
+  headers_needed = -> size_t
+    @_headers_needed
+
+  body_needed = -> size_t
+    @_body_needed
+
+  error = -> HttpError
+    if @_error.is_none()
+      assert::fail("H3Next::error sin error")
+    @_error.value()
+
+h3_bind_native = (servidor: string, port: int, opciones: ServerTlsOptions, max_header: size_t, max_body: size_t, max_streams: int, idle_timeout_ms: int, handshake_timeout_ms: int) -> H3BindResult
+  certificado = opciones.certificate_pem()
+  clave = opciones.private_key_pem()
+  resultado = tinta_native::tinta_h3_server_bind(servidor, #servidor, port, certificado, #certificado, clave, #clave, max_header, max_body, max_streams, idle_timeout_ms, handshake_timeout_ms)
+  if resultado.ok == 0
+    return H3BindResult(0, 0, h3_error(resultado.kind), false)
+  H3BindResult(resultado.handle, resultado.port, none, true)
+
+h3_next_native = (handle: int64_t, timeout_ms: int) -> H3Next
+  resultado = tinta_native::tinta_h3_server_next(handle, timeout_ms)
+  if resultado.ok == 0
+    return H3Next(0, 0, size_t::from(0), size_t::from(0), size_t::from(0), size_t::from(0), size_t::from(0), size_t::from(0), false, false, h3_error(resultado.kind))
+  if resultado.closed != 0
+    return H3Next(0, 0, size_t::from(0), size_t::from(0), size_t::from(0), size_t::from(0), size_t::from(0), size_t::from(0), false, true, none)
+  if resultado.timed_out != 0
+    return H3Next(0, 0, size_t::from(0), size_t::from(0), size_t::from(0), size_t::from(0), size_t::from(0), size_t::from(0), true, false, none)
+  if resultado.stream_id < 0
+    return H3Next(0, 0, size_t::from(0), size_t::from(0), size_t::from(0), size_t::from(0), size_t::from(0), size_t::from(0), false, false, h3_error(H3_PROTOCOL))
+  H3Next(resultado.connection, resultado.stream_id, resultado.method_needed, resultado.scheme_needed, resultado.authority_needed, resultado.path_needed, resultado.headers_needed, resultado.body_needed, false, false, none)
+
+h3_decode_text = (texto: string) -> string?
+  decodificado = encoding::hex_to_bytes(texto)
+  if decodificado.is_none()
+    return none
+  encoding::bytes_text_raw(decodificado.value())
+
+h3_decode_bytes = (texto: string) -> vector<uint8_t>
+  decodificado = encoding::hex_to_bytes(texto)
+  if decodificado.is_none()
+    return vector<uint8_t>[]
+  mut salida = vector<uint8_t>[]
+  for valor in decodificado.value()
+    salida.push(uint8_t::try_from(int::try_from(valor).value_or(0)).value())
+  salida
+
+h3_field_text = (handle: int64_t, connection: int64_t, stream_id: int64_t, field: int, needed: size_t) -> string?
+  if int::try_from(needed).value_or(0) <= 1
+    return ""
+  mut buffer = ffi::cstring("", needed)
+  copiado = tinta_native::tinta_h3_server_field(handle, connection, stream_id, field, mut ref(buffer), needed)
+  if copiado.ok == 0
+    return none
+  h3_decode_text(buffer.text())
+
+h3_field_bytes = (handle: int64_t, connection: int64_t, stream_id: int64_t, needed: size_t) -> vector<uint8_t>?
+  if int::try_from(needed).value_or(0) <= 1
+    return vector<uint8_t>[]
+  mut buffer = ffi::cstring("", needed)
+  copiado = tinta_native::tinta_h3_server_field(handle, connection, stream_id, H3_FIELD_BODY, mut ref(buffer), needed)
+  if copiado.ok == 0
+    return none
+  h3_decode_bytes(buffer.text())
+
+h3_respond_native = (handle: int64_t, connection: int64_t, stream_id: int64_t, status: int, cabeceras: string, cuerpo: string, body_len: size_t, send_body: bool, timeout_ms: int) -> HttpError?
+  mut bandera = 0
+  if send_body
+    bandera = 1
+  resultado = tinta_native::tinta_h3_server_respond(handle, connection, stream_id, status, cabeceras, #cabeceras, cuerpo, body_len, bandera, timeout_ms)
+  if resultado.ok == 0
+    return h3_error(resultado.kind)
+  none
+
+h3_goaway_native = (handle: int64_t, timeout_ms: int) -> HttpError?
+  resultado = tinta_native::tinta_h3_server_goaway(handle, timeout_ms)
+  if resultado.ok == 0
+    return h3_error(resultado.kind)
+  none
+
+h3_close_native = (handle: int64_t) -> HttpError?
+  resultado = tinta_native::tinta_h3_server_close(handle)
+  if resultado.ok == 0
+    return h3_error(resultado.kind)
+  none
+
+h3_available = -> bool
+  tinta_native::tinta_h3_available() != 0

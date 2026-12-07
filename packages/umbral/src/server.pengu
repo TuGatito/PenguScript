@@ -19,3 +19,11 @@ serve_router = ( mut servidor: tinta::Server, router: Router, max_requests: int 
   despachador = (pedido: tinta::Request) -> tinta::Response
     router.dispatch_wire(pedido)
   servidor.serve_until(despachador, max_requests)
+
+-- Sirve `router` sobre un `H3Server` HTTP/3 ya construido. El servidor HTTP/3
+-- es un listener UDP/QUIC explícito; esta función no cambia el `Server`
+-- HTTP/1.1/HTTP/2 ni activa HTTP/3 por defecto.
+serve_router_h3 = ( mut servidor: tinta::H3Server, router: Router, max_requests: int = 0) -> tinta::HttpError?
+  despachador = (pedido: tinta::Request) -> tinta::Response
+    router.dispatch_wire(pedido)
+  servidor.serve_until(despachador, max_requests)

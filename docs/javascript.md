@@ -369,9 +369,10 @@ la API WebSocket del host (navegador, Node o Bun), que no comparte el parser ni
 los límites de `tinta`.
 
 El servidor HTTP no existe en JavaScript. Las APIs de servidor (`server`,
-`ServerConfig`, `Server`, `accept_request`, `serve`, `serve_until`,
-`serve_stream`, `serve_stream_until`, `ResponseWriter`, `shutdown` y
-`umbral::serve_router`) responderán `E0812` con una nota que indica que el
+`ServerConfig`, `Server`, `H3Server`, `H3ServerConfig`, `h3_tls`,
+`h3_server`, `accept_request`, `serve`, `serve_until`, `serve_stream`,
+`serve_stream_until`, `ResponseWriter`, `shutdown`, `umbral::serve_router` y
+`umbral::serve_router_h3`) responderán `E0812` con una nota que indica que el
 servidor es exclusivo de C++. Cualquier programa que pida
 `invoke "tinta/cpp"` con `--target js` falla con `E0812` antes del codegen. No
 hay stubs que acepten peticiones falsas, un `ResponseWriter` simulado ni una
@@ -380,6 +381,16 @@ emulación de sockets en el navegador. El streaming de servidor de F11.B.5d1
 vivo, usa el shim C++ (`tinta_server_write` o `tinta_h2_server_write`); en
 JavaScript no se finge un servidor `text/event-stream` con `fetch` ni un
 `ResponseWriter` h2. El parser y el formateador SSE siguen siendo portables.
+
+**F11.B.6b** añade el servidor HTTP/3 (`H3Server`, `H3ServerConfig`, `h3_tls`,
+`h3_server` y `umbral::serve_router_h3`) solo a la capa C++ sobre ngtcp2,
+nghttp3 y OpenSSL. No hay cliente HTTP/3, QUIC, UDP, TLS 1.3, QPACK ni
+`curl --http3` en JavaScript; un programa que pida `invoke "tinta/cpp"` con
+`--target js` sigue respondiendo `E0812` antes del codegen. El núcleo portable
+conserva el nombre de error `http3_unsupported` para que el código que consulta
+la disponibilidad del servidor pueda distinguirlo, pero no se simula un
+listener UDP ni un servidor HTTP/3 falso. La alternativa documentada sigue
+siendo la API HTTP del host.
 
 **F11.B.5d3** añade `open_request`, `BodyFraming`, `RequestWriter` y
 `finish_request` al cliente C++ para enviar el cuerpo de una petición HTTP/1.1

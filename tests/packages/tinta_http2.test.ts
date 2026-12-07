@@ -445,7 +445,7 @@ describe("tinta HTTP/2 cliente F11.B.4a", () => {
     expect(audit.status).toBe(0);
     expect(audit.stderr).toBe("");
     expect(audit.stdout).toContain("nghttp2 1.71.0 (árbol vendorizado íntegro)");
-    expect(audit.stdout).toContain("7/7 archivo(s) generado(s) íntegro(s)");
+    expect(audit.stdout).toContain("8/8 archivo(s) generado(s) íntegro(s)");
 
     const h2_check = run(
       ["bindgen", "native/include/tinta_h2.h", "--realm", "tinta_native", "--out", "bindings/tinta/tinta_h2.d.pengu", "--check"],

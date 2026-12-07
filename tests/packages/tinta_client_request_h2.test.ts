@@ -456,7 +456,7 @@ describe("tinta streaming de petición HTTP/2 (F11.B.5d4)", () => {
     expect(audit.stderr).toBe("");
     expect(audit.status).toBe(0);
     expect(audit.stdout).toContain("lock íntegro");
-    expect(audit.stdout).toContain("7/7 archivo(s) generado(s) íntegro(s)");
+    expect(audit.stdout).toContain("8/8 archivo(s) generado(s) íntegro(s)");
 
     const js = run(["check", "--target", "js", "tests/client_request_h2_integration.pengu"], package_root);
     expect(js.status).toBe(1);

@@ -26,7 +26,7 @@ describe("tinta (F11.A.1 / F11.B.1.2a)", () => {
   test("ejecuta la suite PenguScript del paquete en C++ y JavaScript", () => {
     const cpp = run(["test", "."], package_root);
     expect(cpp.stderr).toBe("");
-    expect(cpp.stdout).toContain("10 pass / 0 fail");
+    expect(cpp.stdout).toContain("11 pass / 0 fail");
     expect(cpp.status).toBe(0);
 
     const js = run(["run", "--target", "js", "tests/tinta.test.pengu"], package_root);

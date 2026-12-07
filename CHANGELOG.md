@@ -4,6 +4,47 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 11.B.6b: servidor HTTP/3 en `tinta`
+
+- **Servidor HTTP/3 real:** `H3Server`, `H3ServerConfig`, `h3_tls` y
+  `umbral::serve_router_h3` añaden un listener UDP/QUIC explícito con QUIC,
+  TLS 1.3 y HTTP/3. No hay cliente HTTP/3, fallback silencioso desde
+  HTTP/1.1/HTTP/2, modo inseguro ni un endpoint que solo haga eco.
+- **Upstreams fijados:** ngtcp2 1.26.0 (MIT) y nghttp3 1.19.0 (MIT) se
+  vendorizan en `third_party/ngtcp2` y `third_party/nghttp3` con `COPYING`,
+  `TINTA-VENDOR.md`, SHA-256 del tarball y checksum de árbol en
+  `[binding.upstreams.ngtcp2]` y `[binding.upstreams.nghttp3]`. No se enlazan
+  las bibliotecas del sistema ni se descargan fuentes durante el build. El
+  backend OpenSSL de ngtcp2 usa la API QUIC TLS de OpenSSL >= 3.5; con
+  versiones anteriores la unidad se compila vacía y `bind` devuelve
+  `http3_unsupported` sin romper HTTP/1.1/HTTP/2.
+- **QUIC/TLS:** socket UDP, handshake TLS 1.3 con SNI, ALPN `h3` obligatorio,
+  certificado/clave PEM, Retry con token ligado a dirección y `DCID`, connection
+  IDs propios, expiración de timers, timeout de handshake, `CONNECTION_CLOSE`
+  y cierre ordenado con SIGTERM/SIGINT. `goaway`/`close` son idempotentes.
+- **HTTP/3 y QPACK:** sesión nghttp3 por conexión, streams de control/QPACK,
+  HEADERS y DATA bufferizados, validación de pseudo-cabeceras, `content-length`,
+  límites de cabecera y cuerpo, 400/413/431, HEAD/204/304 sin cuerpo y routing
+  real con `umbral` (404, 405, OPTIONS, middleware). Un error fatal de
+  framing/QPACK cierra esa conexión y no tumba el servidor. No se simula DATA
+  incremental.
+- **Selección explícita:** HTTP/3 solo se activa con `H3Server`; `Server` sigue
+  siendo TCP y no cambia su comportamiento en claro, HTTP/1.1 o HTTP/2. El
+  listener UDP no acepta HTTP/1.1/HTTP/2 ni negocia h3 sobre TCP.
+- **Límites:** no hay cliente HTTP/3, streaming de respuesta HTTP/3, trailers,
+  push, 0-RTT, migración de conexión, prioridades, c-ares, hooks ni compresión
+  de servidor (B.6c). Linux es la plataforma probada; macOS/Windows no se
+  validaron para este listener.
+- **Pruebas de referencia:** `tests/packages/tinta_server_h3.test.ts` levanta el
+  fixture con el certificado de `tests/fixtures/tls` y usa
+  `curl --http3-only` para GET, POST de 1 MiB, HEAD, OPTIONS, 404, 405,
+  respuesta de 266 KiB, 413, 431, mensaje malformado y SIGTERM sin procesos
+  vivos. `tests/server_h3_offline.test.pengu` cubre configuración, TLS
+  obligatorio, ALPN y bind efímero. `nm` demuestra los símbolos de ngtcp2,
+  nghttp3, `tinta_h3_server_bind` y `SSL_set_quic_tls_cbs`; el shim compila con
+  `-Wall -Wextra -Werror`. Se añaden `examples/server_h3.pengu` y
+  `benchmarks/server_h3_bench.pengu` sin cifras universales.
+
 ## Fase 11.B.6a: Brotli y Zstandard en `tinta`
 
 - **Decodificación opt-in:** el cliente nativo acepta `Content-Encoding: br` y

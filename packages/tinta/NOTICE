@@ -3,8 +3,9 @@ tinta
 
 Este paquete es HTTP de PenguScript. El núcleo portable y la API son MIT
 (texto en LICENSE). La capa nativa de transporte TLS enlaza OpenSSL 3, el
-decodificador de contenido enlaza zlib y vendoriza Brotli y Zstandard para
-`Content-Encoding: br` y `Content-Encoding: zstd`.
+decodificador de contenido enlaza zlib, vendoriza Brotli y Zstandard para
+`Content-Encoding: br` y `Content-Encoding: zstd`, y vendoriza ngtcp2/nghttp3
+para el servidor HTTP/3.
 
 Upstream: OpenSSL
 Versión de referencia: 3.0.0 (API libssl; se requiere OpenSSL >= 3.0)
@@ -33,6 +34,20 @@ Fuente:   https://github.com/nghttp2/nghttp2/releases/download/v1.71.0/nghttp2-1
 Tarball:  sha256:c0f55121d88650e4b9227aec28cebaf664d2417ca60fe70be0f8d38829f52116
 Autor:    Tatsuhiro Tsujikawa y colaboradores de nghttp2
 
+Upstream: ngtcp2
+Versión:  1.26.0 (árbol vendorizado en third_party/ngtcp2)
+Licencia: MIT (texto en licenses/ngtcp2.txt y third_party/ngtcp2/COPYING)
+Fuente:   https://github.com/ngtcp2/ngtcp2/releases/download/v1.26.0/ngtcp2-1.26.0.tar.xz
+Tarball:  sha256:7804aa0fa1c39942ba322a90805824c37231f7675b08d0c3cc4332858a7b085e
+Autor:    Tatsuhiro Tsujikawa y colaboradores de ngtcp2
+
+Upstream: nghttp3
+Versión:  1.19.0 (árbol vendorizado en third_party/nghttp3)
+Licencia: MIT (texto en licenses/nghttp3.txt y third_party/nghttp3/COPYING)
+Fuente:   https://github.com/ngtcp2/nghttp3/releases/download/v1.19.0/nghttp3-1.19.0.tar.xz
+Tarball:  sha256:228e17f5cc3d4de7bfced9912bd09de30e7f45741cc47503cf88d3fa9209e155
+Autor:    Tatsuhiro Tsujikawa y colaboradores de nghttp3
+
 Upstream: Brotli
 Versión:  1.2.1 (subconjunto de decodificación vendorizado en third_party/brotli)
 Licencia: MIT (texto en licenses/brotli.txt y third_party/brotli/LICENSE)
@@ -58,7 +73,8 @@ que el parser HTTP/1.1, el cliente HTTP/2 y la decodificación de contenido sean
 reproducibles y auditables sus fuentes. Para Brotli y Zstandard se vendoriza
 solo el subconjunto de decodificación descrito en sus `TINTA-VENDOR.md`; no se
 modifican las fuentes upstream. `[binding.upstreams.llhttp]`,
-`[binding.upstreams.nghttp2]`, `[binding.upstreams.brotli]` y
+`[binding.upstreams.nghttp2]`, `[binding.upstreams.ngtcp2]`,
+`[binding.upstreams.nghttp3]`, `[binding.upstreams.brotli]` y
 `[binding.upstreams.zstd]` fijan el checksum del árbol vendorizado completo.
 `third_party/nghttp2/nghttp2_posix.c` es un envoltorio de build de este paquete
 que declara `htonl`/`ntohl` como haría el `config.h` generado por upstream; las
@@ -84,6 +100,16 @@ This product includes nghttp2 1.71.0 (https://github.com/nghttp2/nghttp2),
 Copyright Tatsuhiro Tsujikawa and nghttp2 contributors, distributed under the
 MIT license. The vendored sources live in third_party/nghttp2 and their license
 text in third_party/nghttp2/COPYING and licenses/nghttp2.txt.
+
+This product includes ngtcp2 1.26.0 (https://github.com/ngtcp2/ngtcp2),
+Copyright Tatsuhiro Tsujikawa and ngtcp2 contributors, distributed under the
+MIT license. The vendored sources live in third_party/ngtcp2 and their license
+text in third_party/ngtcp2/COPYING and licenses/ngtcp2.txt.
+
+This product includes nghttp3 1.19.0 (https://github.com/ngtcp2/nghttp3),
+Copyright Tatsuhiro Tsujikawa and nghttp3 contributors, distributed under the
+MIT license. The vendored sources live in third_party/nghttp3 and their license
+text in third_party/nghttp3/COPYING and licenses/nghttp3.txt.
 
 This product includes Brotli 1.2.1 (https://github.com/google/brotli),
 Copyright (c) the Brotli Authors, distributed under the MIT license. The

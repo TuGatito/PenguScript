@@ -9,7 +9,7 @@ HTTP en **PenguScript**. `tinta` es una sola librería con dos capas explícitas
   TLS, zlib, llhttp y nghttp2 POSIX, y servidor HTTP/1.1 y HTTP/2 sobre un shim
   POSIX propio. Solo C++.
 
-Este corte es **F11.B.6a**. Implementa HTTP/1.1 en claro, TLS cliente, un
+Este corte es **F11.B.6b**. Implementa HTTP/1.1 en claro, TLS cliente, un
 servidor HTTP/1.1 con acceptor `poll`, pool acotado de workers de transporte,
 handler serializado, keep-alive, HTTP/1.0 mínimo, `Connection: close`, timeout
 idle, límite de peticiones por conexión, chunked de entrada/salida con
@@ -93,14 +93,25 @@ la decodificación es C++. `max_body` se aplica al cuerpo descomprimido, los
 flujos truncados/corruptos/con basura se rechazan y una codificación no
 habilitada devuelve `unsupported_encoding`. El streaming de respuesta conserva
 la política de identidad de B.2e; no hay decodificación incremental de `br`/
-`zstd`. La compresión de servidor sigue fuera de este corte (B.6b/B.6c).
+`zstd`. La compresión de servidor sigue fuera de este corte (B.6c).
+F11.B.6b añade el **servidor HTTP/3** sobre **ngtcp2 1.26.0** y **nghttp3
+1.19.0** (MIT), vendorizados en `third_party/ngtcp2` y `third_party/nghttp3`:
+socket UDP, handshake QUIC/TLS 1.3 con OpenSSL, SNI, ALPN `h3`, Retry con
+token, connection IDs, timeouts, GOAWAY/cierre ordenado, sesión nghttp3/QPACK
+por conexión, HEADERS y DATA bufferizados, validación de pseudo-cabeceras,
+límites de cabecera/cuerpo y routing con `umbral::serve_router_h3`. HTTP/3 es
+un listener explícito y separado; no hay fallback silencioso a HTTP/1.1/HTTP/2
+en el mismo socket UDP ni modo inseguro. El cliente HTTP/3 no existe en este
+corte. El servidor HTTP/3 exige OpenSSL >= 3.5 (API QUIC TLS); con versiones
+anteriores `bind` devuelve `http3_unsupported` y el resto de `tinta` sigue
+compilando.
 No hay permessage-deflate, subprotocolos, extensiones, proxy WebSocket,
 HTTP/2 extended CONNECT ni reconexión automática de WebSocket. Tampoco hay TLS
-contra el proxy (`Https`), autenticación de proxy, HTTP/3, handlers
+contra el proxy (`Https`), autenticación de proxy, cliente HTTP/3, handlers
 concurrentes, cookies globales, pool global, compresión de servidor ni
 compresión de peticiones. El cliente JavaScript con
 `fetch`/`Promise` llega en un corte posterior; las APIs de servidor,
-`open_stream` nativo, `open_request`, `send_batch`, HTTP/2, WebSocket y
+`open_stream` nativo, `open_request`, `send_batch`, HTTP/2, HTTP/3, WebSocket y
 `EventStream` nativos no
 existen en JavaScript (`E0812`).
 
@@ -991,6 +1002,53 @@ pengu run --target js examples/demo.pengu
 ```
 
 La salida del núcleo es determinista y coincide en C++ y JavaScript.
+
+### Servidor HTTP/3 (F11.B.6b)
+
+`H3Server` es un listener UDP/QUIC explícito. Exige TLS 1.3 con ALPN `h3`;
+no hay modo inseguro ni fallback a HTTP/1.1/HTTP/2 en el mismo socket.
+
+```pengu
+invoke "std/io"
+invoke "tinta/cpp"
+
+atender = (pedido: tinta::Request) -> tinta::Response
+  base = tinta::response_new(200).value()
+  base.with_body(tinta::text_body("ruta=#{pedido.path()}"))
+
+main = -> void
+  tls = tinta::h3_tls(cert_pem, key_pem)
+  config = tinta::H3ServerConfig("127.0.0.1", 8443, tls, 30000, 60000, size_t::from(65536), size_t::from(16777216), 100, 10000, 2000)
+  mut servidor = tinta::h3_server(config)
+  fallo = servidor.bind()
+  if fallo.is_some()
+    io::println("bind_error=#{fallo.value().kind().name()}")
+    return
+  io::println("puerto=#{servidor.local_port()}")
+  io::flush()
+  error = servidor.serve_until(atender, 0)
+  if error.is_some()
+    io::println("serve_error=#{error.value().kind().name()}")
+  servidor.close()
+```
+
+Prueba de referencia:
+
+```bash
+curl --http3-only --cacert ca.pem https://localhost:8443/
+```
+
+`serve_until`/`serve` entregan una `Request` con `version() == "HTTP/3"` y
+responden con HEADERS+DATA bufferizados. El routing real se conecta con
+`umbral::serve_router_h3(servidor, router, max_requests)`, que aplica 404, 405,
+HEAD, OPTIONS y middleware. SIGTERM/SIGINT inician GOAWAY y drenaje; `goaway`
+hace lo mismo de forma explícita y `close` libera el socket de forma
+idempotente. No hay streaming incremental de respuesta HTTP/3, trailers de
+respuesta, push, mTLS de servidor ni cliente HTTP/3 en este corte. Un cuerpo mayor que
+`max_body` recibe 413; un bloque de cabeceras por encima de `max_header` recibe
+431; un mensaje malformado que nghttp3 rechaza cierra su conexión sin tumbar
+el servidor. El binario necesita OpenSSL >= 3.5 (API QUIC TLS); con versiones
+anteriores `bind` devuelve `http3_unsupported`.
 
 ## API
 

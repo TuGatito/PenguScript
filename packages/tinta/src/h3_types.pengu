@@ -1,0 +1,97 @@
+realm tinta
+
+-- Tipos de configuración del servidor HTTP/3 (F11.B.6b).
+--
+-- `H3ServerConfig` es explícito: exige TLS 1.3 con ALPN `h3` para ligar. El
+-- transporte y el routing viven en `server_h3.pengu`/`h3_support.pengu`.
+
+invoke "./server_types"
+
+const H3_DEFAULT_MAX_STREAMS = 100
+const H3_DEFAULT_TIMEOUT_MS = 30000
+const H3_DEFAULT_IDLE_TIMEOUT_MS = 60000
+const H3_DEFAULT_DRAIN_TIMEOUT_MS = 10000
+const H3_DEFAULT_HANDSHAKE_TIMEOUT_MS = 10000
+const H3_ALPN = "h3"
+
+rune H3ServerConfig
+  _host: string
+  _port: int
+  _tls: ServerTlsOptions?
+  _timeout_ms: int
+  _idle_timeout_ms: int
+  _max_header: size_t
+  _max_body: size_t
+  _max_streams: int
+  _handshake_timeout_ms: int
+  _drain_timeout_ms: int
+
+  constructor(servidor: string = "127.0.0.1", port: int = 4433, tls: ServerTlsOptions? = none, timeout_ms: int = 30000, idle_timeout_ms: int = 60000, max_header: size_t = size_t::from(65536), max_body: size_t = size_t::from(16777216), max_streams: int = 100, handshake_timeout_ms: int = 10000, drain_timeout_ms: int = 10000)
+    @_host = servidor
+    @_port = port
+    @_tls = tls
+    @_timeout_ms = timeout_ms
+    @_idle_timeout_ms = idle_timeout_ms
+    @_max_header = max_header
+    @_max_body = max_body
+    @_max_streams = max_streams
+    @_handshake_timeout_ms = handshake_timeout_ms
+    @_drain_timeout_ms = drain_timeout_ms
+
+enchanting H3ServerConfig
+  host_name = -> string
+    @_host
+
+  port = -> int
+    @_port
+
+  tls = -> ServerTlsOptions?
+    @_tls
+
+  timeout_ms = -> int
+    @_timeout_ms
+
+  idle_timeout_ms = -> int
+    @_idle_timeout_ms
+
+  max_header_bytes = -> size_t
+    @_max_header
+
+  max_body_bytes = -> size_t
+    @_max_body
+
+  max_streams = -> int
+    @_max_streams
+
+  handshake_timeout_ms = -> int
+    @_handshake_timeout_ms
+
+  drain_timeout_ms = -> int
+    @_drain_timeout_ms
+
+  with_host = (servidor: string) -> H3ServerConfig
+    H3ServerConfig(servidor, @_port, @_tls, @_timeout_ms, @_idle_timeout_ms, @_max_header, @_max_body, @_max_streams, @_handshake_timeout_ms, @_drain_timeout_ms)
+
+  with_port = (port: int) -> H3ServerConfig
+    H3ServerConfig(@_host, port, @_tls, @_timeout_ms, @_idle_timeout_ms, @_max_header, @_max_body, @_max_streams, @_handshake_timeout_ms, @_drain_timeout_ms)
+
+  with_tls = (tls: ServerTlsOptions) -> H3ServerConfig
+    H3ServerConfig(@_host, @_port, tls, @_timeout_ms, @_idle_timeout_ms, @_max_header, @_max_body, @_max_streams, @_handshake_timeout_ms, @_drain_timeout_ms)
+
+  with_timeout = (timeout_ms: int) -> H3ServerConfig
+    H3ServerConfig(@_host, @_port, @_tls, timeout_ms, @_idle_timeout_ms, @_max_header, @_max_body, @_max_streams, @_handshake_timeout_ms, @_drain_timeout_ms)
+
+  with_idle_timeout = (timeout_ms: int) -> H3ServerConfig
+    H3ServerConfig(@_host, @_port, @_tls, @_timeout_ms, timeout_ms, @_max_header, @_max_body, @_max_streams, @_handshake_timeout_ms, @_drain_timeout_ms)
+
+  with_limits = (max_header: size_t, max_body: size_t) -> H3ServerConfig
+    H3ServerConfig(@_host, @_port, @_tls, @_timeout_ms, @_idle_timeout_ms, max_header, max_body, @_max_streams, @_handshake_timeout_ms, @_drain_timeout_ms)
+
+  with_max_streams = (max_streams: int) -> H3ServerConfig
+    H3ServerConfig(@_host, @_port, @_tls, @_timeout_ms, @_idle_timeout_ms, @_max_header, @_max_body, max_streams, @_handshake_timeout_ms, @_drain_timeout_ms)
+
+  with_handshake_timeout = (timeout_ms: int) -> H3ServerConfig
+    H3ServerConfig(@_host, @_port, @_tls, @_timeout_ms, @_idle_timeout_ms, @_max_header, @_max_body, @_max_streams, timeout_ms, @_drain_timeout_ms)
+
+  with_drain_timeout = (timeout_ms: int) -> H3ServerConfig
+    H3ServerConfig(@_host, @_port, @_tls, @_timeout_ms, @_idle_timeout_ms, @_max_header, @_max_body, @_max_streams, @_handshake_timeout_ms, timeout_ms)

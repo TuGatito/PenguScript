@@ -1,0 +1,139 @@
+realm tinta
+
+-- Soporte portable del servidor HTTP/3: validación, conversión de eventos a
+-- `Request` y cabeceras de respuesta (F11.B.6b). Vive en su propio módulo para
+-- que las funciones estén declaradas antes de los métodos de `H3Server`.
+
+invoke "std/encoding"
+invoke "std/int"
+invoke "std/string"
+invoke "std/vector"
+invoke "./tinta"
+invoke "./h3_types"
+invoke "./h3_native"
+invoke "./server_support"
+
+validate_h3_config = (config: H3ServerConfig) -> HttpError?
+  if config.host_name().is_empty()
+    return HttpError(HttpErrorKind::InvalidHost, "el host del servidor HTTP/3 está vacío", "")
+  if config.port() < 0 or config.port() > 65535
+    return HttpError(HttpErrorKind::InvalidPort, "el puerto HTTP/3 debe estar entre 0 y 65535", "#{config.port()}")
+  if config.timeout_ms() <= 0 or config.timeout_ms() > 600000
+    return HttpError(HttpErrorKind::InvalidTimeout, "el timeout del servidor HTTP/3 debe estar entre 1 y 600000 ms", "#{config.timeout_ms()}")
+  if config.idle_timeout_ms() <= 0 or config.idle_timeout_ms() > 600000
+    return HttpError(HttpErrorKind::InvalidTimeout, "el timeout idle HTTP/3 debe estar entre 1 y 600000 ms", "#{config.idle_timeout_ms()}")
+  if config.handshake_timeout_ms() <= 0 or config.handshake_timeout_ms() > 600000
+    return HttpError(HttpErrorKind::InvalidTimeout, "el timeout de handshake HTTP/3 debe estar entre 1 y 600000 ms", "#{config.handshake_timeout_ms()}")
+  if config.drain_timeout_ms() <= 0 or config.drain_timeout_ms() > 600000
+    return HttpError(HttpErrorKind::InvalidTimeout, "el plazo de drenaje HTTP/3 debe estar entre 1 y 600000 ms", "#{config.drain_timeout_ms()}")
+  if config.max_streams() <= 0 or config.max_streams() > 1000
+    return HttpError(HttpErrorKind::InvalidLimit, "max_streams HTTP/3 debe estar entre 1 y 1000", "#{config.max_streams()}")
+  if config.max_header_bytes() == size_t::from(0)
+    return HttpError(HttpErrorKind::InvalidLimit, "max_header HTTP/3 no puede ser cero", "")
+  if config.max_body_bytes() == size_t::from(0)
+    return HttpError(HttpErrorKind::InvalidLimit, "max_body HTTP/3 no puede ser cero", "")
+  tls = config.tls()
+  if tls.is_none()
+    return HttpError(HttpErrorKind::TlsUnsupported, "el servidor HTTP/3 exige TLS 1.3 con certificado y clave", "usa h3_tls(cert, key)")
+  opciones = tls.value()
+  if opciones.certificate_pem().is_empty()
+    return HttpError(HttpErrorKind::TlsCertificateInvalid, "el certificado PEM del servidor HTTP/3 está vacío", "")
+  if opciones.private_key_pem().is_empty()
+    return HttpError(HttpErrorKind::TlsCertificateInvalid, "la clave privada PEM del servidor HTTP/3 está vacía", "")
+  if opciones.min_version() != TlsVersion::Tls13 or opciones.max_version() != TlsVersion::Tls13
+    return HttpError(HttpErrorKind::TlsUnsupported, "el servidor HTTP/3 exige TLS 1.3 exacto", "#{opciones.min_version().name()}..#{opciones.max_version().name()}")
+  if not opciones.client_ca_pem().is_empty()
+    return HttpError(HttpErrorKind::TlsUnsupported, "el servidor HTTP/3 no admite mTLS en F11.B.6b", "client_ca_pem no está soportado")
+  if opciones.handshake_timeout_ms() <= 0 or opciones.handshake_timeout_ms() > 600000
+    return HttpError(HttpErrorKind::InvalidTimeout, "el timeout de handshake TLS debe estar entre 1 y 600000 ms", "#{opciones.handshake_timeout_ms()}")
+  tokens = server_alpn_tokens(opciones)
+  if #tokens != 1 or tokens[0] != H3_ALPN
+    return HttpError(HttpErrorKind::InvalidAlpn, "el servidor HTTP/3 exige ALPN h3 y ningún otro protocolo", opciones.alpn())
+  none
+
+h3_method_from_event = (texto: string) -> Method?
+  method_from_text(texto)
+
+h3_request_from_event = (handle: int64_t, paso: H3Next) -> Request?
+  metodo_texto = h3_field_text(handle, paso.connection(), paso.stream_id(), H3_FIELD_METHOD, paso.method_needed())
+  if metodo_texto.is_none()
+    return none
+  esquema = h3_field_text(handle, paso.connection(), paso.stream_id(), H3_FIELD_SCHEME, paso.scheme_needed())
+  if esquema.is_none()
+    return none
+  autoridad = h3_field_text(handle, paso.connection(), paso.stream_id(), H3_FIELD_AUTHORITY, paso.authority_needed())
+  if autoridad.is_none()
+    return none
+  camino = h3_field_text(handle, paso.connection(), paso.stream_id(), H3_FIELD_PATH, paso.path_needed())
+  if camino.is_none()
+    return none
+  bloque = h3_field_text(handle, paso.connection(), paso.stream_id(), H3_FIELD_HEADERS, paso.headers_needed())
+  if bloque.is_none()
+    return none
+  cuerpo = h3_field_bytes(handle, paso.connection(), paso.stream_id(), paso.body_needed())
+  if cuerpo.is_none()
+    return none
+  metodo = h3_method_from_event(metodo_texto.value())
+  if metodo.is_none()
+    return none
+  if esquema.value() != "https"
+    return none
+  if autoridad.value().is_empty() or camino.value().is_empty()
+    return none
+  if camino.value() != "*" and not camino.value().starts_with("/")
+    return none
+  url = parse_url("#{esquema.value()}://#{autoridad.value()}#{camino.value()}")
+  if url.is_err()
+    return none
+  cabeceras = parse_server_headers("GET / HTTP/3\r\n#{bloque.value()}")
+  if cabeceras.is_none()
+    return none
+  mut valores = cabeceras.value()
+  if not valores.has("host")
+    mut puesto = valores.set("host", autoridad.value())
+    if puesto.is_err()
+      return none
+  Request(metodo.value(), url.value(), valores, Body::Bytes(cuerpo.value()), "HTTP/3")
+
+h3_read_request = (handle: int64_t, paso: H3Next) -> Request?
+  h3_request_from_event(handle, paso)
+
+-- Cabeceras de respuesta HTTP/3: se eliminan las prohibidas por RFC 9114 y se
+-- fija `content-length` con el cuerpo real. HEAD conserva la longitud de la
+-- representación aunque no envíe DATA.
+h3_response_header_block = (respuesta: Response) -> string
+  status = respuesta.status()
+  mut cabeceras = respuesta.headers()
+  mut sin_te = cabeceras.remove("transfer-encoding")
+  mut sin_connection = cabeceras.remove("connection")
+  mut sin_keep_alive = cabeceras.remove("keep-alive")
+  mut sin_proxy = cabeceras.remove("proxy-connection")
+  mut sin_upgrade = cabeceras.remove("upgrade")
+  mut sin_te_h3 = cabeceras.remove("te")
+  if status == 204 or status == 304
+    mut sin_largo = cabeceras.remove("content-length")
+  else
+    largo = int::try_from(body_len(respuesta.body())).value_or(0)
+    mut puesto_largo = cabeceras.set("content-length", "#{largo}")
+    if largo > 0 and not cabeceras.has("content-type")
+      tipo = body_content_type(respuesta.body())
+      if not tipo.is_empty()
+        mut puesto_tipo = cabeceras.set("content-type", tipo)
+  mut salida = ""
+  for entrada in cabeceras.entries()
+    salida += "#{entrada.name()}: #{entrada.value()}\r\n"
+  salida
+
+h3_send_response = (handle: int64_t, paso: H3Next, pedido: Request, respuesta: Response, timeout_ms: int) -> HttpError?
+  bloque = h3_response_header_block(respuesta)
+  cuerpo = body_as_bytes(respuesta.body()).value_or(vector<uint8_t>[])
+  texto = encoding::bytes_text_raw(server_uint8_to_byte_vector(cuerpo))
+  envio = server_response_has_body(respuesta.status()) and pedido.method() != Method::Head
+  h3_respond_native(handle, paso.connection(), paso.stream_id(), respuesta.status(), bloque, texto, #texto, envio, timeout_ms)
+
+-- Respuesta mínima cuando el evento no se puede convertir en `Request`
+-- (por ejemplo, un target que el router no puede representar). No se deja al
+-- cliente esperando hasta el timeout.
+h3_reject_request = (handle: int64_t, paso: H3Next, status: int, timeout_ms: int) -> HttpError?
+  cuerpo = "bad request\n"
+  h3_respond_native(handle, paso.connection(), paso.stream_id(), status, "content-type: text/plain\r\n", cuerpo, #cuerpo, true, timeout_ms)

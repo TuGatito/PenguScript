@@ -1,0 +1,80 @@
+invoke "std/fs"
+invoke "std/int"
+invoke "std/io"
+invoke "std/os"
+invoke "std/string"
+invoke "../../src/cpp"
+invoke "../../../umbral/src/umbral"
+invoke "../../../umbral/src/server"
+
+-- Servidor HTTP/3 con `umbral::Router` real (F11.B.6b).
+--
+-- Uso: serve_h3_router <cert.pem> <key.pem> <max_peticiones> [max_body] [max_header]
+
+leer_pem = (ruta: string) -> string
+  contenido = fs::read_to_string(ruta)
+  if contenido.is_none()
+    io::println("pem_error=#{ruta}")
+    io::flush()
+    return ""
+  contenido.value()
+
+raiz = (c: ref<umbral::Context>) -> tinta::Response
+  c.text("raiz")
+
+salud = (c: ref<umbral::Context>) -> tinta::Response
+  c.text("ok")
+
+eco = (c: ref<umbral::Context>) -> tinta::Response
+  datos = tinta::body_as_bytes(c.request().body()).value_or(vector<uint8_t>[])
+  base = tinta::response_new(200).value()
+  con_tipo = tinta::response_with_header(base, "Content-Type", "application/octet-stream").value()
+  con_tipo.with_body(tinta::Body::Bytes(datos))
+
+grande = (c: ref<umbral::Context>) -> tinta::Response
+  mut texto = ""
+  mut i = 0
+  while i < 4096
+    texto += "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n"
+    i += 1
+  c.text(texto)
+
+main = -> void
+  argumentos = os::args()
+  if argumentos.size() < 4
+    io::println("uso=serve_h3_router cert key peticiones [max_body] [max_header]")
+    io::flush()
+    return
+  cert = leer_pem(argumentos[1])
+  clave = leer_pem(argumentos[2])
+  limite = argumentos[3].to_int().value_or(0)
+  mut max_body = 16777216
+  mut max_header = 65536
+  if argumentos.size() >= 5
+    max_body = argumentos[4].to_int().value_or(16777216)
+  if argumentos.size() >= 6
+    max_header = argumentos[5].to_int().value_or(65536)
+  if cert.is_empty() or clave.is_empty()
+    return
+  mut router = umbral::router()
+  router.get("/", raiz)
+  router.get("/salud", salud)
+  router.post("/eco", eco)
+  router.get("/grande", grande)
+  config = tinta::H3ServerConfig("127.0.0.1", 0, tinta::h3_tls(cert, clave), 30000, 60000, size_t::from(max_header), size_t::from(max_body), 100, 10000, 2000)
+  mut servidor = tinta::h3_server(config)
+  fallo = servidor.bind()
+  if fallo.is_some()
+    io::println("bind_error=#{fallo.value().kind().name()}")
+    io::flush()
+    return
+  io::println("puerto=#{servidor.local_port()}")
+  io::flush()
+  error = umbral::serve_router_h3( mut servidor, router, limite)
+  if error.is_some()
+    io::println("serve_error=#{error.value().kind().name()}")
+  io::println("atendidas=#{servidor.served_requests()}")
+  fallo_cierre = servidor.close()
+  if fallo_cierre.is_some()
+    io::println("close_error=#{fallo_cierre.value().kind().name()}")
+  io::flush()

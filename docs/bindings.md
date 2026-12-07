@@ -42,8 +42,23 @@ existente: `tinta_h2_server_begin`, `tinta_h2_server_write` y
 nuevo, y regeneran `tinta_h2.d.pengu`. F11.B.5d3 añade el streaming de
 petición HTTP/1.1 sin código nativo nuevo: `RequestWriter` usa los mismos shims
 TCP/TLS y el parser existente; el streaming de petición HTTP/2 queda para
-B.5d4. El reactor libuv completo y WebSocket sobre HTTP/2 siguen
-pendientes.**
+B.5d4. F11.B.6a añade Brotli 1.2.1 y Zstandard 1.6.0 vendorizados para la
+decodificación del cliente. F11.B.6b añade ngtcp2 1.26.0 y nghttp3 1.19.0
+vendorizados, el shim `tinta_h3.c`, el `.d.pengu` `tinta_h3.d.pengu` y el
+servidor HTTP/3. El reactor libuv completo, el cliente HTTP/3 y WebSocket
+sobre HTTP/2 siguen pendientes.**
+
+HTTP/3 usa una frontera distinta de las anteriores: ngtcp2 1.26.0 y
+nghttp3 1.19.0 se vendorizan completos en lo que se compila (`lib/` y el
+backend `crypto/ossl`), con `COPYING`, `TINTA-VENDOR.md` y checksum de árbol.
+El backend OpenSSL de ngtcp2 requiere OpenSSL >= 3.5 por la API QUIC TLS
+(`SSL_set_quic_tls_cbs`); la unidad `tinta_crypto_ossl_build.c` se compila
+vacía en toolchains anteriores para que `tinta` conserve HTTP/1.1/HTTP/2 y
+devuelva `http3_unsupported` al ligar HTTP/3. No se enlazan `libngtcp2` ni
+`libnghttp3` del sistema, no se descargan fuentes en build y no hay scripts de
+instalación. La propiedad, los buffers y los límites se documentan en
+`docs/libraries.md` §10.11.36 y en el README de `tinta`.
+
 Este documento define qué debe demostrar un binding de PenguScript antes de
 considerarse confiable. No sustituye a `docs/ffi.md`, que explica la mecánica
 de `.d.pengu`, `pengu bindgen` y el codegen; aquí se fija qué se puede
