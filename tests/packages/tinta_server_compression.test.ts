@@ -159,7 +159,13 @@ async function start_h3(max_requests = 30): Promise<{ running: Running; supporte
   return { running: { captured, port: Number(match[1]) }, supported: true };
 }
 
-async function close_server(server: Running): Promise<number | null> {
+async function close_server(server: Running, grace_ms = 0): Promise<number | null> {
+  if (grace_ms > 0 && server.captured.child.exitCode === null) {
+    await Promise.race([
+      server.captured.exit,
+      new Promise((resolve) => setTimeout(resolve, grace_ms)),
+    ]);
+  }
   if (server.captured.child.exitCode === null) server.captured.child.kill("SIGTERM");
   return server.captured.exit;
 }
@@ -505,7 +511,7 @@ describe("compresión de servidor HTTP/1.1 (F11.B.6d)", () => {
       expect(small.headers.has("content-encoding")).toBe(false);
       expect(small.body.toString()).toBe("hola");
     } finally {
-      expect(await close_server(server)).toBe(0);
+      expect(await close_server(server, 3000)).toBe(0);
     }
   }, 180000);
 
