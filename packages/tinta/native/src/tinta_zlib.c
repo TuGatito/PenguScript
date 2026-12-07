@@ -1,21 +1,25 @@
 /* SPDX-License-Identifier: MIT */
 
 /*
- * tinta_zlib.c — decodificación gzip/deflate con zlib.
+ * tinta_zlib.c — decodificación gzip, deflate, Brotli y Zstandard.
  *
- * El shim posee el búfer descomprimido y solo entrega handles opacos y
- * buffers hexadecimales. `max_out` se comprueba mientras se infla: la salida
- * nunca crece por encima del límite del cliente, así que una bomba de
- * compresión no puede agotar la memoria.
+ * gzip/deflate usan zlib; Brotli y Zstandard usan las fuentes vendorizadas en
+ * `third_party/`. El shim posee el búfer descomprimido y solo entrega handles
+ * opacos y buffers hexadecimales. `max_out` se comprueba mientras se decodifica:
+ * la salida nunca crece por encima del límite del cliente, así que una bomba de
+ * compresión no puede agotar la memoria. Zstandard además acota la ventana del
+ * frame al límite solicitado.
  *
  * gzip se decodifica con el envoltorio RFC 1952 de zlib, que verifica CRC-32 e
  * ISIZE. deflate se acepta con envoltorio zlib (RFC 1950) o crudo (RFC 1951);
  * el formato se decide por la cabecera y no se reintenta una segunda
- * decodificación. Un flujo truncado, corrupto, con basura al final o con un
- * diccionario preajustado devuelve un error estable.
+ * decodificación. Brotli es RFC 7932 y Zstandard RFC 8878; ambos exigen un
+ * único flujo completo y rechazan truncación, frames concatenados y basura al
+ * final. Brotli no incluye checksum; Zstandard verifica el suyo si el frame lo
+ * declara. Un diccionario preajustado no soportado devuelve un error estable.
  *
  * Es código nativo: no promete memoria segura fuera de esta frontera ni
- * sustituye a las garantías de zlib.
+ * sustituye a las garantías de zlib, Brotli o Zstandard.
  */
 
 #ifndef _POSIX_C_SOURCE
@@ -30,7 +34,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <brotli/decode.h>
 #include <zlib.h>
+#include <zstd.h>
 
 #define TINTA_ZLIB_CHUNK ((size_t)16384)
 #define TINTA_ZLIB_GZIP_BITS (MAX_WBITS + 16)
@@ -100,6 +106,221 @@ static tinta_zlib_read_result read_ok(size_t needed, size_t written) {
   result.kind = TINTA_ZLIB_OK;
   result.needed = needed;
   result.written = written;
+  return result;
+}
+
+/*
+ * Añade `amount` bytes al búfer de salida respetando `max_out`. El búfer
+ * crece por duplicación, pero nunca por encima del límite del cliente. Un
+ * `required` mayor que `max_out` devuelve `output_too_large` sin reservar.
+ */
+static int append_output(unsigned char **buffer, size_t *cap, size_t *len,
+                         const unsigned char *chunk, size_t amount,
+                         size_t max_out, int *kind) {
+  size_t needed;
+  unsigned char *grown;
+
+  if (amount == 0) return 1;
+  if (amount > max_out - *len) {
+    *kind = TINTA_ZLIB_OUTPUT_TOO_LARGE;
+    return 0;
+  }
+  needed = *len + amount;
+  if (needed > *cap) {
+    size_t next = *cap == 0 ? (needed < 65536 ? needed : 65536) : *cap;
+    while (next < needed) {
+      size_t doubled = next * 2;
+      if (doubled < next || doubled > max_out) {
+        next = needed;
+        break;
+      }
+      next = doubled;
+    }
+    if (next < needed) next = needed;
+    grown = (unsigned char *)realloc(*buffer, next);
+    if (grown == NULL) {
+      *kind = TINTA_ZLIB_BACKEND_FAILURE;
+      return 0;
+    }
+    *buffer = grown;
+    *cap = next;
+  }
+  memcpy(*buffer + *len, chunk, amount);
+  *len = needed;
+  return 1;
+}
+
+/*
+ * Brotli (RFC 7932). El decodificador rechaza por sí mismo ventanas grandes
+ * (large-window) y errores de formato. Cuando termina debe haber consumido
+ * toda la entrada: un byte extra sería otro miembro concatenado o basura.
+ */
+static int inflate_brotli(const unsigned char *input, size_t input_len,
+                          size_t max_out, unsigned char **out,
+                          size_t *out_len, int *kind) {
+  BrotliDecoderState *state;
+  unsigned char chunk[TINTA_ZLIB_CHUNK];
+  unsigned char *buffer = NULL;
+  size_t buffer_cap = 0;
+  size_t produced_total = 0;
+  const uint8_t *next_in = input;
+  size_t available_in = input_len;
+  int result = 0;
+
+  *out = NULL;
+  *out_len = 0;
+  state = BrotliDecoderCreateInstance(NULL, NULL, NULL);
+  if (state == NULL) {
+    *kind = TINTA_ZLIB_BACKEND_FAILURE;
+    return 0;
+  }
+
+  while (1) {
+    uint8_t *next_out = chunk;
+    size_t available_out = sizeof(chunk);
+    size_t produced;
+    BrotliDecoderResult status;
+
+    status = BrotliDecoderDecompressStream(state, &available_in, &next_in,
+                                           &available_out, &next_out, NULL);
+    produced = sizeof(chunk) - available_out;
+    if (!append_output(&buffer, &buffer_cap, &produced_total, chunk, produced,
+                       max_out, kind)) {
+      goto done;
+    }
+    if (status == BROTLI_DECODER_RESULT_SUCCESS) {
+      if (available_in != 0) {
+        *kind = TINTA_ZLIB_INVALID_DATA;
+        goto done;
+      }
+      result = 1;
+      break;
+    }
+    if (status == BROTLI_DECODER_RESULT_NEEDS_MORE_OUTPUT) {
+      if (produced == 0) {
+        *kind = TINTA_ZLIB_BACKEND_FAILURE;
+        goto done;
+      }
+      continue;
+    }
+    if (status == BROTLI_DECODER_RESULT_NEEDS_MORE_INPUT) {
+      *kind = available_in == 0 ? TINTA_ZLIB_TRUNCATED
+                                : TINTA_ZLIB_INVALID_DATA;
+      goto done;
+    }
+    *kind = TINTA_ZLIB_INVALID_DATA;
+    goto done;
+  }
+
+done:
+  BrotliDecoderDestroyInstance(state);
+  if (!result) {
+    free(buffer);
+    buffer = NULL;
+    produced_total = 0;
+  }
+  *out = buffer;
+  *out_len = produced_total;
+  return result;
+}
+
+/* Ventana zstd máxima en potencia de dos para no exceder `max_out`. Se usa un
+ * mínimo de 1 MiB para aceptar frames normales comprimidos con ventana de
+ * bloque y un techo de 128 MiB para que un frame hostil no reserve más. */
+static int zstd_window_log(size_t max_out) {
+  int log = 20;
+  size_t value = (size_t)1 << 20;
+  while (log < 27 && value < max_out) {
+    value <<= 1;
+    log += 1;
+  }
+  return log;
+}
+
+/*
+ * Zstandard (RFC 8878). Se exige un único frame completo: `ret == 0` cierra
+ * el frame y cualquier byte restante es un frame concatenado o basura. La
+ * ventana se acota al límite de salida para que un frame malicioso no reserve
+ * más memoria que el cuerpo que el cliente acepta.
+ */
+static int inflate_zstd(const unsigned char *input, size_t input_len,
+                        size_t max_out, unsigned char **out, size_t *out_len,
+                        int *kind) {
+  ZSTD_DStream *stream;
+  ZSTD_inBuffer in;
+  unsigned char chunk[TINTA_ZLIB_CHUNK];
+  unsigned char *buffer = NULL;
+  size_t buffer_cap = 0;
+  size_t produced_total = 0;
+  size_t init;
+  size_t parameter;
+  int result = 0;
+
+  *out = NULL;
+  *out_len = 0;
+  stream = ZSTD_createDStream();
+  if (stream == NULL) {
+    *kind = TINTA_ZLIB_BACKEND_FAILURE;
+    return 0;
+  }
+  parameter = ZSTD_DCtx_setParameter(stream, ZSTD_d_windowLogMax,
+                                     zstd_window_log(max_out));
+  if (ZSTD_isError(parameter)) {
+    *kind = TINTA_ZLIB_BACKEND_FAILURE;
+    ZSTD_freeDStream(stream);
+    return 0;
+  }
+  init = ZSTD_initDStream(stream);
+  if (ZSTD_isError(init)) {
+    *kind = TINTA_ZLIB_BACKEND_FAILURE;
+    ZSTD_freeDStream(stream);
+    return 0;
+  }
+
+  in.src = input;
+  in.size = input_len;
+  in.pos = 0;
+  while (1) {
+    ZSTD_outBuffer out_buffer;
+    size_t status;
+    size_t produced;
+
+    out_buffer.dst = chunk;
+    out_buffer.size = sizeof(chunk);
+    out_buffer.pos = 0;
+    status = ZSTD_decompressStream(stream, &out_buffer, &in);
+    produced = out_buffer.pos;
+    if (!append_output(&buffer, &buffer_cap, &produced_total, chunk, produced,
+                       max_out, kind)) {
+      goto done;
+    }
+    if (ZSTD_isError(status)) {
+      *kind = TINTA_ZLIB_INVALID_DATA;
+      goto done;
+    }
+    if (status == 0) {
+      if (in.pos != in.size) {
+        *kind = TINTA_ZLIB_INVALID_DATA;
+        goto done;
+      }
+      result = 1;
+      break;
+    }
+    if (produced == 0 && in.pos == in.size) {
+      *kind = TINTA_ZLIB_TRUNCATED;
+      goto done;
+    }
+  }
+
+done:
+  ZSTD_freeDStream(stream);
+  if (!result) {
+    free(buffer);
+    buffer = NULL;
+    produced_total = 0;
+  }
+  *out = buffer;
+  *out_len = produced_total;
   return result;
 }
 
@@ -341,7 +562,8 @@ tinta_zlib_decode_result tinta_zlib_decode(int encoding, const char *data,
   int ok;
   int64_t handle = 0;
 
-  if (encoding != TINTA_ZLIB_GZIP && encoding != TINTA_ZLIB_DEFLATE) {
+  if (encoding != TINTA_ZLIB_GZIP && encoding != TINTA_ZLIB_DEFLATE &&
+      encoding != TINTA_ZLIB_BROTLI && encoding != TINTA_ZLIB_ZSTD) {
     return decode_error(TINTA_ZLIB_UNSUPPORTED_ENCODING);
   }
   if (data == NULL && data_len != 0) {
@@ -351,7 +573,7 @@ tinta_zlib_decode_result tinta_zlib_decode(int encoding, const char *data,
   if (encoding == TINTA_ZLIB_GZIP) {
     ok = inflate_buffer(input, data_len, TINTA_ZLIB_GZIP_BITS, max_out,
                         &output, &output_len, &kind);
-  } else {
+  } else if (encoding == TINTA_ZLIB_DEFLATE) {
     int header = zlib_header_state(input, data_len);
     int bits;
     if (header < 0) {
@@ -360,6 +582,11 @@ tinta_zlib_decode_result tinta_zlib_decode(int encoding, const char *data,
     bits = header == 1 ? TINTA_ZLIB_ZLIB_BITS : TINTA_ZLIB_RAW_BITS;
     ok = inflate_buffer(input, data_len, bits, max_out, &output,
                         &output_len, &kind);
+  } else if (encoding == TINTA_ZLIB_BROTLI) {
+    ok = inflate_brotli(input, data_len, max_out, &output, &output_len,
+                        &kind);
+  } else {
+    ok = inflate_zstd(input, data_len, max_out, &output, &output_len, &kind);
   }
   if (!ok) {
     return decode_error(kind);

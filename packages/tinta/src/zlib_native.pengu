@@ -1,12 +1,13 @@
 realm tinta
 
--- Operaciones de bajo nivel sobre el shim zlib nativo (F11.B.2b).
+-- Operaciones de bajo nivel sobre el shim de compresión nativo
+-- (F11.B.2b/F11.B.6a).
 --
 -- El shim posee el búfer descomprimido; aquí solo se traducen sus códigos
 -- estables a `HttpError` y se copian los buffers hexadecimales en trozos. No
 -- se expone ningún puntero, `raw<T>` ni `unsafe`. El límite `max_out` se
--- aplica mientras zlib infla, así que una bomba de compresión no llega a
--- reservar más memoria que el límite del cliente.
+-- aplica mientras zlib, Brotli o Zstandard decodifican, así que una bomba de
+-- compresión no llega a reservar más memoria que el límite del cliente.
 
 invoke "std/assert"
 invoke "std/encoding"
@@ -28,6 +29,8 @@ const ZLIB_BACKEND_FAILURE = 8
 
 const ZLIB_GZIP = 1
 const ZLIB_DEFLATE = 2
+const ZLIB_BROTLI = 3
+const ZLIB_ZSTD = 4
 const ZLIB_READ_CHUNK = 65536
 
 rune DecompressedResult
@@ -65,13 +68,13 @@ zlib_error = (kind: int) -> HttpError
   else if kind == ZLIB_TRUNCATED
     HttpError(HttpErrorKind::InvalidResponse, "el cuerpo comprimido está truncado", "")
   else if kind == ZLIB_CHECKSUM_MISMATCH
-    HttpError(HttpErrorKind::InvalidResponse, "el cuerpo comprimido no supera la verificación CRC/tamaño de zlib", "")
+    HttpError(HttpErrorKind::InvalidResponse, "el cuerpo comprimido no supera la verificación de integridad del decodificador", "")
   else if kind == ZLIB_INVALID_ARGUMENT
     HttpError(HttpErrorKind::InvalidRequest, "el decodificador de compresión recibió un argumento inválido", "")
   else if kind == ZLIB_CLOSED
     HttpError(HttpErrorKind::IoFailure, "el búfer de descompresión ya no está disponible", "")
   else if kind == ZLIB_BACKEND_FAILURE
-    HttpError(HttpErrorKind::IoFailure, "zlib no pudo completar la descompresión", "")
+    HttpError(HttpErrorKind::IoFailure, "el decodificador de compresión no pudo completar la operación", "")
   else
     HttpError(HttpErrorKind::InvalidResponse, "el cuerpo comprimido no es válido", "")
 
@@ -80,6 +83,10 @@ zlib_encoding_mode = (codificacion: string) -> int
     ZLIB_GZIP
   else if codificacion == "deflate"
     ZLIB_DEFLATE
+  else if codificacion == "br"
+    ZLIB_BROTLI
+  else if codificacion == "zstd"
+    ZLIB_ZSTD
   else
     0
 
@@ -95,8 +102,9 @@ zlib_byte_to_uint8 = (datos: vector<byte>) -> vector<uint8_t>
     salida.push(uint8_t::try_from(int::try_from(valor).value_or(0)).value())
   salida
 
--- Descomprime `datos` con `codificacion` ("gzip" o "deflate"). El límite es
--- el máximo de bytes descomprimidos; el búfer del shim se cierra siempre.
+-- Descomprime `datos` con `codificacion` ("gzip", "deflate", "br" o "zstd").
+-- El límite es el máximo de bytes descomprimidos; el búfer del shim se cierra
+-- siempre.
 decompress_body = (codificacion: string, datos: vector<uint8_t>, limite: size_t) -> DecompressedResult
   modo = zlib_encoding_mode(codificacion)
   if modo == 0
@@ -132,7 +140,7 @@ decompress_body = (codificacion: string, datos: vector<uint8_t>, limite: size_t)
     trozo = encoding::hex_to_bytes(buffer.text())
     if trozo.is_none()
       tinta_native::tinta_zlib_output_close(decodificado.handle)
-      return DecompressedResult(vector<uint8_t>[], HttpError(HttpErrorKind::InvalidResponse, "zlib devolvió bytes hexadecimales inválidos", ""), false)
+      return DecompressedResult(vector<uint8_t>[], HttpError(HttpErrorKind::InvalidResponse, "el decodificador de compresión devolvió bytes hexadecimales inválidos", ""), false)
     for valor in zlib_byte_to_uint8(trozo.value())
       salida.push(valor)
     offset += cantidad

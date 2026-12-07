@@ -9,13 +9,14 @@ HTTP en **PenguScript**. `tinta` es una sola librería con dos capas explícitas
   TLS, zlib, llhttp y nghttp2 POSIX, y servidor HTTP/1.1 y HTTP/2 sobre un shim
   POSIX propio. Solo C++.
 
-Este corte es **F11.B.5d4**. Implementa HTTP/1.1 en claro, TLS cliente, un
+Este corte es **F11.B.6a**. Implementa HTTP/1.1 en claro, TLS cliente, un
 servidor HTTP/1.1 con acceptor `poll`, pool acotado de workers de transporte,
 handler serializado, keep-alive, HTTP/1.0 mínimo, `Connection: close`, timeout
 idle, límite de peticiones por conexión, chunked de entrada/salida con
 extensiones y trailers, redirects configurables
 en el cliente (`RedirectPolicy`), compresión de respuesta gzip/deflate con
-zlib, cookies de cliente con `Cookie`, `CookieJar`, `SameSite` y
+zlib y Brotli/Zstandard opt-in con `with_brotli`/`with_zstd`, cookies de
+cliente con `Cookie`, `CookieJar`, `SameSite` y
 `ClientSession`, un pool de conexiones keep-alive propio de cada sesión
 (`PoolOptions`), streaming de respuesta con `ResponseStream`, streaming de
 petición con `RequestWriter` sobre HTTP/1.1 chunked/longitud fija y HTTP/2
@@ -84,6 +85,15 @@ la ventana del par y a `SETTINGS_MAX_FRAME_SIZE`, WINDOW_UPDATE, END_STREAM,
 RST_STREAM/GOAWAY, timeout, abort y sesiones persistentes que solo vuelven al
 pool cuando el cuerpo y la respuesta están completamente enmarcados. HTTP/2
 sobre proxy sigue devolviendo `http2_unsupported`; no se degrada el protocolo.
+F11.B.6a añade **Brotli 1.2.1 y Zstandard 1.6.0** al cliente nativo como
+codificaciones opcionales: `with_brotli(true)` y `with_zstd(true)` habilitan
+`Content-Encoding: br`/`zstd` y actualizan `Accept-Encoding` sin cambiar el
+`gzip, deflate` por defecto. `Compression` y `CompressionOptions` son portables;
+la decodificación es C++. `max_body` se aplica al cuerpo descomprimido, los
+flujos truncados/corruptos/con basura se rechazan y una codificación no
+habilitada devuelve `unsupported_encoding`. El streaming de respuesta conserva
+la política de identidad de B.2e; no hay decodificación incremental de `br`/
+`zstd`. La compresión de servidor sigue fuera de este corte (B.6b/B.6c).
 No hay permessage-deflate, subprotocolos, extensiones, proxy WebSocket,
 HTTP/2 extended CONNECT ni reconexión automática de WebSocket. Tampoco hay TLS
 contra el proxy (`Https`), autenticación de proxy, HTTP/3, handlers
@@ -364,6 +374,25 @@ acota el cuerpo descomprimido y una bomba de compresión devuelve
 y rechaza una respuesta comprimida con `unsupported_encoding`; una
 codificación desconocida o una cadena de codificaciones también devuelve
 `unsupported_encoding`.
+
+Brotli y Zstandard son opt-in y aditivos:
+
+```pengu
+cliente = tinta::client()
+  .with_brotli(true)
+  .with_zstd(true)
+# Accept-Encoding: gzip, deflate, br, zstd
+respuesta = cliente.get("/recurso")
+```
+
+`with_brotli(false)`/`with_zstd(false)` retiran una codificación,
+`with_compression_options(...)` sustituye el conjunto y
+`compression_options()` lo consulta. Una codificación conocida pero deshabilitada
+también devuelve `unsupported_encoding`; nunca se entrega el cuerpo comprimido
+como si fuera texto. Brotli no incluye checksum de formato y Zstandard verifica
+el suyo si el frame lo declara; ambos rechazan truncación, corrupción, frames
+concatenados y basura final. El límite de ventana de Zstandard está acotado
+(mínimo 1 MiB, techo 128 MiB) además de `max_body`.
 
 ## Cliente HTTP/2
 
@@ -1027,9 +1056,15 @@ de F11.B en
   de 16 MiB, cabeceras máximas de 64 KiB y TLS con las CAs del sistema.
 - `with_base_url(texto)`, `with_header(nombre, valor)`, `with_headers(headers)`,
   `with_timeout(ms)`, `with_max_body(bytes)`, `with_max_header(bytes)`,
-  `with_tls(opciones)`, `with_redirects(policy)`, `with_compression(activa)` y
-  `with_proxy(proxy)` devuelven un cliente nuevo; no mutan el original.
-  `redirects()`, `compression()` y `proxy()` consultan la configuración activa.
+  `with_tls(opciones)`, `with_redirects(policy)`, `with_compression(activa)`,
+  `with_brotli(activa)`, `with_zstd(activa)`, `with_compression_options(opciones)`
+  y `with_proxy(proxy)` devuelven un cliente nuevo; no mutan el original.
+  `redirects()`, `compression()`, `compression_options()` y `proxy()` consultan
+  la configuración activa.
+- `Compression` / `CompressionOptions`: `Identity`, `Gzip`, `Deflate`,
+  `Brotli`, `Zstd`; `name()`, `is_required()`, `is_optional()`,
+  `default_compression_options()`, `compression_none()`, `with_brotli`,
+  `with_zstd`, `accept_encoding()` y `allows(codificacion)`.
 - `TlsOptions`: `tls_system_roots()`, `tls_options(ca_file = "", alpn =
   "http/1.1")`, `ca_file()`, `alpn()`, `with_ca_file(ruta)` y
   `with_alpn(protocolos)`. No existe un flag inseguro.
@@ -1329,11 +1364,15 @@ librería criptográfica o fingir que `sello-tls` aplica plazos que no tiene.
   El mismo plazo se aplica a conexión TCP, handshake TLS, lectura, escritura y
   aceptación.
 - Cuerpo de respuesta máximo de 16 MiB por defecto; límite configurable.
-- En compresión, `max_body` se aplica al cuerpo descomprimido y el shim zlib
+- En compresión, `max_body` se aplica al cuerpo descomprimido y el shim nativo
   detiene la inflación al alcanzar el límite. El cuerpo comprimido recibido en
   el wire usa el mismo límite como cota de memoria. Una bomba devuelve
   `body_too_large`; un gzip truncado o con CRC/tamaño incorrecto devuelve
-  `invalid_response`.
+  `invalid_response`. Brotli limita su ventana al máximo RFC 7932 (16 MiB) y
+  Zstandard acota la ventana del frame a `max_body` (mínimo 1 MiB, techo
+  128 MiB); ambos rechazan truncación, corrupción, frames concatenados y basura
+  final. El streaming de respuesta no decodifica de forma incremental: negocia
+  identidad salvo que el usuario fije `Accept-Encoding` a mano.
 - Cabeceras de respuesta máximas de 64 KiB por defecto; límite configurable.
 - En el servidor, 64 KiB de cabeceras y 16 MiB de cuerpo por defecto; ambos
   límites son configurables y se aplican antes de reservar el cuerpo completo.
@@ -1459,7 +1498,11 @@ servidor. Para compresión sirve gzip, deflate zlib, deflate crudo, gzip
 chunked, gzip con redirect, gzip grande, gzip truncado, gzip corrupto, CRC
 incorrecto, codificación desconocida, doble codificación y una bomba que supera
 `max_body`; la integración comprueba `Accept-Encoding` por defecto y
-desactivado, `HEAD`/204 sin cuerpo y la cabecera manual. Para cookies,
+desactivado, `HEAD`/204 sin cuerpo y la cabecera manual. Para Brotli y
+Zstandard sirve vectores conocidos, roundtrip, chunked, redirect, cuerpos
+grandes, truncados, corruptos, codificación doble, bombas y negociación
+selectiva; el test HTTP/2 repite el camino sobre h2/h2c real y el de
+`RequestWriter` decodifica una respuesta Brotli tras un cuerpo streamed. Para cookies,
 `tests/cookies.test.pengu` cubre el parser portable, dominio, host-only, path,
 `Secure`, `SameSite`, `Expires`, `Max-Age`, borrado, cabeceras malformadas y
 dos jars independientes; la integración y el test de TypeScript comprueban
@@ -1498,6 +1541,8 @@ ocupado, cierre y mapeo de errores sin red.
 
 ## Licencia
 
-El núcleo y la API son MIT. La capa TLS enlaza OpenSSL 3 (Apache-2.0) y la
-compresión enlaza zlib (licencia Zlib); consulta `NOTICE`,
-`licenses/openssl.txt` y `licenses/zlib.txt`.
+El núcleo y la API son MIT. La capa TLS enlaza OpenSSL 3 (Apache-2.0); la
+compresión enlaza zlib (licencia Zlib) y vendoriza los árboles de Brotli 1.2.1 (MIT) y
+Zstandard 1.6.0 (BSD-3-Clause, nunca GPL-2.0) compilando solo decodificación para `br`/`zstd`; consulta
+`NOTICE`, `licenses/openssl.txt`, `licenses/zlib.txt`, `licenses/brotli.txt` y
+`licenses/zstd.txt`.

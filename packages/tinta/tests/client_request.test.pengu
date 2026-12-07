@@ -62,7 +62,7 @@ main = ->
   -- Un `RequestWriter` sobre un handle inventado no desreferencia nada: la
   -- escritura devuelve `closed` y `abort`/`finish` no fingen una respuesta.
   mut pool = tinta::shared_pool_new(tinta::pool_options().with_enabled( false))
-  mut escritor = tinta::RequestWriter(tinta::HttpStream( false, 1, false), 1, pool, false, "", false, true, -1, 1000, size_t::from(16777216), size_t::from(65536), true, tinta::Method::Post, tinta::url_parse("http://127.0.0.1:1/x").value(), false, tinta::cookie_jar_new(), false, false, 0, 0, "")
+  mut escritor = tinta::RequestWriter(tinta::HttpStream( false, 1, false), 1, pool, false, "", false, true, -1, 1000, size_t::from(16777216), size_t::from(65536), tinta::default_compression_options(), tinta::Method::Post, tinta::url_parse("http://127.0.0.1:1/x").value(), false, tinta::cookie_jar_new(), false, false, 0, 0, "")
   test::is_true(escritor.is_open())
   test::is_true(escritor.is_chunked())
   test::equal<int>(escritor.declared_length(), -1)
@@ -78,7 +78,7 @@ main = ->
 
   -- Un escritor HTTP/2 con sesión inventada tampoco desreferencia nada: el
   -- shim valida el handle y devuelve `closed`.
-  mut escritor_h2 = tinta::RequestWriter(tinta::HttpStream( false, 0, true), 0, pool, false, "", false, true, -1, 1000, size_t::from(16777216), size_t::from(65536), true, tinta::Method::Post, tinta::url_parse("http://127.0.0.1:1/x").value(), false, tinta::cookie_jar_new(), false, true, 0, 1, "")
+  mut escritor_h2 = tinta::RequestWriter(tinta::HttpStream( false, 0, true), 0, pool, false, "", false, true, -1, 1000, size_t::from(16777216), size_t::from(65536), tinta::default_compression_options(), tinta::Method::Post, tinta::url_parse("http://127.0.0.1:1/x").value(), false, tinta::cookie_jar_new(), false, true, 0, 1, "")
   test::is_true(escritor_h2.is_http2())
   fallo_h2 = escritor_h2.write(vector<uint8_t>[uint8_t::try_from(66).value()])
   test::is_true(fallo_h2.is_some())

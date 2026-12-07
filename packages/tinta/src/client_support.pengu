@@ -25,6 +25,7 @@ invoke "std/vector"
 invoke "./tinta"
 invoke "./cookies"
 invoke "./client_types"
+invoke "./compression"
 invoke "./transport"
 invoke "./native_ops"
 invoke "./tls_types"
@@ -380,7 +381,7 @@ merge_headers = (base: Headers, extra: Headers) -> Headers
     salida.add(entrada.name(), entrada.value())
   salida
 
-prepare_headers = (base: Headers, extra: Headers, url: Url, cuerpo: Body, compresion: bool, keep_alive: bool) -> Headers
+prepare_headers = (base: Headers, extra: Headers, url: Url, cuerpo: Body, compresion: CompressionOptions, keep_alive: bool) -> Headers
   mut salida = merge_headers(base, extra)
   if not salida.has("host")
     salida.set("host", host_header(url))
@@ -390,8 +391,8 @@ prepare_headers = (base: Headers, extra: Headers, url: Url, cuerpo: Body, compre
   else
     salida.set("connection", "close")
   if not salida.has("accept-encoding")
-    if compresion
-      salida.set("accept-encoding", "gzip, deflate")
+    if compresion.is_enabled()
+      salida.set("accept-encoding", compresion.accept_encoding())
     else
       salida.set("accept-encoding", "identity")
   largo = int::try_from(body_len(cuerpo)).value_or(0)
@@ -658,7 +659,7 @@ connection_pool_key = (modo_proxy: string, url_proxy: Url, url: Url, tls: TlsOpt
     return proxy_connect_pool_key(url_proxy, url, tls)
   pool_key(url, tls)
 
-http_exchange = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: bool, proxy: Proxy) -> ClientResult
+http_exchange = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: CompressionOptions, proxy: Proxy) -> ClientResult
   mut pool = pool_new(pool_options())
   http_exchange_pooled(metodo, url, base, extra, cuerpo, timeout_ms, max_body, max_header, tls, compresion, mut pool, false, proxy, http2_disabled())
 
@@ -678,7 +679,7 @@ h2_error_response = (error: HttpError) -> H2Response
 -- sesión adopta el transporte). Al terminar, la sesión vuelve al pool solo si
 -- sigue usable y no quedan streams; en cualquier error se cierra. Nunca se
 -- finge multiplexación: el lote usa una sola sesión con varios streams.
-h2_roundtrip = (transport: int, handle: int64_t, sesion_previa: int64_t, key: string, usar_pool: bool, mut pool: ClientPool, metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, compresion: bool, timeout_ms: int, max_body: size_t, max_header: size_t, opciones: Http2Options) -> H2Response
+h2_roundtrip = (transport: int, handle: int64_t, sesion_previa: int64_t, key: string, usar_pool: bool, mut pool: ClientPool, metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, compresion: CompressionOptions, timeout_ms: int, max_body: size_t, max_header: size_t, opciones: Http2Options) -> H2Response
   mut sesion = sesion_previa
   if sesion == 0
     abierto = h2_session_open(transport, handle, max_header, opciones.max_concurrent_streams(), opciones.initial_window_bytes(), timeout_ms)
@@ -716,7 +717,7 @@ h2_roundtrip = (transport: int, handle: int64_t, sesion_previa: int64_t, key: st
 -- Reintento acotado (uno) con una conexión nueva y estricta. Solo se invoca
 -- para métodos idempotentes y fallos que el protocolo garantiza no
 -- procesados: REFUSED_STREAM o GOAWAY con `last_stream_id` anterior al stream.
-h2_retry_tls = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, compresion: bool, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, mut pool: ClientPool, usar_pool: bool, opciones: Http2Options) -> H2Response
+h2_retry_tls = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, compresion: CompressionOptions, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, mut pool: ClientPool, usar_pool: bool, opciones: Http2Options) -> H2Response
   conectado = connect_tls_negotiated(connect_host(url), url.port(), tls.ca_file(), "h2", "h2", false, timeout_ms)
   if conectado.is_err()
     return h2_error_response(conectado.error())
@@ -727,7 +728,7 @@ h2_retry_tls = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo:
   clave = h2_pool_key(url, tls, max_header, opciones)
   h2_roundtrip(1, conectado.handle(), 0, clave, usar_pool, mut pool, metodo, url, base, extra, cuerpo, compresion, timeout_ms, max_body, max_header, opciones)
 
-h2_retry_h2c = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, compresion: bool, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, mut pool: ClientPool, usar_pool: bool, opciones: Http2Options) -> H2Response
+h2_retry_h2c = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, compresion: CompressionOptions, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, mut pool: ClientPool, usar_pool: bool, opciones: Http2Options) -> H2Response
   conectado = connect_stream(connect_host(url), url.port(), timeout_ms)
   if conectado.is_err()
     return h2_error_response(conectado.error())
@@ -741,7 +742,7 @@ h2_retry_h2c = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo:
 -- destino de la conexión y el request-target, no el `Host` del destino: para
 -- `http://` usa la forma absoluta y para `https://` un túnel `CONNECT` con TLS
 -- de extremo a extremo.
-http_exchange_pooled = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: bool, mut pool: ClientPool, usar_pool: bool, proxy: Proxy, http2: Http2Options) -> ClientResult
+http_exchange_pooled = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: CompressionOptions, mut pool: ClientPool, usar_pool: bool, proxy: Proxy, http2: Http2Options) -> ClientResult
   if url.scheme() != "http" and url.scheme() != "https"
     return client_error(HttpErrorKind::UnsupportedScheme, "el cliente solo habla HTTP sobre http o https", url.scheme())
   modo_proxy = proxy_mode(proxy, url)
@@ -900,9 +901,10 @@ without_headers = (cabeceras: Headers, nombres: vector<string>) -> Headers
   salida
 
 -- `Content-Encoding` de respuesta. Devuelve "" si no hay cabecera, "identity"
--- si solo hay codificaciones de identidad, "gzip"/"deflate" si hay exactamente
--- una soportada y "unsupported" si hay varias o alguna desconocida. No se
--- intenta decodificar dos veces una cadena de codificaciones.
+-- si solo hay codificaciones de identidad, el nombre de la única codificación
+-- conocida ("gzip", "deflate", "br" o "zstd") y "unsupported" si hay varias no
+-- identidad o alguna desconocida. No se intenta decodificar dos veces una
+-- cadena de codificaciones; la política de habilitación se aplica después.
 content_encoding_of = (cabeceras: Headers) -> string
   mut tokens = vector<string>[]
   for valor in cabeceras.get_all("content-encoding")
@@ -918,7 +920,7 @@ content_encoding_of = (cabeceras: Headers) -> string
       continue
     if codificacion != ""
       return "unsupported"
-    if token == "gzip" or token == "deflate"
+    if token == "gzip" or token == "deflate" or token == "br" or token == "zstd"
       codificacion = token
     else
       return "unsupported"
@@ -932,11 +934,13 @@ content_encoding_detail = (cabeceras: Headers) -> string
     return ""
   valores.join(", ")
 
--- Decodifica gzip/deflate después de resolver `Content-Length` o chunked. El
--- límite se aplica al cuerpo descomprimido; las cabeceras de entidad se
--- eliminan para no describir un cuerpo que ya no coincide. Un cuerpo vacío no
--- se decodifica: `HEAD`, 204 y 304 no tienen cuerpo.
-decode_response_body = (respuesta: Response, compresion: bool, max_body: size_t) -> ClientResult
+-- Decodifica gzip, deflate, Brotli o Zstandard después de resolver
+-- `Content-Length` o chunked. El límite se aplica al cuerpo descomprimido; las
+-- cabeceras de entidad se eliminan para no describir un cuerpo que ya no
+-- coincide. Un cuerpo vacío no se decodifica: `HEAD`, 204 y 304 no tienen
+-- cuerpo. Una codificación conocida pero no habilitada se rechaza; nunca se
+-- entrega el cuerpo comprimido como si fuera texto.
+decode_response_body = (respuesta: Response, compresion: CompressionOptions, max_body: size_t) -> ClientResult
   datos = respuesta.bytes()
   if #datos == 0
     return ClientResult(respuesta, none)
@@ -946,8 +950,8 @@ decode_response_body = (respuesta: Response, compresion: bool, max_body: size_t)
   detalle = content_encoding_detail(respuesta.headers())
   if codificacion == "unsupported"
     return client_error(HttpErrorKind::UnsupportedEncoding, "Content-Encoding no soportado", detalle)
-  if not compresion
-    return client_error(HttpErrorKind::UnsupportedEncoding, "la compresión está desactivada en el cliente", detalle)
+  if not compresion.allows(codificacion)
+    return client_error(HttpErrorKind::UnsupportedEncoding, "Content-Encoding no habilitado en el cliente", detalle)
   decodificado = decompress_body(codificacion, datos, max_body)
   if decodificado.is_err()
     return ClientResult( none, decodificado.error())
@@ -1040,11 +1044,11 @@ combine_cookie_header = (manual: string, jar: string) -> string
 -- envía las cookies del jar que correspondan y guarda sus `Set-Cookie`; un
 -- cambio de origen descarta la cookie manual pero no las cookies del jar que
 -- sigan siendo válidas para el nuevo dominio.
-http_follow_with_jar = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, redirects: RedirectPolicy, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: bool, mut jar: CookieJar, usar_jar: bool, proxy: Proxy, http2: Http2Options) -> ClientResult
+http_follow_with_jar = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, redirects: RedirectPolicy, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: CompressionOptions, mut jar: CookieJar, usar_jar: bool, proxy: Proxy, http2: Http2Options) -> ClientResult
   mut pool = pool_new(pool_options())
   http_follow_with_jar_pooled(metodo, url, base, extra, cuerpo, redirects, timeout_ms, max_body, max_header, tls, compresion, mut jar, usar_jar, mut pool, false, proxy, http2)
 
-http_follow_with_jar_pooled = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, redirects: RedirectPolicy, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: bool, mut jar: CookieJar, usar_jar: bool, mut pool: ClientPool, usar_pool: bool, proxy: Proxy, http2: Http2Options) -> ClientResult
+http_follow_with_jar_pooled = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, redirects: RedirectPolicy, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: CompressionOptions, mut jar: CookieJar, usar_jar: bool, mut pool: ClientPool, usar_pool: bool, proxy: Proxy, http2: Http2Options) -> ClientResult
   limite = redirect_limit(redirects)
   fallo = validate_redirect_policy(redirects)
   if fallo.is_some()
@@ -1110,6 +1114,6 @@ http_follow_with_jar_pooled = (metodo: Method, url: Url, base: Headers, extra: H
   ClientResult( none, HttpError(HttpErrorKind::InvalidResponse, "el bucle de redirects no produjo una respuesta final", ""))
 
 -- Cliente sin jar: se conserva el comportamiento de B.2b.
-http_follow = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, redirects: RedirectPolicy, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: bool, proxy: Proxy, http2: Http2Options) -> ClientResult
+http_follow = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, redirects: RedirectPolicy, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: CompressionOptions, proxy: Proxy, http2: Http2Options) -> ClientResult
   mut jar = cookie_jar_new()
   http_follow_with_jar(metodo, url, base, extra, cuerpo, redirects, timeout_ms, max_body, max_header, tls, compresion, mut jar, false, proxy, http2)

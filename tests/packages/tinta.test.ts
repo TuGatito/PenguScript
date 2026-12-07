@@ -75,10 +75,15 @@ describe("tinta (F11.A.1 / F11.B.1.2a)", () => {
     expect(manifest).toContain("native/src/tinta_tcp.c");
     expect(manifest).toContain("native/src/tinta_tls.c");
     expect(manifest).toContain("native/src/tinta_zlib.c");
+    expect(manifest).toContain("third_party/brotli/c/dec/decode.c");
+    expect(manifest).toContain("third_party/zstd/lib/decompress/zstd_decompress.c");
     expect(manifest).toContain("[binding.upstreams.openssl]");
     expect(manifest).toContain("[binding.upstreams.zlib]");
+    expect(manifest).toContain("[binding.upstreams.brotli]");
+    expect(manifest).toContain("[binding.upstreams.zstd]");
     expect(manifest).toContain('license = "Apache-2.0"');
     expect(manifest).toContain('license = "Zlib"');
+    expect(manifest).toContain('license = "BSD-3-Clause"');
 
     const sources = ["base", "types", "headers", "url_support", "url", "body", "message", "redirect", "cookies", "cookie_types", "cookie_support", "tinta"];
     for (const name of sources) {

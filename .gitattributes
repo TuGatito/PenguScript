@@ -6,3 +6,6 @@
 *.ps1 text eol=crlf
 # Los de Unix necesitan LF aunque se editen en Windows.
 *.sh text eol=lf
+
+# Los árboles vendorizados se auditan con SHA-256 de bytes: no normalizar EOL.
+packages/tinta/third_party/** -text

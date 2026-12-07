@@ -375,6 +375,23 @@ se ejecuta contra nghttp2 y no se simula. La API pública no expone punteros,
 `raw<T>`, `unsafe` ni `extern`; los handles se validan por generación y se
 liberan con `tinta_h2_close`/`tinta_h2_client_close`.
 
+F11.B.6a amplía `tinta_zlib.h`/`tinta_zlib.c` sin cambiar sus firmas: el enum
+de codificación añade `TINTA_ZLIB_BROTLI = 3` y `TINTA_ZLIB_ZSTD = 4`. El shim
+sigue entregando handles opacos y buffers hexadecimales; no se exponen
+punteros, `raw<T>`, `unsafe` ni `extern` nuevos. Brotli 1.2.1 (MIT) se
+vendoriza en `third_party/brotli` y Zstandard 1.6.0 (BSD-3-Clause, nunca
+GPL-2.0) en `third_party/zstd`; de cada árbol solo se compilan las fuentes de
+decodificación. `[binding.upstreams.brotli]` y `[binding.upstreams.zstd]` fijan
+versión, fuente, licencia y checksum del árbol vendorizado; `licenses/brotli.txt`,
+`licenses/zstd.txt`, los `LICENSE` vendorizados y `NOTICE` conservan la
+atribución. Se compilan las fuentes vendorizadas en lugar de enlazar las
+bibliotecas del sistema para que CI no dependa de headers de desarrollo
+externos; no se ejecuta ningún script de instalación. El único parche de build
+es `ZSTD_DISABLE_ASM` en `portability_macros.h`, documentado en
+`TINTA-VENDOR.md`, porque el plan nativo solo compila `.c` y no la variante
+`.S`. `[binding.generated]` no cambia porque las firmas del shim no cambian;
+`pengu bindgen --check` y `pengu audit` lo verifican.
+
 ## 3. `.d.pengu` reproducible y `bindgen --check`
 
 El archivo generado es parte del contrato, no un artefacto desechable:
@@ -607,9 +624,10 @@ Además:
   nativas, ABI ni símbolos.
 - La metadata `[binding.upstreams.<id>]` está implementada en F11.B.1.1 y
   `tinta` la usa desde F11.B.1.2b para OpenSSL 3, desde F11.B.2b para zlib,
-  desde F11.B.2h para llhttp y desde F11.B.4a para nghttp2; el checksum de
-  OpenSSL y zlib es declarativo porque no hay árbol vendorizado, y el de llhttp
-  y nghttp2 es el árbol vendorizado real.
+  desde F11.B.2h para llhttp, desde F11.B.4a para nghttp2 y desde F11.B.6a
+  para Brotli y Zstandard; el checksum de OpenSSL y zlib es declarativo porque
+  no hay árbol vendorizado, y el de llhttp, nghttp2, Brotli y Zstandard es el
+  árbol vendorizado real.
 - Sin `vendored`, el checksum del upstream es declarativo: no se descarga ni se
   verifica contra el artefacto remoto.
 - El checksum del árbol usa el mismo recorrido que `pengu.lock`: excluye

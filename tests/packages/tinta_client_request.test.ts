@@ -12,6 +12,7 @@ import { describe, expect, test } from "bun:test";
 import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from "node:http";
+import { brotliCompressSync } from "node:zlib";
 import { type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -215,6 +216,16 @@ async function start_target(): Promise<Fixture> {
       if (target === "/stream/count") {
         res.writeHead(200, { "Content-Type": "text/plain" });
         res.end(`bytes=${body.length}`);
+        return;
+      }
+      if (target === "/stream/compressed-brotli") {
+        const payload = brotliCompressSync(`eco comprimido ${body.length}`);
+        res.writeHead(200, {
+          "Content-Type": "text/plain",
+          "Content-Encoding": "br",
+          "Content-Length": String(payload.length),
+        });
+        res.end(payload);
         return;
       }
       if (target === "/stream/exact") {

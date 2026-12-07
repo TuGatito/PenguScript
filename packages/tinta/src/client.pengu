@@ -90,11 +90,11 @@ rune Client
   _error: HttpError?
   _closed: bool
   _redirects: RedirectPolicy
-  _compression: bool
+  _compression: CompressionOptions
   _proxy: Proxy
   _http2: Http2Options
 
-  constructor(base: Url?, headers: Headers, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, error: HttpError?, closed: bool, redirects: RedirectPolicy = RedirectPolicy::Follow(DEFAULT_REDIRECT_LIMIT), compression: bool = true, proxy: Proxy = Proxy::None, http2: Http2Options = http2_disabled())
+  constructor(base: Url?, headers: Headers, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, error: HttpError?, closed: bool, redirects: RedirectPolicy = RedirectPolicy::Follow(DEFAULT_REDIRECT_LIMIT), compression: CompressionOptions = default_compression_options(), proxy: Proxy = Proxy::None, http2: Http2Options = http2_disabled())
     @_base = base
     @_headers = headers
     @_timeout_ms = timeout_ms
@@ -139,8 +139,13 @@ enchanting Client
   redirects = -> RedirectPolicy
     @_redirects
 
-  -- Negociación y decodificación gzip/deflate. Por defecto activa.
+  -- Verdadero si hay alguna codificación de contenido habilitada. Por
+  -- defecto `gzip` y `deflate`.
   compression = -> bool
+    @_compression.is_enabled()
+
+  -- Conjunto exacto de codificaciones negociadas y aceptadas.
+  compression_options = -> CompressionOptions
     @_compression
 
   -- Configuración de proxy activa. Por defecto `None`; no se leen variables
@@ -210,9 +215,23 @@ enchanting Client
   -- Activa o desactiva la negociación y decodificación gzip/deflate. Con
   -- `false` se envía `Accept-Encoding: identity` si el usuario no fijó otra
   -- cabecera y una respuesta comprimida devuelve `unsupported_encoding` en
-  -- lugar de descomprimirse en silencio.
+  -- lugar de descomprimirse en silencio. `true` restablece gzip/deflate y
+  -- desactiva Brotli/Zstandard: los opcionales se piden aparte.
   with_compression = (activa: bool) -> Client
-    Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, @_error, @_closed, @_redirects, activa, @_proxy, @_http2)
+    Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, @_error, @_closed, @_redirects, compression_from_bool(activa), @_proxy, @_http2)
+
+  -- Sustituye el conjunto completo de codificaciones. Un conjunto vacío no
+  -- anuncia ninguna y rechaza cualquier `Content-Encoding` no identidad.
+  with_compression_options = (opciones: CompressionOptions) -> Client
+    Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, @_error, @_closed, @_redirects, opciones, @_proxy, @_http2)
+
+  -- Opt-in de Brotli (`Content-Encoding: br`). No cambia gzip/deflate.
+  with_brotli = (activa: bool) -> Client
+    Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, @_error, @_closed, @_redirects, @_compression.with_brotli(activa), @_proxy, @_http2)
+
+  -- Opt-in de Zstandard (`Content-Encoding: zstd`). No cambia gzip/deflate.
+  with_zstd = (activa: bool) -> Client
+    Client(@_base, @_headers, @_timeout_ms, @_max_body, @_max_header, @_tls, @_error, @_closed, @_redirects, @_compression.with_zstd(activa), @_proxy, @_http2)
 
   -- Aplica el mismo plazo a conexión, handshake TLS, lectura y escritura. El
   -- máximo es 10 minutos para que un error de configuración no quede oculto.
@@ -432,7 +451,7 @@ enchanting ClientSession
       return ClientResult( none, resuelta.error())
     mut jar = @_jar
     mut pool = shared_pool_clone(@_pool)
-    resultado = http_follow_with_jar_pooled(metodo, resuelta.value(), @_client.value().headers(), headers_new(), cuerpo, @_client.value().redirects(), @_client.value().timeout_ms(), @_client.value().max_body(), @_client.value().max_header(), @_client.value().tls(), @_client.value().compression(), mut jar, true, mut pool, opciones.enabled(), @_client.value().proxy(), @_client.value().http2())
+    resultado = http_follow_with_jar_pooled(metodo, resuelta.value(), @_client.value().headers(), headers_new(), cuerpo, @_client.value().redirects(), @_client.value().timeout_ms(), @_client.value().max_body(), @_client.value().max_header(), @_client.value().tls(), @_client.value().compression_options(), mut jar, true, mut pool, opciones.enabled(), @_client.value().proxy(), @_client.value().http2())
     @_jar = jar
     shared_pool_store(@_pool, pool)
     resultado
@@ -449,7 +468,7 @@ enchanting ClientSession
         return ClientResult( none, fallo_pool.value())
     mut jar = @_jar
     mut pool = shared_pool_clone(@_pool)
-    resultado = http_follow_with_jar_pooled(pedido.method(), pedido.url(), @_client.value().headers(), pedido.headers(), pedido.body(), @_client.value().redirects(), @_client.value().timeout_ms(), @_client.value().max_body(), @_client.value().max_header(), @_client.value().tls(), @_client.value().compression(), mut jar, true, mut pool, opciones.enabled(), @_client.value().proxy(), @_client.value().http2())
+    resultado = http_follow_with_jar_pooled(pedido.method(), pedido.url(), @_client.value().headers(), pedido.headers(), pedido.body(), @_client.value().redirects(), @_client.value().timeout_ms(), @_client.value().max_body(), @_client.value().max_header(), @_client.value().tls(), @_client.value().compression_options(), mut jar, true, mut pool, opciones.enabled(), @_client.value().proxy(), @_client.value().http2())
     @_jar = jar
     shared_pool_store(@_pool, pool)
     resultado
@@ -543,7 +562,7 @@ enchanting ClientSession
           mut cerrado = h2_session_close(sesion)
           @_jar = jar
           return BatchResult(vector<ClientResult>[], agregada.error())
-      preparada = h2_prepare(pedido.method(), pedido.url(), without_headers(cliente.headers(), vector<string>["cookie"]), extra, pedido.body(), cliente.compression(), cliente.max_header())
+      preparada = h2_prepare(pedido.method(), pedido.url(), without_headers(cliente.headers(), vector<string>["cookie"]), extra, pedido.body(), cliente.compression_options(), cliente.max_header())
       if preparada.is_err()
         mut cerrado = h2_session_close(sesion)
         @_jar = jar
@@ -575,7 +594,7 @@ enchanting ClientSession
           resultados.push(mapeada)
         else
           jar.store_from_response(urls[indice], mapeada.value().headers())
-          resultados.push(decode_response_body(mapeada.value(), cliente.compression(), cliente.max_body()))
+          resultados.push(decode_response_body(mapeada.value(), cliente.compression_options(), cliente.max_body()))
       indice += 1
     @_jar = jar
     if h2_session_usable(sesion) and espera.pending() == 0 and opciones.enabled()
@@ -646,8 +665,8 @@ enchanting ClientSession
       if agregada.is_err()
         return RequestOpenResult( none, agregada.error())
     if @_client.value().http2().is_enabled()
-      return client_open_request_h2(metodo, resuelta.value(), base, extra, framing, @_client.value().compression(), @_client.value().timeout_ms(), @_client.value().max_body(), @_client.value().max_header(), @_client.value().tls(), @_pool, opciones.enabled(), @_client.value().proxy(), @_client.value().http2(), true, jar)
-    client_open_request_pooled(metodo, resuelta.value(), base, extra, framing, @_client.value().compression(), @_client.value().timeout_ms(), @_client.value().max_body(), @_client.value().max_header(), @_client.value().tls(), @_pool, opciones.enabled(), @_client.value().proxy(), true, jar)
+      return client_open_request_h2(metodo, resuelta.value(), base, extra, framing, @_client.value().compression_options(), @_client.value().timeout_ms(), @_client.value().max_body(), @_client.value().max_header(), @_client.value().tls(), @_pool, opciones.enabled(), @_client.value().proxy(), @_client.value().http2(), true, jar)
+    client_open_request_pooled(metodo, resuelta.value(), base, extra, framing, @_client.value().compression_options(), @_client.value().timeout_ms(), @_client.value().max_body(), @_client.value().max_header(), @_client.value().tls(), @_pool, opciones.enabled(), @_client.value().proxy(), true, jar)
 
   -- Termina el `RequestWriter` de esta sesión y guarda las `Set-Cookie` de la
   -- respuesta en el jar. Devuelve el mismo `ClientResult` que `finish`.
@@ -688,4 +707,4 @@ client_session_with = (cliente: Client, jar: CookieJar) -> ClientSession
   ClientSession(cliente, jar, pool_new(pool_options()))
 
 client = -> Client
-  Client( none, headers_new(), DEFAULT_TIMEOUT_MS, size_t::from(DEFAULT_MAX_BODY), size_t::from(DEFAULT_MAX_HEADER), tls_system_roots(), none, false, RedirectPolicy::Follow(DEFAULT_REDIRECT_LIMIT), true, Proxy::None, http2_disabled())
+  Client( none, headers_new(), DEFAULT_TIMEOUT_MS, size_t::from(DEFAULT_MAX_BODY), size_t::from(DEFAULT_MAX_HEADER), tls_system_roots(), none, false, RedirectPolicy::Follow(DEFAULT_REDIRECT_LIMIT), default_compression_options(), Proxy::None, http2_disabled())

@@ -22,6 +22,7 @@ invoke "std/time"
 invoke "std/vector"
 invoke "./tinta"
 invoke "./client_types"
+invoke "./compression"
 invoke "./client_support"
 invoke "./transport"
 invoke "./stream"
@@ -547,7 +548,7 @@ client_open_stream_pooled = (metodo: Method, url: Url, base: Headers, extra: Hea
     return stream_open_error(HttpErrorKind::UnsupportedScheme, "el cliente solo habla HTTP/1.1 sobre http o https", url.scheme())
   -- El streaming no decodifica gzip/deflate de forma incremental: se negocia
   -- identidad salvo que el usuario haya fijado `Accept-Encoding` a mano.
-  preparadas = prepare_headers(base, extra, url, cuerpo, false, usar_pool)
+  preparadas = prepare_headers(base, extra, url, cuerpo, compression_none(), usar_pool)
   if preparadas.has("transfer-encoding")
     return stream_open_error(HttpErrorKind::InvalidRequest, "el cliente no genera cuerpos chunked", "quita Transfer-Encoding")
   if preparadas.has("expect")
@@ -696,7 +697,7 @@ client_open_stream_h2 = (metodo: Method, url: Url, base: Headers, extra: Headers
       mut cerrado_abierto = stream_abierto.close()
       return StreamOpenResult( none, abierto.error())
     sesion = abierto.handle()
-  preparada = h2_prepare(metodo, url, base, extra, cuerpo, false, max_header)
+  preparada = h2_prepare(metodo, url, base, extra, cuerpo, compression_none(), max_header)
   if preparada.is_err()
     mut cerrado = h2_session_close(sesion)
     return StreamOpenResult( none, preparada.error())

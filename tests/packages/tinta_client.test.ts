@@ -12,7 +12,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as create_http_server, request as http_request, type Server as HttpServer } from "node:http";
 import { createServer, connect as net_connect, type Server, type Socket } from "node:net";
 import { createServer as create_tls_server, type Server as TlsServer, type TLSSocket } from "node:tls";
-import { deflateRawSync, deflateSync, gzipSync } from "node:zlib";
+import { brotliCompressSync, deflateRawSync, deflateSync, gzipSync, zstdCompressSync } from "node:zlib";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -549,8 +549,111 @@ function handle_http(socket: Socket | TLSSocket, sni: string, alpn: string, stat
         socket.end(response("200 OK", ["Content-Type: text/plain", "Content-Encoding: identity"], "hola identity"));
         return;
       }
+      if (target === "/brotli") {
+        socket.end(
+          response("200 OK", ["Content-Type: text/plain", "Content-Encoding: br"], brotliCompressSync("hola brotli")),
+        );
+        return;
+      }
+      if (target === "/zstd") {
+        socket.end(
+          response("200 OK", ["Content-Type: text/plain", "Content-Encoding: zstd"], zstdCompressSync("hola zstd")),
+        );
+        return;
+      }
+      if (target === "/brotli-known") {
+        // Vector conocido generado con el CLI Brotli 1.2.1 para "hola brotli".
+        socket.end(
+          response("200 OK", ["Content-Type: text/plain", "Content-Encoding: br"], Buffer.from("ISgABGhvbGEgYnJvdGxpAw==", "base64")),
+        );
+        return;
+      }
+      if (target === "/zstd-known") {
+        // Vector conocido generado con el CLI Zstandard 1.6.0 (frame con
+        // checksum) para "hola zstd".
+        socket.end(
+          response("200 OK", ["Content-Type: text/plain", "Content-Encoding: zstd"], Buffer.from("KLUv/SQJSQAAaG9sYSB6c3RkdfVaFw==", "base64")),
+        );
+        return;
+      }
+      if (target === "/chunked-brotli") {
+        socket.end(chunked_response(["Content-Type: text/plain", "Content-Encoding: br"], brotliCompressSync("hola chunked brotli")));
+        return;
+      }
+      if (target === "/chunked-zstd") {
+        socket.end(chunked_response(["Content-Type: text/plain", "Content-Encoding: zstd"], zstdCompressSync("hola chunked zstd")));
+        return;
+      }
+      if (target === "/redirect/brotli") {
+        socket.end(response("302 Found", ["Location: /brotli"], ""));
+        return;
+      }
+      if (target === "/redirect/zstd") {
+        socket.end(response("302 Found", ["Location: /zstd"], ""));
+        return;
+      }
+      if (target === "/brotli-large") {
+        socket.end(
+          response("200 OK", ["Content-Type: text/plain", "Content-Encoding: br"], brotliCompressSync(Buffer.alloc(200000, 0x62))),
+        );
+        return;
+      }
+      if (target === "/zstd-large") {
+        socket.end(
+          response("200 OK", ["Content-Type: text/plain", "Content-Encoding: zstd"], zstdCompressSync(Buffer.alloc(200000, 0x63))),
+        );
+        return;
+      }
+      if (target === "/brotli-bomb") {
+        socket.end(
+          response("200 OK", ["Content-Type: text/plain", "Content-Encoding: br"], brotliCompressSync(Buffer.alloc(1024 * 1024, 0x61))),
+        );
+        return;
+      }
+      if (target === "/zstd-bomb") {
+        socket.end(
+          response("200 OK", ["Content-Type: text/plain", "Content-Encoding: zstd"], zstdCompressSync(Buffer.alloc(1024 * 1024, 0x61))),
+        );
+        return;
+      }
+      if (target === "/brotli-truncated") {
+        const payload = brotliCompressSync("hola brotli truncado");
+        socket.end(
+          response("200 OK", ["Content-Type: text/plain", "Content-Encoding: br"], payload.subarray(0, payload.length - 4)),
+        );
+        return;
+      }
+      if (target === "/zstd-truncated") {
+        const payload = zstdCompressSync("hola zstd truncado");
+        socket.end(
+          response("200 OK", ["Content-Type: text/plain", "Content-Encoding: zstd"], payload.subarray(0, payload.length - 4)),
+        );
+        return;
+      }
+      if (target === "/brotli-corrupt") {
+        socket.end(response("200 OK", ["Content-Type: text/plain", "Content-Encoding: br"], "no es brotli"));
+        return;
+      }
+      if (target === "/zstd-corrupt") {
+        socket.end(response("200 OK", ["Content-Type: text/plain", "Content-Encoding: zstd"], "no es zstd"));
+        return;
+      }
       if (target === "/encoding/br") {
         socket.end(response("200 OK", ["Content-Type: text/plain", "Content-Encoding: br"], "no soportado"));
+        return;
+      }
+      if (target === "/encoding/zstd") {
+        socket.end(response("200 OK", ["Content-Type: text/plain", "Content-Encoding: zstd"], "no soportado"));
+        return;
+      }
+      if (target === "/encoding/br-zstd") {
+        socket.end(
+          response(
+            "200 OK",
+            ["Content-Type: text/plain", "Content-Encoding: br, zstd"],
+            zstdCompressSync(brotliCompressSync("doble brotli zstd")),
+          ),
+        );
         return;
       }
       if (target === "/encoding/double") {
@@ -602,6 +705,10 @@ function handle_http(socket: Socket | TLSSocket, sni: string, alpn: string, stat
       }
       if (target === "/no-content-gzip") {
         socket.end("HTTP/1.1 204 No Content\r\nContent-Encoding: gzip\r\nConnection: close\r\n\r\n");
+        return;
+      }
+      if (target === "/no-content-brotli") {
+        socket.end("HTTP/1.1 204 No Content\r\nContent-Encoding: br\r\nConnection: close\r\n\r\n");
         return;
       }
       if (target === "/stream/get") {
@@ -667,6 +774,10 @@ function handle_http(socket: Socket | TLSSocket, sni: string, alpn: string, stat
       }
       if (target === "/head-gzip") {
         socket.end("HTTP/1.1 200 OK\r\nContent-Length: 4\r\nContent-Encoding: gzip\r\nConnection: close\r\n\r\n");
+        return;
+      }
+      if (target === "/head-brotli") {
+        socket.end("HTTP/1.1 200 OK\r\nContent-Length: 4\r\nContent-Encoding: br\r\nConnection: close\r\n\r\n");
         return;
       }
       socket.end("HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\n");
@@ -1496,12 +1607,17 @@ describe("tinta cliente HTTP/1.1 (F11.B.1.2a/B.1.2b/B.2a/B.2b/B.2c/B.2d/B.2e/B.2
     expect(manifest).toContain("native/src/tinta_zlib.c");
     expect(manifest).toContain("native/src/tinta_http.c");
     expect(manifest).toContain("third_party/llhttp/src/llhttp.c");
+    expect(manifest).toContain("third_party/brotli/c/dec/decode.c");
+    expect(manifest).toContain("third_party/zstd/lib/decompress/zstd_decompress.c");
     expect(manifest).toContain("[binding]");
     expect(manifest).toContain("[binding.upstreams.openssl]");
     expect(manifest).toContain("[binding.upstreams.zlib]");
     expect(manifest).toContain("[binding.upstreams.llhttp]");
+    expect(manifest).toContain("[binding.upstreams.brotli]");
+    expect(manifest).toContain("[binding.upstreams.zstd]");
     expect(manifest).toContain('license = "Apache-2.0"');
     expect(manifest).toContain('license = "Zlib"');
+    expect(manifest).toContain('license = "BSD-3-Clause"');
     expect(manifest).toContain('license = "MIT"');
     expect(manifest).toContain("checksum = \"sha256:");
     expect(manifest).toContain("bindings/tinta/tinta_tls.d.pengu");
@@ -1533,7 +1649,7 @@ describe("tinta cliente HTTP/1.1 (F11.B.1.2a/B.1.2b/B.2a/B.2b/B.2c/B.2d/B.2e/B.2
     const tls_source = readFileSync(join(package_root, "native", "src", "tinta_tls.c"), "utf8");
     expect(tls_source).toContain("SSL_VERIFY_PEER");
     expect(tls_source).not.toContain("SSL_VERIFY_NONE");
-    for (const artifact of ["LICENSE", "NOTICE", "README.md", "pengu.lock", "docs/api.md", "benchmarks/bench.pengu", "licenses/zlib.txt"]) {
+    for (const artifact of ["LICENSE", "NOTICE", "README.md", "pengu.lock", "docs/api.md", "benchmarks/bench.pengu", "licenses/zlib.txt", "licenses/brotli.txt", "licenses/zstd.txt", "third_party/brotli/TINTA-VENDOR.md", "third_party/zstd/TINTA-VENDOR.md"]) {
       expect(readFileSync(join(package_root, artifact), "utf8").length).toBeGreaterThan(0);
     }
   });
@@ -1546,6 +1662,8 @@ describe("tinta cliente HTTP/1.1 (F11.B.1.2a/B.1.2b/B.2a/B.2b/B.2c/B.2d/B.2e/B.2
     expect(audit.stdout).toContain("binding multi-upstream: openssl 3.0.0");
     expect(audit.stdout).toContain("zlib 1.4");
     expect(audit.stdout).toContain("llhttp 9.5.0 (árbol vendorizado íntegro)");
+    expect(audit.stdout).toContain("brotli 1.2.1 (árbol vendorizado íntegro)");
+    expect(audit.stdout).toContain("zstd 1.6.0 (árbol vendorizado íntegro)");
 
     for (const [header_file, output, realm] of [
       ["native/include/tinta_tcp.h", "bindings/tinta/tinta_tcp.d.pengu", "tinta_native"],
@@ -1590,6 +1708,10 @@ describe("tinta cliente HTTP/1.1 (F11.B.1.2a/B.1.2b/B.2a/B.2b/B.2c/B.2d/B.2e/B.2
             join(package_root, "native", "include"),
             "-I",
             join(package_root, "third_party", "llhttp", "include"),
+            "-I",
+            join(package_root, "third_party", "brotli", "c", "include"),
+            "-I",
+            join(package_root, "third_party", "zstd", "lib"),
             "-c",
             join(package_root, "native", "src", `${name}.c`),
             "-o",

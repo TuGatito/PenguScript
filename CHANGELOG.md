@@ -4,6 +4,67 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 11.B.6a: Brotli y Zstandard en `tinta`
+
+- **Decodificación opt-in:** el cliente nativo acepta `Content-Encoding: br` y
+  `Content-Encoding: zstd` además de gzip/deflate. `Client.with_brotli(bool)` y
+  `Client.with_zstd(bool)` los habilitan sin cambiar el comportamiento de los
+  usuarios existentes; `with_compression_options` sustituye el conjunto
+  completo y `compression_options()` lo consulta. `gzip`/`deflate` siguen
+  activos por defecto y `with_compression(bool)` conserva su significado.
+- **API portable:** se añaden `Compression` (`Identity`, `Gzip`, `Deflate`,
+  `Brotli`, `Zstd`, con `name()`, `is_required()` e `is_optional()`) y
+  `CompressionOptions` (`default_compression_options()`,
+  `compression_none()`, `with_coding`, `without_coding`, `with_gzip`,
+  `with_deflate`, `with_brotli`, `with_zstd`, `has`, `allows`,
+  `is_enabled()` y `accept_encoding()`). Compilan en C++ y JavaScript; la
+  decodificación real sigue siendo C++.
+- **Negociación honesta:** se anuncia solo lo habilitado y en orden estable
+  (`gzip, deflate`, `gzip, deflate, br`, `gzip, deflate, zstd` o
+  `gzip, deflate, br, zstd`; `identity` si no hay ninguna). Sin q-values
+  ficticios. Una cabecera manual no habilita una codificación que la política
+  no permite.
+- **Validación estricta:** se rechazan codificaciones desconocidas, cadenas de
+  varias codificaciones no identidad, codificaciones conocidas pero
+  deshabilitadas, flujos truncados, frames concatenados y basura final. gzip y
+  deflate conservan CRC/tamaño y la detección zlib/crudo de B.2b. Brotli no
+  tiene checksum de formato; Zstandard verifica el suyo si el frame lo declara.
+- **Límites:** `max_body` se aplica al cuerpo descomprimido en los cuatro
+  decodificadores. Brotli comprueba el límite mientras produce y no habilita la
+  ventana grande; Zstandard acota la ventana del frame a `max_body` (mínimo
+  1 MiB, techo 128 MiB) además del límite de salida. Superarlo devuelve
+  `body_too_large`; un flujo inválido devuelve `invalid_response`; una
+  codificación no habilitada, `unsupported_encoding`. No se añaden códigos.
+- **Streaming y servidor:** `open_stream`/`EventStream` conservan la política
+  de identidad porque no hay decodificación incremental segura; `br`/`zstd`
+  son bufferizados como gzip/deflate. `RequestWriter.finish` sí decodifica la
+  respuesta completa. B.6a no comprime respuestas de servidor: `br`/`zstd`
+  bufferizados o en vivo, `Vary: Accept-Encoding`, HEAD/204/304/SSE/WebSocket y
+  límites de salida se posponen a B.6b/B.6c. No se simula.
+- **Upstreams y licencias:** se vendorizan los árboles de
+  Brotli 1.2.1 (MIT) y Zstandard 1.6.0 (BSD-3-Clause, nunca GPL-2.0) en
+  `third_party/brotli` y `third_party/zstd`, compilando solo las fuentes de
+  decodificación, con `LICENSE`,
+  `TINTA-VENDOR.md`, `licenses/brotli.txt`, `licenses/zstd.txt` y `NOTICE`.
+  `[binding.upstreams.brotli]` y `[binding.upstreams.zstd]` fijan versión,
+  fuente, licencia y checksum del árbol; no se enlazan las bibliotecas del
+  sistema ni se ejecutan scripts de instalación. El único parche de build es
+  `ZSTD_DISABLE_ASM` para no exigir `huf_decompress_amd64.S`.
+- **Nativo:** `tinta_zlib.h`/`tinta_zlib.c` añaden
+  `TINTA_ZLIB_BROTLI`/`TINTA_ZLIB_ZSTD` sin cambiar firmas ni exponer
+  punteros, `raw<T>` ni `unsafe`; los handles opacos y la salida hexadecimal se
+  conservan. El shim sigue compilando con `-Wall -Wextra -Werror`.
+- **Tests y documentación:** `tests/packages/tinta_client.test.ts` sirve
+  vectores conocidos y roundtrips Brotli/Zstd, chunked, redirect, cuerpos
+  grandes, truncados, corruptos, bombas, codificación doble, HEAD/204 y
+  negociación sobre HTTP/1.1 y TLS; `tinta_http2.test.ts` lo repite sobre h2/h2c
+  real; el test de `RequestWriter` decodifica una respuesta Brotli tras un
+  cuerpo streamed. Se actualizan `docs/libraries.md` (B.6a, licencias y
+  límites), `docs/bindings.md`, `docs/javascript.md`, README, API generada y se
+  añaden `examples/client_compression.pengu` y
+  `benchmarks/client_compression_bench.pengu`, sin cifras inventadas. HTTP/3 y
+  la compresión de servidor siguen fuera de este corte.
+
 ## Fase 11.B.5d4: streaming de petición HTTP/2 en `tinta`
 
 - **Mismo `RequestWriter` sobre h2:** `Client.open_request` y

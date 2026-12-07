@@ -1,0 +1,170 @@
+realm tinta
+
+-- Codificaciones de contenido y política de negociación de `tinta`
+-- (F11.B.6a).
+--
+-- `Compression` es el nombre HTTP de cada codificación. `CompressionOptions`
+-- es el conjunto explícito que el cliente anuncia y acepta; por defecto solo
+-- incluye `gzip` y `deflate`, para no cambiar el comportamiento de B.2b.
+-- Brotli (`br`) y Zstandard (`zstd`) son opt-in con `with_brotli`/`with_zstd`.
+--
+-- La API es portable y no importa código nativo: el backend JavaScript puede
+-- describir la política, pero la decodificación real sigue siendo exclusiva
+-- del transporte C++ (como el resto de `Client`). No hay q-values inventados:
+-- el orden anunciado es el orden en que se aceptan las codificaciones y una
+-- codificación deshabilitada no se anuncia ni se decodifica.
+
+invoke "std/string"
+invoke "std/vector"
+invoke "./base"
+
+omen Compression
+  Identity
+  Gzip
+  Deflate
+  Brotli
+  Zstd
+
+enchanting Compression
+  -- Nombre que viaja en `Content-Encoding`/`Accept-Encoding`.
+  name = -> string
+    match @
+      when Identity then "identity"
+      when Gzip then "gzip"
+      when Deflate then "deflate"
+      when Brotli then "br"
+      when Zstd then "zstd"
+
+  -- `gzip` y `deflate` son obligatorios en el contrato de F11.B; `br` y
+  -- `zstd` son opcionales y requieren activación explícita.
+  is_required = -> bool
+    match @
+      when Gzip then true
+      when Deflate then true
+      else
+        false
+
+  is_optional = -> bool
+    match @
+      when Brotli then true
+      when Zstd then true
+      else
+        false
+
+-- Conjunto explícito de codificaciones habilitadas. Nunca hay estado global:
+-- cada `Client` posee su propio valor.
+rune CompressionOptions
+  _gzip: bool
+  _deflate: bool
+  _brotli: bool
+  _zstd: bool
+
+  -- Los valores por defecto son la política de B.2b (`gzip` y `deflate`) para
+  -- que el tipo pueda inicializarse sin argumentos en el codegen C++ y para
+  -- que una lectura accidental no habilite Brotli/Zstandard.
+  constructor(gzip: bool = true, deflate: bool = true, brotli: bool = false, zstd: bool = false)
+    @_gzip = gzip
+    @_deflate = deflate
+    @_brotli = brotli
+    @_zstd = zstd
+
+enchanting CompressionOptions
+  -- Verdadero si hay al menos una codificación habilitada.
+  is_enabled = -> bool
+    @_gzip or @_deflate or @_brotli or @_zstd
+
+  gzip_enabled = -> bool
+    @_gzip
+
+  deflate_enabled = -> bool
+    @_deflate
+
+  brotli_enabled = -> bool
+    @_brotli
+
+  zstd_enabled = -> bool
+    @_zstd
+
+  has = (codificacion: Compression) -> bool
+    match codificacion
+      when Identity then not @.is_enabled()
+      when Gzip then @_gzip
+      when Deflate then @_deflate
+      when Brotli then @_brotli
+      when Zstd then @_zstd
+
+  -- Verdadero solo para las codificaciones habilitadas. `identity` siempre
+  -- atraviesa sin decodificar.
+  allows = (codificacion: string) -> bool
+    if codificacion.is_empty() or codificacion == "identity"
+      return true
+    if codificacion == "gzip"
+      return @_gzip
+    if codificacion == "deflate"
+      return @_deflate
+    if codificacion == "br"
+      return @_brotli
+    if codificacion == "zstd"
+      return @_zstd
+    false
+
+  with_coding = (codificacion: Compression) -> CompressionOptions
+    match codificacion
+      when Gzip then CompressionOptions( true, @_deflate, @_brotli, @_zstd)
+      when Deflate then CompressionOptions(@_gzip, true, @_brotli, @_zstd)
+      when Brotli then CompressionOptions(@_gzip, @_deflate, true, @_zstd)
+      when Zstd then CompressionOptions(@_gzip, @_deflate, @_brotli, true)
+      when Identity then CompressionOptions( false, false, false, false)
+
+  without_coding = (codificacion: Compression) -> CompressionOptions
+    match codificacion
+      when Gzip then CompressionOptions( false, @_deflate, @_brotli, @_zstd)
+      when Deflate then CompressionOptions(@_gzip, false, @_brotli, @_zstd)
+      when Brotli then CompressionOptions(@_gzip, @_deflate, false, @_zstd)
+      when Zstd then CompressionOptions(@_gzip, @_deflate, @_brotli, false)
+      when Identity then CompressionOptions( false, false, false, false)
+
+  with_gzip = (activa: bool) -> CompressionOptions
+    CompressionOptions(activa, @_deflate, @_brotli, @_zstd)
+
+  with_deflate = (activa: bool) -> CompressionOptions
+    CompressionOptions(@_gzip, activa, @_brotli, @_zstd)
+
+  with_brotli = (activa: bool) -> CompressionOptions
+    CompressionOptions(@_gzip, @_deflate, activa, @_zstd)
+
+  with_zstd = (activa: bool) -> CompressionOptions
+    CompressionOptions(@_gzip, @_deflate, @_brotli, activa)
+
+  -- Valor de `Accept-Encoding` sin q-values. Solo incluye codificaciones
+  -- habilitadas; un conjunto vacío devuelve "identity".
+  accept_encoding = -> string
+    mut partes = vector<string>[]
+    if @_gzip
+      partes.push("gzip")
+    if @_deflate
+      partes.push("deflate")
+    if @_brotli
+      partes.push("br")
+    if @_zstd
+      partes.push("zstd")
+    if #partes == 0
+      return "identity"
+    partes.join(", ")
+
+-- Política por defecto de B.2b: `gzip` y `deflate`, sin sorpresas para los
+-- usuarios existentes. Brotli y Zstandard se añaden explícitamente.
+default_compression_options = -> CompressionOptions
+  CompressionOptions( true, true, false, false)
+
+-- Conjunto vacío: no se anuncia ninguna codificación y una respuesta
+-- comprimida devuelve `unsupported_encoding` en lugar de decodificarse.
+compression_none = -> CompressionOptions
+  CompressionOptions( false, false, false, false)
+
+-- Compatibilidad con `Client.with_compression(bool)`: `true` restablece
+-- gzip/deflate y desactiva los opcionales; `false` desactiva todo.
+compression_from_bool = (activa: bool) -> CompressionOptions
+  if activa
+    return default_compression_options()
+  compression_none()

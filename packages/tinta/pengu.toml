@@ -5,7 +5,7 @@ type = "lib"
 kind = "hybrid"
 entry = "src/tinta.pengu"
 description = "HTTP de PenguScript: núcleo portable, cliente HTTP/1.1 y HTTP/2 con TLS, compresión, cookies, pool, multiplexación, streaming de respuesta y de petición, y proxy con CONNECT, y servidor HTTP/1.1 y HTTP/2 con TLS, mTLS y h2c, respuesta de servidor en vivo con backpressure y SSE, y WebSocket RFC 6455 en cliente y servidor"
-license = "MIT AND Apache-2.0"
+license = "MIT AND Apache-2.0 AND BSD-3-Clause AND Zlib"
 
 [targets.cpp]
 entry = "src/cpp.pengu"
@@ -14,8 +14,8 @@ entry = "src/cpp.pengu"
 entry = "src/js.pengu"
 
 [native]
-include_dirs = ["native/include", "third_party/llhttp/include", "third_party/nghttp2/lib/includes"]
-c_sources = ["native/src/tinta_tcp.c", "native/src/tinta_tls.c", "native/src/tinta_server.c", "native/src/tinta_zlib.c", "native/src/tinta_http.c", "native/src/tinta_h2.c", "native/src/tinta_ws.c", "third_party/llhttp/src/llhttp.c", "third_party/llhttp/src/api.c", "third_party/llhttp/src/http.c", "third_party/nghttp2/lib/nghttp2_alpn.c", "third_party/nghttp2/lib/nghttp2_buf.c", "third_party/nghttp2/lib/nghttp2_callbacks.c", "third_party/nghttp2/lib/nghttp2_debug.c", "third_party/nghttp2/lib/nghttp2_extpri.c", "third_party/nghttp2/lib/nghttp2_frame.c", "third_party/nghttp2/lib/nghttp2_hd.c", "third_party/nghttp2/lib/nghttp2_hd_huffman_data.c", "third_party/nghttp2/lib/nghttp2_http.c", "third_party/nghttp2/lib/nghttp2_map.c", "third_party/nghttp2/lib/nghttp2_mem.c", "third_party/nghttp2/lib/nghttp2_option.c", "third_party/nghttp2/lib/nghttp2_outbound_item.c", "third_party/nghttp2/lib/nghttp2_pq.c", "third_party/nghttp2/lib/nghttp2_priority_spec.c", "third_party/nghttp2/lib/nghttp2_queue.c", "third_party/nghttp2/lib/nghttp2_ratelim.c", "third_party/nghttp2/lib/nghttp2_rcbuf.c", "third_party/nghttp2/lib/nghttp2_session.c", "third_party/nghttp2/lib/nghttp2_stream.c", "third_party/nghttp2/lib/nghttp2_submit.c", "third_party/nghttp2/lib/nghttp2_time.c", "third_party/nghttp2/lib/nghttp2_version.c", "third_party/nghttp2/lib/sfparse.c", "third_party/nghttp2/nghttp2_posix.c"]
+include_dirs = ["native/include", "third_party/llhttp/include", "third_party/nghttp2/lib/includes", "third_party/brotli/c/include", "third_party/zstd/lib"]
+c_sources = ["native/src/tinta_tcp.c", "native/src/tinta_tls.c", "native/src/tinta_server.c", "native/src/tinta_zlib.c", "native/src/tinta_http.c", "native/src/tinta_h2.c", "native/src/tinta_ws.c", "third_party/llhttp/src/llhttp.c", "third_party/llhttp/src/api.c", "third_party/llhttp/src/http.c", "third_party/nghttp2/lib/nghttp2_alpn.c", "third_party/nghttp2/lib/nghttp2_buf.c", "third_party/nghttp2/lib/nghttp2_callbacks.c", "third_party/nghttp2/lib/nghttp2_debug.c", "third_party/nghttp2/lib/nghttp2_extpri.c", "third_party/nghttp2/lib/nghttp2_frame.c", "third_party/nghttp2/lib/nghttp2_hd.c", "third_party/nghttp2/lib/nghttp2_hd_huffman_data.c", "third_party/nghttp2/lib/nghttp2_http.c", "third_party/nghttp2/lib/nghttp2_map.c", "third_party/nghttp2/lib/nghttp2_mem.c", "third_party/nghttp2/lib/nghttp2_option.c", "third_party/nghttp2/lib/nghttp2_outbound_item.c", "third_party/nghttp2/lib/nghttp2_pq.c", "third_party/nghttp2/lib/nghttp2_priority_spec.c", "third_party/nghttp2/lib/nghttp2_queue.c", "third_party/nghttp2/lib/nghttp2_ratelim.c", "third_party/nghttp2/lib/nghttp2_rcbuf.c", "third_party/nghttp2/lib/nghttp2_session.c", "third_party/nghttp2/lib/nghttp2_stream.c", "third_party/nghttp2/lib/nghttp2_submit.c", "third_party/nghttp2/lib/nghttp2_time.c", "third_party/nghttp2/lib/nghttp2_version.c", "third_party/nghttp2/lib/sfparse.c", "third_party/nghttp2/nghttp2_posix.c", "third_party/brotli/c/common/constants.c", "third_party/brotli/c/common/context.c", "third_party/brotli/c/common/dictionary.c", "third_party/brotli/c/common/platform.c", "third_party/brotli/c/common/shared_dictionary.c", "third_party/brotli/c/common/transform.c", "third_party/brotli/c/dec/bit_reader.c", "third_party/brotli/c/dec/decode.c", "third_party/brotli/c/dec/huffman.c", "third_party/brotli/c/dec/prefix.c", "third_party/brotli/c/dec/state.c", "third_party/brotli/c/dec/static_init.c", "third_party/zstd/lib/common/debug.c", "third_party/zstd/lib/common/entropy_common.c", "third_party/zstd/lib/common/error_private.c", "third_party/zstd/lib/common/fse_decompress.c", "third_party/zstd/lib/common/pool.c", "third_party/zstd/lib/common/threading.c", "third_party/zstd/lib/common/xxhash.c", "third_party/zstd/lib/common/zstd_common.c", "third_party/zstd/lib/decompress/huf_decompress.c", "third_party/zstd/lib/decompress/zstd_ddict.c", "third_party/zstd/lib/decompress/zstd_decompress_block.c", "third_party/zstd/lib/decompress/zstd_decompress.c"]
 
 [native.linux]
 links = ["ssl", "crypto", "pthread", "z"]
@@ -38,6 +38,22 @@ version = "1.4"
 source = "https://zlib.net/zlib-1.4.tar.gz"
 checksum = "sha256:02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584"
 license = "Zlib"
+
+[binding.upstreams.brotli]
+upstream = "brotli"
+version = "1.2.1"
+source = "https://github.com/google/brotli/archive/refs/tags/v1.2.1.tar.gz"
+checksum = "sha256:e33c88973653f0988d3c592277c71a221ff67c095c46171532bb158b52180175"
+license = "MIT"
+vendored = "third_party/brotli"
+
+[binding.upstreams.zstd]
+upstream = "zstd"
+version = "1.6.0"
+source = "https://github.com/facebook/zstd/releases/download/v1.6.0/zstd-1.6.0.tar.gz"
+checksum = "sha256:21daefad5c580f00a0a9321ad2d8fdb4783a060b15a05098b36734421a8f258f"
+license = "BSD-3-Clause"
+vendored = "third_party/zstd"
 
 [binding.upstreams.llhttp]
 upstream = "llhttp"

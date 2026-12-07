@@ -11,7 +11,7 @@ import { createSecureServer, createServer, constants as h2_constants, type Http2
 import type { OutgoingHttpHeaders } from "node:http";
 import { createServer as create_https_server, type Server as HttpsServer } from "node:https";
 import { TLSSocket } from "node:tls";
-import { gzipSync } from "node:zlib";
+import { brotliCompressSync, gzipSync, zstdCompressSync } from "node:zlib";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -218,6 +218,39 @@ function handle_stream(stream: ServerHttp2Stream, headers: IncomingHttpHeaders, 
       const body = gzipSync(Buffer.from("contenido comprimido h2", "utf8"));
       stream.respond({ ":status": 200, "content-encoding": "gzip", "content-length": String(body.length) });
       stream.end(body);
+    } else if (path === "/brotli") {
+      const body = brotliCompressSync(Buffer.from("contenido brotli h2", "utf8"));
+      stream.respond({ ":status": 200, "content-encoding": "br", "content-length": String(body.length) });
+      stream.end(body);
+    } else if (path === "/zstd") {
+      const body = zstdCompressSync(Buffer.from("contenido zstd h2", "utf8"));
+      stream.respond({ ":status": 200, "content-encoding": "zstd", "content-length": String(body.length) });
+      stream.end(body);
+    } else if (path === "/brotli-bomb") {
+      const body = brotliCompressSync(Buffer.alloc(1024 * 1024, 0x61));
+      stream.respond({ ":status": 200, "content-encoding": "br", "content-length": String(body.length) });
+      stream.end(body);
+    } else if (path === "/zstd-bomb") {
+      const body = zstdCompressSync(Buffer.alloc(1024 * 1024, 0x61));
+      stream.respond({ ":status": 200, "content-encoding": "zstd", "content-length": String(body.length) });
+      stream.end(body);
+    } else if (path === "/brotli-truncated") {
+      const full = brotliCompressSync(Buffer.from("contenido brotli h2 truncado", "utf8"));
+      const body = full.subarray(0, full.length - 4);
+      stream.respond({ ":status": 200, "content-encoding": "br", "content-length": String(body.length) });
+      stream.end(body);
+    } else if (path === "/zstd-truncated") {
+      const full = zstdCompressSync(Buffer.from("contenido zstd h2 truncado", "utf8"));
+      const body = full.subarray(0, full.length - 4);
+      stream.respond({ ":status": 200, "content-encoding": "zstd", "content-length": String(body.length) });
+      stream.end(body);
+    } else if (path === "/encoding/br-zstd") {
+      const body = zstdCompressSync(brotliCompressSync(Buffer.from("doble h2", "utf8")));
+      stream.respond({ ":status": 200, "content-encoding": "br, zstd", "content-length": String(body.length) });
+      stream.end(body);
+    } else if (path === "/encoding-echo") {
+      stream.respond({ ":status": 200 });
+      stream.end(headers["accept-encoding"] ?? "");
     } else if (path === "/cookie/set") {
       stream.respond({ ":status": 200, "set-cookie": "h2=1; Path=/" });
       stream.end("set");

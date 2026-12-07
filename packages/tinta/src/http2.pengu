@@ -16,6 +16,7 @@ invoke "./headers"
 invoke "./message"
 invoke "./url"
 invoke "./client_types"
+invoke "./compression"
 invoke "./http2_types"
 invoke "./h2_native"
 
@@ -63,7 +64,7 @@ h2_forbidden = (nombre: string) -> bool
     return true
   false
 
-h2_prepare_headers = (base: Headers, extra: Headers, url: Url, cuerpo: Body, compresion: bool) -> H2PrepareResult
+h2_prepare_headers = (base: Headers, extra: Headers, url: Url, cuerpo: Body, compresion: CompressionOptions) -> H2PrepareResult
   mut salida = headers_new()
   for entrada in base.entries()
     nombre = entrada.name().to_lower()
@@ -96,8 +97,8 @@ h2_prepare_headers = (base: Headers, extra: Headers, url: Url, cuerpo: Body, com
     if agregado.is_err()
       return H2PrepareResult(headers_new(), agregado.error(), false)
   if not salida.has("accept-encoding")
-    if compresion
-      fijado = salida.set("accept-encoding", "gzip, deflate")
+    if compresion.is_enabled()
+      fijado = salida.set("accept-encoding", compresion.accept_encoding())
       if fijado.is_err()
         return H2PrepareResult(headers_new(), fijado.error(), false)
     else
@@ -177,7 +178,7 @@ enchanting H2Prepared
       assert::fail("H2Prepared::error sobre un valor")
     @_error.value()
 
-h2_prepare = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, compresion: bool, max_header: size_t) -> H2Prepared
+h2_prepare = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, compresion: CompressionOptions, max_header: size_t) -> H2Prepared
   preparadas = h2_prepare_headers(base, extra, url, cuerpo, compresion)
   if preparadas.is_err()
     return H2Prepared("", vector<uint8_t>[], preparadas.error())
@@ -208,7 +209,7 @@ h2_client_response = (respuesta: H2Response) -> ClientResult
 
 -- `transport` es 0 (TCP/h2c) o 1 (TLS/h2). El llamador ya validó el esquema y
 -- la configuración de proxy. `handle` pertenece al transporte conectado.
-http2_exchange = (transport: int, handle: int64_t, metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, compresion: bool, timeout_ms: int, max_body: size_t, max_header: size_t, opciones: Http2Options) -> ClientResult
+http2_exchange = (transport: int, handle: int64_t, metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, compresion: CompressionOptions, timeout_ms: int, max_body: size_t, max_header: size_t, opciones: Http2Options) -> ClientResult
   if transport == 0 and url.scheme() != "http"
     return ClientResult( none, HttpError(HttpErrorKind::Http2Unsupported, "h2c con conocimiento previo solo se admite sobre http://", url.scheme()))
   if transport == 1 and url.scheme() != "https"

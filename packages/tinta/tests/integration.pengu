@@ -359,6 +359,70 @@ main = ->
   deflate_raw = cliente.get("/deflate-raw").value()
   test::equal<string>(deflate_raw.text().value_or(""), "hola deflate raw")
 
+  -- Brotli y Zstandard son opt-in. Por defecto no se anuncian ni se aceptan.
+  test::equal<string>(cliente.get("/brotli").error().kind().name(), "unsupported_encoding")
+  test::equal<string>(cliente.get("/zstd").error().kind().name(), "unsupported_encoding")
+  brotli_cliente = tinta::client().with_base_url(base).with_brotli( true)
+  zstd_cliente = tinta::client().with_base_url(base).with_zstd( true)
+  test::is_true(brotli_cliente.compression())
+  test::is_true(zstd_cliente.compression())
+  test::is_false(brotli_cliente.compression_options().zstd_enabled())
+  test::is_false(zstd_cliente.compression_options().brotli_enabled())
+
+  brotli = brotli_cliente.get("/brotli").value()
+  test::equal<string>(brotli.text().value_or(""), "hola brotli")
+  test::is_none(brotli.header("content-encoding"))
+  test::is_none(brotli.header("content-length"))
+  brotli_known = brotli_cliente.get("/brotli-known").value()
+  test::equal<string>(brotli_known.text().value_or(""), "hola brotli")
+  chunked_brotli = brotli_cliente.get("/chunked-brotli").value()
+  test::equal<string>(chunked_brotli.text().value_or(""), "hola chunked brotli")
+  redirect_brotli = brotli_cliente.get("/redirect/brotli").value()
+  test::equal<string>(redirect_brotli.text().value_or(""), "hola brotli")
+  grande_brotli = brotli_cliente.get("/brotli-large").value()
+  test::equal<int>(int::try_from(#grande_brotli.bytes()).value_or(-1), 200000)
+
+  zstd = zstd_cliente.get("/zstd").value()
+  test::equal<string>(zstd.text().value_or(""), "hola zstd")
+  test::is_none(zstd.header("content-encoding"))
+  test::is_none(zstd.header("content-length"))
+  zstd_known = zstd_cliente.get("/zstd-known").value()
+  test::equal<string>(zstd_known.text().value_or(""), "hola zstd")
+  chunked_zstd = zstd_cliente.get("/chunked-zstd").value()
+  test::equal<string>(chunked_zstd.text().value_or(""), "hola chunked zstd")
+  redirect_zstd = zstd_cliente.get("/redirect/zstd").value()
+  test::equal<string>(redirect_zstd.text().value_or(""), "hola zstd")
+  grande_zstd = zstd_cliente.get("/zstd-large").value()
+  test::equal<int>(int::try_from(#grande_zstd.bytes()).value_or(-1), 200000)
+
+  -- Una codificación habilitada no acepta la otra sin opt-in explícito.
+  test::equal<string>(brotli_cliente.get("/zstd").error().kind().name(), "unsupported_encoding")
+  test::equal<string>(zstd_cliente.get("/brotli").error().kind().name(), "unsupported_encoding")
+
+  -- Cadenas de codificaciones y cuerpos corruptos/truncados.
+  ambas = tinta::client().with_base_url(base).with_brotli( true).with_zstd( true)
+  test::equal<string>(ambas.get("/encoding/br-zstd").error().kind().name(), "unsupported_encoding")
+  test::equal<string>(brotli_cliente.get("/brotli-truncated").error().kind().name(), "invalid_response")
+  test::equal<string>(brotli_cliente.get("/brotli-corrupt").error().kind().name(), "invalid_response")
+  test::equal<string>(brotli_cliente.get("/encoding/br").error().kind().name(), "invalid_response")
+  test::equal<string>(zstd_cliente.get("/zstd-truncated").error().kind().name(), "invalid_response")
+  test::equal<string>(zstd_cliente.get("/encoding/zstd").error().kind().name(), "invalid_response")
+  test::equal<string>(zstd_cliente.get("/zstd-corrupt").error().kind().name(), "invalid_response")
+
+  -- Bombas: el wire cabe en `max_body`, el cuerpo descomprimido no.
+  bomba_brotli = tinta::client().with_base_url(base).with_brotli( true).with_max_body(size_t::from(4096))
+  test::equal<string>(bomba_brotli.get("/brotli-bomb").error().kind().name(), "body_too_large")
+  bomba_zstd = tinta::client().with_base_url(base).with_zstd( true).with_max_body(size_t::from(4096))
+  test::equal<string>(bomba_zstd.get("/zstd-bomb").error().kind().name(), "body_too_large")
+
+  -- HEAD y 204 con `Content-Encoding: br` no intentan decodificar.
+  cabeza_brotli = brotli_cliente.head("/head-brotli").value()
+  test::equal<int>(int::try_from(#cabeza_brotli.bytes()).value_or(-1), 0)
+  test::equal<string>(cabeza_brotli.header("content-encoding").value_or(""), "br")
+  sin_cuerpo_brotli = brotli_cliente.get("/no-content-brotli").value()
+  test::equal<int>(sin_cuerpo_brotli.status(), 204)
+  test::equal<int>(int::try_from(#sin_cuerpo_brotli.bytes()).value_or(-1), 0)
+
   identidad = cliente.get("/identity").value()
   test::equal<string>(identidad.text().value_or(""), "hola identity")
   test::equal<string>(identidad.header("content-encoding").value_or(""), "identity")
@@ -371,7 +435,28 @@ main = ->
   cabeceras_identidad = sin_compresion.get("/request-headers").value().text().value_or("")
   test::is_true(cabeceras_identidad.contains("accept-encoding: identity"), cabeceras_identidad)
   test::equal<string>(sin_compresion.get("/gzip").error().kind().name(), "unsupported_encoding")
+  test::equal<string>(sin_compresion.get("/brotli").error().kind().name(), "unsupported_encoding")
   test::equal<string>(sin_compresion.get("/identity").value().text().value_or(""), "hola identity")
+
+  -- Negociación honesta: solo se anuncia lo habilitado, en orden estable.
+  cabeceras_brotli = brotli_cliente.get("/request-headers").value().text().value_or("")
+  test::is_true(cabeceras_brotli.contains("accept-encoding: gzip, deflate, br"), cabeceras_brotli)
+  test::is_false(cabeceras_brotli.contains("zstd"), cabeceras_brotli)
+  cabeceras_zstd = zstd_cliente.get("/request-headers").value().text().value_or("")
+  test::is_true(cabeceras_zstd.contains("accept-encoding: gzip, deflate, zstd"), cabeceras_zstd)
+  test::is_false(cabeceras_zstd.contains("br"), cabeceras_zstd)
+  cabeceras_ambas = ambas.get("/request-headers").value().text().value_or("")
+  test::is_true(cabeceras_ambas.contains("accept-encoding: gzip, deflate, br, zstd"), cabeceras_ambas)
+  sin_gzip = tinta::client().with_base_url(base).with_compression_options(tinta::compression_none().with_brotli( true))
+  cabeceras_solo_brotli = sin_gzip.get("/request-headers").value().text().value_or("")
+  test::is_true(cabeceras_solo_brotli.contains("accept-encoding: br"), cabeceras_solo_brotli)
+  test::is_false(cabeceras_solo_brotli.contains("gzip"), cabeceras_solo_brotli)
+
+  -- Restablecer gzip/deflate desactiva los opcionales de nuevo.
+  reiniciado = ambas.with_compression( true)
+  test::is_false(reiniciado.compression_options().brotli_enabled())
+  test::is_false(reiniciado.compression_options().zstd_enabled())
+  test::equal<string>(reiniciado.get("/brotli").error().kind().name(), "unsupported_encoding")
 
   -- Codificación desconocida o cadena de codificaciones: error estable.
   test::equal<string>(cliente.get("/encoding/br").error().kind().name(), "unsupported_encoding")
@@ -418,6 +503,11 @@ main = ->
   test::equal<string>(seguro.header("x-tinta").value_or(""), "uno")
   eco_tls = tls.post("/echo", tinta::text_body("hola por TLS")).value()
   test::equal<string>(eco_tls.text().value_or(""), "hola por TLS")
+  brotli_tls = tls.with_brotli( true).get("/brotli").value()
+  test::equal<string>(brotli_tls.text().value_or(""), "hola brotli")
+  zstd_tls = tls.with_zstd( true).get("/zstd").value()
+  test::equal<string>(zstd_tls.text().value_or(""), "hola zstd")
+  test::equal<string>(tls.get("/brotli").error().kind().name(), "unsupported_encoding")
   test::equal<string>(tls.get("/sni").value().text().value_or(""), "localhost")
   test::equal<string>(tls.get("/alpn").value().text().value_or(""), "http/1.1")
   test::equal<string>(tls.get("/no-length").value().text().value_or(""), "sin longitud")

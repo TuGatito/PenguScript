@@ -64,6 +64,19 @@ main = ->
   otra = escritor.finish()
   test::equal<int>(otra.value().status(), 200, "finish es idempotente")
 
+  -- La respuesta a un cuerpo streamed también se decodifica con Brotli si el
+  -- cliente lo habilita; el cuerpo de la petición sigue siendo chunked.
+  cliente_brotli = tinta::client().with_base_url(base).with_timeout(10000).with_brotli( true)
+  abierto_brotli = cliente_brotli.open_request(tinta::Method::Post, "/stream/compressed-brotli", tinta::BodyFraming::Chunked)
+  test::is_true(abierto_brotli.is_ok(), "abrir chunked con brotli")
+  mut escritor_brotli = abierto_brotli.value()
+  test::is_none(escritor_brotli.write_text("hola"), "bloque brotli")
+  test::is_none(escritor_brotli.write_text(" comprimido"), "segundo bloque brotli")
+  eco_brotli = escritor_brotli.finish()
+  test::is_true(eco_brotli.is_ok(), "finish con brotli")
+  test::equal<string>(eco_brotli.value().text().value_or(""), "eco comprimido 15", "respuesta brotli")
+  test::is_none(eco_brotli.value().header("content-encoding"), "brotli elimina content-encoding")
+
   -- Chunked grande: 8 MiB en bloques de 64 KiB. El servidor solo devuelve el
   -- total recibido, así que la prueba no bufferiza una respuesta gigante.
   bloque = bytes_de(techo("x", 65536))

@@ -11,7 +11,11 @@ extern "C" {
 #endif
 
 /*
- * Frontera nativa de `tinta` B.2b: decodificación gzip/deflate con zlib.
+ * Frontera nativa de `tinta` B.2b/B.6a: decodificación de contenido.
+ *
+ * gzip y deflate usan zlib; Brotli y Zstandard usan las fuentes vendorizadas
+ * de `third_party/brotli` y `third_party/zstd`. No se usa memoria compartida
+ * entre ellos: cada decodificador posee su estado y su salida.
  *
  * El shim posee el búfer descomprimido. PenguScript recibe un identificador
  * opaco (`int64_t`) validado contra una tabla interna con generación: un
@@ -21,14 +25,19 @@ extern "C" {
  *
  * `max_out` es una cota dura del tamaño descomprimido. La decodificación se
  * detiene en cuanto el flujo supera esa cota, así que una bomba de compresión
- * no puede reservar ni producir más bytes que el límite.
+ * no puede reservar ni producir más bytes que el límite. Brotli limita además
+ * su ventana al máximo RFC 7932 (16 MiB) y Zstandard rechaza ventanas mayores
+ * que el límite de salida solicitado (con un mínimo de 1 MiB y un techo de
+ * 128 MiB).
  *
  * gzip usa el envoltorio RFC 1952: zlib verifica el CRC-32 y el tamaño ISIZE
  * del trailer. `deflate` acepta el formato zlib (RFC 1950) o el deflate crudo
  * (RFC 1951); el formato se elige por la cabecera zlib, sin reintentar ni
- * descomprimir dos veces. Un flujo truncado, con CRC/tamaño incorrecto, con
- * basura al final o con una codificación desconocida devuelve un error
- * estable.
+ * descomprimir dos veces. Brotli es RFC 7932; su formato no incluye checksum,
+ * así que la verificación es estructural. Zstandard es RFC 8878 y verifica el
+ * checksum cuando el frame lo declara. En las cuatro codificaciones un flujo
+ * truncado, con basura al final, con un frame concatenado o con una
+ * codificación desconocida devuelve un error estable.
  */
 
 typedef struct tinta_zlib_status {
@@ -73,7 +82,9 @@ enum {
 /* Codificaciones admitidas por `tinta_zlib_decode`. */
 enum {
   TINTA_ZLIB_GZIP = 1,
-  TINTA_ZLIB_DEFLATE = 2
+  TINTA_ZLIB_DEFLATE = 2,
+  TINTA_ZLIB_BROTLI = 3,
+  TINTA_ZLIB_ZSTD = 4
 };
 
 /*

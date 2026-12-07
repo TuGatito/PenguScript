@@ -23,10 +23,14 @@ realm tinta
 -- `ServerTlsOptions`, `Http2Options` o `Server`. F11.B.4c añade el servidor
 -- HTTP/2 nativo en la capa C++ (`ServerTlsOptions.with_alpn("h2")` y
 -- `ServerConfig.with_http2_prior_knowledge`); F11.B.4d añade el pool y la
--- multiplexación de cliente en C++. El núcleo portable no gana transporte.
+-- multiplexación de cliente en C++. F11.B.6a añade al núcleo portable los
+-- tipos `Compression` y `CompressionOptions`; la decodificación Brotli/Zstd
+-- sigue siendo exclusiva del transporte C++. El núcleo portable no gana
+-- transporte.
 
 invoke "./types"
 invoke "./redirect"
+invoke "./compression"
 invoke "./pool_types"
 invoke "./proxy"
 invoke "./url"

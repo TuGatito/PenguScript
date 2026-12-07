@@ -344,6 +344,17 @@ codegen. El núcleo portable conserva los nombres de error
 transporte ni multiplexación. La alternativa documentada es `fetch`/`Promise`,
 que negocia lo que permita el host y no expone lotes ni trailers de `tinta`.
 
+**F11.B.6a** añade `Compression` y `CompressionOptions` al núcleo portable:
+`Compression::name/is_required/is_optional`, `default_compression_options()`,
+`compression_none()`, `with_brotli`/`with_zstd` y `accept_encoding()` compilan
+en C++ y JavaScript porque solo describen la política. La decodificación real
+de `br` y `zstd` sigue siendo exclusiva del cliente C++ y de su shim nativo:
+JavaScript no decodifica esos cuerpos, no finge soporte y no cambia
+`fetch`/`Promise` ni la paridad de gzip/deflate del host. Un programa que pida
+`invoke "tinta/cpp"` con `--target js` responde `E0812` antes del codegen. El
+error estable es `unsupported_encoding` cuando el transporte no acepta la
+codificación; no se añade un decodificador JavaScript de Brotli/Zstd.
+
 **F11.B.5a** añade WebSocket RFC 6455 solo a la capa C++: `WebSocket`,
 `WebSocketOptions`, `WebSocketMessage`, `WebSocketReceiveResult`,
 `websocket_connect`, `websocket_server_accept` y

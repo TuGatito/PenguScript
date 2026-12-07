@@ -2,8 +2,9 @@ tinta
 =====
 
 Este paquete es HTTP de PenguScript. El núcleo portable y la API son MIT
-(texto en LICENSE). La capa nativa de transporte TLS enlaza OpenSSL 3 y el
-decodificador de contenido enlaza zlib.
+(texto en LICENSE). La capa nativa de transporte TLS enlaza OpenSSL 3, el
+decodificador de contenido enlaza zlib y vendoriza Brotli y Zstandard para
+`Content-Encoding: br` y `Content-Encoding: zstd`.
 
 Upstream: OpenSSL
 Versión de referencia: 3.0.0 (API libssl; se requiere OpenSSL >= 3.0)
@@ -32,17 +33,36 @@ Fuente:   https://github.com/nghttp2/nghttp2/releases/download/v1.71.0/nghttp2-1
 Tarball:  sha256:c0f55121d88650e4b9227aec28cebaf664d2417ca60fe70be0f8d38829f52116
 Autor:    Tatsuhiro Tsujikawa y colaboradores de nghttp2
 
+Upstream: Brotli
+Versión:  1.2.1 (subconjunto de decodificación vendorizado en third_party/brotli)
+Licencia: MIT (texto en licenses/brotli.txt y third_party/brotli/LICENSE)
+Fuente:   https://github.com/google/brotli/archive/refs/tags/v1.2.1.tar.gz
+Tarball:  sha256:98d35d11a78dc453aebb7d10c3748f3f73ff78c8267c0dc697b8631f67bf7e8f
+Autores:  The Brotli Authors
+
+Upstream: Zstandard
+Versión:  1.6.0 (subconjunto de decodificación vendorizado en third_party/zstd)
+Licencia: BSD-3-Clause, nunca la opción GPL-2.0 (texto en licenses/zstd.txt,
+          third_party/zstd/LICENSE y third_party/zstd/COPYING)
+Fuente:   https://github.com/facebook/zstd/releases/download/v1.6.0/zstd-1.6.0.tar.gz
+Tarball:  sha256:2ba599ae2a257976278e7e71e998433a387bfd18aa7b78678229fd5d84f5e9b8
+Autor:    Meta Platforms, Inc. y colaboradores de Zstandard
+
 El paquete no vendoriza los árboles de OpenSSL ni de zlib: enlaza las
 bibliotecas del sistema con `links = ["ssl", "crypto", "pthread", "z"]` en
 Linux y `links = ["ssl", "crypto", "z"]` en macOS. La versión y el checksum de
 `[binding.upstreams.openssl]` y `[binding.upstreams.zlib]` fijan la referencia
 mínima de cada API; `pengu audit` los reporta como declarativos porque no hay
-árbol vendorizado. llhttp y nghttp2 sí se vendorizan para que el parser HTTP/1.1
-y el cliente HTTP/2 sean reproducibles y auditables sus fuentes;
-`[binding.upstreams.llhttp]` y `[binding.upstreams.nghttp2]` fijan el checksum
-del árbol completo. `third_party/nghttp2/nghttp2_posix.c` es un envoltorio de
-build de este paquete que declara `htonl`/`ntohl` como haría el `config.h`
-generado por upstream; las fuentes de `third_party/nghttp2/lib` no se modifican.
+árbol vendorizado. llhttp, nghttp2, Brotli y Zstandard sí se vendorizan para
+que el parser HTTP/1.1, el cliente HTTP/2 y la decodificación de contenido sean
+reproducibles y auditables sus fuentes. Para Brotli y Zstandard se vendoriza
+solo el subconjunto de decodificación descrito en sus `TINTA-VENDOR.md`; no se
+modifican las fuentes upstream. `[binding.upstreams.llhttp]`,
+`[binding.upstreams.nghttp2]`, `[binding.upstreams.brotli]` y
+`[binding.upstreams.zstd]` fijan el checksum del árbol vendorizado completo.
+`third_party/nghttp2/nghttp2_posix.c` es un envoltorio de build de este paquete
+que declara `htonl`/`ntohl` como haría el `config.h` generado por upstream; las
+fuentes de `third_party/nghttp2/lib` no se modifican.
 
 Los fixtures de `tests/fixtures/tls-expired/` y la PKI de
 `packages/sello-tls/tests/fixtures/tls/` son certificados de prueba, no
@@ -64,3 +84,14 @@ This product includes nghttp2 1.71.0 (https://github.com/nghttp2/nghttp2),
 Copyright Tatsuhiro Tsujikawa and nghttp2 contributors, distributed under the
 MIT license. The vendored sources live in third_party/nghttp2 and their license
 text in third_party/nghttp2/COPYING and licenses/nghttp2.txt.
+
+This product includes Brotli 1.2.1 (https://github.com/google/brotli),
+Copyright (c) the Brotli Authors, distributed under the MIT license. The
+vendored decoding sources live in third_party/brotli and their license text in
+third_party/brotli/LICENSE and licenses/brotli.txt.
+
+This product includes Zstandard 1.6.0 (https://github.com/facebook/zstd),
+Copyright (c) Meta Platforms, Inc. and affiliates, distributed under the
+BSD-3-Clause license. The vendored decoding sources live in third_party/zstd
+and their license text in third_party/zstd/LICENSE, third_party/zstd/COPYING
+and licenses/zstd.txt.

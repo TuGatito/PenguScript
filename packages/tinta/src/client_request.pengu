@@ -44,6 +44,7 @@ invoke "std/vector"
 invoke "./tinta"
 invoke "./cookies"
 invoke "./client_types"
+invoke "./compression"
 invoke "./client_support"
 invoke "./transport"
 invoke "./stream"
@@ -104,7 +105,7 @@ rune RequestWriter
   _timeout_ms: int
   _max_body: size_t
   _max_header: size_t
-  _compression: bool
+  _compression: CompressionOptions
   _metodo: Method
   _url: Url
   _request_close: bool
@@ -120,7 +121,7 @@ rune RequestWriter
   _h2_handle: int64_t
   _h2_pool_key: string
 
-  constructor(stream: HttpStream, handle: int64_t, pool: shared<ClientPool>, pooled: bool, pool_key: string, tls: bool, chunked: bool, declared: int, timeout_ms: int, max_body: size_t, max_header: size_t, compression: bool, metodo: Method, url: Url, request_close: bool, jar: CookieJar, use_jar: bool, h2: bool = false, h2_session: int64_t = 0, h2_handle: int64_t = 0, h2_pool_key: string = "")
+  constructor(stream: HttpStream, handle: int64_t, pool: shared<ClientPool>, pooled: bool, pool_key: string, tls: bool, chunked: bool, declared: int, timeout_ms: int, max_body: size_t, max_header: size_t, compression: CompressionOptions, metodo: Method, url: Url, request_close: bool, jar: CookieJar, use_jar: bool, h2: bool = false, h2_session: int64_t = 0, h2_handle: int64_t = 0, h2_pool_key: string = "")
     @_stream = stream
     @_handle = handle
     @_pool = pool
@@ -430,7 +431,7 @@ request_open_error = (kind: HttpErrorKind, message: string, detail: string) -> R
 -- no se acepta `Transfer-Encoding` manual ni un `Content-Length` que contradiga
 -- a `Fixed`. Un `Expect` explícito se rechaza porque el cliente no implementa
 -- `100-continue`.
-request_stream_headers = (base: Headers, extra: Headers, url: Url, compression: bool, keep_alive: bool) -> Headers
+request_stream_headers = (base: Headers, extra: Headers, url: Url, compression: CompressionOptions, keep_alive: bool) -> Headers
   mut salida = merge_headers(base, extra)
   if not salida.has("host")
     salida.set("host", host_header(url))
@@ -440,8 +441,8 @@ request_stream_headers = (base: Headers, extra: Headers, url: Url, compression: 
   else
     salida.set("connection", "close")
   if not salida.has("accept-encoding")
-    if compression
-      salida.set("accept-encoding", "gzip, deflate")
+    if compression.is_enabled()
+      salida.set("accept-encoding", compression.accept_encoding())
     else
       salida.set("accept-encoding", "identity")
   salida
@@ -450,7 +451,7 @@ request_stream_headers = (base: Headers, extra: Headers, url: Url, compression: 
 -- `usar_pool`; si no, se conecta. Un proxy HTTP cambia el request-target y la
 -- conexión, no el `Host` del destino; `https://` sobre `Http(proxy)` usa el
 -- túnel `CONNECT` existente. La sesión HTTP/2 no entra aquí.
-client_open_request_pooled = (metodo: Method, url: Url, base: Headers, extra: Headers, framing: BodyFraming, compression: bool, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, pool: shared<ClientPool>, usar_pool: bool, proxy: Proxy, use_jar: bool, jar: CookieJar) -> RequestOpenResult
+client_open_request_pooled = (metodo: Method, url: Url, base: Headers, extra: Headers, framing: BodyFraming, compression: CompressionOptions, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, pool: shared<ClientPool>, usar_pool: bool, proxy: Proxy, use_jar: bool, jar: CookieJar) -> RequestOpenResult
   fallo_marco = validate_body_framing(framing)
   if fallo_marco.is_some()
     return RequestOpenResult( none, fallo_marco.value())
@@ -525,7 +526,7 @@ client_open_request_pooled = (metodo: Method, url: Url, base: Headers, extra: He
 -- `RequestWriter.write`/`finish`. No se admite proxy: en vez de degradar el
 -- protocolo en silencio devuelve `http2_unsupported`. La sesión vuelve al
 -- pool solo cuando el cuerpo y la respuesta están completamente enmarcados.
-client_open_request_h2 = (metodo: Method, url: Url, base: Headers, extra: Headers, framing: BodyFraming, compression: bool, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, pool: shared<ClientPool>, usar_pool: bool, proxy: Proxy, opciones: Http2Options, use_jar: bool, jar: CookieJar) -> RequestOpenResult
+client_open_request_h2 = (metodo: Method, url: Url, base: Headers, extra: Headers, framing: BodyFraming, compression: CompressionOptions, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, pool: shared<ClientPool>, usar_pool: bool, proxy: Proxy, opciones: Http2Options, use_jar: bool, jar: CookieJar) -> RequestOpenResult
   fallo_marco = validate_body_framing(framing)
   if fallo_marco.is_some()
     return RequestOpenResult( none, fallo_marco.value())
