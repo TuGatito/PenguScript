@@ -4,6 +4,53 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 11.B.6c: cliente HTTP/3 en `tinta`
+
+- **Cliente HTTP/3 real:** `H3Client`, `Http3Options`, `http3_options()` y
+  `http3_client()` añaden un cliente QUIC/HTTP/3 explícito sobre el ngtcp2
+  1.26.0 y nghttp3 1.19.0 ya vendorizados. Solo se activa con `H3Client`; no
+  hay fallback silencioso a HTTP/1.1/HTTP/2 ni reutilización de sockets.
+- **TLS 1.3 y verificación:** una conexión QUIC nueva por petición, SNI,
+  ALPN `h3` obligatorio, verificación de cadena y nombre siempre activa, CA
+  del sistema por defecto o archivo PEM explícito, y timeouts de conexión,
+  handshake, inactividad y petición. No existe modo inseguro.
+- **QUIC/HTTP/3:** connection IDs propios y tokens de reset, Retry gestionado
+  por `ngtcp2_crypto_recv_retry_cb`, Version Negotiation rechazada con error
+  estable, idle timeout, `CONNECTION_CLOSE` y cierre limpio. HEADERS/DATA,
+  QPACK, pseudo-cabeceras, `content-length`, trailers, flow control, GOAWAY y
+  RST_STREAM se procesan con nghttp3; el cuerpo se bufferiza y se aplica
+  `max_body`/`max_header`.
+- **Alcance explícito:** solo `https://` directo, sin proxy HTTP/3, redirects,
+  reintentos de peticiones no idempotentes, migración de conexión, 0-RTT,
+  push, prioridades ni streaming incremental de respuesta. Un 3xx se entrega
+  como respuesta normal; un fallo de ALPN devuelve `alpn_mismatch`.
+- **Errores estables:** se añaden `Http3Goaway` y `Http3StreamReset`; el
+  cliente distingue `tls_certificate_invalid`, `hostname_mismatch`,
+  `invalid_ca_file`, `timeout`, `body_too_large`, `header_too_large`,
+  `http3_unsupported`, `closed` y `invalid_response`.
+- **Servidor intacto salvo un bug fix probado:** una desconexión o reset del
+  cliente durante una respuesta HTTP/3 grande ya no hace que
+  `H3Server.serve_until` termine con `closed`; la conexión se descarta y el
+  listener sigue atendiendo. El resto del servidor B.6b no cambia.
+- **Pruebas:** `tests/packages/tinta_h3_client.test.ts` levanta
+  `serve_h3_router.pengu` y ejecuta `h3_client_probe.pengu`: GET, POST con eco
+  de 1 MiB, cabeceras, 404/405, cuerpo de 266 KiB, límite de cuerpo con
+  desconexión y servidor que sigue vivo, certificado incorrecto, hostname
+  incorrecto, timeout, doce peticiones secuenciales, cierre sin procesos
+  vivos, símbolos `ngtcp2_conn_client_new`/`nghttp3_conn_client_new`/
+  `tinta_h3_client_request`/`SSL_set_quic_tls_cbs`, compilación del shim con
+  `-Wall -Wextra -Werror`, bindgen, auditoría y `E0812` en JavaScript.
+- **Límites de validación:** Linux es la plataforma donde se ejecutó la
+  interop real con QUIC local. El CI de Ubuntu puede carecer de OpenSSL >= 3.5
+  (API QUIC TLS); en ese caso `http3_available()` es falso y la suite declara
+  `http3_unsupported` sin fingir interop. No se publican cifras de benchmark:
+  `examples/client_h3.pengu` y `benchmarks/client_h3_bench.pengu` miden el
+  entorno del usuario. El servidor B.6b no emite trailers de respuesta, así
+  que la interop de trailers de respuesta no se ejercita contra ese fixture;
+  el parser y la validación del cliente están implementados.
+- **Documentación:** se actualizan `docs/libraries.md`, `docs/bindings.md`,
+  `docs/javascript.md`, README, API generada, ejemplo y benchmark.
+
 ## Fase 11.B.6b: servidor HTTP/3 en `tinta`
 
 - **Servidor HTTP/3 real:** `H3Server`, `H3ServerConfig`, `h3_tls` y

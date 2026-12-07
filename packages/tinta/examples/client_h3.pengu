@@ -1,0 +1,51 @@
+invoke "std/io"
+invoke "std/os"
+invoke "std/string"
+invoke "../src/cpp"
+
+-- Cliente HTTP/3 explícito de `tinta` (F11.B.6c).
+--
+-- Uso:
+--   pengu run examples/client_h3.pengu -- https://localhost:8443/ ca.pem
+--   pengu run examples/client_h3.pengu -- https://localhost:8443/ ca.pem "POST" "hola"
+--
+-- Exige TLS 1.3, verificación de certificado y nombre, SNI y ALPN `h3`. No
+-- hay fallback a HTTP/1.1/HTTP/2. Si el binario se compiló con OpenSSL < 3.5,
+-- el cliente informa `http3_unsupported` y no abre red.
+
+main = -> void
+  argumentos = os::args()
+  if argumentos.size() < 3
+    io::println("uso: client_h3 url ca.pem [METODO] [cuerpo]")
+    io::flush()
+    return
+  url = argumentos[1]
+  ca = argumentos[2]
+  mut metodo = "GET"
+  if argumentos.size() >= 4
+    metodo = argumentos[3].to_upper()
+  mut cuerpo = ""
+  if argumentos.size() >= 5
+    cuerpo = argumentos[4]
+  opciones = tinta::http3_options().with_ca_file(ca)
+  cliente = tinta::http3_client(opciones)
+  if not cliente.is_available()
+    io::println("http3_unsupported")
+    io::flush()
+    return
+  mut respuesta = cliente.get(url)
+  if metodo == "POST"
+    respuesta = cliente.post(url, tinta::text_body(cuerpo))
+  else if metodo == "PUT"
+    respuesta = cliente.put(url, tinta::text_body(cuerpo))
+  if respuesta.is_err()
+    error = respuesta.error()
+    io::println("error=#{error.kind().name()} detalle=#{error.detail()}")
+    io::flush()
+    return
+  valor = respuesta.value()
+  io::println("status=#{valor.status()}")
+  if valor.text().is_some()
+    io::println("cuerpo=#{valor.text().value()}")
+  io::println("bytes=#{#valor.bytes()}")
+  io::flush()

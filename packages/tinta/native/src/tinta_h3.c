@@ -18,7 +18,10 @@
 
 #include "tinta_h3.h"
 
+#include <arpa/inet.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <poll.h>
@@ -38,6 +41,8 @@
 #include <openssl/rand.h>
 #include <openssl/ssl.h>
 #include <openssl/x509.h>
+#include <openssl/x509_vfy.h>
+#include <openssl/x509v3.h>
 
 #if OPENSSL_VERSION_NUMBER >= 0x30500000L
 
@@ -1286,7 +1291,9 @@ static tinta_h3_status h3_respond_internal(h3_server *server, h3_conn *conn,
   while (!nghttp3_conn_is_stream_flushed(conn->httpconn, stream->id)) {
     if (h3_now_ns() >= deadline) break;
     h3_write_streams(server, conn);
-    if (conn->closed) return h3_error(TINTA_H3_CLOSED);
+    /* Un cliente que cierra o resetea durante la respuesta no es un error
+       del servidor: la conexión se descarta y el listener sigue vivo. */
+    if (conn->closed) return h3_ok();
     {
       struct pollfd fd;
       uint64_t now = h3_now_ns();
@@ -1312,7 +1319,7 @@ static tinta_h3_status h3_respond_internal(h3_server *server, h3_conn *conn,
           getsockname(server->fd, (struct sockaddr *)&local, &local_len);
           h3_process_packet(server, packet, (size_t)received, &remote,
                             remote_len, &local, local_len);
-          if (!h3_conn_alive(server, conn)) return h3_error(TINTA_H3_CLOSED);
+          if (!h3_conn_alive(server, conn)) return h3_ok();
         }
       }
     }
@@ -1897,6 +1904,1736 @@ tinta_h3_status tinta_h3_server_close(int64_t handle) {
   return h3_ok();
 }
 
+/* ========================= F11.B.6c: cliente ============================= */
+
+#define H3C_MAX_RESPONSE_BYTES ((size_t)1024 * 1024 * 1024)
+#define H3C_PUMP_SLICE_MS 10
+
+typedef struct h3c_req h3c_req;
+
+typedef struct h3c_cid {
+  ngtcp2_cid cid;
+} h3c_cid;
+
+typedef struct h3c_result {
+  uint32_t generation;
+  int used;
+  int status;
+  char *headers;
+  size_t headers_len;
+  unsigned char *body;
+  size_t body_len;
+  char *trailers;
+  size_t trailers_len;
+} h3c_result;
+
+struct h3c_req {
+  int fd;
+  SSL_CTX *ssl_ctx;
+  SSL *ssl;
+  ngtcp2_crypto_ossl_ctx *ossl_ctx;
+  ngtcp2_crypto_conn_ref conn_ref;
+  ngtcp2_conn *qconn;
+  nghttp3_conn *httpconn;
+  struct sockaddr_storage remote;
+  struct sockaddr_storage local;
+  socklen_t remote_len;
+  socklen_t local_len;
+  unsigned char static_secret[32];
+  h3c_cid cids[H3_MAX_CIDS];
+  size_t cid_count;
+  char *host;
+  char *authority;
+  char *method;
+  char *path;
+  char *header_copy;
+  size_t header_len;
+  char content_length_text[32];
+  const char *req_body;
+  size_t req_body_len;
+  size_t max_header;
+  size_t max_body;
+  int max_streams;
+  int idle_timeout_ms;
+  int handshake_timeout_ms;
+  int timeout_ms;
+  uint64_t deadline;
+  int64_t stream_id;
+  int request_started;
+  int handshake_done;
+  int handshake_confirmed;
+  int alpn_ok;
+  int version_negotiated;
+  int goaway_received;
+  int64_t goaway_id;
+  int stream_reset;
+  int complete;
+  int failed;
+  int error_kind;
+  int status;
+  int has_status;
+  int status_final;
+  int seen_regular;
+  int informational;
+  int in_trailers;
+  char *resp_headers;
+  size_t resp_headers_len;
+  size_t resp_headers_cap;
+  unsigned char *resp_body;
+  size_t resp_body_len;
+  size_t resp_body_cap;
+  char *resp_trailers;
+  size_t resp_trailers_len;
+  size_t resp_trailers_cap;
+  int64_t content_length;
+  int has_content_length;
+  int response_body_too_large;
+  int response_header_too_large;
+  int response_invalid;
+};
+
+static pthread_mutex_t h3c_registry_lock = PTHREAD_MUTEX_INITIALIZER;
+static h3c_result *h3c_registry = NULL;
+static size_t h3c_registry_count = 0;
+static size_t h3c_registry_capacity = 0;
+static uint32_t h3c_registry_generation = 1;
+static pthread_once_t h3c_crypto_once = PTHREAD_ONCE_INIT;
+static int h3c_crypto_ready = 0;
+
+static void h3c_crypto_init_once(void) {
+  if (ngtcp2_crypto_ossl_init() == 0) h3c_crypto_ready = 1;
+}
+
+static int h3c_crypto_init(void) {
+  pthread_once(&h3c_crypto_once, h3c_crypto_init_once);
+  return h3c_crypto_ready;
+}
+
+static ngtcp2_conn *h3c_get_conn(ngtcp2_crypto_conn_ref *ref) {
+  h3c_req *req = (h3c_req *)ref->user_data;
+  return req != NULL ? req->qconn : NULL;
+}
+
+static void h3c_fail(h3c_req *req, int kind) {
+  if (req == NULL || req->failed) return;
+  req->failed = 1;
+  req->error_kind = kind;
+}
+
+static int h3c_headers_append(char **buffer, size_t *length, size_t *capacity,
+                              const char *name, size_t name_len,
+                              const char *value, size_t value_len,
+                              size_t max_header) {
+  size_t need = *length + name_len + value_len + 4;
+  char *grown = NULL;
+  if (need > max_header) return -1;
+  if (need + 1 > *capacity) {
+    size_t cap = *capacity == 0 ? 512 : *capacity * 2;
+    while (cap < need + 1) cap *= 2;
+    grown = (char *)realloc(*buffer, cap);
+    if (grown == NULL) return 0;
+    *buffer = grown;
+    *capacity = cap;
+  }
+  memcpy(*buffer + *length, name, name_len);
+  (*buffer)[*length + name_len] = ':';
+  (*buffer)[*length + name_len + 1] = ' ';
+  memcpy(*buffer + *length + name_len + 2, value, value_len);
+  (*buffer)[*length + name_len + 2 + value_len] = '\r';
+  (*buffer)[*length + name_len + 3 + value_len] = '\n';
+  *length = need;
+  (*buffer)[need] = '\0';
+  return 1;
+}
+
+static int h3c_body_append(h3c_req *req, const unsigned char *data,
+                           size_t len) {
+  unsigned char *grown = NULL;
+  if (req->response_body_too_large || req->response_invalid) return 1;
+  if (req->resp_body_len + len > req->max_body) {
+    req->response_body_too_large = 1;
+    return 0;
+  }
+  if (req->resp_body_len + len > req->resp_body_cap) {
+    size_t cap = req->resp_body_cap == 0 ? 4096 : req->resp_body_cap * 2;
+    while (cap < req->resp_body_len + len) cap *= 2;
+    grown = (unsigned char *)realloc(req->resp_body, cap);
+    if (grown == NULL) return 0;
+    req->resp_body = grown;
+    req->resp_body_cap = cap;
+  }
+  memcpy(req->resp_body + req->resp_body_len, data, len);
+  req->resp_body_len += len;
+  return 1;
+}
+
+static int h3c_header_name_valid(const char *name, size_t len) {
+  size_t index = 0;
+  if (len == 0) return 0;
+  for (index = 0; index < len; index++) {
+    unsigned char c = (unsigned char)name[index];
+    if (c <= 0x20 || c >= 0x7f) return 0;
+    if (strchr("()<>@,;:\\\"/[]?={} \t", (int)c) != NULL) return 0;
+    if (c >= 'A' && c <= 'Z') return 0;
+  }
+  return 1;
+}
+
+static int h3c_header_value_valid(const char *value, size_t len) {
+  size_t index = 0;
+  for (index = 0; index < len; index++) {
+    unsigned char c = (unsigned char)value[index];
+    if (c == '\r' || c == '\n' || c == 0) return 0;
+  }
+  return 1;
+}
+
+static int h3c_method_has_body(const char *method) {
+  return strcmp(method, "POST") == 0 || strcmp(method, "PUT") == 0 ||
+         strcmp(method, "PATCH") == 0;
+}
+
+static int h3c_parse_content_length(const char *text, size_t len,
+                                    int64_t *out) {
+  size_t index = 0;
+  int64_t value = 0;
+  if (len == 0) return 0;
+  for (index = 0; index < len; index++) {
+    if (text[index] < '0' || text[index] > '9') return 0;
+    if (value > (INT64_MAX - (text[index] - '0')) / 10) return 0;
+    value = value * 10 + (text[index] - '0');
+  }
+  *out = value;
+  return 1;
+}
+
+static int h3c_parse_status(const char *text, size_t len) {
+  int value = 0;
+  size_t index = 0;
+  if (len != 3) return -1;
+  for (index = 0; index < 3; index++) {
+    if (text[index] < '0' || text[index] > '9') return -1;
+    value = value * 10 + (text[index] - '0');
+  }
+  if (value < 100 || value > 599) return -1;
+  return value;
+}
+
+static char *h3c_duplicate(const char *text, size_t len) {
+  char *copy = (char *)malloc(len + 1);
+  if (copy == NULL) return NULL;
+  memcpy(copy, text, len);
+  copy[len] = '\0';
+  return copy;
+}
+
+static char *h3c_authority_of(const char *host, int port) {
+  size_t host_len = strlen(host);
+  int ipv6 = strchr(host, ':') != NULL;
+  size_t need = host_len + (ipv6 ? 2 : 0) + (port != 443 ? 7 : 0) + 1;
+  char *authority = (char *)malloc(need);
+  size_t offset = 0;
+  if (authority == NULL) return NULL;
+  if (ipv6) {
+    authority[offset++] = '[';
+    memcpy(authority + offset, host, host_len);
+    offset += host_len;
+    authority[offset++] = ']';
+  } else {
+    memcpy(authority + offset, host, host_len);
+    offset += host_len;
+  }
+  if (port != 443) {
+    offset += (size_t)snprintf(authority + offset, need - offset, ":%d", port);
+  }
+  authority[offset] = '\0';
+  return authority;
+}
+
+static int h3c_verify_host(SSL *ssl, const char *host) {
+  unsigned char address[16];
+  X509_VERIFY_PARAM *param = SSL_get0_param(ssl);
+  X509_VERIFY_PARAM_set_hostflags(param, X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS);
+  if (inet_pton(AF_INET, host, address) == 1 ||
+      inet_pton(AF_INET6, host, address) == 1)
+    return X509_VERIFY_PARAM_set1_ip_asc(param, host) == 1;
+  return X509_VERIFY_PARAM_set1_host(param, host, 0) == 1;
+}
+
+static SSL_CTX *h3c_make_ssl_ctx(const char *ca_file, size_t ca_len,
+                                 int *kind) {
+  SSL_CTX *ctx = SSL_CTX_new(TLS_client_method());
+  *kind = TINTA_H3_IO_FAILURE;
+  if (ctx == NULL) return NULL;
+  if (SSL_CTX_set_min_proto_version(ctx, TLS1_3_VERSION) != 1) goto fail;
+  if (SSL_CTX_set_max_proto_version(ctx, TLS1_3_VERSION) != 1) goto fail;
+  SSL_CTX_set_session_cache_mode(ctx, SSL_SESS_CACHE_OFF);
+  SSL_CTX_set_max_early_data(ctx, 0);
+  if (ca_len > 0) {
+    char *path = h3c_duplicate(ca_file, ca_len);
+    int loaded = 0;
+    if (path == NULL) goto fail;
+    loaded = SSL_CTX_load_verify_locations(ctx, path, NULL);
+    free(path);
+    if (loaded != 1) {
+      *kind = TINTA_H3_INVALID_CA;
+      goto fail;
+    }
+  } else if (SSL_CTX_set_default_verify_paths(ctx) != 1) {
+    *kind = TINTA_H3_INVALID_CA;
+    goto fail;
+  }
+  SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, NULL);
+  if (SSL_CTX_set_alpn_protos(ctx, (const unsigned char *)"\x02h3", 3) != 0)
+    goto fail;
+  *kind = TINTA_H3_OK;
+  return ctx;
+fail:
+  SSL_CTX_free(ctx);
+  return NULL;
+}
+
+/* ---------------------------- callbacks ---------------------------------- */
+
+static int h3c_cb_recv_data(nghttp3_conn *httpconn, int64_t stream_id,
+                            const uint8_t *data, size_t datalen,
+                            void *user_data, void *stream_user_data) {
+  h3c_req *req = (h3c_req *)stream_user_data;
+  (void)httpconn;
+  (void)user_data;
+  if (req == NULL) return 0;
+  if (!h3c_body_append(req, data, datalen)) return NGHTTP3_ERR_CALLBACK_FAILURE;
+  ngtcp2_conn_extend_max_stream_offset(req->qconn, stream_id, datalen);
+  ngtcp2_conn_extend_max_offset(req->qconn, datalen);
+  return 0;
+}
+
+static int h3c_cb_deferred(nghttp3_conn *httpconn, int64_t stream_id,
+                           size_t consumed, void *user_data,
+                           void *stream_user_data) {
+  h3c_req *req = (h3c_req *)user_data;
+  (void)httpconn;
+  (void)stream_user_data;
+  if (req == NULL) return 0;
+  ngtcp2_conn_extend_max_stream_offset(req->qconn, stream_id, consumed);
+  ngtcp2_conn_extend_max_offset(req->qconn, consumed);
+  return 0;
+}
+
+static int h3c_cb_begin_headers(nghttp3_conn *httpconn, int64_t stream_id,
+                                void *user_data, void *stream_user_data) {
+  h3c_req *req = (h3c_req *)stream_user_data;
+  (void)httpconn;
+  (void)user_data;
+  (void)stream_id;
+  if (req == NULL) return 0;
+  if (req->status_final) {
+    req->response_invalid = 1;
+    return 0;
+  }
+  req->seen_regular = 0;
+  req->has_status = 0;
+  req->response_header_too_large = 0;
+  req->resp_headers_len = 0;
+  if (req->resp_headers != NULL) req->resp_headers[0] = '\0';
+  return 0;
+}
+
+static int h3c_cb_recv_header(nghttp3_conn *httpconn, int64_t stream_id,
+                              int32_t token, nghttp3_rcbuf *name,
+                              nghttp3_rcbuf *value, uint8_t flags,
+                              void *user_data, void *stream_user_data) {
+  h3c_req *req = (h3c_req *)stream_user_data;
+  nghttp3_vec name_buf;
+  nghttp3_vec value_buf;
+  const char *name_text = NULL;
+  const char *value_text = NULL;
+  (void)httpconn;
+  (void)stream_id;
+  (void)flags;
+  (void)user_data;
+  if (req == NULL) return 0;
+  name_buf = nghttp3_rcbuf_get_buf(name);
+  value_buf = nghttp3_rcbuf_get_buf(value);
+  name_text = (const char *)name_buf.base;
+  value_text = (const char *)value_buf.base;
+  if (token == NGHTTP3_QPACK_TOKEN__STATUS) {
+    int status = h3c_parse_status(value_text, value_buf.len);
+    if (req->has_status || req->seen_regular || status < 0) {
+      req->response_invalid = 1;
+      return 0;
+    }
+    req->status = status;
+    req->has_status = 1;
+    return 0;
+  }
+  if (name_buf.len > 0 && name_text[0] == ':') {
+    req->response_invalid = 1;
+    return 0;
+  }
+  req->seen_regular = 1;
+  if (!h3c_header_name_valid(name_text, name_buf.len) ||
+      !h3c_header_value_valid(value_text, value_buf.len) ||
+      h3_header_forbidden(name_text, name_buf.len)) {
+    req->response_invalid = 1;
+    return 0;
+  }
+  if (name_buf.len == 2 && memcmp(name_text, "te", 2) == 0) {
+    if (!(value_buf.len == 8 && memcmp(value_text, "trailers", 8) == 0)) {
+      req->response_invalid = 1;
+      return 0;
+    }
+  }
+  if (name_buf.len == 14 && memcmp(name_text, "content-length", 14) == 0) {
+    int64_t parsed = 0;
+    if (req->has_content_length ||
+        !h3c_parse_content_length(value_text, value_buf.len, &parsed)) {
+      req->response_invalid = 1;
+      return 0;
+    }
+    req->content_length = parsed;
+    req->has_content_length = 1;
+  }
+  {
+    int appended = h3c_headers_append(
+        &req->resp_headers, &req->resp_headers_len, &req->resp_headers_cap,
+        name_text, name_buf.len, value_text, value_buf.len, req->max_header);
+    if (appended < 0) {
+      req->response_header_too_large = 1;
+      return NGHTTP3_ERR_CALLBACK_FAILURE;
+    }
+    if (appended == 0) return NGHTTP3_ERR_NOMEM;
+  }
+  return 0;
+}
+
+static int h3c_cb_end_headers(nghttp3_conn *httpconn, int64_t stream_id,
+                              int fin, void *user_data,
+                              void *stream_user_data) {
+  h3c_req *req = (h3c_req *)stream_user_data;
+  (void)httpconn;
+  (void)stream_id;
+  (void)user_data;
+  if (req == NULL) return 0;
+  if (!req->has_status) {
+    req->response_invalid = 1;
+    return 0;
+  }
+  if (req->status < 200) {
+    req->informational = 1;
+    req->has_status = 0;
+    req->seen_regular = 0;
+    req->resp_headers_len = 0;
+    if (req->resp_headers != NULL) req->resp_headers[0] = '\0';
+    return 0;
+  }
+  req->informational = 0;
+  req->status_final = 1;
+  if (req->has_content_length && req->status != 204 && req->status != 304 &&
+      strcmp(req->method, "HEAD") != 0) {
+    if (req->content_length < 0 ||
+        req->content_length > (int64_t)req->max_body) {
+      req->response_body_too_large = 1;
+      return NGHTTP3_ERR_CALLBACK_FAILURE;
+    }
+  }
+  if (fin) req->complete = 1;
+  return 0;
+}
+
+static int h3c_cb_begin_trailers(nghttp3_conn *httpconn, int64_t stream_id,
+                                 void *user_data, void *stream_user_data) {
+  h3c_req *req = (h3c_req *)stream_user_data;
+  (void)httpconn;
+  (void)stream_id;
+  (void)user_data;
+  if (req == NULL) return 0;
+  if (!req->status_final) {
+    req->response_invalid = 1;
+    return 0;
+  }
+  req->in_trailers = 1;
+  req->resp_trailers_len = 0;
+  if (req->resp_trailers != NULL) req->resp_trailers[0] = '\0';
+  return 0;
+}
+
+static int h3c_cb_recv_trailer(nghttp3_conn *httpconn, int64_t stream_id,
+                               int32_t token, nghttp3_rcbuf *name,
+                               nghttp3_rcbuf *value, uint8_t flags,
+                               void *user_data, void *stream_user_data) {
+  h3c_req *req = (h3c_req *)stream_user_data;
+  nghttp3_vec name_buf;
+  nghttp3_vec value_buf;
+  const char *name_text = NULL;
+  const char *value_text = NULL;
+  int appended = 0;
+  (void)httpconn;
+  (void)stream_id;
+  (void)token;
+  (void)flags;
+  (void)user_data;
+  if (req == NULL) return 0;
+  name_buf = nghttp3_rcbuf_get_buf(name);
+  value_buf = nghttp3_rcbuf_get_buf(value);
+  name_text = (const char *)name_buf.base;
+  value_text = (const char *)value_buf.base;
+  if ((name_buf.len > 0 && name_text[0] == ':') ||
+      !h3c_header_name_valid(name_text, name_buf.len) ||
+      !h3c_header_value_valid(value_text, value_buf.len) ||
+      h3_header_forbidden(name_text, name_buf.len)) {
+    req->response_invalid = 1;
+    return 0;
+  }
+  appended = h3c_headers_append(&req->resp_trailers, &req->resp_trailers_len,
+                                &req->resp_trailers_cap, name_text,
+                                name_buf.len, value_text, value_buf.len,
+                                req->max_header);
+  if (appended < 0) {
+    req->response_header_too_large = 1;
+    return NGHTTP3_ERR_CALLBACK_FAILURE;
+  }
+  if (appended == 0) return NGHTTP3_ERR_NOMEM;
+  return 0;
+}
+
+static int h3c_cb_end_trailers(nghttp3_conn *httpconn, int64_t stream_id,
+                               int fin, void *user_data,
+                               void *stream_user_data) {
+  h3c_req *req = (h3c_req *)stream_user_data;
+  (void)httpconn;
+  (void)stream_id;
+  (void)user_data;
+  if (req == NULL) return 0;
+  req->in_trailers = 0;
+  if (fin) req->complete = 1;
+  return 0;
+}
+
+static int h3c_cb_end_stream(nghttp3_conn *httpconn, int64_t stream_id,
+                             void *user_data, void *stream_user_data) {
+  h3c_req *req = (h3c_req *)stream_user_data;
+  (void)httpconn;
+  (void)stream_id;
+  (void)user_data;
+  if (req == NULL) return 0;
+  req->complete = 1;
+  return 0;
+}
+
+static int h3c_cb_acked(nghttp3_conn *httpconn, int64_t stream_id,
+                        uint64_t datalen, void *user_data,
+                        void *stream_user_data) {
+  (void)httpconn;
+  (void)stream_id;
+  (void)datalen;
+  (void)user_data;
+  (void)stream_user_data;
+  return 0;
+}
+
+static int h3c_cb_stop_sending(nghttp3_conn *httpconn, int64_t stream_id,
+                               uint64_t app_error_code, void *user_data,
+                               void *stream_user_data) {
+  h3c_req *req = (h3c_req *)stream_user_data;
+  (void)httpconn;
+  (void)app_error_code;
+  (void)user_data;
+  if (req == NULL) return 0;
+  if (stream_id == req->stream_id) req->stream_reset = 1;
+  if (req->qconn != NULL)
+    ngtcp2_conn_shutdown_stream_read(req->qconn, 0, stream_id,
+                                     NGHTTP3_H3_REQUEST_CANCELLED);
+  return 0;
+}
+
+static int h3c_cb_reset_stream(nghttp3_conn *httpconn, int64_t stream_id,
+                               uint64_t app_error_code, void *user_data,
+                               void *stream_user_data) {
+  h3c_req *req = (h3c_req *)stream_user_data;
+  (void)httpconn;
+  (void)app_error_code;
+  (void)user_data;
+  if (req == NULL) return 0;
+  if (stream_id == req->stream_id) req->stream_reset = 1;
+  if (req->qconn != NULL)
+    ngtcp2_conn_shutdown_stream_write(req->qconn, 0, stream_id,
+                                      NGHTTP3_H3_REQUEST_CANCELLED);
+  return 0;
+}
+
+static int h3c_cb_shutdown(nghttp3_conn *httpconn, int64_t id,
+                           void *user_data) {
+  h3c_req *req = (h3c_req *)user_data;
+  (void)httpconn;
+  if (req == NULL) return 0;
+  if (id == (int64_t)NGHTTP3_SHUTDOWN_NOTICE_STREAM_ID) return 0;
+  req->goaway_received = 1;
+  req->goaway_id = id;
+  if (req->stream_id >= id) h3c_fail(req, TINTA_H3_GOAWAY);
+  return 0;
+}
+
+static void h3c_cb_rand(uint8_t *dest, size_t destlen) {
+  if (RAND_bytes(dest, (int)destlen) != 1) abort();
+}
+
+static const nghttp3_callbacks h3c_callbacks = {
+    .acked_stream_data = h3c_cb_acked,
+    .recv_data = h3c_cb_recv_data,
+    .deferred_consume = h3c_cb_deferred,
+    .begin_headers = h3c_cb_begin_headers,
+    .recv_header = h3c_cb_recv_header,
+    .end_headers = h3c_cb_end_headers,
+    .begin_trailers = h3c_cb_begin_trailers,
+    .recv_trailer = h3c_cb_recv_trailer,
+    .end_trailers = h3c_cb_end_trailers,
+    .stop_sending = h3c_cb_stop_sending,
+    .end_stream = h3c_cb_end_stream,
+    .reset_stream = h3c_cb_reset_stream,
+    .shutdown = h3c_cb_shutdown,
+    .rand = h3c_cb_rand,
+};
+
+/* ------------------------------ ngtcp2 ----------------------------------- */
+
+static int h3c_q_recv_stream_data(ngtcp2_conn *qconn, uint32_t flags,
+                                  int64_t stream_id, uint64_t offset,
+                                  const uint8_t *data, size_t datalen,
+                                  void *user_data, void *stream_user_data) {
+  h3c_req *req = (h3c_req *)user_data;
+  nghttp3_ssize consumed = 0;
+  (void)offset;
+  (void)stream_user_data;
+  if (req == NULL || req->httpconn == NULL) return 0;
+  consumed = nghttp3_conn_read_stream2(
+      req->httpconn, stream_id, data, datalen,
+      (flags & NGTCP2_STREAM_DATA_FLAG_FIN) != 0, (nghttp3_tstamp)h3_now_ns());
+  if (consumed < 0) {
+    if (!req->response_body_too_large && !req->response_header_too_large) {
+      h3_log_h("client read_stream2", (int)consumed);
+      req->response_invalid = 1;
+    }
+    return NGTCP2_ERR_CALLBACK_FAILURE;
+  }
+  ngtcp2_conn_extend_max_stream_offset(qconn, stream_id, (uint64_t)consumed);
+  ngtcp2_conn_extend_max_offset(qconn, (uint64_t)consumed);
+  return 0;
+}
+
+static int h3c_q_acked_stream_data(ngtcp2_conn *qconn, int64_t stream_id,
+                                   uint64_t offset, uint64_t datalen,
+                                   void *user_data, void *stream_user_data) {
+  h3c_req *req = (h3c_req *)user_data;
+  (void)qconn;
+  (void)offset;
+  (void)stream_user_data;
+  if (req != NULL && req->httpconn != NULL) {
+    int rv = nghttp3_conn_add_ack_offset(req->httpconn, stream_id, datalen);
+    if (rv != 0 && rv != NGHTTP3_ERR_STREAM_NOT_FOUND) return -1;
+  }
+  return 0;
+}
+
+static int h3c_q_stream_close(ngtcp2_conn *qconn, uint32_t flags,
+                              int64_t stream_id, uint64_t rx_error,
+                              uint64_t tx_error, void *user_data,
+                              void *stream_user_data) {
+  h3c_req *req = (h3c_req *)user_data;
+  uint32_t close_flags = NGHTTP3_STREAM_CLOSE_FLAG_NONE;
+  (void)qconn;
+  (void)stream_user_data;
+  if (req != NULL && req->httpconn != NULL) {
+    if (flags & NGTCP2_STREAM_CLOSE2_FLAG_RX_APP_ERROR_CODE_SET)
+      close_flags |= NGHTTP3_STREAM_CLOSE_FLAG_RX_APP_ERROR_CODE_SET;
+    if (flags & NGTCP2_STREAM_CLOSE2_FLAG_TX_APP_ERROR_CODE_SET)
+      close_flags |= NGHTTP3_STREAM_CLOSE_FLAG_TX_APP_ERROR_CODE_SET;
+    {
+      int rv = nghttp3_conn_close_stream2(req->httpconn, close_flags,
+                                          stream_id, rx_error, tx_error);
+      if (rv != 0 && rv != NGHTTP3_ERR_STREAM_NOT_FOUND)
+        h3_log_h("client close_stream2", rv);
+    }
+    if (stream_id == req->stream_id &&
+        (flags & NGTCP2_STREAM_CLOSE2_FLAG_RX_APP_ERROR_CODE_SET) != 0 &&
+        rx_error != 0 && !req->complete)
+      req->stream_reset = 1;
+  }
+  return 0;
+}
+
+static int h3c_q_stream_reset(ngtcp2_conn *qconn, int64_t stream_id,
+                              uint64_t final_size, uint64_t app_error,
+                              void *user_data, void *stream_user_data) {
+  h3c_req *req = (h3c_req *)user_data;
+  (void)qconn;
+  (void)final_size;
+  (void)app_error;
+  (void)stream_user_data;
+  if (req != NULL && stream_id == req->stream_id) req->stream_reset = 1;
+  return 0;
+}
+
+static int h3c_q_stream_stop_sending(ngtcp2_conn *qconn, int64_t stream_id,
+                                     uint64_t app_error, void *user_data,
+                                     void *stream_user_data) {
+  h3c_req *req = (h3c_req *)user_data;
+  (void)qconn;
+  (void)app_error;
+  (void)stream_user_data;
+  if (req != NULL && stream_id == req->stream_id) req->stream_reset = 1;
+  return 0;
+}
+
+static int h3c_q_extend_max_stream_data(ngtcp2_conn *qconn, int64_t stream_id,
+                                        uint64_t max_data, void *user_data,
+                                        void *stream_user_data) {
+  h3c_req *req = (h3c_req *)user_data;
+  (void)qconn;
+  (void)max_data;
+  (void)stream_user_data;
+  if (req != NULL && req->httpconn != NULL) {
+    int rv = nghttp3_conn_unblock_stream(req->httpconn, stream_id);
+    if (rv != 0 && rv != NGHTTP3_ERR_STREAM_NOT_FOUND) return -1;
+  }
+  return 0;
+}
+
+static int h3c_q_extend_max_streams(ngtcp2_conn *qconn, uint64_t max_streams,
+                                    void *user_data) {
+  (void)qconn;
+  (void)max_streams;
+  (void)user_data;
+  return 0;
+}
+
+static int h3c_q_handshake_completed(ngtcp2_conn *qconn, void *user_data) {
+  h3c_req *req = (h3c_req *)user_data;
+  const unsigned char *proto = NULL;
+  unsigned int proto_len = 0;
+  (void)qconn;
+  if (req == NULL) return NGTCP2_ERR_CALLBACK_FAILURE;
+  req->handshake_done = 1;
+  SSL_get0_alpn_selected(req->ssl, &proto, &proto_len);
+  if (proto_len != 2 || proto == NULL || memcmp(proto, "h3", 2) != 0) {
+    req->alpn_ok = 0;
+    h3c_fail(req, TINTA_H3_ALPN_MISMATCH);
+    return NGTCP2_ERR_CALLBACK_FAILURE;
+  }
+  req->alpn_ok = 1;
+  return 0;
+}
+
+static int h3c_q_handshake_confirmed(ngtcp2_conn *qconn, void *user_data) {
+  h3c_req *req = (h3c_req *)user_data;
+  (void)qconn;
+  if (req == NULL) return 0;
+  req->handshake_confirmed = 1;
+  return 0;
+}
+
+static int h3c_q_recv_version_negotiation(ngtcp2_conn *qconn,
+                                          const ngtcp2_pkt_hd *hd,
+                                          const uint32_t *sv, size_t nsv,
+                                          void *user_data) {
+  h3c_req *req = (h3c_req *)user_data;
+  (void)qconn;
+  (void)hd;
+  (void)sv;
+  (void)nsv;
+  if (req != NULL) {
+    req->version_negotiated = 1;
+    h3c_fail(req, TINTA_H3_PROTOCOL);
+  }
+  return 0;
+}
+
+static void h3c_q_rand(uint8_t *dest, size_t destlen,
+                       const ngtcp2_rand_ctx *rand_ctx) {
+  (void)rand_ctx;
+  if (RAND_bytes(dest, (int)destlen) != 1) abort();
+}
+
+static int h3c_q_new_cid(ngtcp2_conn *qconn, ngtcp2_cid *cid,
+                         ngtcp2_stateless_reset_token *token, size_t cidlen,
+                         void *user_data) {
+  h3c_req *req = (h3c_req *)user_data;
+  (void)qconn;
+  if (req == NULL || cidlen > NGTCP2_MAX_CIDLEN ||
+      req->cid_count >= H3_MAX_CIDS)
+    return NGTCP2_ERR_CALLBACK_FAILURE;
+  if (RAND_bytes(cid->data, (int)cidlen) != 1)
+    return NGTCP2_ERR_CALLBACK_FAILURE;
+  cid->datalen = cidlen;
+  if (ngtcp2_crypto_generate_stateless_reset_token(
+          token->data, req->static_secret, sizeof(req->static_secret), cid) !=
+      0)
+    return NGTCP2_ERR_CALLBACK_FAILURE;
+  req->cids[req->cid_count++].cid = *cid;
+  return 0;
+}
+
+static int h3c_q_remove_cid(ngtcp2_conn *qconn, const ngtcp2_cid *cid,
+                            void *user_data) {
+  h3c_req *req = (h3c_req *)user_data;
+  size_t index = 0;
+  (void)qconn;
+  if (req == NULL) return 0;
+  for (index = 0; index < req->cid_count; index++) {
+    if (req->cids[index].cid.datalen == cid->datalen &&
+        memcmp(req->cids[index].cid.data, cid->data, cid->datalen) == 0) {
+      req->cids[index] = req->cids[--req->cid_count];
+      break;
+    }
+  }
+  return 0;
+}
+
+static int h3c_q_update_key(ngtcp2_conn *qconn, uint8_t *rx_secret,
+                            uint8_t *tx_secret,
+                            ngtcp2_crypto_aead_ctx *rx_aead_ctx,
+                            uint8_t *rx_iv, ngtcp2_crypto_aead_ctx *tx_aead_ctx,
+                            uint8_t *tx_iv, const uint8_t *current_rx_secret,
+                            const uint8_t *current_tx_secret,
+                            size_t secretlen, void *user_data) {
+  uint8_t rx_key[64];
+  uint8_t tx_key[64];
+  (void)user_data;
+  if (ngtcp2_crypto_update_key(qconn, rx_secret, tx_secret, rx_aead_ctx,
+                               rx_key, rx_iv, tx_aead_ctx, tx_key, tx_iv,
+                               current_rx_secret, current_tx_secret,
+                               secretlen) != 0)
+    return NGTCP2_ERR_CALLBACK_FAILURE;
+  return 0;
+}
+
+static int h3c_setup_httpconn(h3c_req *req);
+
+static int h3c_q_recv_rx_key(ngtcp2_conn *qconn, ngtcp2_encryption_level level,
+                             void *user_data) {
+  h3c_req *req = (h3c_req *)user_data;
+  (void)qconn;
+  if (level != NGTCP2_ENCRYPTION_LEVEL_1RTT) return 0;
+  if (req == NULL) return NGTCP2_ERR_CALLBACK_FAILURE;
+  if (req->httpconn == NULL && !h3c_setup_httpconn(req))
+    return NGTCP2_ERR_CALLBACK_FAILURE;
+  return 0;
+}
+
+static const ngtcp2_callbacks h3c_qcallbacks = {
+    .client_initial = ngtcp2_crypto_client_initial_cb,
+    .recv_crypto_data = ngtcp2_crypto_recv_crypto_data_cb,
+    .handshake_completed = h3c_q_handshake_completed,
+    .recv_version_negotiation = h3c_q_recv_version_negotiation,
+    .encrypt = ngtcp2_crypto_encrypt_cb,
+    .decrypt = ngtcp2_crypto_decrypt_cb,
+    .hp_mask = ngtcp2_crypto_hp_mask_cb,
+    .recv_stream_data = h3c_q_recv_stream_data,
+    .acked_stream_data_offset = h3c_q_acked_stream_data,
+    .recv_retry = ngtcp2_crypto_recv_retry_cb,
+    .rand = h3c_q_rand,
+    .remove_connection_id = h3c_q_remove_cid,
+    .update_key = h3c_q_update_key,
+    .stream_reset = h3c_q_stream_reset,
+    .extend_max_remote_streams_bidi = h3c_q_extend_max_streams,
+    .extend_max_stream_data = h3c_q_extend_max_stream_data,
+    .handshake_confirmed = h3c_q_handshake_confirmed,
+    .delete_crypto_aead_ctx = ngtcp2_crypto_delete_crypto_aead_ctx_cb,
+    .delete_crypto_cipher_ctx = ngtcp2_crypto_delete_crypto_cipher_ctx_cb,
+    .stream_stop_sending = h3c_q_stream_stop_sending,
+    .version_negotiation = ngtcp2_crypto_version_negotiation_cb,
+    .recv_rx_key = h3c_q_recv_rx_key,
+    .get_new_connection_id2 = h3c_q_new_cid,
+    .get_path_challenge_data2 = ngtcp2_crypto_get_path_challenge_data2_cb,
+    .stream_close2 = h3c_q_stream_close,
+};
+
+/* --------------------------- request setup ------------------------------- */
+
+static int h3c_setup_httpconn(h3c_req *req) {
+  nghttp3_settings settings;
+  int64_t ctrl = -1;
+  int64_t qpack_enc = -1;
+  int64_t qpack_dec = -1;
+  uint64_t field_limit = (uint64_t)req->max_header + 64 * 1024;
+  if (req->httpconn != NULL) return 1;
+  if (ngtcp2_conn_get_streams_uni_left2(req->qconn) < 3) {
+    h3c_fail(req, TINTA_H3_LIMIT);
+    return 0;
+  }
+  nghttp3_settings_default(&settings);
+  settings.max_field_section_size = field_limit;
+  settings.qpack_max_dtable_capacity = 4096;
+  settings.qpack_encoder_max_dtable_capacity = 4096;
+  settings.qpack_blocked_streams = 16;
+  if (nghttp3_conn_client_new(&req->httpconn, &h3c_callbacks, &settings,
+                              nghttp3_mem_default(), req) != 0) {
+    h3c_fail(req, TINTA_H3_PROTOCOL);
+    return 0;
+  }
+  if (ngtcp2_conn_open_uni_stream(req->qconn, &ctrl, NULL) != 0 ||
+      nghttp3_conn_bind_control_stream(req->httpconn, ctrl) != 0 ||
+      ngtcp2_conn_open_uni_stream(req->qconn, &qpack_enc, NULL) != 0 ||
+      ngtcp2_conn_open_uni_stream(req->qconn, &qpack_dec, NULL) != 0 ||
+      nghttp3_conn_bind_qpack_streams(req->httpconn, qpack_enc, qpack_dec) !=
+          0) {
+    h3c_fail(req, TINTA_H3_PROTOCOL);
+    return 0;
+  }
+  return 1;
+}
+
+static int h3c_build_request_headers(h3c_req *req, nghttp3_nv **out_nva,
+                                     size_t *out_nvlen) {
+  size_t capacity = 8;
+  size_t nvlen = 0;
+  size_t index = 0;
+  int has_length = 0;
+  int64_t declared = 0;
+  char *line = req->header_copy;
+  nghttp3_nv *nva = NULL;
+  for (index = 0; index < req->header_len; index++) {
+    if (req->header_copy[index] == '\n') capacity++;
+  }
+  nva = (nghttp3_nv *)calloc(capacity, sizeof(*nva));
+  if (nva == NULL) return 0;
+
+  nva[nvlen++] = (nghttp3_nv){(uint8_t *)":method", (uint8_t *)req->method,
+                              7, strlen(req->method), NGHTTP3_NV_FLAG_NONE};
+  nva[nvlen++] = (nghttp3_nv){(uint8_t *)":scheme", (uint8_t *)"https", 7, 5,
+                              NGHTTP3_NV_FLAG_NONE};
+  nva[nvlen++] =
+      (nghttp3_nv){(uint8_t *)":authority", (uint8_t *)req->authority, 10,
+                   strlen(req->authority), NGHTTP3_NV_FLAG_NONE};
+  nva[nvlen++] = (nghttp3_nv){(uint8_t *)":path", (uint8_t *)req->path, 5,
+                              strlen(req->path), NGHTTP3_NV_FLAG_NONE};
+
+  while (line < req->header_copy + req->header_len) {
+    char *end = line;
+    char *colon = NULL;
+    char *value = NULL;
+    char *value_end = NULL;
+    size_t name_len = 0;
+    size_t value_len = 0;
+    while (end < req->header_copy + req->header_len && *end != '\n') end++;
+    if (end > line && end[-1] == '\r') end[-1] = '\0';
+    else if (end < req->header_copy + req->header_len) *end = '\0';
+    if (*line == '\0') {
+      line = end < req->header_copy + req->header_len ? end + 1 : end;
+      continue;
+    }
+    colon = strchr(line, ':');
+    if (colon == NULL || colon == line) {
+      free(nva);
+      return -1;
+    }
+    *colon = '\0';
+    name_len = (size_t)(colon - line);
+    for (index = 0; index < name_len; index++) {
+      if (line[index] >= 'A' && line[index] <= 'Z')
+        line[index] = (char)(line[index] - 'A' + 'a');
+    }
+    if (!h3c_header_name_valid(line, name_len)) {
+      free(nva);
+      return -1;
+    }
+    value = colon + 1;
+    while (*value == ' ' || *value == '\t') value++;
+    value_end = value + strlen(value);
+    while (value_end > value &&
+           (value_end[-1] == ' ' || value_end[-1] == '\t'))
+      value_end--;
+    value_len = (size_t)(value_end - value);
+    if (!h3c_header_value_valid(value, value_len)) {
+      free(nva);
+      return -1;
+    }
+    if (strcmp(line, "host") == 0 || h3_header_forbidden(line, name_len)) {
+      line = end < req->header_copy + req->header_len ? end + 1 : end;
+      continue;
+    }
+    if (strcmp(line, "transfer-encoding") == 0 || strcmp(line, "expect") == 0) {
+      free(nva);
+      return -1;
+    }
+    if (strcmp(line, "te") == 0) {
+      if (!(value_len == 8 && memcmp(value, "trailers", 8) == 0)) {
+        free(nva);
+        return -1;
+      }
+    }
+    if (strcmp(line, "content-length") == 0) {
+      if (has_length ||
+          !h3c_parse_content_length(value, value_len, &declared)) {
+        free(nva);
+        return -1;
+      }
+      has_length = 1;
+      if (declared != (int64_t)req->req_body_len) {
+        free(nva);
+        return -1;
+      }
+      nva[nvlen++] = (nghttp3_nv){(uint8_t *)line, (uint8_t *)value, name_len,
+                                  value_len, NGHTTP3_NV_FLAG_NONE};
+      line = end < req->header_copy + req->header_len ? end + 1 : end;
+      continue;
+    }
+    nva[nvlen++] = (nghttp3_nv){(uint8_t *)line, (uint8_t *)value, name_len,
+                                value_len, NGHTTP3_NV_FLAG_NONE};
+    line = end < req->header_copy + req->header_len ? end + 1 : end;
+  }
+
+  if (!has_length && (req->req_body_len > 0 || h3c_method_has_body(req->method))) {
+    snprintf(req->content_length_text, sizeof(req->content_length_text), "%zu",
+             req->req_body_len);
+    nva[nvlen++] =
+        (nghttp3_nv){(uint8_t *)"content-length",
+                     (uint8_t *)req->content_length_text, 14,
+                     strlen(req->content_length_text), NGHTTP3_NV_FLAG_NONE};
+  }
+  *out_nva = nva;
+  *out_nvlen = nvlen;
+  return 1;
+}
+
+static nghttp3_ssize h3c_read_body(nghttp3_conn *httpconn, int64_t stream_id,
+                                   nghttp3_vec *vec, size_t veccnt,
+                                   uint32_t *pflags, void *user_data,
+                                   void *stream_user_data) {
+  h3c_req *req = (h3c_req *)stream_user_data;
+  (void)httpconn;
+  (void)stream_id;
+  (void)veccnt;
+  (void)user_data;
+  if (req == NULL || req->req_body_len == 0) {
+    *pflags |= NGHTTP3_DATA_FLAG_EOF;
+    return 0;
+  }
+  vec[0].base = (uint8_t *)req->req_body;
+  vec[0].len = req->req_body_len;
+  *pflags |= NGHTTP3_DATA_FLAG_EOF;
+  return 1;
+}
+
+static int h3c_start_request(h3c_req *req) {
+  nghttp3_nv *nva = NULL;
+  size_t nvlen = 0;
+  nghttp3_data_reader reader;
+  nghttp3_data_reader *dr = NULL;
+  int built = 0;
+  if (req->request_started || req->failed) return req->request_started;
+  if (!h3c_setup_httpconn(req)) return 0;
+  if (ngtcp2_conn_open_bidi_stream(req->qconn, &req->stream_id, req) != 0) {
+    h3c_fail(req, TINTA_H3_LIMIT);
+    return 0;
+  }
+  built = h3c_build_request_headers(req, &nva, &nvlen);
+  if (built != 1) {
+    free(nva);
+    h3c_fail(req, built < 0 ? TINTA_H3_INVALID_REQUEST : TINTA_H3_IO_FAILURE);
+    return 0;
+  }
+  if (req->req_body_len > 0) {
+    memset(&reader, 0, sizeof(reader));
+    reader.read_data = h3c_read_body;
+    dr = &reader;
+  }
+  {
+    int rv = nghttp3_conn_submit_request(req->httpconn, req->stream_id, nva,
+                                         nvlen, dr, req);
+    free(nva);
+    if (rv != 0) {
+      h3_log_h("client submit_request", rv);
+      h3c_fail(req, TINTA_H3_PROTOCOL);
+      return 0;
+    }
+  }
+  req->request_started = 1;
+  return 1;
+}
+
+/* ----------------------------- transport --------------------------------- */
+
+static int h3c_send_packet(h3c_req *req, const unsigned char *data, size_t len) {
+  for (;;) {
+    ssize_t written = send(req->fd, data, len, 0);
+    if (written == (ssize_t)len) return 1;
+    if (written < 0 && errno == EINTR) continue;
+    if (written < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+      struct pollfd pfd;
+      pfd.fd = req->fd;
+      pfd.events = POLLOUT;
+      pfd.revents = 0;
+      if (poll(&pfd, 1, 100) <= 0) return 0;
+      continue;
+    }
+    return 0;
+  }
+}
+
+static int h3c_flush(h3c_req *req) {
+  unsigned char buffer[H3_MAX_UDP];
+  int iteration = 0;
+  for (iteration = 0; iteration < 256; iteration++) {
+    int64_t stream_id = -1;
+    int fin = 0;
+    nghttp3_vec vec[16];
+    nghttp3_ssize vec_count = 0;
+    ngtcp2_ssize data_len = 0;
+    ngtcp2_ssize written = 0;
+    ngtcp2_path_storage path;
+    ngtcp2_pkt_info packet_info;
+    uint32_t flags = NGTCP2_WRITE_STREAM_FLAG_MORE;
+    ngtcp2_path_storage_zero(&path);
+    memset(&packet_info, 0, sizeof(packet_info));
+    if (req->httpconn != NULL && ngtcp2_conn_get_max_data_left2(req->qconn)) {
+      vec_count = nghttp3_conn_writev_stream(req->httpconn, &stream_id, &fin,
+                                             vec, 16);
+      if (vec_count < 0) {
+        h3_log_h("client writev_stream", (int)vec_count);
+        h3c_fail(req, TINTA_H3_PROTOCOL);
+        return 0;
+      }
+    }
+    if (fin) flags |= NGTCP2_WRITE_STREAM_FLAG_FIN;
+    written = ngtcp2_conn_writev_stream(
+        req->qconn, &path.path, &packet_info, buffer, sizeof(buffer), &data_len,
+        flags, stream_id, (const ngtcp2_vec *)vec, (size_t)vec_count,
+        h3_now_ns());
+    if (written < 0) {
+      if (written == NGTCP2_ERR_STREAM_DATA_BLOCKED) {
+        nghttp3_conn_block_stream(req->httpconn, stream_id);
+        continue;
+      }
+      if (written == NGTCP2_ERR_STREAM_SHUT_WR) {
+        nghttp3_conn_shutdown_stream_write(req->httpconn, stream_id);
+        continue;
+      }
+      if (written == NGTCP2_ERR_WRITE_MORE) {
+        if (data_len >= 0 && req->httpconn != NULL)
+          nghttp3_conn_add_write_offset(req->httpconn, stream_id,
+                                        (size_t)data_len);
+        continue;
+      }
+      h3_log_q("client writev_stream", (int)written);
+      h3c_fail(req,
+               req->handshake_done ? TINTA_H3_PROTOCOL
+                                   : TINTA_H3_TLS_HANDSHAKE_FAILED);
+      return 0;
+    }
+    if (data_len >= 0 && req->httpconn != NULL) {
+      int rv = nghttp3_conn_add_write_offset(req->httpconn, stream_id,
+                                             (size_t)data_len);
+      if (rv != 0) {
+        h3_log_h("client add_write_offset", rv);
+        h3c_fail(req, TINTA_H3_PROTOCOL);
+        return 0;
+      }
+    }
+    if (written == 0) break;
+    if (!h3c_send_packet(req, buffer, (size_t)written)) {
+      h3c_fail(req, TINTA_H3_IO_FAILURE);
+      return 0;
+    }
+  }
+  return 1;
+}
+
+static void h3c_map_tls_error(h3c_req *req) {
+  long verify = SSL_get_verify_result(req->ssl);
+  if (!req->alpn_ok && req->handshake_done) {
+    h3c_fail(req, TINTA_H3_ALPN_MISMATCH);
+    return;
+  }
+  if (verify != X509_V_OK) {
+    if (verify == X509_V_ERR_HOSTNAME_MISMATCH ||
+        verify == X509_V_ERR_IP_ADDRESS_MISMATCH)
+      h3c_fail(req, TINTA_H3_HOSTNAME_MISMATCH);
+    else
+      h3c_fail(req, TINTA_H3_TLS_CERTIFICATE);
+    return;
+  }
+  h3c_fail(req, TINTA_H3_TLS_HANDSHAKE_FAILED);
+}
+
+static int h3c_read_packet(h3c_req *req) {
+  unsigned char buffer[H3_MAX_UDP];
+  ssize_t received = recv(req->fd, buffer, sizeof(buffer), 0);
+  ngtcp2_path path;
+  ngtcp2_pkt_info packet_info;
+  int rv = 0;
+  if (received < 0) {
+    if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) return 1;
+    h3c_fail(req, TINTA_H3_IO_FAILURE);
+    return 0;
+  }
+  if (received == 0) return 1;
+  memset(&path, 0, sizeof(path));
+  path.local.addr = (struct sockaddr *)&req->local;
+  path.local.addrlen = req->local_len;
+  path.remote.addr = (struct sockaddr *)&req->remote;
+  path.remote.addrlen = req->remote_len;
+  memset(&packet_info, 0, sizeof(packet_info));
+  rv = ngtcp2_conn_read_pkt(req->qconn, &path, &packet_info, buffer,
+                            (size_t)received, h3_now_ns());
+  if (rv == 0) return 1;
+  if (req->failed) return 0;
+  if (req->response_body_too_large) {
+    h3c_fail(req, TINTA_H3_BODY_TOO_LARGE);
+    return 0;
+  }
+  if (req->response_header_too_large) {
+    h3c_fail(req, TINTA_H3_HEADER_TOO_LARGE);
+    return 0;
+  }
+  if (rv == NGTCP2_ERR_CRYPTO) {
+    h3c_map_tls_error(req);
+    return 0;
+  }
+  if (rv == NGTCP2_ERR_DRAINING || rv == NGTCP2_ERR_IDLE_CLOSE ||
+      rv == NGTCP2_ERR_HANDSHAKE_TIMEOUT) {
+    h3c_fail(req, TINTA_H3_TIMEOUT);
+    return 0;
+  }
+  if (rv == NGTCP2_ERR_VERSION_NEGOTIATION || req->version_negotiated) {
+    h3c_fail(req, TINTA_H3_PROTOCOL);
+    return 0;
+  }
+  if (req->stream_reset) {
+    h3c_fail(req, TINTA_H3_STREAM_RESET);
+    return 0;
+  }
+  if (req->goaway_received) {
+    h3c_fail(req, TINTA_H3_GOAWAY);
+    return 0;
+  }
+  h3_log_q("client read_pkt", rv);
+  h3c_fail(req, req->handshake_done ? TINTA_H3_PROTOCOL
+                                    : TINTA_H3_TLS_HANDSHAKE_FAILED);
+  return 0;
+}
+
+static int h3c_handle_expiry(h3c_req *req) {
+  int rv = ngtcp2_conn_handle_expiry(req->qconn, h3_now_ns());
+  if (rv == 0) return 1;
+  if (rv == NGTCP2_ERR_HANDSHAKE_TIMEOUT || rv == NGTCP2_ERR_IDLE_CLOSE) {
+    h3c_fail(req, TINTA_H3_TIMEOUT);
+    return 0;
+  }
+  h3_log_q("client handle_expiry", rv);
+  h3c_fail(req, TINTA_H3_PROTOCOL);
+  return 0;
+}
+
+static int h3c_run(h3c_req *req) {
+  req->deadline = h3_now_ns() + (uint64_t)req->timeout_ms * 1000000ull;
+  while (!req->complete && !req->failed) {
+    uint64_t now = 0;
+    uint64_t next = 0;
+    int wait = 0;
+    struct pollfd pfd;
+    if (!h3c_flush(req)) break;
+    now = h3_now_ns();
+    if (now >= req->deadline) {
+      h3c_fail(req, TINTA_H3_TIMEOUT);
+      break;
+    }
+    next = ngtcp2_conn_get_expiry2(req->qconn);
+    if (next == UINT64_MAX || next > req->deadline) next = req->deadline;
+    wait = next <= now ? 0 : (int)((next - now) / 1000000ull);
+    if (wait > H3C_PUMP_SLICE_MS) wait = H3C_PUMP_SLICE_MS;
+    pfd.fd = req->fd;
+    pfd.events = POLLIN;
+    pfd.revents = 0;
+    {
+      int ready = poll(&pfd, 1, wait);
+      if (ready < 0 && errno != EINTR) {
+        h3c_fail(req, TINTA_H3_IO_FAILURE);
+        break;
+      }
+      if (ready > 0 && (pfd.revents & (POLLIN | POLLERR | POLLHUP)) != 0) {
+        if (!h3c_read_packet(req)) break;
+      }
+    }
+    if (req->failed || req->complete) break;
+    if (!h3c_handle_expiry(req)) break;
+    if (!req->request_started && req->handshake_confirmed &&
+        !h3c_start_request(req))
+      break;
+  }
+  return !req->failed;
+}
+
+/* ------------------------------ lifecycle -------------------------------- */
+
+static void h3c_req_free(h3c_req *req) {
+  if (req == NULL) return;
+  if (req->ssl != NULL) {
+    SSL_set_app_data(req->ssl, NULL);
+    SSL_free(req->ssl);
+  }
+  if (req->ossl_ctx != NULL) ngtcp2_crypto_ossl_ctx_del(req->ossl_ctx);
+  if (req->qconn != NULL) ngtcp2_conn_del(req->qconn);
+  if (req->httpconn != NULL) nghttp3_conn_del(req->httpconn);
+  if (req->ssl_ctx != NULL) SSL_CTX_free(req->ssl_ctx);
+  if (req->fd >= 0) close(req->fd);
+  free(req->host);
+  free(req->authority);
+  free(req->method);
+  free(req->path);
+  free(req->header_copy);
+  free(req->resp_headers);
+  free(req->resp_body);
+  free(req->resp_trailers);
+  free(req);
+}
+
+static int h3c_connect_udp(h3c_req *req, const char *host, int port) {
+  struct addrinfo hints;
+  struct addrinfo *result = NULL;
+  struct addrinfo *candidate = NULL;
+  char service[16];
+  int fd = -1;
+  memset(&hints, 0, sizeof(hints));
+  hints.ai_family = AF_UNSPEC;
+  hints.ai_socktype = SOCK_DGRAM;
+  hints.ai_protocol = IPPROTO_UDP;
+  hints.ai_flags = AI_NUMERICSERV;
+  snprintf(service, sizeof(service), "%d", port);
+  if (getaddrinfo(host, service, &hints, &result) != 0) {
+    h3c_fail(req, TINTA_H3_DNS_FAILURE);
+    return 0;
+  }
+  /* Prefiere IPv4 cuando el nombre resuelve a ambas familias: el listener
+     local de pruebas y la mayoría de servidores HTTP/3 de este corte son
+     IPv4. Un literal o un nombre solo-IPv6 sigue usando IPv6. */
+  for (candidate = result; candidate != NULL; candidate = candidate->ai_next) {
+    if (candidate->ai_family == AF_INET) break;
+  }
+  if (candidate == NULL) {
+    for (candidate = result; candidate != NULL; candidate = candidate->ai_next) {
+      if (candidate->ai_family == AF_INET6) break;
+    }
+  }
+  if (candidate != NULL) {
+    fd = socket(candidate->ai_family, candidate->ai_socktype,
+                candidate->ai_protocol);
+    if (fd >= 0) {
+      if (connect(fd, candidate->ai_addr, candidate->ai_addrlen) == 0) {
+        memset(&req->remote, 0, sizeof(req->remote));
+        memcpy(&req->remote, candidate->ai_addr, candidate->ai_addrlen);
+        req->remote_len = (socklen_t)candidate->ai_addrlen;
+      } else {
+        close(fd);
+        fd = -1;
+      }
+    }
+  }
+  freeaddrinfo(result);
+  if (fd < 0) {
+    h3c_fail(req, TINTA_H3_CONNECT_FAILED);
+    return 0;
+  }
+  {
+    int flags = fcntl(fd, F_GETFL, 0);
+    if (flags >= 0) (void)fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+    (void)setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &(int){4 * 1024 * 1024},
+                     sizeof(int));
+    (void)setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &(int){4 * 1024 * 1024},
+                     sizeof(int));
+  }
+  req->local_len = sizeof(req->local);
+  if (getsockname(fd, (struct sockaddr *)&req->local, &req->local_len) != 0) {
+    close(fd);
+    h3c_fail(req, TINTA_H3_CONNECT_FAILED);
+    return 0;
+  }
+  req->fd = fd;
+  return 1;
+}
+
+static int h3c_setup_tls(h3c_req *req, const char *ca_file, size_t ca_len) {
+  int kind = TINTA_H3_OK;
+  req->ssl_ctx = h3c_make_ssl_ctx(ca_file, ca_len, &kind);
+  if (req->ssl_ctx == NULL) {
+    h3c_fail(req, kind);
+    return 0;
+  }
+  req->ssl = SSL_new(req->ssl_ctx);
+  if (req->ssl == NULL) {
+    h3c_fail(req, TINTA_H3_TLS_HANDSHAKE_FAILED);
+    return 0;
+  }
+  if (ngtcp2_crypto_ossl_ctx_new(&req->ossl_ctx, req->ssl) != 0) {
+    h3c_fail(req, TINTA_H3_TLS_HANDSHAKE_FAILED);
+    return 0;
+  }
+  if (ngtcp2_crypto_ossl_configure_client_session(req->ssl) != 0) {
+    h3c_fail(req, TINTA_H3_TLS_HANDSHAKE_FAILED);
+    return 0;
+  }
+  SSL_set_app_data(req->ssl, &req->conn_ref);
+  if (!h3c_verify_host(req->ssl, req->host)) {
+    h3c_fail(req, TINTA_H3_INVALID_ARGUMENT);
+    return 0;
+  }
+  if (inet_pton(AF_INET, req->host, (unsigned char[16]){0}) != 1 &&
+      inet_pton(AF_INET6, req->host, (unsigned char[16]){0}) != 1) {
+    if (SSL_set_tlsext_host_name(req->ssl, req->host) != 1) {
+      h3c_fail(req, TINTA_H3_TLS_HANDSHAKE_FAILED);
+      return 0;
+    }
+  }
+  SSL_set_connect_state(req->ssl);
+  return 1;
+}
+
+static int h3c_setup_quic(h3c_req *req) {
+  ngtcp2_settings settings;
+  ngtcp2_transport_params params;
+  ngtcp2_path path;
+  ngtcp2_cid dcid;
+  ngtcp2_cid scid;
+  uint8_t dcid_buf[18];
+  uint8_t scid_buf[18];
+  uint64_t window = (uint64_t)req->max_body + 1024 * 1024;
+  if (RAND_bytes(dcid_buf, sizeof(dcid_buf)) != 1 ||
+      RAND_bytes(scid_buf, sizeof(scid_buf)) != 1 ||
+      RAND_bytes(req->static_secret, sizeof(req->static_secret)) != 1) {
+    h3c_fail(req, TINTA_H3_IO_FAILURE);
+    return 0;
+  }
+  ngtcp2_cid_init(&dcid, dcid_buf, sizeof(dcid_buf));
+  ngtcp2_cid_init(&scid, scid_buf, sizeof(scid_buf));
+  req->cids[0].cid = scid;
+  req->cid_count = 1;
+  req->conn_ref.get_conn = h3c_get_conn;
+  req->conn_ref.user_data = req;
+  ngtcp2_settings_default(&settings);
+  settings.initial_ts = h3_now_ns();
+  settings.handshake_timeout =
+      (ngtcp2_duration)req->handshake_timeout_ms * 1000000ull;
+  settings.max_window = window;
+  settings.max_stream_window = (uint64_t)req->max_body + 256 * 1024;
+  ngtcp2_transport_params_default(&params);
+  params.initial_max_stream_data_bidi_local = 256 * 1024;
+  params.initial_max_stream_data_bidi_remote = (uint64_t)req->max_body + 256 * 1024;
+  params.initial_max_stream_data_uni = 256 * 1024;
+  params.initial_max_data = window;
+  params.initial_max_streams_bidi = (uint64_t)req->max_streams;
+  params.initial_max_streams_uni = 8;
+  params.max_idle_timeout = (uint64_t)req->idle_timeout_ms;
+  params.active_connection_id_limit = 4;
+  params.disable_active_migration = 1;
+  params.grease_quic_bit = 1;
+  memset(&path, 0, sizeof(path));
+  path.local.addr = (struct sockaddr *)&req->local;
+  path.local.addrlen = req->local_len;
+  path.remote.addr = (struct sockaddr *)&req->remote;
+  path.remote.addrlen = req->remote_len;
+  if (ngtcp2_conn_client_new(&req->qconn, &dcid, &scid, &path,
+                             NGTCP2_PROTO_VER_V1, &h3c_qcallbacks, &settings,
+                             &params, NULL, req) != 0) {
+    h3c_fail(req, TINTA_H3_PROTOCOL);
+    return 0;
+  }
+  ngtcp2_conn_set_tls_native_handle(req->qconn, req->ossl_ctx);
+  return 1;
+}
+
+static void h3c_send_close(h3c_req *req) {
+  unsigned char buffer[H3_MAX_UDP];
+  ngtcp2_path_storage path;
+  ngtcp2_pkt_info packet_info;
+  ngtcp2_ccerr ccerr;
+  ngtcp2_ssize written = 0;
+  if (req == NULL || req->qconn == NULL) return;
+  if (ngtcp2_conn_in_closing_period2(req->qconn) ||
+      ngtcp2_conn_in_draining_period2(req->qconn))
+    return;
+  ngtcp2_path_storage_zero(&path);
+  memset(&packet_info, 0, sizeof(packet_info));
+  ngtcp2_ccerr_default(&ccerr);
+  if (req->failed && req->error_kind != TINTA_H3_TIMEOUT)
+    ngtcp2_ccerr_set_application_error(&ccerr, NGHTTP3_H3_INTERNAL_ERROR,
+                                       NULL, 0);
+  else
+    ngtcp2_ccerr_set_application_error(&ccerr, NGHTTP3_H3_NO_ERROR, NULL, 0);
+  written = ngtcp2_conn_write_connection_close(
+      req->qconn, &path.path, &packet_info, buffer, sizeof(buffer), &ccerr,
+      h3_now_ns());
+  if (written > 0) (void)h3c_send_packet(req, buffer, (size_t)written);
+}
+
+/* ------------------------------ registry --------------------------------- */
+
+static int h3c_result_register(h3c_result *source, int64_t *handle) {
+  size_t index = 0;
+  h3c_result *slot = NULL;
+  pthread_mutex_lock(&h3c_registry_lock);
+  for (index = 0; index < h3c_registry_count; index++) {
+    if (!h3c_registry[index].used) {
+      slot = &h3c_registry[index];
+      break;
+    }
+  }
+  if (slot == NULL) {
+    if (h3c_registry_count == h3c_registry_capacity) {
+      size_t next = h3c_registry_capacity == 0 ? 8 : h3c_registry_capacity * 2;
+      h3c_result *grown =
+          (h3c_result *)realloc(h3c_registry, next * sizeof(*grown));
+      if (grown == NULL) {
+        pthread_mutex_unlock(&h3c_registry_lock);
+        return 0;
+      }
+      h3c_registry = grown;
+      h3c_registry_capacity = next;
+    }
+    index = h3c_registry_count++;
+    slot = &h3c_registry[index];
+    memset(slot, 0, sizeof(*slot));
+  }
+  *slot = *source;
+  slot->used = 1;
+  slot->generation = h3c_registry_generation++;
+  if (slot->generation == 0) slot->generation = h3c_registry_generation++;
+  *handle = (int64_t)(((uint64_t)slot->generation << 32) | (uint64_t)(index + 1));
+  pthread_mutex_unlock(&h3c_registry_lock);
+  return 1;
+}
+
+static h3c_result *h3c_result_acquire(int64_t handle, size_t *out_index) {
+  uint64_t bits = (uint64_t)handle;
+  uint32_t generation = (uint32_t)(bits >> 32);
+  size_t index = (size_t)(bits & 0xffffffffu);
+  h3c_result *result = NULL;
+  if (handle <= 0 || generation == 0 || index == 0) return NULL;
+  index -= 1;
+  pthread_mutex_lock(&h3c_registry_lock);
+  if (index < h3c_registry_count && h3c_registry[index].used &&
+      h3c_registry[index].generation == generation) {
+    result = &h3c_registry[index];
+    if (out_index != NULL) *out_index = index;
+  }
+  pthread_mutex_unlock(&h3c_registry_lock);
+  return result;
+}
+
+static void h3c_result_release(size_t index) {
+  pthread_mutex_lock(&h3c_registry_lock);
+  if (index < h3c_registry_count && h3c_registry[index].used) {
+    h3c_registry[index].used = 0;
+    free(h3c_registry[index].headers);
+    free(h3c_registry[index].body);
+    free(h3c_registry[index].trailers);
+    memset(&h3c_registry[index], 0, sizeof(h3c_registry[index]));
+  }
+  pthread_mutex_unlock(&h3c_registry_lock);
+}
+
+/* ------------------------------ public API ------------------------------- */
+
+static int h3c_result_fill(h3c_req *req, h3c_result *result) {
+  memset(result, 0, sizeof(*result));
+  if (req->resp_headers_len > 0) {
+    result->headers = h3c_duplicate(req->resp_headers, req->resp_headers_len);
+    if (result->headers == NULL) return 0;
+  }
+  if (req->resp_body_len > 0) {
+    result->body = (unsigned char *)malloc(req->resp_body_len);
+    if (result->body == NULL) return 0;
+    memcpy(result->body, req->resp_body, req->resp_body_len);
+  }
+  if (req->resp_trailers_len > 0) {
+    result->trailers =
+        h3c_duplicate(req->resp_trailers, req->resp_trailers_len);
+    if (result->trailers == NULL) return 0;
+  }
+  result->headers_len = req->resp_headers_len;
+  result->body_len = req->resp_body_len;
+  result->trailers_len = req->resp_trailers_len;
+  result->status = req->status;
+  return 1;
+}
+
+static void h3c_result_cleanup(h3c_result *result) {
+  free(result->headers);
+  free(result->body);
+  free(result->trailers);
+  memset(result, 0, sizeof(*result));
+}
+
+tinta_h3_client_result tinta_h3_client_request(
+    const char *host, size_t host_len, int port, const char *method,
+    size_t method_len, const char *path, size_t path_len, const char *headers,
+    size_t headers_len, const char *body, size_t body_len, const char *ca_file,
+    size_t ca_file_len, int timeout_ms, size_t max_header, size_t max_body,
+    int max_streams, int idle_timeout_ms, int handshake_timeout_ms) {
+  tinta_h3_client_result result;
+  h3c_req *req = NULL;
+  h3c_result snapshot;
+  int response_ok = 0;
+  memset(&result, 0, sizeof(result));
+  memset(&snapshot, 0, sizeof(snapshot));
+  if (!h3c_crypto_init()) {
+    result.kind = TINTA_H3_UNSUPPORTED;
+    return result;
+  }
+  if (host == NULL || host_len == 0 || host_len > H3_MAX_HOST || port <= 0 ||
+      port > 65535 || method == NULL || method_len == 0 || method_len > 32 ||
+      path == NULL || path_len == 0 || path_len > 64 * 1024 ||
+      (path[0] != '/' && !(path_len == 1 && path[0] == '*')) ||
+      headers_len > max_header || body_len > max_body ||
+      ca_file_len > 64 * 1024 || timeout_ms <= 0 ||
+      timeout_ms > H3_MAX_TIMEOUT || max_header == 0 ||
+      max_header > (size_t)16 * 1024 * 1024 || max_body == 0 ||
+      max_body > H3C_MAX_RESPONSE_BYTES || max_streams <= 0 ||
+      max_streams > 1000 || idle_timeout_ms <= 0 ||
+      idle_timeout_ms > H3_MAX_TIMEOUT || handshake_timeout_ms <= 0 ||
+      handshake_timeout_ms > H3_MAX_TIMEOUT ||
+      memchr(host, '\0', host_len) != NULL ||
+      memchr(method, '\0', method_len) != NULL ||
+      memchr(path, '\0', path_len) != NULL ||
+      (headers != NULL && memchr(headers, '\0', headers_len) != NULL) ||
+      (headers == NULL && headers_len > 0) ||
+      (body == NULL && body_len > 0) ||
+      (ca_file == NULL && ca_file_len > 0) ||
+      (ca_file != NULL && memchr(ca_file, '\0', ca_file_len) != NULL)) {
+    result.kind = TINTA_H3_INVALID_ARGUMENT;
+    return result;
+  }
+  req = (h3c_req *)calloc(1, sizeof(*req));
+  if (req == NULL) {
+    result.kind = TINTA_H3_IO_FAILURE;
+    return result;
+  }
+  req->fd = -1;
+  req->max_header = max_header;
+  req->max_body = max_body;
+  req->max_streams = max_streams;
+  req->idle_timeout_ms = idle_timeout_ms;
+  req->timeout_ms = timeout_ms;
+  req->handshake_timeout_ms = handshake_timeout_ms;
+  req->req_body = body;
+  req->req_body_len = body_len;
+  req->content_length = -1;
+  req->host = h3c_duplicate(host, host_len);
+  req->method = h3c_duplicate(method, method_len);
+  req->path = h3c_duplicate(path, path_len);
+  req->authority = req->host != NULL ? h3c_authority_of(req->host, port) : NULL;
+  req->header_copy =
+      headers_len > 0 ? h3c_duplicate(headers, headers_len) : h3c_duplicate("", 0);
+  if (req->host == NULL || req->method == NULL || req->path == NULL ||
+      req->authority == NULL || req->header_copy == NULL) {
+    h3c_fail(req, TINTA_H3_IO_FAILURE);
+    goto finish;
+  }
+  req->header_len = headers_len;
+  if (!h3c_connect_udp(req, req->host, port)) goto finish;
+  if (!h3c_setup_tls(req, ca_file, ca_file_len)) goto finish;
+  if (!h3c_setup_quic(req)) goto finish;
+  if (!h3c_run(req)) goto finish;
+  if (!req->complete) {
+    h3c_fail(req, TINTA_H3_PROTOCOL);
+    goto finish;
+  }
+  if (req->response_body_too_large) {
+    h3c_fail(req, TINTA_H3_BODY_TOO_LARGE);
+    goto finish;
+  }
+  if (req->response_header_too_large) {
+    h3c_fail(req, TINTA_H3_HEADER_TOO_LARGE);
+    goto finish;
+  }
+  if (req->response_invalid || !req->status_final || !req->has_status ||
+      req->status < 200 || req->status > 599) {
+    h3c_fail(req, TINTA_H3_PROTOCOL);
+    goto finish;
+  }
+  if (req->has_content_length && req->status != 204 && req->status != 304 &&
+      strcmp(req->method, "HEAD") != 0 &&
+      req->content_length != (int64_t)req->resp_body_len) {
+    h3c_fail(req, TINTA_H3_PROTOCOL);
+    goto finish;
+  }
+  if ((req->status == 204 || req->status == 304 ||
+       strcmp(req->method, "HEAD") == 0) &&
+      req->resp_body_len > 0) {
+    h3c_fail(req, TINTA_H3_PROTOCOL);
+    goto finish;
+  }
+  response_ok = 1;
+finish:
+  h3c_send_close(req);
+  if (response_ok) {
+    if (!h3c_result_fill(req, &snapshot)) {
+      h3c_result_cleanup(&snapshot);
+      response_ok = 0;
+      h3c_fail(req, TINTA_H3_IO_FAILURE);
+    }
+  }
+  if (response_ok) {
+    if (h3c_result_register(&snapshot, &result.handle)) {
+      result.ok = 1;
+      result.kind = TINTA_H3_OK;
+      result.status = snapshot.status;
+      h3_hex_size(snapshot.headers_len, &result.headers_needed);
+      h3_hex_size(snapshot.body_len, &result.body_needed);
+      h3_hex_size(snapshot.trailers_len, &result.trailers_needed);
+      snapshot.headers = NULL;
+      snapshot.body = NULL;
+      snapshot.trailers = NULL;
+    } else {
+      result.kind = TINTA_H3_IO_FAILURE;
+    }
+    h3c_result_cleanup(&snapshot);
+  } else {
+    result.ok = 0;
+    result.kind = req->error_kind != 0 ? req->error_kind : TINTA_H3_PROTOCOL;
+  }
+  h3c_req_free(req);
+  return result;
+}
+
+tinta_h3_status tinta_h3_client_field(int64_t handle, int field, char *out,
+                                      size_t cap) {
+  h3c_result *result = h3c_result_acquire(handle, NULL);
+  tinta_h3_status status;
+  const unsigned char *data = NULL;
+  size_t len = 0;
+  if (result == NULL) return h3_error(TINTA_H3_CLOSED);
+  switch (field) {
+  case TINTA_H3_CLIENT_FIELD_HEADERS:
+    data = (const unsigned char *)result->headers;
+    len = result->headers_len;
+    break;
+  case TINTA_H3_CLIENT_FIELD_BODY:
+    data = result->body;
+    len = result->body_len;
+    break;
+  case TINTA_H3_CLIENT_FIELD_TRAILERS:
+    data = (const unsigned char *)result->trailers;
+    len = result->trailers_len;
+    break;
+  default:
+    return h3_error(TINTA_H3_INVALID_ARGUMENT);
+  }
+  if (!h3_hex_write(data, len, out, cap))
+    return h3_error(TINTA_H3_INVALID_ARGUMENT);
+  status.ok = 1;
+  status.kind = TINTA_H3_OK;
+  return status;
+}
+
+tinta_h3_status tinta_h3_client_release(int64_t handle) {
+  size_t index = 0;
+  h3c_result *result = h3c_result_acquire(handle, &index);
+  if (result == NULL) return h3_error(TINTA_H3_CLOSED);
+  h3c_result_release(index);
+  return h3_ok();
+}
+
+
 #else /* OPENSSL_VERSION_NUMBER < 0x30500000L */
 
 int tinta_h3_available(void) { return 0; }
@@ -1980,6 +3717,58 @@ tinta_h3_status tinta_h3_server_goaway(int64_t handle, int timeout_ms) {
 }
 
 tinta_h3_status tinta_h3_server_close(int64_t handle) {
+  tinta_h3_status status;
+  (void)handle;
+  status.ok = 0;
+  status.kind = TINTA_H3_UNSUPPORTED;
+  return status;
+}
+
+tinta_h3_client_result tinta_h3_client_request(
+    const char *host, size_t host_len, int port, const char *method,
+    size_t method_len, const char *path, size_t path_len, const char *headers,
+    size_t headers_len, const char *body, size_t body_len, const char *ca_file,
+    size_t ca_file_len, int timeout_ms, size_t max_header, size_t max_body,
+    int max_streams, int idle_timeout_ms, int handshake_timeout_ms) {
+  tinta_h3_client_result result;
+  (void)host;
+  (void)host_len;
+  (void)port;
+  (void)method;
+  (void)method_len;
+  (void)path;
+  (void)path_len;
+  (void)headers;
+  (void)headers_len;
+  (void)body;
+  (void)body_len;
+  (void)ca_file;
+  (void)ca_file_len;
+  (void)timeout_ms;
+  (void)max_header;
+  (void)max_body;
+  (void)max_streams;
+  (void)idle_timeout_ms;
+  (void)handshake_timeout_ms;
+  memset(&result, 0, sizeof(result));
+  result.ok = 0;
+  result.kind = TINTA_H3_UNSUPPORTED;
+  return result;
+}
+
+tinta_h3_status tinta_h3_client_field(int64_t handle, int field, char *out,
+                                      size_t cap) {
+  tinta_h3_status status;
+  (void)handle;
+  (void)field;
+  (void)out;
+  (void)cap;
+  status.ok = 0;
+  status.kind = TINTA_H3_UNSUPPORTED;
+  return status;
+}
+
+tinta_h3_status tinta_h3_client_release(int64_t handle) {
   tinta_h3_status status;
   (void)handle;
   status.ok = 0;

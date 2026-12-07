@@ -42,8 +42,11 @@ Brotli 1.2.1 y Zstandard 1.6.0 opt-in en el cliente nativo, con decodificación
 corrupción, codificaciones concatenadas y no habilitadas, y vendorización
 auditada; F11.B.6b completado: servidor HTTP/3 sobre QUIC con ngtcp2 1.26.0 y
 nghttp3 1.19.0 vendorizados, TLS 1.3/ALPN `h3`, Retry, connection IDs, límites,
-GOAWAY y routing con `umbral`, sin cliente HTTP/3. La compresión de servidor
-queda para F11.B.6c.
+GOAWAY y routing con `umbral`; F11.B.6c completado: cliente HTTP/3 explícito,
+directo y solo C++, con TLS 1.3, verificación de certificado/nombre, SNI,
+ALPN `h3`, QUIC/HTTP/3, QPACK, trailers, GOAWAY/RST_STREAM, timeouts y límites,
+sin fallback silencioso a HTTP/1.1/HTTP/2. La compresión de servidor queda
+pendiente después de B.6c.
 WebSocket
 sobre HTTP/2, la backpressure
 bidireccional completa, el reactor no bloqueante completo y el handler
@@ -1304,7 +1307,7 @@ F11.B.1.2d, F11.B.2a, F11.B.2b, F11.B.2c, F11.B.2d, F11.B.2e, F11.B.2f,
 F11.B.2g, F11.B.2h, F11.B.3a, F11.B.3b, F11.B.4a, F11.B.4b, F11.B.4c,
 F11.B.4d, F11.B.5a, F11.B.5b, F11.B.5c, F11.B.5d1, F11.B.5d2, F11.B.5d3,
 F11.B.5d4 y F11.B.6a implementados; F11.B.6b implementado (servidor
-HTTP/3)**.
+HTTP/3); F11.B.6c implementado (cliente HTTP/3)**.
 B.0 fija el
 contrato, la
 arquitectura,
@@ -1406,7 +1409,7 @@ ecosistema habitual (stdlib más la librería madura de facto), no una única AP
 | --- | --- | --- | --- | --- | --- |
 | HTTP/1.1 | `http`, `undici`: cliente y servidor | `http.client`/`http.server`; `httpx` para cliente moderno | Cliente y servidor | Cliente y servidor; `CONNECT` para proxy | B.2/B.3 |
 | HTTP/2 | `http2`: cliente y servidor, incluido h2c | `httpx[http2]`/`h2`; la stdlib no lo trae | `net/http` con TLS/ALPN; h2c con `x/net/http2` | Cliente persistente con multiplexación, pool, lotes y streaming; h2c de conocimiento previo explícito; servidor h2/h2c con streams secuenciales | B.4a/B.4c/B.4d |
-| HTTP/3 | Fuera de la stdlib; ecosistema QUIC | `aioquic`/`httpx` experimental | Fuera de la stdlib; `quic-go` | Servidor QUIC/HTTP/3 con ngtcp2 + nghttp3; cliente HTTP/3 posterior | B.6b |
+| HTTP/3 | Fuera de la stdlib; ecosistema QUIC | `aioquic`/`httpx` experimental | Fuera de la stdlib; `quic-go` | Cliente y servidor QUIC/HTTP/3 con ngtcp2 + nghttp3; cliente directo, sin proxy, pool, redirects ni streaming | B.6b/B.6c |
 | TLS 1.2/1.3 | `tls` | `ssl` | `crypto/tls` | OpenSSL 3, verificación de cadena y nombre siempre activa en el cliente; certificado, clave y bounds en el servidor | B.2/B.4b |
 | mTLS | `tls` con `requestCert`/`pfx` | `ssl` con `verify_mode` y cadena de cliente | `tls.Config.ClientAuth` | Certificado de cliente y CA de confianza explícitos; servidor con CA de cliente y handshake obligatorio | B.2/B.4b |
 | WebSocket | `ws`, `undici` | `websockets` | `gorilla/websocket`, `coder/websocket` | Cliente y servidor RFC 6455 | B.5 |
@@ -1416,7 +1419,7 @@ ecosistema habitual (stdlib más la librería madura de facto), no una única AP
 | Cookies | `undici`/`tough-cookie` | `http.cookiejar`, `httpx` | `net/http/cookiejar` | `Cookie`, `CookieJar` y política explícita | B.2c |
 | Redirects | `undici`/`fetch` con `redirect` | `urllib` y `httpx` | `Client.CheckRedirect` | Política configurable, límite y método preservado según 301/302/303/307/308 | B.2a |
 | Proxy | `ProxyAgent` de undici | `httpx`/`urllib` | `http.Transport.Proxy` | Proxy HTTP para `http://` y túnel `CONNECT`; `NoProxy` explícito, sin variables de entorno | B.2f/B.2g |
-| Compresión | gzip/deflate; Brotli y Zstd por ecosistema | gzip/deflate; Brotli y Zstd por ecosistema | gzip; Brotli/Zstd por ecosistema | gzip y deflate obligatorios; Brotli y Zstd opcionales en el cliente; compresión de servidor pendiente | B.2b/B.6a/B.6c |
+| Compresión | gzip/deflate; Brotli y Zstd por ecosistema | gzip/deflate; Brotli y Zstd por ecosistema | gzip; Brotli/Zstd por ecosistema | gzip y deflate obligatorios; Brotli y Zstd opcionales en el cliente; compresión de servidor pendiente después de B.6c | B.2b/B.6a |
 | Multipart | `FormData`/`undici` | `email`/`requests`/`httpx` | `mime/multipart` | Parser y constructor `multipart/form-data` con límites y helper de servidor/cliente | B.5c |
 | Pooling | `undici` | `httpx` | `http.Transport` | Keep-alive por origen, límite de idle y cierre ordenado | B.2 |
 | Límites | Configurables por cliente/servidor | Configurables | Configurables | Límites explícitos por mensaje, conexión y pool; nunca truncar en silencio | B.1–B.3 |
@@ -1462,7 +1465,7 @@ el cliente JS en un navegador—, `tinta` documenta la divergencia en
 | B.3 | Servidor HTTP/1.1: acceptor `poll`, pool acotado de workers de transporte, routing con `umbral`, límites y graceful shutdown. B.3a entrega acceptor/workers/límites/parada; B.3b entrega routing. El reactor libuv completo, el handler concurrente y el cuerpo por bloques quedan pendientes y documentados | Servidor local bajo carga, 404/405, drenaje, cancelación y ausencia de fugas; el keep-alive secuencial ya está en B.1.2d; E0812 en JS |
 | B.4 | HTTP/2 cliente y servidor con nghttp2: ALPN, multiplexación, flow control, trailers y h2c explícito. B.4a entrega el cliente de un stream; B.4b entrega TLS servidor; B.4c el servidor HTTP/2; B.4d cierra el pool/multiplexación de cliente y el streaming | Interoperabilidad con un servidor/cliente de referencia, límites de streams y pruebas de flujo; B.4d cierra sesión persistente, lote, GOAWAY, RST_STREAM, reintento idempotente y flow control de streaming |
 | B.5 | WebSocket, SSE, multipart y streaming bidireccional con backpressure. B.5a entrega WebSocket RFC 6455 cliente y servidor sobre HTTP/1.1 y TLS; B.5b entrega SSE portable y cliente nativo; B.5c entrega multipart portable, constructor y helpers de cliente/servidor; B.5d1 entrega respuesta de servidor en vivo HTTP/1.1/TLS con backpressure bloqueante y SSE en vivo; B.5d2 entrega la misma respuesta en vivo sobre HTTP/2 con DATA, flow control, HEAD/204/304, RST_STREAM, GOAWAY, timeout y SSE; B.5d3 entrega streaming de petición HTTP/1.1 chunked y longitud fija con `RequestWriter`, backpressure bloqueante, abort, longitud exacta y política sin replay; B.5d4 entrega el mismo `RequestWriter` sobre HTTP/2 con HEADERS/DATA incrementales, flow control de envío, WINDOW_UPDATE, END_STREAM, RST_STREAM/GOAWAY, timeout, abort, sesiones persistentes y sin replay | Handshake, frames, fragmentación, cierre, límites y pruebas adversariales; B.5a cierra `ws`/`wss`, masking, ping/pong, close, UTF-8, timeout y servidor secuencial; B.5b cierra parser, formateador, cliente SSE, reconexión acotada y límites; B.5c cierra parser, constructor, límites, inyección CRLF, binario, duplicados y roundtrip C++/JS; B.5d1 cierra chunked, longitud fija, HEAD/204/304, TLS, keep-alive, desconexión, timeout, lector lento y SSE real; B.5d2 cierra h2/h2c/TLS, DATA incremental, WINDOW_UPDATE, lector lento, RST_STREAM, GOAWAY, timeout, longitudes y SSE sobre h2; B.5d3 cierra chunked/fijo de petición, 8 MiB/32 MiB, lector lento, desconexión, timeout, abort, redirect sin replay, proxy, cookies, pool y rechazo explícito de h2 en proxy; B.5d4 cierra h2c/TLS, longitud desconocida/fija, 8 MiB, lector lento, WINDOW_UPDATE, END_STREAM, RST_STREAM, GOAWAY, timeout, abort, cookies, pool y ausencia de replay |
-| B.6 | HTTP/3 con ngtcp2 + nghttp3, Brotli/Zstd opcionales, c-ares opcional, hooks de observabilidad y puerta final. B.6a entrega Brotli/Zstd en el cliente; B.6b entrega el servidor HTTP/3; B.6c reserva la compresión de servidor | Interoperabilidad QUIC con `curl --http3-only`, compresión opcional, auditoría multi-upstream, benchmarks, docs y CI |
+| B.6 | HTTP/3 con ngtcp2 + nghttp3, Brotli/Zstd opcionales, c-ares opcional, hooks de observabilidad y puerta final. B.6a entrega Brotli/Zstd en el cliente; B.6b entrega el servidor HTTP/3; B.6c entrega el cliente HTTP/3 | Servidor probado con `curl --http3-only`; cliente probado contra el servidor B.6b con TLS/QUIC real, límites, timeouts, certificado/hostname y cierre; auditoría multi-upstream, benchmarks, docs y CI. La compresión de servidor queda pendiente después de B.6c |
 
 No se empieza un corte si el anterior no ha cerrado su puerta. Una fase no se
 considera completa porque compile: necesita tests de runtime, pruebas
@@ -1483,6 +1486,7 @@ F11.A. Ninguna firma de esta sección se anuncia como disponible hasta su corte.
 | `ResponseStream` | `rune` con estado, cabeceras y lector | `status()`, `headers()`, `mut read(max_bytes: int) -> StreamReadResult`, `mut close() -> void`, `is_eof()`, `is_closed()`, `last_error()`; `eof()` marca el fin del cuerpo. Implementado en B.2e para el cliente C++ |
 | `RequestWriter` / `BodyFraming` | `rune` con estado de escritura y framing `Chunked`/`Fixed(int)` sobre HTTP/1.1 o HTTP/2 | `url()`, `framing()`, `is_chunked()`, `is_http2()`, `declared_length()`, `bytes_written()`, `is_open()`, `is_finished()`, `is_aborted()`, `is_failed()`, `last_error()`, `jar()`, `mut write(vector<uint8_t>) -> HttpError?`, `mut write_text(string) -> HttpError?`, `mut finish() -> Result<Response, TransportError>`, `mut abort() -> void`. `ClientSession.finish_request(writer)` termina y actualiza el jar. Implementado en B.5d3 para HTTP/1.1 y en B.5d4 para HTTP/2; solo C++ |
 | `Server` | `rune` con configuración, event loop y workers | `server(ServerConfig) -> Result<Server, TransportError>`, `mut serve(Handler) -> Result<void, TransportError>`, `mut shutdown(ShutdownOptions = ...) -> void`, `local_addr() -> SocketAddr?`, `is_running() -> bool` |
+| `Http3Options` / `H3Client` | `rune` con CA, timeouts y límites; cliente HTTP/3 explícito | `http3_options()`, `with_ca_file`, `with_timeout`, `with_idle_timeout`, `with_handshake_timeout`, `with_limits`, `with_max_streams`; `http3_client(Http3Options)`, `http3_available()`, `request`, `send`, `get`, `post`, `put`, `patch`, `delete`, `head`, `options`, `close`, `is_closed`, `last_error`. Solo `https://` directo; sin proxy, redirects, pool, multiplexación ni streaming. Implementado en B.6c para C++ |
 | `ServerConfig` | `rune` con bind, TLS, protocolos, workers y límites | `default()`, `bind(string, int)`, `with_tls(ServerTlsOptions)`, `with_workers(int)`, `with_limits(Limits)`, `with_protocols(Protocols)`, `with_graceful(ShutdownOptions)` |
 | `ConnectionInfo` | `rune` con par, TLS, protocolo y SNI | `peer_addr()`, `local_addr()`, `protocol()`, `tls_version()`, `sni()`, `alpn()`, `is_secure()` |
 | `TlsOptions` / `ServerTlsOptions` | `rune` con CA, certificado, clave y mTLS | `system_roots()`, `with_ca_file(string)`, `with_client_identity(string, string)`, `with_min_version(TlsVersion)`; el servidor usa `server_tls(cert_pem, key_pem)`, `server_tls_mutual(cert_pem, key_pem, client_ca_pem)`, `with_client_ca(string)`, `with_alpn(string)`, `with_min_version(TlsVersion)`, `with_max_version(TlsVersion)` y `with_handshake_timeout(int)` |
@@ -1573,6 +1577,10 @@ Límites por defecto del contrato (todos configurables; superarlos devuelve
 | Redirecciones | 10 | `Follow(n)` puede reducirlo |
 | Streams HTTP/2 concurrentes | 100 | Anunciado en SETTINGS; B.4d respeta el máximo negociado por el par |
 | Frame / mensaje WebSocket | 1 MiB / 16 MiB | 64 KiB de handshake; timeout 30 s |
+| HTTP/3 cliente: cabeceras/cuerpo | 64 KiB / 16 MiB | Configurable con `with_limits`; el cuerpo se bufferiza |
+| HTTP/3 cliente: timeout/handshake/idle | 30 s / 10 s / 60 s | Configurables; el plazo total acota toda la petición |
+| HTTP/3 cliente: streams/streams uni | 100 / 8 | `max_streams` acota los bidi; el cliente abre 3 streams uni |
+| Conexiones HTTP/3 del servidor | 32 | Límite B.6b; 8 connection IDs por conexión |
 | Drenaje de shutdown | 10 s | Luego se fuerza el cierre |
 
 Backpressure:
@@ -3297,8 +3305,9 @@ la semántica de gzip/deflate, TLS, proxy/CONNECT, HTTP/2, streaming ni pool.
   shims compilan con `-Wall -Wextra -Werror`, `pengu audit`, `pengu bindgen
   --check`, `pengu fmt --check`, `pengu test .`, `bun run typecheck`,
   `bun run test:docs` y la suite completa cierran la puerta.
-- **Pendiente después de B.6a:** compresión de servidor (B.6c); B.6b entrega
-  el servidor HTTP/3. No se añaden stubs ni una API de servidor falsa.
+- **Pendiente después de B.6a:** compresión de servidor (después de B.6c);
+  B.6b entrega el servidor HTTP/3 y B.6c el cliente. No se añaden stubs ni una
+  API de servidor falsa.
 
 #### 10.11.36 F11.B.6b — servidor HTTP/3 sobre QUIC
 
@@ -3357,7 +3366,7 @@ HTTP/3, compresión de servidor ni cambia el servidor HTTP/1.1/HTTP/2.
   todo HTTP/3 son solo C++; `--target js` responde `E0812` porque el programa
   pide `invoke "tinta/cpp"`. El núcleo portable conserva el nombre de error
   `http3_unsupported`; no se simula un servidor ni un cliente.
-- **Límites honestos:** el cliente HTTP/3 no existe en B.6b. No hay streaming
+- **Límites honestos:** B.6b no incluye el cliente HTTP/3 (llega en B.6c). No hay streaming
   de respuesta HTTP/3, trailers, push, migración de conexión, 0-RTT,
   prioridades, compresión de servidor, c-ares ni hooks. Tampoco hay mTLS de
   servidor HTTP/3: `client_ca_pem` se rechaza en vez de ignorarse. El handler se ejecuta
@@ -3377,9 +3386,80 @@ HTTP/3, compresión de servidor ni cambia el servidor HTTP/1.1/HTTP/2.
   `-Wall -Wextra -Werror`. `pengu test .`, `pengu audit`, `pengu bindgen
   --check`, `pengu fmt --check`, `bun run typecheck`, `bun run test:docs` y la
   suite completa cierran la puerta.
-- **Pendiente después de B.6b:** cliente HTTP/3, streaming de respuesta HTTP/3,
-  trailers, compresión de servidor (B.6c), c-ares, hooks y validación
-  macOS/Windows del listener QUIC.
+- **Pendiente después de B.6b:** cliente HTTP/3 (B.6c), streaming de respuesta
+  HTTP/3, compresión de servidor, c-ares, hooks y validación macOS/Windows del
+  listener QUIC.
+
+#### 10.11.37 F11.B.6c — cliente HTTP/3 sobre QUIC
+
+B.6c añade un cliente HTTP/3 real, explícito y solo C++ sobre los mismos
+ngtcp2 1.26.0 y nghttp3 1.19.0 de B.6b. No añade upstream, no cambia el
+servidor salvo un bug fix probado y no introduce fallback silencioso a
+HTTP/1.1/HTTP/2.
+
+- **Referencias y versiones:** se reutilizan las cabeceras y fuentes
+  vendorizadas de ngtcp2 1.26.0 y nghttp3 1.19.0, contrastadas con Context7
+  (`/ngtcp2/ngtcp2`, `/ngtcp2/nghttp3`) y con el ejemplo de cliente HTTP/3
+  del propio ngtcp2. El transporte se revisó contra RFC 9000 (Retry, connection
+  IDs, idle timeout, `CONNECTION_CLOSE`), TLS/ALPN contra RFC 9001 y HTTP/3,
+  pseudo-cabeceras, QPACK y trailers contra RFC 9114/9204. OpenSSL debe ser
+  >= 3.5 por la API QUIC TLS; el entorno de referencia usó OpenSSL 4.0.3.
+- **API:** `Http3Options` (`ca_file`, `timeout_ms`, `idle_timeout_ms`,
+  `handshake_timeout_ms`, `max_header_bytes`, `max_body_bytes`, `max_streams`
+  y sus `with_*`), `http3_options()`, `http3_available()`, `http3_client()` y
+  `H3Client` (`request`, `send`, `get`, `post`, `put`, `patch`, `delete`,
+  `head`, `options`, `close`, `is_closed`, `last_error`). No hay modo
+  inseguro; un `ca_file` vacío usa las CAs del sistema.
+- **TLS obligatorio:** TLS 1.3 exacto, verificación de cadena y nombre siempre
+  activa, SNI para nombres DNS, verificación por IP para literales, ALPN `h3`
+  obligatorio y comprobación explícita de `SSL_get0_alpn_selected`. Un
+  certificado no confiable, un hostname incorrecto, una CA inválida o un ALPN
+  distinto devuelven errores estables; no se abre red con verificación
+  desactivada.
+- **QUIC:** socket UDP conectado, una conexión por petición, `DCID`/`SCID`
+  aleatorios, preferencia por IPv4 cuando el nombre resuelve a ambas familias
+  (un literal o un nombre solo-IPv6 usa IPv6), connection IDs de reposición con token de reset, Retry gestionado
+  por `ngtcp2_crypto_recv_retry_cb`, Version Negotiation rechazada, expiración
+  de timers, idle timeout, handshake timeout, `CONNECTION_CLOSE` y cierre
+  limpio del socket. No hay 0-RTT, migración de conexión ni multiplexación de
+  peticiones.
+- **HTTP/3:** sesión nghttp3/QPACK, control y streams QPACK, HEADERS/DATA,
+  pseudo-cabeceras `:method`, `:scheme` (solo `https`), `:authority`, `:path`,
+  `content-length` verificado, cabeceras connection-specific y `te` distinto de
+  `trailers` rechazadas, trailers de respuesta, `max_header`/`max_body`,
+  flow control, GOAWAY, RST_STREAM/STOP_SENDING y `content-length` final. El
+  cuerpo se bufferiza; no se finge streaming incremental.
+- **Selección y alcance:** solo `H3Client` activa HTTP/3. Solo `https://`
+  directo; no hay proxy HTTP/3, redirects automáticos, reintentos de
+  peticiones no idempotentes, push, prioridades, compresión de respuesta ni
+  pool. Un 3xx se entrega como respuesta normal. `Client` y `ClientSession`
+  conservan su comportamiento HTTP/1.1/HTTP/2 intacto.
+- **Errores:** se añaden `Http3Goaway` y `Http3StreamReset` al catálogo
+  portable. El cliente distingue `tls_certificate_invalid`,
+  `hostname_mismatch`, `invalid_ca_file`, `alpn_mismatch`, `timeout`,
+  `body_too_large`, `header_too_large`, `http3_goaway`, `http3_stream_reset`,
+  `invalid_response`, `io_failure` y `http3_unsupported`. No se inventan
+  códigos `E0xxx`.
+- **Bug fix probado del servidor:** si el cliente cierra o resetea durante una
+  respuesta HTTP/3 grande, `h3_respond_internal` ya no propaga `closed` a
+  `H3Server.serve_until`; descarta esa conexión y el listener sigue vivo. Es
+  el único cambio en el servidor B.6b.
+- **Pruebas y límites:** `tests/packages/tinta_h3_client.test.ts` levanta el
+  fixture B.6b y ejecuta `h3_client_probe.pengu` con QUIC/TLS real: GET, POST
+  con eco de 1 MiB, cabeceras, 404/405, 266 KiB, límite de cuerpo con
+  desconexión y servidor que sigue vivo, certificado/hostname/timeout,
+  repetición secuencial, cierre, símbolos nativos, `-Wall -Wextra -Werror`,
+  bindgen, auditoría y `E0812` en JS. Linux es la plataforma validada. El CI de
+  Ubuntu puede carecer de OpenSSL >= 3.5; entonces `http3_available()` es falso
+  y la suite declara `http3_unsupported` sin fingir interop. El servidor B.6b
+  no emite trailers de respuesta ni tiene un peer independiente para GOAWAY/RST
+  o ALPN distinto; el parser y las rutas de error del cliente están
+  implementados, pero esa interop queda como trabajo de un peer de referencia.
+- **Pendiente después de B.6c:** streaming de respuesta HTTP/3, pool o
+  multiplexación de cliente, proxy HTTP/3, redirects, reintentos idempotentes,
+  compresión de respuesta/servidor, c-ares, hooks, 0-RTT, migración, push,
+  prioridades y validación macOS/Windows.
+
 
 ## 11. Roadmap
 

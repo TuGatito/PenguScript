@@ -6,10 +6,10 @@ HTTP en **PenguScript**. `tinta` es una sola librería con dos capas explícitas
   `Url`, `Headers`, `Body`, `Request`, `Response` y errores. Compila en C++ y
   JavaScript, no importa `extern`, `link`, `meld` ni `std/js/*`.
 - **Transporte C++** (`src/cpp.pengu`): cliente bloqueante sobre shims TCP,
-  TLS, zlib, llhttp y nghttp2 POSIX, y servidor HTTP/1.1 y HTTP/2 sobre un shim
-  POSIX propio. Solo C++.
+  TLS, zlib, llhttp, nghttp2 y ngtcp2/nghttp3 POSIX; servidor HTTP/1.1,
+  HTTP/2 y HTTP/3 sobre shims propios. Solo C++.
 
-Este corte es **F11.B.6b**. Implementa HTTP/1.1 en claro, TLS cliente, un
+Este corte es **F11.B.6c**. Implementa HTTP/1.1 en claro, TLS cliente, un
 servidor HTTP/1.1 con acceptor `poll`, pool acotado de workers de transporte,
 handler serializado, keep-alive, HTTP/1.0 mínimo, `Connection: close`, timeout
 idle, límite de peticiones por conexión, chunked de entrada/salida con
@@ -101,15 +101,21 @@ token, connection IDs, timeouts, GOAWAY/cierre ordenado, sesión nghttp3/QPACK
 por conexión, HEADERS y DATA bufferizados, validación de pseudo-cabeceras,
 límites de cabecera/cuerpo y routing con `umbral::serve_router_h3`. HTTP/3 es
 un listener explícito y separado; no hay fallback silencioso a HTTP/1.1/HTTP/2
-en el mismo socket UDP ni modo inseguro. El cliente HTTP/3 no existe en este
-corte. El servidor HTTP/3 exige OpenSSL >= 3.5 (API QUIC TLS); con versiones
-anteriores `bind` devuelve `http3_unsupported` y el resto de `tinta` sigue
-compilando.
+en el mismo socket UDP ni modo inseguro.
+F11.B.6c añade el **cliente HTTP/3** (`H3Client`, `Http3Options`,
+`http3_client`, `http3_options`) sobre los mismos ngtcp2/nghttp3: una conexión
+QUIC nueva por petición, TLS 1.3 con verificación de certificado y nombre
+siempre activa, SNI, ALPN `h3` obligatorio, QPACK, HEADERS/DATA, trailers,
+GOAWAY/RST_STREAM, límites, timeouts y cierre limpio. Es directo y solo
+`https://`: no hay proxy HTTP/3, redirects, pool, multiplexación, streaming
+incremental ni fallback silencioso a HTTP/1.1/HTTP/2. Servidor y cliente exigen
+OpenSSL >= 3.5 (API QUIC TLS); con versiones anteriores `bind`/la petición
+devuelven `http3_unsupported` y el resto de `tinta` sigue compilando.
 No hay permessage-deflate, subprotocolos, extensiones, proxy WebSocket,
 HTTP/2 extended CONNECT ni reconexión automática de WebSocket. Tampoco hay TLS
-contra el proxy (`Https`), autenticación de proxy, cliente HTTP/3, handlers
-concurrentes, cookies globales, pool global, compresión de servidor ni
-compresión de peticiones. El cliente JavaScript con
+contra el proxy (`Https`), autenticación de proxy, pool o multiplexación
+HTTP/3, handlers concurrentes, cookies globales, pool global, compresión de
+servidor ni compresión de peticiones. El cliente JavaScript con
 `fetch`/`Promise` llega en un corte posterior; las APIs de servidor,
 `open_stream` nativo, `open_request`, `send_batch`, HTTP/2, HTTP/3, WebSocket y
 `EventStream` nativos no
@@ -1049,6 +1055,44 @@ respuesta, push, mTLS de servidor ni cliente HTTP/3 en este corte. Un cuerpo may
 431; un mensaje malformado que nghttp3 rechaza cierra su conexión sin tumbar
 el servidor. El binario necesita OpenSSL >= 3.5 (API QUIC TLS); con versiones
 anteriores `bind` devuelve `http3_unsupported`.
+
+### Cliente HTTP/3 (F11.B.6c)
+
+`H3Client` es un cliente QUIC/HTTP/3 explícito. Cada petición abre una
+conexión nueva con TLS 1.3, verificación de certificado y nombre, SNI y ALPN
+`h3`; no hay modo inseguro ni fallback a HTTP/1.1/HTTP/2.
+
+```pengu
+invoke "std/io"
+invoke "tinta/cpp"
+
+main = -> void
+  opciones = tinta::http3_options().with_ca_file("ca.pem")
+  cliente = tinta::http3_client(opciones)
+  if not cliente.is_available()
+    io::println("http3_unsupported")
+    return
+  respuesta = cliente.get("https://localhost:8443/")
+  if respuesta.is_err()
+    io::println("error=#{respuesta.error().kind().name()}")
+    return
+  io::println("status=#{respuesta.value().status()} cuerpo=#{respuesta.value().text().value_or("")}")
+```
+
+`with_ca_file("")` usa las CAs del sistema. Los límites se ajustan con
+`with_timeout`, `with_idle_timeout`, `with_handshake_timeout`,
+`with_limits(max_header, max_body)` y `with_max_streams`. Un cuerpo mayor que
+`max_body` devuelve `body_too_large`; un bloque de cabeceras mayor que
+`max_header`, `header_too_large`; un certificado no confiable,
+`tls_certificate_invalid`; un hostname incorrecto, `hostname_mismatch`; un
+ALPN distinto, `alpn_mismatch`; un GOAWAY o un reset del stream,
+`http3_goaway`/`http3_stream_reset`. Un 3xx se entrega como respuesta normal:
+no se siguen redirects. El cuerpo se bufferiza; no se simula streaming.
+Cuando un nombre resuelve a IPv4 e IPv6, el cliente prefiere IPv4; un literal
+o un nombre solo-IPv6 usa IPv6. Linux es la plataforma validada; el CI de
+Ubuntu puede carecer de OpenSSL >= 3.5 y entonces la suite declara
+`http3_unsupported`.
+
 
 ## API
 

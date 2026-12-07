@@ -1,0 +1,55 @@
+invoke "std/test"
+invoke "../src/cpp"
+
+-- Pruebas sin red del cliente HTTP/3: opciones, validación, parser de
+-- cabeceras/trailers, disponibilidad y cierre. La interop QUIC real vive en
+-- `tests/packages/tinta_h3_client.test.ts`.
+
+main = -> void
+  opciones = tinta::http3_options()
+  test::equal<string>(opciones.ca_file(), "")
+  test::equal<int>(opciones.timeout_ms(), 30000)
+  test::equal<int>(opciones.idle_timeout_ms(), 60000)
+  test::equal<int>(opciones.handshake_timeout_ms(), 10000)
+  test::equal<int>(int::try_from(opciones.max_header_bytes()).value_or(-1), 65536)
+  test::equal<int>(int::try_from(opciones.max_body_bytes()).value_or(-1), 16777216)
+  test::equal<int>(opciones.max_streams(), 100)
+  test::is_none(tinta::validate_http3_options(opciones))
+
+  ajustada = opciones.with_ca_file("ca.pem").with_timeout(1200).with_idle_timeout(5000).with_handshake_timeout(800).with_limits(size_t::from(1024), size_t::from(2048)).with_max_streams(4)
+  test::equal<string>(ajustada.ca_file(), "ca.pem")
+  test::equal<int>(ajustada.timeout_ms(), 1200)
+  test::equal<int>(ajustada.idle_timeout_ms(), 5000)
+  test::equal<int>(ajustada.handshake_timeout_ms(), 800)
+  test::equal<int>(int::try_from(ajustada.max_header_bytes()).value_or(-1), 1024)
+  test::equal<int>(int::try_from(ajustada.max_body_bytes()).value_or(-1), 2048)
+  test::equal<int>(ajustada.max_streams(), 4)
+  test::is_none(tinta::validate_http3_options(ajustada))
+
+  test::equal<string>(tinta::validate_http3_options(opciones.with_timeout(0)).value().kind().name(), "invalid_timeout")
+  test::equal<string>(tinta::validate_http3_options(opciones.with_idle_timeout(0)).value().kind().name(), "invalid_timeout")
+  test::equal<string>(tinta::validate_http3_options(opciones.with_handshake_timeout(0)).value().kind().name(), "invalid_timeout")
+  test::equal<string>(tinta::validate_http3_options(opciones.with_limits(size_t::from(0), size_t::from(1))).value().kind().name(), "invalid_limit")
+  test::equal<string>(tinta::validate_http3_options(opciones.with_limits(size_t::from(1), size_t::from(0))).value().kind().name(), "invalid_limit")
+  test::equal<string>(tinta::validate_http3_options(opciones.with_max_streams(0)).value().kind().name(), "invalid_limit")
+
+  -- Cabeceras y trailers comparten parser estricto: nombre minúsculo, CRLF
+  -- opcional y rechazo de líneas sin «: ».
+  cabeceras = tinta::h3_client_parse_headers("content-type: text/plain\r\nx-tinta: h3\r\n")
+  test::is_some(cabeceras)
+  test::equal<string>(cabeceras.value().get("x-tinta").value(), "h3")
+  trailers = tinta::h3_client_parse_headers("x-trailer: fin\r\nx-checksum: abc\r\n")
+  test::is_some(trailers)
+  test::equal<string>(trailers.value().get("x-trailer").value(), "fin")
+  test::is_none(tinta::h3_client_parse_headers("sin-separador\r\n"))
+
+  -- El cliente no se puede cerrar dos veces de forma destructiva y expone la
+  -- disponibilidad del binario sin abrir red.
+  mut cliente = tinta::http3_client(opciones)
+  test::is_false(cliente.is_closed())
+  test::is_none(cliente.last_error())
+  cliente.close()
+  test::is_true(cliente.is_closed())
+  test::equal<string>(cliente.get("https://localhost/").error().kind().name(), "closed")
+  if not tinta::http3_available()
+    test::equal<string>(tinta::http3_client(opciones).last_error().value().kind().name(), "http3_unsupported")

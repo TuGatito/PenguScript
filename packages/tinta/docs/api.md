@@ -2,7 +2,7 @@
 
 # API de `tinta`
 
-HTTP de PenguScript: núcleo portable, cliente HTTP/1.1 y HTTP/2 con TLS, compresión, cookies, pool, multiplexación, streaming de respuesta y de petición, y proxy con CONNECT, servidor HTTP/1.1 y HTTP/2 con TLS, mTLS y h2c, respuesta de servidor en vivo con backpressure y SSE, servidor HTTP/3 sobre QUIC, y WebSocket RFC 6455 en cliente y servidor
+HTTP de PenguScript: núcleo portable, cliente HTTP/1.1 y HTTP/2 con TLS, compresión, cookies, pool, multiplexación, streaming de respuesta y de petición, y proxy con CONNECT, servidor HTTP/1.1 y HTTP/2 con TLS, mTLS y h2c, respuesta de servidor en vivo con backpressure y SSE, cliente y servidor HTTP/3 sobre QUIC, y WebSocket RFC 6455 en cliente y servidor
 
 - **Versión:** `0.2.0`
 - **Tipo:** `lib`
@@ -33,6 +33,12 @@ convención.
 - main() -> void
 
 ## `benchmarks/client_compression_bench.pengu`
+
+### Funciones
+
+- main() -> void
+
+## `benchmarks/client_h3_bench.pengu`
 
 ### Funciones
 
@@ -193,6 +199,7 @@ Realm: `tinta_native`.
 - `rune tinta_h3_bind_result` — campos: `ok: int`, `kind: int`, `handle: int64_t`, `port: int`
 - `rune tinta_h3_event` — campos: `ok: int`, `kind: int`, `timed_out: int`, `closed: int`, `connection: int64_t`, `stream_id: int64_t`, `method_needed: size_t`, `scheme_needed: size_t`, `authority_needed: size_t`, `path_needed: size_t`, `headers_needed: size_t`, `body_needed: size_t`
 - `rune tinta_h3_status` — campos: `ok: int`, `kind: int`
+- `rune tinta_h3_client_result` — campos: `ok: int`, `kind: int`, `handle: int64_t`, `status: int`, `headers_needed: size_t`, `body_needed: size_t`, `trailers_needed: size_t`
 
 ## `bindings/tinta/tinta_http.d.pengu`
 
@@ -278,6 +285,12 @@ Realm: `tinta_native`.
 - main() -> void
 
 ## `examples/client_compression.pengu`
+
+### Funciones
+
+- main() -> void
+
+## `examples/client_h3.pengu`
 
 ### Funciones
 
@@ -451,7 +464,7 @@ Realm: `tinta`.
 ### Omens
 
 - `omen Method` — Get; Post; Put; Patch; Delete; Head; Options
-- `omen HttpErrorKind` — InvalidUrl; UnsupportedScheme; RelativeUrl; InvalidHost; InvalidPort; InvalidPath; InvalidEscape; InvalidHeaderName; InvalidHeaderValue; InvalidStatus; InvalidRequest; InvalidResponse; InvalidTimeout; InvalidLimit; TlsUnsupported; TlsHandshakeFailed; CertificateVerification; HostnameMismatch; InvalidCaFile; InvalidAlpn; AlpnMismatch; TlsBackendFailure; ConnectionRefused; DnsFailure; ConnectFailed; BindFailed; AddressInUse; AcceptFailed; UnsupportedMethod; Timeout; Closed; IoFailure; BodyTooLarge; HeaderTooLarge; ChunkedUnsupported; TooManyRedirects; UnsupportedEncoding; ProxyConnectFailed; ProxyTlsUnsupported; Http2Unsupported; Http2Goaway; Http2StreamReset; Http3Unsupported; TlsCertificateInvalid; TlsClientAuthFailed
+- `omen HttpErrorKind` — InvalidUrl; UnsupportedScheme; RelativeUrl; InvalidHost; InvalidPort; InvalidPath; InvalidEscape; InvalidHeaderName; InvalidHeaderValue; InvalidStatus; InvalidRequest; InvalidResponse; InvalidTimeout; InvalidLimit; TlsUnsupported; TlsHandshakeFailed; CertificateVerification; HostnameMismatch; InvalidCaFile; InvalidAlpn; AlpnMismatch; TlsBackendFailure; ConnectionRefused; DnsFailure; ConnectFailed; BindFailed; AddressInUse; AcceptFailed; UnsupportedMethod; Timeout; Closed; IoFailure; BodyTooLarge; HeaderTooLarge; ChunkedUnsupported; TooManyRedirects; UnsupportedEncoding; ProxyConnectFailed; ProxyTlsUnsupported; Http2Unsupported; Http2Goaway; Http2StreamReset; Http3Unsupported; Http3Goaway; Http3StreamReset; TlsCertificateInvalid; TlsClientAuthFailed
 
 ### Métodos (enchantings)
 
@@ -822,6 +835,75 @@ Realm: `tinta`.
 - `enchanting H2WaitResult` — `is_ok() -> bool`, `is_err() -> bool`, `pending() -> int`, `done() -> bool`, `headers_ready() -> bool`, `goaway() -> bool`, `reset() -> bool`, `stream_id() -> int`, `goaway_last_stream_id() -> int`, `error() -> HttpError`
 - `enchanting H2Chunk` — `is_ok() -> bool`, `is_err() -> bool`, `bytes() -> vector<uint8_t>`, `eof() -> bool`, `error() -> HttpError`
 
+## `src/h3_client.pengu`
+
+Realm: `tinta`.
+
+### Funciones
+
+- http3_available() -> bool
+- http3_client(opciones: Http3Options = …) -> H3Client
+
+### Runes
+
+- `rune H3Client` — campos: `_options: Http3Options`, `_closed: bool`, `_error: HttpError?`; constructor `H3Client(options: Http3Options, closed: bool, error: HttpError?)`
+
+### Métodos (enchantings)
+
+- `enchanting H3Client` — `config() -> Http3Options`, `is_closed() -> bool`, `is_available() -> bool`, `last_error() -> HttpError?`, `with_options(opciones: Http3Options) -> H3Client`, `with_ca_file(ruta: string) -> H3Client`, `with_timeout(milisegundos: int) -> H3Client`, `with_idle_timeout(milisegundos: int) -> H3Client`, `with_handshake_timeout(milisegundos: int) -> H3Client`, `with_limits(max_header: size_t, max_body: size_t) -> H3Client`, `with_max_streams(max_streams: int) -> H3Client`, `mut close() -> void`, `request(metodo: Method, target: string, cuerpo: Body) -> ClientResult`, `send(pedido: Request) -> ClientResult`, `get(target: string) -> ClientResult`, `post(target: string, cuerpo: Body) -> ClientResult`, `put(target: string, cuerpo: Body) -> ClientResult`, `patch(target: string, cuerpo: Body) -> ClientResult`, `delete(target: string) -> ClientResult`, `head(target: string) -> ClientResult`, `options(target: string) -> ClientResult`
+
+## `src/h3_client_support.pengu`
+
+Realm: `tinta`.
+
+### Funciones
+
+- validate_http3_options(opciones: Http3Options) -> HttpError?
+- h3_client_host(url: Url) -> string
+- h3_client_authority(url: Url) -> string
+- h3_client_path(url: Url) -> string
+- h3_client_forbidden(nombre: string) -> bool
+- h3_client_prepare_headers(base: Headers, extra: Headers, url: Url, cuerpo: Body, max_header: size_t) -> H3ClientPrepared
+- h3_client_parse_headers(texto: string) -> Headers?
+- h3_client_uint8_to_byte(datos: vector<uint8_t>) -> vector<byte>
+- h3_client_body_text(datos: vector<uint8_t>) -> string
+- h3_client_error(kind: HttpErrorKind, message: string, detail: string) -> ClientResult
+- h3_client_exchange(metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, opciones: Http3Options) -> ClientResult
+
+### Runes
+
+- `rune H3ClientPrepared` — campos: `_block: string`, `_body: vector<uint8_t>`, `_error: HttpError?`; constructor `H3ClientPrepared(block: string, body: vector<uint8_t>, error: HttpError?)`
+
+### Métodos (enchantings)
+
+- `enchanting H3ClientPrepared` — `is_ok() -> bool`, `is_err() -> bool`, `block() -> string`, `body() -> vector<uint8_t>`, `error() -> HttpError`
+
+## `src/h3_client_types.pengu`
+
+Realm: `tinta`.
+
+### Constantes y estado
+
+- const H3_CLIENT_DEFAULT_TIMEOUT_MS
+- const H3_CLIENT_DEFAULT_IDLE_TIMEOUT_MS
+- const H3_CLIENT_DEFAULT_HANDSHAKE_TIMEOUT_MS
+- const H3_CLIENT_DEFAULT_MAX_HEADER
+- const H3_CLIENT_DEFAULT_MAX_BODY
+- const H3_CLIENT_DEFAULT_MAX_STREAMS
+- const H3_CLIENT_ALPN
+
+### Funciones
+
+- http3_options(ca_file: string = "", timeout_ms: int = 30000, idle_timeout_ms: int = 60000, handshake_timeout_ms: int = 10000, max_header: size_t = …, max_body: size_t = …, max_streams: int = 100) -> Http3Options
+
+### Runes
+
+- `rune Http3Options` — campos: `_ca_file: string`, `_timeout_ms: int`, `_idle_timeout_ms: int`, `_handshake_timeout_ms: int`, `_max_header: size_t`, `_max_body: size_t`, `_max_streams: int`; constructor `Http3Options(ca_file: string = "", timeout_ms: int = 30000, idle_timeout_ms: int = 60000, handshake_timeout_ms: int = 10000, max_header: size_t = …, max_body: size_t = …, max_streams: int = 100)`
+
+### Métodos (enchantings)
+
+- `enchanting Http3Options` — `ca_file() -> string`, `timeout_ms() -> int`, `idle_timeout_ms() -> int`, `handshake_timeout_ms() -> int`, `max_header_bytes() -> size_t`, `max_body_bytes() -> size_t`, `max_streams() -> int`, `with_ca_file(ruta: string) -> Http3Options`, `with_timeout(milisegundos: int) -> Http3Options`, `with_idle_timeout(milisegundos: int) -> Http3Options`, `with_handshake_timeout(milisegundos: int) -> Http3Options`, `with_limits(max_header: size_t, max_body: size_t) -> Http3Options`, `with_max_streams(max_streams: int) -> Http3Options`
+
 ## `src/h3_native.pengu`
 
 Realm: `tinta`.
@@ -843,18 +925,30 @@ Realm: `tinta`.
 - const H3_INVALID_REQUEST
 - const H3_UNSUPPORTED
 - const H3_LIMIT
+- const H3_ALPN_MISMATCH
+- const H3_HOSTNAME_MISMATCH
+- const H3_GOAWAY
+- const H3_STREAM_RESET
+- const H3_CONNECT_FAILED
+- const H3_DNS_FAILURE
+- const H3_INVALID_CA
 - const H3_FIELD_METHOD
 - const H3_FIELD_SCHEME
 - const H3_FIELD_AUTHORITY
 - const H3_FIELD_PATH
 - const H3_FIELD_HEADERS
 - const H3_FIELD_BODY
+- const H3_CLIENT_FIELD_HEADERS
+- const H3_CLIENT_FIELD_BODY
+- const H3_CLIENT_FIELD_TRAILERS
 
 ### Funciones
 
 - h3_error_kind(kind: int) -> HttpErrorKind
 - h3_error_message(kind: int) -> string
 - h3_error(kind: int) -> HttpError
+- h3_client_error_message(kind: int) -> string
+- h3_client_native_error(kind: int) -> HttpError
 - h3_bind_native(servidor: string, port: int, opciones: ServerTlsOptions, max_header: size_t, max_body: size_t, max_streams: int, idle_timeout_ms: int, handshake_timeout_ms: int) -> H3BindResult
 - h3_next_native(handle: int64_t, timeout_ms: int) -> H3Next
 - h3_decode_text(texto: string) -> string?
@@ -864,17 +958,23 @@ Realm: `tinta`.
 - h3_respond_native(handle: int64_t, connection: int64_t, stream_id: int64_t, status: int, cabeceras: string, cuerpo: string, body_len: size_t, send_body: bool, timeout_ms: int) -> HttpError?
 - h3_goaway_native(handle: int64_t, timeout_ms: int) -> HttpError?
 - h3_close_native(handle: int64_t) -> HttpError?
+- h3_client_request_native(servidor: string, port: int, method: string, path: string, cabeceras: string, cuerpo: string, ca_file: string, timeout_ms: int, max_header: size_t, max_body: size_t, max_streams: int, idle_timeout_ms: int, handshake_timeout_ms: int) -> H3ClientResponse
+- h3_client_field_text(handle: int64_t, field: int, needed: size_t) -> string?
+- h3_client_field_bytes(handle: int64_t, needed: size_t) -> vector<uint8_t>?
+- h3_client_release_native(handle: int64_t) -> HttpError?
 - h3_available() -> bool
 
 ### Runes
 
 - `rune H3BindResult` — campos: `_handle: int64_t`, `_port: int`, `_error: HttpError?`, `_ok: bool`; constructor `H3BindResult(handle: int64_t, port: int, error: HttpError?, ok: bool)`
 - `rune H3Next` — campos: `_connection: int64_t`, `_stream_id: int64_t`, `_method_needed: size_t`, `_scheme_needed: size_t`, `_authority_needed: size_t`, `_path_needed: size_t`, `_headers_needed: size_t`, `_body_needed: size_t`, `_timed_out: bool`, `_closed: bool`, `_error: HttpError?`; constructor `H3Next(connection: int64_t, stream_id: int64_t, method_needed: size_t, scheme_needed: size_t, authority_needed: size_t, path_needed: size_t, headers_needed: size_t, body_needed: size_t, timed_out: bool, closed: bool, error: HttpError?)`
+- `rune H3ClientResponse` — campos: `_handle: int64_t`, `_status: int`, `_headers_needed: size_t`, `_body_needed: size_t`, `_trailers_needed: size_t`, `_error: HttpError?`, `_ok: bool`; constructor `H3ClientResponse(handle: int64_t, status: int, headers_needed: size_t, body_needed: size_t, trailers_needed: size_t, error: HttpError?, ok: bool)`
 
 ### Métodos (enchantings)
 
 - `enchanting H3BindResult` — `is_ok() -> bool`, `is_err() -> bool`, `handle() -> int64_t`, `local_port() -> int`, `error() -> HttpError`
 - `enchanting H3Next` — `is_ok() -> bool`, `is_err() -> bool`, `is_timed_out() -> bool`, `is_closed() -> bool`, `connection() -> int64_t`, `stream_id() -> int64_t`, `method_needed() -> size_t`, `scheme_needed() -> size_t`, `authority_needed() -> size_t`, `path_needed() -> size_t`, `headers_needed() -> size_t`, `body_needed() -> size_t`, `error() -> HttpError`
+- `enchanting H3ClientResponse` — `is_ok() -> bool`, `is_err() -> bool`, `handle() -> int64_t`, `status() -> int`, `headers_needed() -> size_t`, `body_needed() -> size_t`, `trailers_needed() -> size_t`, `error() -> HttpError`
 
 ## `src/h3_support.pengu`
 
@@ -2092,6 +2192,15 @@ Realm: `tinta`.
 - escribir_bloques(mut writer: tinta::RequestWriter, bloque: vector<uint8_t>, veces: int) -> tinta::HttpError?
 - main() -> void
 
+## `tests/fixtures/h3_client_probe.pengu`
+
+### Funciones
+
+- imprimir(clave: string, valor: string) -> void
+- escribir_salida(ruta: string, respuesta: tinta::Response) -> void
+- reportar(respuesta: tinta::ClientResult, salida: string) -> void
+- main() -> void
+
 ## `tests/fixtures/multipart_server.pengu`
 
 ### Funciones
@@ -2134,6 +2243,8 @@ Realm: `tinta`.
 - raiz(c: ref<umbral::Context>) -> tinta::Response
 - salud(c: ref<umbral::Context>) -> tinta::Response
 - eco(c: ref<umbral::Context>) -> tinta::Response
+- cabeceras(c: ref<umbral::Context>) -> tinta::Response
+- lento(c: ref<umbral::Context>) -> tinta::Response
 - grande(c: ref<umbral::Context>) -> tinta::Response
 - main() -> void
 

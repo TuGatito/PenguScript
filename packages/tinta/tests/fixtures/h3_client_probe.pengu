@@ -1,0 +1,113 @@
+invoke "std/fs"
+invoke "std/int"
+invoke "std/io"
+invoke "std/os"
+invoke "std/string"
+invoke "../../src/cpp"
+
+-- Sonda de integración del cliente HTTP/3 F11.B.6c.
+--
+-- Uso:
+--   h3_client_probe get <url> <ca.pem> [salida]
+--   h3_client_probe head <url> <ca.pem>
+--   h3_client_probe post <url> <ca.pem> <entrada> [salida]
+--   h3_client_probe get_limit <url> <ca.pem> <max_body>
+--   h3_client_probe get_timeout <url> <ca.pem> <ms>
+--   h3_client_probe repeat <url> <ca.pem> <veces>
+--
+-- Imprime claves estables (`ok`, `status`, `body_len`, `error`, ...) y escribe
+-- el cuerpo en el archivo de salida si se indica.
+
+imprimir = (clave: string, valor: string) -> void
+  io::println("#{clave}=#{valor}")
+
+escribir_salida = (ruta: string, respuesta: tinta::Response) -> void
+  if ruta.is_empty()
+    return
+  mut datos = respuesta.bytes()
+  if fs::write_bytes(ruta, ref(datos))
+    imprimir("salida", "ok")
+  else
+    imprimir("salida", "error")
+
+reportar = (respuesta: tinta::ClientResult, salida: string) -> void
+  if respuesta.is_err()
+    error = respuesta.error()
+    imprimir("ok", "0")
+    imprimir("error", error.kind().name())
+    imprimir("error_detail", error.detail())
+    return
+  valor = respuesta.value()
+  imprimir("ok", "1")
+  imprimir("status", "#{valor.status()}")
+  imprimir("body_len", "#{#valor.bytes()}")
+  if valor.header("x-tinta").is_some()
+    imprimir("header_x_tinta", valor.header("x-tinta").value())
+  if valor.header("content-type").is_some()
+    imprimir("content_type", valor.header("content-type").value())
+  if valor.trailer("x-trailer").is_some()
+    imprimir("trailer_x_trailer", valor.trailer("x-trailer").value())
+  escribir_salida(salida, valor)
+
+main = -> void
+  argumentos = os::args()
+  if argumentos.size() >= 2 and argumentos[1] == "available"
+    imprimir("available", if tinta::http3_available() then "1" else "0")
+    io::flush()
+    return
+  if argumentos.size() < 4
+    io::println("uso=h3_client_probe modo url ca [entrada/salida/limite/ms]")
+    io::flush()
+    return
+  modo = argumentos[1]
+  url = argumentos[2]
+  ca = argumentos[3]
+  imprimir("available", if tinta::http3_available() then "1" else "0")
+  mut opciones = tinta::http3_options().with_ca_file(ca)
+  mut salida = ""
+  mut entrada = ""
+  if modo == "post"
+    if argumentos.size() < 5
+      io::println("uso=h3_client_probe post url ca entrada [salida]")
+      io::flush()
+      return
+    entrada = argumentos[4]
+    if argumentos.size() >= 6
+      salida = argumentos[5]
+  else if modo == "get" or modo == "get_limit" or modo == "get_timeout" or modo == "repeat"
+    if argumentos.size() >= 5
+      if modo == "get"
+        salida = argumentos[4]
+      else
+        salida = ""
+      if modo == "get_limit"
+        opciones = opciones.with_limits(opciones.max_header_bytes(), size_t::from(argumentos[4].to_int().value_or(0)))
+      if modo == "get_timeout"
+        opciones = opciones.with_timeout(argumentos[4].to_int().value_or(1))
+  cliente = tinta::http3_client(opciones)
+  if modo == "head"
+    reportar(cliente.head(url), "")
+  else if modo == "post"
+    datos = fs::read_bytes(entrada).value_or(vector<uint8_t>[])
+    reportar(cliente.post(url, tinta::Body::Bytes(datos)), salida)
+  else if modo == "repeat"
+    mut veces = 1
+    if argumentos.size() >= 5
+      veces = argumentos[4].to_int().value_or(1)
+    mut fallos = 0
+    mut i = 0
+    while i < veces
+      respuesta = cliente.get(url)
+      if respuesta.is_err()
+        fallos += 1
+      i += 1
+    imprimir("repeat", "#{veces}")
+    imprimir("fallos", "#{fallos}")
+    if fallos == 0
+      imprimir("ok", "1")
+    else
+      imprimir("ok", "0")
+      imprimir("error", "repeat")
+  else
+    reportar(cliente.get(url), salida)
+  io::flush()

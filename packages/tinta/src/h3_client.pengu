@@ -1,0 +1,133 @@
+realm tinta
+
+-- Cliente HTTP/3 nativo de `tinta` (F11.B.6c).
+--
+-- Es explícito y directo: `H3Client` solo habla `https://` sobre QUIC con TLS
+-- 1.3, verificación de certificado y nombre, SNI y ALPN `h3`. Cada petición
+-- abre una conexión QUIC nueva y devuelve la respuesta completa en un
+-- `ClientResult`; no hay pool, multiplexación, redirects, proxy, reintentos ni
+-- streaming incremental. Si el servidor no negocia h3, devuelve
+-- `alpn_mismatch`; no se degrada a HTTP/1.1/HTTP/2 en silencio.
+--
+-- El cliente solo existe en C++: un programa que pida `invoke "tinta/cpp"` con
+-- `--target js` falla con `E0812`. En JS, la alternativa documentada sigue
+-- siendo `fetch`.
+
+invoke "std/assert"
+invoke "./tinta"
+invoke "./client_types"
+invoke "./h3_native"
+invoke "./h3_client_types"
+invoke "./h3_client_support"
+
+-- Verdadero si este binario se compiló con OpenSSL >= 3.5 y su API QUIC TLS.
+http3_available = -> bool
+  h3_available()
+
+rune H3Client
+  _options: Http3Options
+  _closed: bool
+  _error: HttpError?
+
+  constructor(options: Http3Options, closed: bool, error: HttpError?)
+    @_options = options
+    @_closed = closed
+    @_error = error
+
+enchanting H3Client
+  -- Configuración activa del cliente.
+  config = -> Http3Options
+    @_options
+
+  is_closed = -> bool
+    @_closed
+
+  is_available = -> bool
+    h3_available()
+
+  -- Error de configuración pendiente. Un error de transporte de una petición
+  -- concreta vive en su `ClientResult`.
+  last_error = -> HttpError?
+    @_error
+
+  with_options = (opciones: Http3Options) -> H3Client
+    fallo = validate_http3_options(opciones)
+    if fallo.is_some()
+      return H3Client(opciones, @_closed, fallo)
+    if not h3_available()
+      return H3Client(opciones, @_closed, HttpError(HttpErrorKind::Http3Unsupported, "este binario no se compiló con OpenSSL >= 3.5 y su API QUIC TLS; el cliente HTTP/3 no está disponible", ""))
+    H3Client(opciones, @_closed, none)
+
+  with_ca_file = (ruta: string) -> H3Client
+    @.with_options(@_options.with_ca_file(ruta))
+
+  with_timeout = (milisegundos: int) -> H3Client
+    @.with_options(@_options.with_timeout(milisegundos))
+
+  with_idle_timeout = (milisegundos: int) -> H3Client
+    @.with_options(@_options.with_idle_timeout(milisegundos))
+
+  with_handshake_timeout = (milisegundos: int) -> H3Client
+    @.with_options(@_options.with_handshake_timeout(milisegundos))
+
+  with_limits = (max_header: size_t, max_body: size_t) -> H3Client
+    @.with_options(@_options.with_limits(max_header, max_body))
+
+  with_max_streams = (max_streams: int) -> H3Client
+    @.with_options(@_options.with_max_streams(max_streams))
+
+  mut close = -> void
+    @_closed = true
+
+  -- Petición con método explícito. `target` debe ser una URL absoluta
+  -- `https://`; no hay URL base ni resolución de rutas relativas.
+  request = (metodo: Method, target: string, cuerpo: Body) -> ClientResult
+    if @_closed
+      return h3_client_error(HttpErrorKind::Closed, "el cliente HTTP/3 ya está cerrado", "")
+    if @_error.is_some()
+      return ClientResult( none, @_error.value())
+    if not target.contains("://")
+      return h3_client_error(HttpErrorKind::RelativeUrl, "la petición HTTP/3 necesita una URL absoluta", target)
+    resuelta = url_parse(target)
+    if resuelta.is_err()
+      return ClientResult( none, resuelta.error())
+    h3_client_exchange(metodo, resuelta.value(), headers_new(), headers_new(), cuerpo, @_options)
+
+  send = (pedido: Request) -> ClientResult
+    if @_closed
+      return h3_client_error(HttpErrorKind::Closed, "el cliente HTTP/3 ya está cerrado", "")
+    if @_error.is_some()
+      return ClientResult( none, @_error.value())
+    h3_client_exchange(pedido.method(), pedido.url(), headers_new(), pedido.headers(), pedido.body(), @_options)
+
+  get = (target: string) -> ClientResult
+    @.request(Method::Get, target, empty_body())
+
+  post = (target: string, cuerpo: Body) -> ClientResult
+    @.request(Method::Post, target, cuerpo)
+
+  put = (target: string, cuerpo: Body) -> ClientResult
+    @.request(Method::Put, target, cuerpo)
+
+  patch = (target: string, cuerpo: Body) -> ClientResult
+    @.request(Method::Patch, target, cuerpo)
+
+  delete = (target: string) -> ClientResult
+    @.request(Method::Delete, target, empty_body())
+
+  head = (target: string) -> ClientResult
+    @.request(Method::Head, target, empty_body())
+
+  options = (target: string) -> ClientResult
+    @.request(Method::Options, target, empty_body())
+
+-- Construye un cliente HTTP/3. La configuración inválida o un binario sin
+-- OpenSSL >= 3.5 no lanzan: quedan como `last_error` y la petición devuelve el
+-- error estable correspondiente.
+http3_client = (opciones: Http3Options = http3_options()) -> H3Client
+  if not h3_available()
+    return H3Client(opciones, false, HttpError(HttpErrorKind::Http3Unsupported, "este binario no se compiló con OpenSSL >= 3.5 y su API QUIC TLS; el cliente HTTP/3 no está disponible", ""))
+  fallo = validate_http3_options(opciones)
+  if fallo.is_some()
+    return H3Client(opciones, false, fallo)
+  H3Client(opciones, false, none)

@@ -1,0 +1,79 @@
+realm tinta
+
+-- Tipos de configuración del cliente HTTP/3 (F11.B.6c).
+--
+-- `Http3Options` es explícito: no hay modo inseguro. `ca_file` vacío usa las
+-- CAs del sistema; un valor no vacío es un archivo PEM de CAs. El cliente exige
+-- TLS 1.3, verificación de certificado y nombre, SNI y ALPN `h3`. Los cuerpos
+-- son bufferizados y el límite de cuerpo se aplica a petición y respuesta.
+
+const H3_CLIENT_DEFAULT_TIMEOUT_MS = 30000
+const H3_CLIENT_DEFAULT_IDLE_TIMEOUT_MS = 60000
+const H3_CLIENT_DEFAULT_HANDSHAKE_TIMEOUT_MS = 10000
+const H3_CLIENT_DEFAULT_MAX_HEADER = 65536
+const H3_CLIENT_DEFAULT_MAX_BODY = 16777216
+const H3_CLIENT_DEFAULT_MAX_STREAMS = 100
+const H3_CLIENT_ALPN = "h3"
+
+rune Http3Options
+  _ca_file: string
+  _timeout_ms: int
+  _idle_timeout_ms: int
+  _handshake_timeout_ms: int
+  _max_header: size_t
+  _max_body: size_t
+  _max_streams: int
+
+  constructor(ca_file: string = "", timeout_ms: int = 30000, idle_timeout_ms: int = 60000, handshake_timeout_ms: int = 10000, max_header: size_t = size_t::from(65536), max_body: size_t = size_t::from(16777216), max_streams: int = 100)
+    @_ca_file = ca_file
+    @_timeout_ms = timeout_ms
+    @_idle_timeout_ms = idle_timeout_ms
+    @_handshake_timeout_ms = handshake_timeout_ms
+    @_max_header = max_header
+    @_max_body = max_body
+    @_max_streams = max_streams
+
+enchanting Http3Options
+  ca_file = -> string
+    @_ca_file
+
+  timeout_ms = -> int
+    @_timeout_ms
+
+  idle_timeout_ms = -> int
+    @_idle_timeout_ms
+
+  handshake_timeout_ms = -> int
+    @_handshake_timeout_ms
+
+  max_header_bytes = -> size_t
+    @_max_header
+
+  max_body_bytes = -> size_t
+    @_max_body
+
+  max_streams = -> int
+    @_max_streams
+
+  with_ca_file = (ruta: string) -> Http3Options
+    Http3Options(ruta, @_timeout_ms, @_idle_timeout_ms, @_handshake_timeout_ms, @_max_header, @_max_body, @_max_streams)
+
+  with_timeout = (milisegundos: int) -> Http3Options
+    Http3Options(@_ca_file, milisegundos, @_idle_timeout_ms, @_handshake_timeout_ms, @_max_header, @_max_body, @_max_streams)
+
+  with_idle_timeout = (milisegundos: int) -> Http3Options
+    Http3Options(@_ca_file, @_timeout_ms, milisegundos, @_handshake_timeout_ms, @_max_header, @_max_body, @_max_streams)
+
+  with_handshake_timeout = (milisegundos: int) -> Http3Options
+    Http3Options(@_ca_file, @_timeout_ms, @_idle_timeout_ms, milisegundos, @_max_header, @_max_body, @_max_streams)
+
+  with_limits = (max_header: size_t, max_body: size_t) -> Http3Options
+    Http3Options(@_ca_file, @_timeout_ms, @_idle_timeout_ms, @_handshake_timeout_ms, max_header, max_body, @_max_streams)
+
+  with_max_streams = (max_streams: int) -> Http3Options
+    Http3Options(@_ca_file, @_timeout_ms, @_idle_timeout_ms, @_handshake_timeout_ms, @_max_header, @_max_body, max_streams)
+
+-- Configuración por defecto: CAs del sistema, 30 s de plazo total, 60 s de
+-- inactividad QUIC, 10 s de handshake y 64 KiB/16 MiB de cabeceras/cuerpo.
+http3_options = (ca_file: string = "", timeout_ms: int = 30000, idle_timeout_ms: int = 60000, handshake_timeout_ms: int = 10000, max_header: size_t = size_t::from(65536), max_body: size_t = size_t::from(16777216), max_streams: int = 100) -> Http3Options
+  Http3Options(ca_file, timeout_ms, idle_timeout_ms, handshake_timeout_ms, max_header, max_body, max_streams)

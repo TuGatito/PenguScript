@@ -1,0 +1,213 @@
+realm tinta
+
+-- Soporte portable del cliente HTTP/3 (F11.B.6c): validación, preparación de
+-- cabeceras, conversión de la respuesta nativa a `Response` y errores
+-- estables. No hay redirects, proxy, reintentos ni streaming incremental.
+
+invoke "std/encoding"
+invoke "std/int"
+invoke "std/string"
+invoke "std/vector"
+invoke "./base"
+invoke "./body"
+invoke "./headers"
+invoke "./message"
+invoke "./url"
+invoke "./tinta"
+invoke "./client_types"
+invoke "./h3_native"
+invoke "./h3_client_types"
+
+validate_http3_options = (opciones: Http3Options) -> HttpError?
+  if opciones.timeout_ms() <= 0 or opciones.timeout_ms() > 600000
+    return HttpError(HttpErrorKind::InvalidTimeout, "el timeout HTTP/3 debe estar entre 1 y 600000 ms", "#{opciones.timeout_ms()}")
+  if opciones.idle_timeout_ms() <= 0 or opciones.idle_timeout_ms() > 600000
+    return HttpError(HttpErrorKind::InvalidTimeout, "el timeout idle HTTP/3 debe estar entre 1 y 600000 ms", "#{opciones.idle_timeout_ms()}")
+  if opciones.handshake_timeout_ms() <= 0 or opciones.handshake_timeout_ms() > 600000
+    return HttpError(HttpErrorKind::InvalidTimeout, "el timeout de handshake HTTP/3 debe estar entre 1 y 600000 ms", "#{opciones.handshake_timeout_ms()}")
+  if opciones.max_header_bytes() == size_t::from(0) or int::try_from(opciones.max_header_bytes()).value_or(0) > 16777216
+    return HttpError(HttpErrorKind::InvalidLimit, "max_header HTTP/3 debe estar entre 1 y 16777216 bytes", "#{int::try_from(opciones.max_header_bytes()).value_or(0)}")
+  if opciones.max_body_bytes() == size_t::from(0) or int::try_from(opciones.max_body_bytes()).value_or(0) > 1073741824
+    return HttpError(HttpErrorKind::InvalidLimit, "max_body HTTP/3 debe estar entre 1 y 1073741824 bytes", "#{int::try_from(opciones.max_body_bytes()).value_or(0)}")
+  if opciones.max_streams() <= 0 or opciones.max_streams() > 1000
+    return HttpError(HttpErrorKind::InvalidLimit, "max_streams HTTP/3 debe estar entre 1 y 1000", "#{opciones.max_streams()}")
+  if #opciones.ca_file() > 65536
+    return HttpError(HttpErrorKind::InvalidCaFile, "la ruta del archivo de CAs HTTP/3 es demasiado larga", "#{#opciones.ca_file()} bytes")
+  none
+
+h3_client_host = (url: Url) -> string
+  servidor = url.host_name()
+  if servidor.starts_with("[") and servidor.ends_with("]")
+    return servidor.substr(1, #servidor - 2)
+  servidor
+
+-- Autoridad de `:authority`: el puerto por defecto 443 se omite y un literal
+-- IPv6 conserva sus corchetes.
+h3_client_authority = (url: Url) -> string
+  servidor = url.host_name()
+  if url.explicit_port().is_some() and url.port() != 443
+    return "#{servidor}:#{url.port()}"
+  servidor
+
+h3_client_path = (url: Url) -> string
+  mut camino = url.path()
+  if camino.is_empty()
+    camino = "/"
+  if not url.query().is_empty()
+    camino += "?" + url.query()
+  camino
+
+h3_client_forbidden = (nombre: string) -> bool
+  if nombre == "connection" or nombre == "proxy-connection"
+    return true
+  if nombre == "keep-alive" or nombre == "upgrade" or nombre == "host"
+    return true
+  if nombre == "transfer-encoding"
+    return true
+  false
+
+rune H3ClientPrepared
+  _block: string
+  _body: vector<uint8_t>
+  _error: HttpError?
+
+  constructor(block: string, body: vector<uint8_t>, error: HttpError?)
+    @_block = block
+    @_body = body
+    @_error = error
+
+enchanting H3ClientPrepared
+  is_ok = -> bool
+    @_error.is_none()
+
+  is_err = -> bool
+    @_error.is_some()
+
+  block = -> string
+    @_block
+
+  body = -> vector<uint8_t>
+    @_body
+
+  error = -> HttpError
+    if @_error.is_none()
+      assert::fail("H3ClientPrepared::error sobre un valor")
+    @_error.value()
+
+h3_client_prepare_headers = (base: Headers, extra: Headers, url: Url, cuerpo: Body, max_header: size_t) -> H3ClientPrepared
+  mut salida = headers_new()
+  for origen in vector<Headers>[base, extra]
+    for entrada in origen.entries()
+      nombre = entrada.name().to_lower()
+      if h3_client_forbidden(nombre)
+        continue
+      if nombre == "expect"
+        return H3ClientPrepared("", vector<uint8_t>[], HttpError(HttpErrorKind::InvalidRequest, "HTTP/3 no admite Expect: 100-continue", nombre))
+      if nombre == "proxy-authorization"
+        return H3ClientPrepared("", vector<uint8_t>[], HttpError(HttpErrorKind::InvalidRequest, "la autenticación de proxy no está soportada en HTTP/3", nombre))
+      if nombre == "te" and entrada.value().trim().to_lower() != "trailers"
+        return H3ClientPrepared("", vector<uint8_t>[], HttpError(HttpErrorKind::InvalidRequest, "HTTP/3 solo admite TE: trailers", entrada.value()))
+      agregado = salida.add(nombre, entrada.value())
+      if agregado.is_err()
+        return H3ClientPrepared("", vector<uint8_t>[], agregado.error())
+  if not salida.has("accept-encoding")
+    mut puesto = salida.set("accept-encoding", "identity")
+    if puesto.is_err()
+      return H3ClientPrepared("", vector<uint8_t>[], puesto.error())
+  largo = int::try_from(body_len(cuerpo)).value_or(0)
+  if largo > 0 and not salida.has("content-type")
+    tipo = body_content_type(cuerpo)
+    if not tipo.is_empty()
+      agregado = salida.add("content-type", tipo)
+      if agregado.is_err()
+        return H3ClientPrepared("", vector<uint8_t>[], agregado.error())
+  mut bloque = ""
+  mut tamano = 0
+  for entrada in salida.entries()
+    linea = "#{entrada.name()}: #{entrada.value()}\r\n"
+    tamano += #linea + 32
+    bloque += linea
+  if size_t::try_from(tamano).value_or(size_t::from(0)) > max_header
+    return H3ClientPrepared("", vector<uint8_t>[], HttpError(HttpErrorKind::HeaderTooLarge, "las cabeceras de la petición HTTP/3 superan el límite", "#{tamano} bytes"))
+  datos = body_as_bytes(cuerpo)
+  mut cuerpo_bytes = vector<uint8_t>[]
+  if datos.is_some()
+    cuerpo_bytes = datos.value()
+  H3ClientPrepared(bloque, cuerpo_bytes, none)
+
+-- Parsea `name: value\r\n` devuelto por el shim. Un nombre o valor inválido
+-- invalida la respuesta completa.
+h3_client_parse_headers = (texto: string) -> Headers?
+  mut salida = headers_new()
+  for linea in texto.split("\n")
+    mut limpia = linea
+    if limpia.ends_with("\r")
+      limpia = limpia.substr(0, #limpia - 1)
+    if limpia.is_empty()
+      continue
+    separador = limpia.find(": ")
+    if separador.is_none()
+      return none
+    nombre = limpia.substr(0, separador.value()).to_lower()
+    valor = limpia.substr(separador.value() + 2, #limpia - separador.value() - 2)
+    if not valid_header_name(nombre)
+      return none
+    if not valid_header_value(valor)
+      return none
+    agregado = salida.add(nombre, valor)
+    if agregado.is_err()
+      return none
+  salida
+
+h3_client_uint8_to_byte = (datos: vector<uint8_t>) -> vector<byte>
+  mut salida = vector<byte>[]
+  for valor in datos
+    salida.push(byte::try_from(int::try_from(valor).value_or(0)).value())
+  salida
+
+h3_client_body_text = (datos: vector<uint8_t>) -> string
+  encoding::bytes_text_raw(h3_client_uint8_to_byte(datos))
+
+h3_client_error = (kind: HttpErrorKind, message: string, detail: string) -> ClientResult
+  ClientResult( none, HttpError(kind, message, detail))
+
+-- Ejecuta una petición HTTP/3 directa. `url` debe ser absoluta y `https://`.
+-- No hay fallback a HTTP/1.1/HTTP/2: si el servidor no habla h3, el error es
+-- `alpn_mismatch` o `http3_unsupported`.
+h3_client_exchange = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, opciones: Http3Options) -> ClientResult
+  if url.scheme() != "https"
+    return h3_client_error(HttpErrorKind::UnsupportedScheme, "el cliente HTTP/3 solo habla https://", url.scheme())
+  servidor = h3_client_host(url)
+  if servidor.is_empty()
+    return h3_client_error(HttpErrorKind::InvalidHost, "la URL HTTP/3 no tiene host", url.to_string())
+  if metodo.name() == "CONNECT"
+    return h3_client_error(HttpErrorKind::InvalidRequest, "CONNECT no está soportado en el cliente HTTP/3", "CONNECT")
+  preparadas = h3_client_prepare_headers(base, extra, url, cuerpo, opciones.max_header_bytes())
+  if preparadas.is_err()
+    return ClientResult( none, preparadas.error())
+  cuerpo_bytes = preparadas.body()
+  cuerpo_texto = h3_client_body_text(cuerpo_bytes)
+  resultado = h3_client_request_native(servidor, url.port(), metodo.name(), h3_client_path(url), preparadas.block(), cuerpo_texto, opciones.ca_file(), opciones.timeout_ms(), opciones.max_header_bytes(), opciones.max_body_bytes(), opciones.max_streams(), opciones.idle_timeout_ms(), opciones.handshake_timeout_ms())
+  if resultado.is_err()
+    return ClientResult( none, resultado.error())
+  handle = resultado.handle()
+  cabeceras_texto = h3_client_field_text(handle, H3_CLIENT_FIELD_HEADERS, resultado.headers_needed())
+  cuerpo_respuesta = h3_client_field_bytes(handle, resultado.body_needed())
+  trailers_texto = h3_client_field_text(handle, H3_CLIENT_FIELD_TRAILERS, resultado.trailers_needed())
+  mut liberado = h3_client_release_native(handle)
+  if cabeceras_texto.is_none() or cuerpo_respuesta.is_none() or trailers_texto.is_none()
+    return h3_client_error(HttpErrorKind::InvalidResponse, "la respuesta HTTP/3 no se pudo leer del transporte", "")
+  cabeceras = h3_client_parse_headers(cabeceras_texto.value())
+  if cabeceras.is_none()
+    return h3_client_error(HttpErrorKind::InvalidResponse, "las cabeceras de la respuesta HTTP/3 no son válidas", "")
+  trailers = h3_client_parse_headers(trailers_texto.value())
+  if trailers.is_none()
+    return h3_client_error(HttpErrorKind::InvalidResponse, "los trailers de la respuesta HTTP/3 no son válidos", "")
+  for valor in cabeceras.value().get_all("content-encoding")
+    for parte in valor.split(",")
+      codificacion = parte.trim().to_lower()
+      if not codificacion.is_empty() and codificacion != "identity"
+        return h3_client_error(HttpErrorKind::UnsupportedEncoding, "el cliente HTTP/3 no negocia ni decodifica Content-Encoding", codificacion)
+  mut respuesta = Response(resultado.status(), cabeceras.value(), Body::Bytes(cuerpo_respuesta.value()), none)
+  respuesta.set_trailers(trailers.value())
+  ClientResult(respuesta, none)

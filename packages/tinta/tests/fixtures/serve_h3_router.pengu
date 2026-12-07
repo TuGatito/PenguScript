@@ -3,6 +3,7 @@ invoke "std/int"
 invoke "std/io"
 invoke "std/os"
 invoke "std/string"
+invoke "std/time"
 invoke "../../src/cpp"
 invoke "../../../umbral/src/umbral"
 invoke "../../../umbral/src/server"
@@ -30,6 +31,15 @@ eco = (c: ref<umbral::Context>) -> tinta::Response
   base = tinta::response_new(200).value()
   con_tipo = tinta::response_with_header(base, "Content-Type", "application/octet-stream").value()
   con_tipo.with_body(tinta::Body::Bytes(datos))
+
+cabeceras = (c: ref<umbral::Context>) -> tinta::Response
+  base = c.text("cabeceras")
+  con_extra = tinta::response_with_header(base, "X-Tinta", "h3").value()
+  con_extra
+
+lento = (c: ref<umbral::Context>) -> tinta::Response
+  time::sleep_millis(2000)
+  c.text("lento")
 
 grande = (c: ref<umbral::Context>) -> tinta::Response
   mut texto = ""
@@ -59,6 +69,8 @@ main = -> void
   mut router = umbral::router()
   router.get("/", raiz)
   router.get("/salud", salud)
+  router.get("/cabeceras", cabeceras)
+  router.get("/lento", lento)
   router.post("/eco", eco)
   router.get("/grande", grande)
   config = tinta::H3ServerConfig("127.0.0.1", 0, tinta::h3_tls(cert, clave), 30000, 60000, size_t::from(max_header), size_t::from(max_body), 100, 10000, 2000)

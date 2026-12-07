@@ -45,8 +45,11 @@ TCP/TLS y el parser existente; el streaming de petición HTTP/2 queda para
 B.5d4. F11.B.6a añade Brotli 1.2.1 y Zstandard 1.6.0 vendorizados para la
 decodificación del cliente. F11.B.6b añade ngtcp2 1.26.0 y nghttp3 1.19.0
 vendorizados, el shim `tinta_h3.c`, el `.d.pengu` `tinta_h3.d.pengu` y el
-servidor HTTP/3. El reactor libuv completo, el cliente HTTP/3 y WebSocket
-sobre HTTP/2 siguen pendientes.**
+servidor HTTP/3. F11.B.6c añade el cliente HTTP/3 al mismo shim y al mismo
+`.d.pengu`, sin upstream nuevo: TLS 1.3 con verificación obligatoria, SNI,
+ALPN `h3`, QUIC, QPACK, trailers, GOAWAY/RST y límites. El reactor libuv
+completo, el pool/multiplexación HTTP/3 y WebSocket sobre HTTP/2 siguen
+pendientes.**
 
 HTTP/3 usa una frontera distinta de las anteriores: ngtcp2 1.26.0 y
 nghttp3 1.19.0 se vendorizan completos en lo que se compila (`lib/` y el
@@ -57,7 +60,10 @@ vacía en toolchains anteriores para que `tinta` conserve HTTP/1.1/HTTP/2 y
 devuelva `http3_unsupported` al ligar HTTP/3. No se enlazan `libngtcp2` ni
 `libnghttp3` del sistema, no se descargan fuentes en build y no hay scripts de
 instalación. La propiedad, los buffers y los límites se documentan en
-`docs/libraries.md` §10.11.36 y en el README de `tinta`.
+`docs/libraries.md` §10.11.36–§10.11.37 y en el README de `tinta`. El cliente
+usa la misma frontera: handles opacos, campos hexadecimales y liberación
+explícita del resultado; no cruza punteros, `raw<T>` ni `unsafe` al código
+PenguScript.
 
 Este documento define qué debe demostrar un binding de PenguScript antes de
 considerarse confiable. No sustituye a `docs/ffi.md`, que explica la mecánica

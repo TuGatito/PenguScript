@@ -29,6 +29,13 @@ const H3_HEADER_TOO_LARGE = 11
 const H3_INVALID_REQUEST = 12
 const H3_UNSUPPORTED = 13
 const H3_LIMIT = 14
+const H3_ALPN_MISMATCH = 15
+const H3_HOSTNAME_MISMATCH = 16
+const H3_GOAWAY = 17
+const H3_STREAM_RESET = 18
+const H3_CONNECT_FAILED = 19
+const H3_DNS_FAILURE = 20
+const H3_INVALID_CA = 21
 
 const H3_FIELD_METHOD = 0
 const H3_FIELD_SCHEME = 1
@@ -36,6 +43,10 @@ const H3_FIELD_AUTHORITY = 2
 const H3_FIELD_PATH = 3
 const H3_FIELD_HEADERS = 4
 const H3_FIELD_BODY = 5
+
+const H3_CLIENT_FIELD_HEADERS = 0
+const H3_CLIENT_FIELD_BODY = 1
+const H3_CLIENT_FIELD_TRAILERS = 2
 
 h3_error_kind = (kind: int) -> HttpErrorKind
   if kind == H3_INVALID_ARGUMENT
@@ -64,6 +75,20 @@ h3_error_kind = (kind: int) -> HttpErrorKind
     HttpErrorKind::Http3Unsupported
   else if kind == H3_LIMIT
     HttpErrorKind::InvalidLimit
+  else if kind == H3_ALPN_MISMATCH
+    HttpErrorKind::AlpnMismatch
+  else if kind == H3_HOSTNAME_MISMATCH
+    HttpErrorKind::HostnameMismatch
+  else if kind == H3_GOAWAY
+    HttpErrorKind::Http3Goaway
+  else if kind == H3_STREAM_RESET
+    HttpErrorKind::Http3StreamReset
+  else if kind == H3_CONNECT_FAILED
+    HttpErrorKind::ConnectFailed
+  else if kind == H3_DNS_FAILURE
+    HttpErrorKind::DnsFailure
+  else if kind == H3_INVALID_CA
+    HttpErrorKind::InvalidCaFile
   else
     HttpErrorKind::IoFailure
 
@@ -97,6 +122,49 @@ h3_error_message = (kind: int) -> string
 
 h3_error = (kind: int) -> HttpError
   HttpError(h3_error_kind(kind), h3_error_message(kind), "#{kind}")
+
+h3_client_error_message = (kind: int) -> string
+  if kind == H3_INVALID_ARGUMENT
+    "la petición HTTP/3 no es válida"
+  else if kind == H3_TLS_CERTIFICATE
+    "el certificado del servidor HTTP/3 no es válido o no es de confianza"
+  else if kind == H3_TLS_HANDSHAKE_FAILED
+    "el handshake QUIC/TLS 1.3 del cliente HTTP/3 falló"
+  else if kind == H3_TIMEOUT
+    "la petición HTTP/3 agotó su plazo"
+  else if kind == H3_CLOSED
+    "la conexión HTTP/3 se cerró antes de completar la respuesta"
+  else if kind == H3_BODY_TOO_LARGE
+    "el cuerpo de la petición o de la respuesta HTTP/3 supera el límite configurado"
+  else if kind == H3_HEADER_TOO_LARGE
+    "las cabeceras de la respuesta HTTP/3 superan el límite configurado"
+  else if kind == H3_INVALID_REQUEST
+    "la petición HTTP/3 no se pudo construir"
+  else if kind == H3_UNSUPPORTED
+    "este binario no se compiló con OpenSSL >= 3.5 y su API QUIC TLS; el cliente HTTP/3 no está disponible"
+  else if kind == H3_LIMIT
+    "el servidor HTTP/3 no permite abrir los streams necesarios"
+  else if kind == H3_ALPN_MISMATCH
+    "el servidor no negoció ALPN h3"
+  else if kind == H3_HOSTNAME_MISMATCH
+    "el nombre del servidor no coincide con el certificado HTTP/3"
+  else if kind == H3_GOAWAY
+    "el servidor HTTP/3 envió GOAWAY antes de procesar la petición"
+  else if kind == H3_STREAM_RESET
+    "el servidor HTTP/3 reseteó el stream de la petición"
+  else if kind == H3_CONNECT_FAILED
+    "no se pudo conectar al servidor HTTP/3 por UDP"
+  else if kind == H3_DNS_FAILURE
+    "no se pudo resolver el nombre del servidor HTTP/3"
+  else if kind == H3_INVALID_CA
+    "el archivo de CAs del cliente HTTP/3 no es válido"
+  else if kind == H3_PROTOCOL
+    "la respuesta HTTP/3 no es válida"
+  else
+    "el transporte HTTP/3 del cliente falló"
+
+h3_client_native_error = (kind: int) -> HttpError
+  HttpError(h3_error_kind(kind), h3_client_error_message(kind), "#{kind}")
 
 rune H3BindResult
   _handle: int64_t
@@ -270,6 +338,85 @@ h3_close_native = (handle: int64_t) -> HttpError?
   resultado = tinta_native::tinta_h3_server_close(handle)
   if resultado.ok == 0
     return h3_error(resultado.kind)
+  none
+
+-- Resultado nativo de una petición HTTP/3. El handle solo contiene la
+-- respuesta bufferizada; la conexión ya se cerró. `release` libera el handle.
+rune H3ClientResponse
+  _handle: int64_t
+  _status: int
+  _headers_needed: size_t
+  _body_needed: size_t
+  _trailers_needed: size_t
+  _error: HttpError?
+  _ok: bool
+
+  constructor(handle: int64_t, status: int, headers_needed: size_t, body_needed: size_t, trailers_needed: size_t, error: HttpError?, ok: bool)
+    @_handle = handle
+    @_status = status
+    @_headers_needed = headers_needed
+    @_body_needed = body_needed
+    @_trailers_needed = trailers_needed
+    @_error = error
+    @_ok = ok
+
+enchanting H3ClientResponse
+  is_ok = -> bool
+    @_ok
+
+  is_err = -> bool
+    not @_ok
+
+  handle = -> int64_t
+    if not @_ok
+      assert::fail("H3ClientResponse::handle sobre un error")
+    @_handle
+
+  status = -> int
+    @_status
+
+  headers_needed = -> size_t
+    @_headers_needed
+
+  body_needed = -> size_t
+    @_body_needed
+
+  trailers_needed = -> size_t
+    @_trailers_needed
+
+  error = -> HttpError
+    if @_ok
+      assert::fail("H3ClientResponse::error sobre un valor")
+    @_error.value()
+
+h3_client_request_native = (servidor: string, port: int, method: string, path: string, cabeceras: string, cuerpo: string, ca_file: string, timeout_ms: int, max_header: size_t, max_body: size_t, max_streams: int, idle_timeout_ms: int, handshake_timeout_ms: int) -> H3ClientResponse
+  resultado = tinta_native::tinta_h3_client_request(servidor, #servidor, port, method, #method, path, #path, cabeceras, #cabeceras, cuerpo, #cuerpo, ca_file, #ca_file, timeout_ms, max_header, max_body, max_streams, idle_timeout_ms, handshake_timeout_ms)
+  if resultado.ok == 0
+    return H3ClientResponse(0, 0, size_t::from(0), size_t::from(0), size_t::from(0), h3_client_native_error(resultado.kind), false)
+  H3ClientResponse(resultado.handle, resultado.status, resultado.headers_needed, resultado.body_needed, resultado.trailers_needed, none, true)
+
+h3_client_field_text = (handle: int64_t, field: int, needed: size_t) -> string?
+  if int::try_from(needed).value_or(0) <= 1
+    return ""
+  mut buffer = ffi::cstring("", needed)
+  copiado = tinta_native::tinta_h3_client_field(handle, field, mut ref(buffer), needed)
+  if copiado.ok == 0
+    return none
+  h3_decode_text(buffer.text())
+
+h3_client_field_bytes = (handle: int64_t, needed: size_t) -> vector<uint8_t>?
+  if int::try_from(needed).value_or(0) <= 1
+    return vector<uint8_t>[]
+  mut buffer = ffi::cstring("", needed)
+  copiado = tinta_native::tinta_h3_client_field(handle, H3_CLIENT_FIELD_BODY, mut ref(buffer), needed)
+  if copiado.ok == 0
+    return none
+  h3_decode_bytes(buffer.text())
+
+h3_client_release_native = (handle: int64_t) -> HttpError?
+  resultado = tinta_native::tinta_h3_client_release(handle)
+  if resultado.ok == 0
+    return h3_client_native_error(resultado.kind)
   none
 
 h3_available = -> bool
