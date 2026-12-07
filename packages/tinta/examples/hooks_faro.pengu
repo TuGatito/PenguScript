@@ -1,0 +1,70 @@
+invoke "std/int"
+invoke "std/io"
+invoke "std/vector"
+invoke "../src/cpp"
+invoke "../../faro/src/faro"
+
+-- Adaptador de hooks de `tinta` a `faro` (F11.B.6e).
+--
+-- `tinta` no depende de `faro`: este ejemplo importa ambos paquetes del
+-- monorepo y traduce un `HookEvent` a una métrica y un span locales. No hay
+-- registro global ni exportador remoto. `faro` sigue siendo independiente de
+-- `tinta`; el servidor sirve una petición y termina para que el ejemplo no
+-- quede bloqueado.
+
+atributos_base = -> faro::Attributes
+  mut atributos = faro::attributes_new()
+  atributos.set("servicio", "tinta-demo")
+  atributos
+
+medidor_vacio = -> faro::Meter
+  faro::Meter("tinta-hooks", atributos_base(), vector<faro::Counter>[], vector<faro::Gauge>[], vector<faro::Histogram>[], vector<faro::Span>[], vector<string>[], false, size_t::from(1024))
+
+registrar = (evento: tinta::HookEvent) -> tinta::HookOutcome
+  mut medidor = medidor_vacio()
+  mut contador = medidor.counter("tinta.eventos", faro::Unit::Count, atributos_base())
+  contador.inc()
+  medidor.record_counter(contador)
+
+  mut trazador = faro::tracer("tinta")
+  mut span = trazador.start_span_at(evento.kind().name(), int64_t::from(0))
+  span = span.attribute("http.protocol", evento.protocol())
+  span = span.attribute("http.method", evento.method())
+  span = span.attribute("http.path", evento.path())
+  span = span.attribute("http.status", "#{evento.status()}")
+  span = span.attribute("http.request_bytes", "#{evento.request_bytes()}")
+  span = span.attribute("http.response_bytes", "#{evento.response_bytes()}")
+  if evento.kind() == tinta::HookKind::Error
+    span.record_error(evento.error_kind())
+  span = trazador.end_span_at(span, evento.duration_ms())
+  medidor.record_span(span)
+  exportado = medidor.export(faro::memory_exporter())
+  if exportado.is_err()
+    io::println("faro_export_error=#{exportado.error().kind().name()}")
+  else
+    io::println("faro_evento=#{evento.kind().name()} span=#{span.name()} status=#{span.status()}")
+  io::flush()
+  tinta::HookOutcome::Delivered
+
+atender = (pedido: tinta::Request) -> tinta::Response
+  base = tinta::response_new(200).value()
+  con_tipo = tinta::response_with_header(base, "Content-Type", "text/plain; charset=utf-8").value()
+  con_tipo.with_body(tinta::text_body("ok"))
+
+main = -> void
+  config = tinta::server_config().with_port(0).with_workers(1).with_hooks(tinta::hooks_on_event(registrar))
+  mut servidor = tinta::server(config)
+  fallo = servidor.bind()
+  if fallo.is_some()
+    io::println("bind_error=#{fallo.value().kind().name()}")
+    io::flush()
+    return
+  io::println("puerto=#{servidor.local_port()}")
+  io::flush()
+  error = servidor.serve_until(atender, 1)
+  if error.is_some()
+    io::println("serve_error=#{error.value().kind().name()}")
+  cierre = servidor.shutdown(1000)
+  if cierre.is_err()
+    io::println("shutdown_error=#{cierre.error().kind().name()}")
+  io::flush()

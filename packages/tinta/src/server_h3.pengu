@@ -95,6 +95,8 @@ enchanting H3Server
     if @_handle == 0
       return HttpError(HttpErrorKind::Closed, "el servidor HTTP/3 no está ligado", "")
     mut servidas = 0
+    mut conexiones_vistas = vector<int64_t>[]
+    hooks = @_config.hooks()
     while max_requests <= 0 or servidas < max_requests
       paso = h3_next_native(@_handle, @_config.timeout_ms())
       if paso.is_err()
@@ -105,8 +107,14 @@ enchanting H3Server
         break
       if paso.is_timed_out()
         continue
+      if not conexiones_vistas.contains(paso.connection())
+        conexiones_vistas.push(paso.connection())
+        evento_conexion = HookEvent(HookKind::ConnectionAccepted, HookDirection::ServerSide, "h3", "", "", 0, size_t::from(0), size_t::from(0), 0, "")
+        emitido_conexion = hooks_emit(hooks, evento_conexion)
       pedido = h3_read_request(@_handle, paso)
       if pedido.is_none()
+        evento_error_lectura = hook_error_event(HookDirection::ServerSide, "h3", "", "", 400, size_t::from(0), size_t::from(0), 0, HttpErrorKind::InvalidRequest.name())
+        emitido_error_lectura = hooks_emit(hooks, evento_error_lectura)
         fallo_lectura = h3_reject_request(@_handle, paso, 400, @_config.timeout_ms())
         if fallo_lectura.is_some()
           @_error = fallo_lectura
@@ -114,11 +122,24 @@ enchanting H3Server
         servidas += 1
         @_served += 1
         continue
+      inicio = time::monotonic_millis()
+      peticion_bytes = size_t::from(#body_as_bytes(pedido.value().body()).value_or(vector<uint8_t>[]))
+      evento_inicio = hook_event(HookKind::RequestStart, HookDirection::ServerSide, "h3", pedido.value().method().name(), pedido.value().url().path(), 0, peticion_bytes, size_t::from(0), 0, "")
+      emitido_inicio = hooks_emit(hooks, evento_inicio)
       respuesta = manejador(pedido.value())
+      fin = time::monotonic_millis()
+      evento_peticion_fin = hook_event(HookKind::RequestEnd, HookDirection::ServerSide, "h3", pedido.value().method().name(), pedido.value().url().path(), 0, peticion_bytes, size_t::from(0), fin - inicio, "")
+      emitido_peticion_fin = hooks_emit(hooks, evento_peticion_fin)
+      evento_respuesta_inicio = hook_event(HookKind::ResponseStart, HookDirection::ServerSide, "h3", pedido.value().method().name(), pedido.value().url().path(), respuesta.status(), peticion_bytes, size_t::from(#body_as_bytes(respuesta.body()).value_or(vector<uint8_t>[])), fin - inicio, "")
+      emitido_respuesta_inicio = hooks_emit(hooks, evento_respuesta_inicio)
       fallo = h3_send_response(@_handle, paso, pedido.value(), respuesta, @_config.timeout_ms(), @_config.compression())
       if fallo.is_some()
+        evento_error = hook_error_event(HookDirection::ServerSide, "h3", pedido.value().method().name(), pedido.value().url().path(), respuesta.status(), peticion_bytes, size_t::from(0), time::monotonic_millis() - inicio, fallo.value().kind().name())
+        emitido_error = hooks_emit(hooks, evento_error)
         @_error = fallo
         return fallo
+      evento_respuesta_fin = hook_event(HookKind::ResponseEnd, HookDirection::ServerSide, "h3", pedido.value().method().name(), pedido.value().url().path(), respuesta.status(), peticion_bytes, size_t::from(#body_as_bytes(respuesta.body()).value_or(vector<uint8_t>[])), time::monotonic_millis() - inicio, "")
+      emitido_respuesta_fin = hooks_emit(hooks, evento_respuesta_fin)
       servidas += 1
       @_served += 1
     none

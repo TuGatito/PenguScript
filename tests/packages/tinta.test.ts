@@ -17,7 +17,7 @@ function run(args: readonly string[], cwd: string): { status: number | null; std
     cwd,
     encoding: "utf8",
     env: { ...process.env, PENGU_CACHE_DIR: join(package_root, ".pengu-cache") },
-    timeout: 180000,
+    timeout: 300000,
   });
   return { status: result.status, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
 }

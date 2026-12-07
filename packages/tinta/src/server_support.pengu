@@ -282,9 +282,9 @@ server_chunk_error = (fallo: HttpError) -> ServerChunkResult
 -- chunk, exige el CRLF de cierre de cada trozo, consume trailers y conserva
 -- los bytes de la siguiente petición. El tamaño se comprueba antes de leer
 -- cada chunk, así que un tamaño declarado abusivo no reserva memoria.
-read_server_chunked_body = (handle: int64_t, config: ServerConfig, inicial: vector<uint8_t>, timeout_ms: int) -> ServerChunkResult
-  max_header = int::try_from(config.max_header_bytes()).value_or(0)
-  max_body = int::try_from(config.max_body_bytes()).value_or(0)
+read_server_chunked_body = (handle: int64_t, max_header_bytes: size_t, max_body_bytes: size_t, inicial: vector<uint8_t>, timeout_ms: int) -> ServerChunkResult
+  max_header = int::try_from(max_header_bytes).value_or(0)
+  max_body = int::try_from(max_body_bytes).value_or(0)
   mut buffer = inicial
   mut cuerpo = vector<uint8_t>[]
   mut trozos = 0
@@ -358,10 +358,10 @@ read_server_chunked_body = (handle: int64_t, config: ServerConfig, inicial: vect
       return server_chunk_error(server_invalid(HttpErrorKind::InvalidRequest, "el cuerpo chunked tiene demasiados trozos", "#{trozos} trozos"))
   ServerChunkResult(cuerpo, buffer, none, true)
 
-read_server_request = (handle: int64_t, config: ServerConfig, inicial: vector<uint8_t>, timeout_ms: int) -> ServerParseResult
+read_server_request = (handle: int64_t, max_header_bytes: size_t, max_body_bytes: size_t, inicial: vector<uint8_t>, timeout_ms: int) -> ServerParseResult
   timeout = timeout_ms
-  max_header = int::try_from(config.max_header_bytes()).value_or(0)
-  max_body = int::try_from(config.max_body_bytes()).value_or(0)
+  max_header = int::try_from(max_header_bytes).value_or(0)
+  max_body = int::try_from(max_body_bytes).value_or(0)
   mut buffer = inicial
   if #buffer > 0 and server_bytes_at(buffer, 0) == SERVER_TLS_RECORD
     return server_parse_error(server_invalid(HttpErrorKind::TlsUnsupported, "el servidor de tinta no ofrece TLS; un ClientHello TLS no se interpreta como HTTP/1.1", "bytes 0x16"))
@@ -424,7 +424,7 @@ read_server_request = (handle: int64_t, config: ServerConfig, inicial: vector<ui
   mut cuerpo: vector<uint8_t> = []
   mut sobrante: vector<uint8_t> = []
   if modo == "chunked"
-    leido = read_server_chunked_body(handle, config, resto, timeout)
+    leido = read_server_chunked_body(handle, max_header_bytes, max_body_bytes, resto, timeout)
     if leido.is_err()
       return server_parse_error(leido.error())
     cuerpo = leido.value()

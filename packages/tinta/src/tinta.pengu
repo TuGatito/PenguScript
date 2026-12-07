@@ -29,6 +29,7 @@ realm tinta
 -- transporte.
 
 invoke "./types"
+invoke "./hooks"
 invoke "./redirect"
 invoke "./compression"
 invoke "./pool_types"

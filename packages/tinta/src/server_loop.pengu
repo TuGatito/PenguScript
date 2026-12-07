@@ -42,6 +42,77 @@ const SERVER_CODE_INVALID_RESPONSE = 109
 const SERVER_FLAG_H2_REQUEST = 2
 const SERVER_FLAG_H2_RESUME = 4
 
+-- Códigos de eventos de conexión de la cola nativa de observabilidad.
+const SERVER_EVENT_CONNECTION_ACCEPTED = 1
+const SERVER_EVENT_CONNECTION_CLOSED = 2
+
+-- Ruta sin query string ni fragmento: una query puede llevar tokens y no debe
+-- acabar en un hook por defecto.
+hook_path_of = (pedido: Request) -> string
+  pedido.url().path()
+
+hook_body_bytes = (cuerpo: Body) -> size_t
+  size_t::from(#body_as_bytes(cuerpo).value_or(vector<uint8_t>[]))
+
+-- Emite los cuatro eventos de una petición/respuesta bufferizadas. La duración
+-- se mide desde que el despachador recibe la petición hasta que termina la
+-- escritura de la respuesta.
+server_emit_request_start = (hooks: Hooks, protocolo: string, pedido: Request) -> void
+  if not hooks.is_enabled()
+    return
+  evento = hook_event(HookKind::RequestStart, HookDirection::ServerSide, protocolo, pedido.method().name(), hook_path_of(pedido), 0, hook_body_bytes(pedido.body()), size_t::from(0), 0, "")
+  sin_uso = hooks_emit(hooks, evento)
+
+server_emit_request_end = (hooks: Hooks, protocolo: string, pedido: Request, duracion: int64_t) -> void
+  if not hooks.is_enabled()
+    return
+  evento = hook_event(HookKind::RequestEnd, HookDirection::ServerSide, protocolo, pedido.method().name(), hook_path_of(pedido), 0, hook_body_bytes(pedido.body()), size_t::from(0), duracion, "")
+  sin_uso = hooks_emit(hooks, evento)
+
+server_emit_response_start = (hooks: Hooks, protocolo: string, pedido: Request, respuesta: Response, duracion: int64_t) -> void
+  if not hooks.is_enabled()
+    return
+  evento = hook_event(HookKind::ResponseStart, HookDirection::ServerSide, protocolo, pedido.method().name(), hook_path_of(pedido), respuesta.status(), hook_body_bytes(pedido.body()), hook_body_bytes(respuesta.body()), duracion, "")
+  sin_uso = hooks_emit(hooks, evento)
+
+server_emit_response_end = (hooks: Hooks, protocolo: string, pedido: Request, respuesta: Response, duracion: int64_t) -> void
+  if not hooks.is_enabled()
+    return
+  evento = hook_event(HookKind::ResponseEnd, HookDirection::ServerSide, protocolo, pedido.method().name(), hook_path_of(pedido), respuesta.status(), hook_body_bytes(pedido.body()), hook_body_bytes(respuesta.body()), duracion, "")
+  sin_uso = hooks_emit(hooks, evento)
+
+server_emit_error = (hooks: Hooks, protocolo: string, metodo: string, camino: string, status: int, duracion: int64_t, kind: HttpErrorKind) -> void
+  if not hooks.is_enabled()
+    return
+  evento = hook_error_event(HookDirection::ServerSide, protocolo, metodo, camino, status, size_t::from(0), size_t::from(0), duracion, kind.name())
+  sin_uso = hooks_emit(hooks, evento)
+
+-- Vacía la cola nativa de eventos de conexión. Es no bloqueante y se llama en
+-- cada vuelta del despachador. Un aumento del contador de descartes se
+-- convierte en un único evento `error` con `error_kind = event_overflow`; no
+-- se inventan conexiones ni se pierde el aviso en silencio.
+server_drain_hook_events = (event_queue: int64_t, hooks: Hooks, mut vistos: size_t) -> void
+  if event_queue == 0
+    return
+  while true
+    mensaje = server_queue_pop(event_queue, 0)
+    if mensaje.is_err() or mensaje.is_closed() or mensaje.is_timed_out()
+      break
+    if mensaje.kind() != SERVER_MESSAGE_EVENT
+      continue
+    protocolo = server_bytes_text(mensaje.payload())
+    if mensaje.code() == SERVER_EVENT_CONNECTION_ACCEPTED
+      evento = HookEvent(HookKind::ConnectionAccepted, HookDirection::ServerSide, protocolo, "", "", 0, size_t::from(0), size_t::from(0), 0, "")
+      sin_uso = hooks_emit(hooks, evento)
+    else if mensaje.code() == SERVER_EVENT_CONNECTION_CLOSED
+      evento = HookEvent(HookKind::ConnectionClosed, HookDirection::ServerSide, protocolo, "", "", 0, size_t::from(0), size_t::from(0), 0, "")
+      sin_uso = hooks_emit(hooks, evento)
+  descartes = server_queue_dropped(event_queue)
+  if descartes > vistos
+    vistos = descartes
+    evento = hook_error_event(HookDirection::ServerSide, "", "", "", 0, size_t::from(0), size_t::from(0), 0, "event_overflow")
+    sin_uso = hooks_emit(hooks, evento)
+
 server_kind_code = (kind: HttpErrorKind) -> int
   if kind == HttpErrorKind::UnsupportedMethod
     return SERVER_CODE_UNSUPPORTED_METHOD
@@ -134,8 +205,8 @@ server_decode_envelope = (texto: string) -> ServerEnvelope?
 -- La conexión vuelve a la cola como `SERVER_FLAG_H2_RESUME` después de cada
 -- respuesta; así un worker no queda retenido mientras el handler trabaja.
 -- Los streams de la conexión se entregan en secuencia.
-server_h2_worker_step = (config: ServerConfig, listener: int64_t, connection: int64_t, request_queue: int64_t, timeout_ms: int) -> void
-  sesion = server_h2_attach(connection, config)
+server_h2_worker_step = (config: ServerTransport, listener: int64_t, connection: int64_t, request_queue: int64_t, timeout_ms: int) -> void
+  sesion = server_h2_attach(connection, config.max_header_bytes(), config.max_body_bytes(), config.max_requests())
   if sesion.is_err()
     sin_uso = close_server_stream(connection)
     return
@@ -172,9 +243,19 @@ server_h2_worker_step = (config: ServerConfig, listener: int64_t, connection: in
       sin_uso_cierre = close_server_stream(connection)
     return
 
+-- Publica un evento de conexión en la cola nativa acotada. Un empuje fallido
+-- incrementa el contador de descartes del shim; nunca bloquea al worker ni
+-- inventa el evento.
+server_emit_connection_event = (event_queue: int64_t, connection: int64_t, code: int, protocolo: string) -> void
+  if event_queue == 0
+    return
+  if code == SERVER_EVENT_CONNECTION_ACCEPTED
+    server_connection_observe(connection, protocolo)
+  sin_uso = server_queue_push_event(event_queue, connection, code, protocolo)
+
 -- Un worker de transporte. Toma conexiones de la cola, lee exactamente una
 -- petición y entrega el resultado al despachador. No ejecuta el handler.
-server_worker_loop = (config: ServerConfig, listener: int64_t, connection_queue: int64_t, request_queue: int64_t) -> void
+server_worker_loop = (config: ServerTransport, listener: int64_t, connection_queue: int64_t, request_queue: int64_t, event_queue: int64_t) -> void
   entrada = server_queue_worker_enter(connection_queue)
   if entrada.is_some()
     return
@@ -209,13 +290,17 @@ server_worker_loop = (config: ServerConfig, listener: int64_t, connection_queue:
     else if config.http2_prior_knowledge()
       es_h2 = true
     if es_h2
+      if mensaje.flags_bits() == 0
+        server_emit_connection_event(event_queue, conexion, SERVER_EVENT_CONNECTION_ACCEPTED, "h2")
       server_h2_worker_step(config, listener, conexion, request_queue, config.timeout_ms())
       continue
+    if mensaje.flags_bits() == 0
+      server_emit_connection_event(event_queue, conexion, SERVER_EVENT_CONNECTION_ACCEPTED, "http/1.1")
     sobrante = mensaje.payload()
     mut plazo = config.timeout_ms()
     if mensaje.flags_bits() == 1
       plazo = config.idle_timeout_ms()
-    parseado = read_server_request(conexion, config, sobrante, plazo)
+    parseado = read_server_request(conexion, config.max_header_bytes(), config.max_body_bytes(), sobrante, plazo)
     if parseado.is_err()
       fallo = parseado.error()
       if fallo.kind() == HttpErrorKind::Timeout

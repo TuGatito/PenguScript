@@ -64,7 +64,10 @@ extern "C"
   tinta_server_queue_worker_enter = (queue: int64_t) -> tinta_server_status
   tinta_server_queue_worker_exit = (queue: int64_t) -> tinta_server_status
   tinta_server_queue_state = (queue: int64_t) -> tinta_server_loop_status
-  tinta_server_accept_loop_start = (listener: int64_t, queue: int64_t, max_connections: size_t) -> tinta_server_status
+  tinta_server_queue_push_event = (queue: int64_t, handle: int64_t, code: int, protocol: string, protocol_len: size_t) -> tinta_server_status
+  tinta_server_queue_dropped = (queue: int64_t) -> size_t
+  tinta_server_connection_observe = (connection: int64_t, protocol: string, protocol_len: size_t) -> tinta_server_status
+  tinta_server_accept_loop_start = (listener: int64_t, queue: int64_t, event_queue: int64_t, max_connections: size_t) -> tinta_server_status
   tinta_server_accept_loop_stop = (listener: int64_t) -> tinta_server_status
   tinta_server_loop_stop = (listener: int64_t) -> tinta_server_status
   tinta_server_stop_requested = (listener: int64_t) -> int

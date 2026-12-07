@@ -1,0 +1,73 @@
+invoke "std/io"
+invoke "std/os"
+invoke "std/string"
+invoke "../../src/cpp"
+
+-- Cliente de hooks de observabilidad (F11.B.6e).
+--
+-- Uso: hooks_client <h1|h2|h3> <url> <ca.pem opcional> <fail_on opcional>
+--
+-- `h1` y `h2` usan `Client`; `h2` activa h2c de conocimiento previo. `h3` usa
+-- `H3Client` con TLS 1.3 y ALPN `h3`. Imprime cada evento en una línea estable.
+
+imprimir = (evento: tinta::HookEvent, fail_on: string) -> tinta::HookOutcome
+  io::println("evento=#{evento.kind().name()} dir=#{evento.direction().name()} proto=#{evento.protocol()} metodo=#{evento.method()} ruta=#{evento.path()} status=#{evento.status()} req=#{evento.request_bytes()} resp=#{evento.response_bytes()} dur=#{evento.duration_ms()} err=#{evento.error_kind()}")
+  io::flush()
+  if fail_on == evento.kind().name()
+    return tinta::HookOutcome::Failed
+  tinta::HookOutcome::Delivered
+
+main = -> void
+  argumentos = os::args()
+  if argumentos.size() >= 2 and argumentos[1] == "available"
+    disponible = tinta::http3_available()
+    if disponible
+      io::println("available=1")
+    else
+      io::println("available=0")
+    io::flush()
+    return
+  if argumentos.size() < 3
+    io::println("uso=hooks_client modo url ca fail_on")
+    io::flush()
+    return
+  modo = argumentos[1]
+  url = argumentos[2]
+  mut ca = ""
+  if argumentos.size() >= 4
+    ca = argumentos[3]
+  mut fail_on = ""
+  if argumentos.size() >= 5
+    fail_on = argumentos[4]
+  manejar = (evento: tinta::HookEvent) -> tinta::HookOutcome
+    imprimir(evento, fail_on)
+  hooks = tinta::hooks_new().with_all(manejar)
+  if modo == "h1"
+    cliente = tinta::client().with_hooks(hooks)
+    respuesta = cliente.get(url)
+    if respuesta.is_err()
+      io::println("resultado=error:#{respuesta.error().kind().name()}")
+    else
+      io::println("resultado=ok:#{respuesta.value().status()}:#{respuesta.value().text().value_or("")}")
+    io::flush()
+    return
+  if modo == "h2"
+    cliente = tinta::client().with_hooks(hooks).with_http2(tinta::http2_prior_knowledge())
+    respuesta = cliente.get(url)
+    if respuesta.is_err()
+      io::println("resultado=error:#{respuesta.error().kind().name()}")
+    else
+      io::println("resultado=ok:#{respuesta.value().status()}:#{respuesta.value().text().value_or("")}")
+    io::flush()
+    return
+  if modo == "h3"
+    cliente = tinta::http3_client(tinta::http3_options(ca)).with_hooks(hooks)
+    respuesta = cliente.get(url)
+    if respuesta.is_err()
+      io::println("resultado=error:#{respuesta.error().kind().name()}")
+    else
+      io::println("resultado=ok:#{respuesta.value().status()}:#{respuesta.value().text().value_or("")}")
+    io::flush()
+    return
+  io::println("modo_error=#{modo}")
+  io::flush()

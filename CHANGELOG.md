@@ -4,6 +4,44 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 11.B.6e: hooks explícitos de observabilidad en `tinta`
+
+- **Modelo explícito:** `Hooks`, `HookEvent`, `HookKind`, `HookDirection` y
+  `HookOutcome`. Los hooks son funciones opcionales; `hooks_new()` está
+  desactivado y no hay registro global, logger implícito ni estado compartido.
+  `Client`, `ClientSession`, `ServerConfig` y `H3ServerConfig` aceptan
+  `with_hooks` (la sesión, además, `set_hooks`); `H3Client` también.
+- **Eventos:** conexión aceptada/abierta/cerrada, inicio/fin de petición,
+  inicio/fin de respuesta y error. El payload lleva protocolo, dirección,
+  método, ruta sin query, estado, bytes de cuerpo, duración y nombre estable de
+  error. Nunca cabeceras, cookies, `Authorization`, cuerpos ni mensajes.
+- **Servidor:** HTTP/1.1, h2 y h3 emiten petición/respuesta/error desde el
+  despachador. La aceptación y el cierre HTTP/1.1/h2 vienen de una cola nativa
+  acotada alimentada por el acceptor y los workers; `H3Server` emite aceptación
+  al ver el primer stream y no inventa un cierre por conexión que la API HTTP/3
+  no expone. `ClientSession` no inventa eventos de conexión cuando el pool
+  reutiliza; `Client` sin pool y `H3Client` sí emiten apertura/cierre reales.
+  Un fallo del worker HTTP/2 antes de entregar la petición puede quedar solo
+  como cierre de conexión, sin un `Error` inventado por el despachador.
+- **Sin closures en C:** los workers solo empujan eventos; el despachador
+  PenguScript ejecuta los hooks. `ServerTransport` copia los campos sin
+  funciones para cruzar `thread` sin `function<...>` (`E0609`).
+- **Fallos y límites:** un hook que devuelve `HookOutcome::Failed` no aborta ni
+  corrompe el protocolo; se ignora esa entrega. Un `panic` del hook sigue siendo
+  fatal y no se captura. La cola de 1024 eventos nunca crece; un descarte
+  incrementa `tinta_server_queue_dropped` y el despachador emite un error
+  `event_overflow` una vez por aumento.
+- **Pruebas:** `tests/hooks_unit.pengu` cubre default, payload y cola con
+  descarte; `tests/packages/tinta_hooks.test.ts` levanta HTTP/1.1, h2c y HTTP/3
+  y cubre eventos nativos de conexión, orden, bytes, duración, error de
+  cabecera, fallo de hook, ausencia de secretos, cinco conexiones concurrentes,
+  parada ordenada y compilación del shim con `-Wall -Wextra -Werror`.
+  `tests/server_h3_offline.test.pengu` actualiza el constructor explícito y
+  comprueba hooks desactivados.
+- **Documentación y ejemplos:** `docs/libraries.md`, `docs/javascript.md`,
+  `docs/bindings.md`, README, API generada, `examples/hooks.pengu` y
+  `examples/hooks_faro.pengu`. `faro` sigue sin depender de `tinta`.
+
 ## Fase 11.B.6d: compresión de respuestas del servidor en `tinta`
 
 - **Compresión opt-in del servidor:** `ServerCompressionOptions`,

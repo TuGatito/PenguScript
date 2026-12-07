@@ -78,6 +78,9 @@ typedef struct tinta_server_slot {
   int accept_stop;
   int64_t accept_queue;
   size_t accept_limit;
+  int64_t event_queue;
+  char event_protocol[16];
+  int has_event_protocol;
   pthread_t accept_thread;
 } tinta_server_slot;
 
@@ -109,6 +112,8 @@ typedef struct tinta_server_message {
   int flags;
   unsigned char *data;
   size_t len;
+  int owns_data;
+  unsigned char inline_data[16];
 } tinta_server_message;
 
 typedef struct tinta_server_queue {
@@ -119,6 +124,7 @@ typedef struct tinta_server_queue {
   size_t count;
   size_t head;
   size_t workers;
+  size_t dropped;
   int closed;
   int used;
   uint32_t generation;
@@ -692,6 +698,9 @@ static int register_slot(int fd, int kind, int64_t *handle) {
   slot->generation = generation;
   slot->index = index;
   slot->refs = 0;
+  slot->event_queue = 0;
+  slot->event_protocol[0] = '\0';
+  slot->has_event_protocol = 0;
   *handle = (int64_t)(((uint64_t)generation << 32) | (uint64_t)index);
   pthread_mutex_unlock(&registry_lock);
   return 1;
@@ -1443,9 +1452,14 @@ tinta_server_status tinta_server_close(int64_t handle) {
   tinta_server_slot *slot = slot_begin_close(handle);
   int kind;
   int64_t owner;
+  int64_t event_queue = 0;
+  char event_protocol[16];
+  int has_event_protocol = 0;
+  memset(event_protocol, 0, sizeof(event_protocol));
   if (slot == NULL) return error_status(TINTA_SERVER_CLOSED);
   kind = slot->kind;
   owner = slot->owner;
+  event_queue = slot->event_queue;
   /*
    * Despierta una lectura/escritura bloqueada antes de esperar el lock del
    * slot. Sin esto un cierre forzado tendría que aguardar el timeout de E/S.
@@ -1455,10 +1469,20 @@ tinta_server_status tinta_server_close(int64_t handle) {
     if (slot->fd >= 0) (void)shutdown(slot->fd, SHUT_RDWR);
   }
   pthread_mutex_lock(&slot->lock);
+  has_event_protocol = slot->has_event_protocol;
+  if (has_event_protocol) memcpy(event_protocol, slot->event_protocol, sizeof(event_protocol));
   if (!slot->closed) slot_close_fd(slot);
   pthread_mutex_unlock(&slot->lock);
   slot_release(slot);
-  if (kind == TINTA_SERVER_SLOT_CONNECTION) connection_owner_closed(owner);
+  if (kind == TINTA_SERVER_SLOT_CONNECTION) {
+    connection_owner_closed(owner);
+    if (event_queue != 0) {
+      (void)tinta_server_queue_push_event(
+          event_queue, handle, TINTA_SERVER_EVENT_CONNECTION_CLOSED,
+          has_event_protocol ? event_protocol : NULL,
+          has_event_protocol ? strlen(event_protocol) : 0);
+    }
+  }
   return ok_status(0);
 }
 
@@ -1606,8 +1630,9 @@ tinta_server_status tinta_server_queue_close(int64_t handle) {
     queue->closed = 1;
     while (queue->count > 0) {
       tinta_server_message *message = &queue->items[queue->head];
-      free(message->data);
+      if (message->owns_data) free(message->data);
       message->data = NULL;
+      message->owns_data = 0;
       queue->head = (queue->head + 1) % queue->capacity;
       queue->count -= 1;
     }
@@ -1665,6 +1690,7 @@ tinta_server_status tinta_server_queue_push(int64_t handle, int kind,
     queue->items[slot].flags = flags;
     queue->items[slot].data = copy;
     queue->items[slot].len = data_len;
+    queue->items[slot].owns_data = 1;
     queue->count += 1;
     copy = NULL;
     pthread_cond_signal(&queue->cond);
@@ -1676,6 +1702,78 @@ tinta_server_status tinta_server_queue_push(int64_t handle, int kind,
   queue_release(queue);
   if (status_kind == TINTA_SERVER_OK) return ok_status(0);
   return queue_error(status_kind);
+}
+
+/*
+ * Eventos de observabilidad: empuje no bloqueante. Un evento descartado
+ * incrementa `dropped`; el despachador lo convierte en un error explícito.
+ * No se reserva memoria para un payload mayor que el nombre de protocolo.
+ */
+tinta_server_status tinta_server_queue_push_event(int64_t handle,
+                                                  int64_t target, int code,
+                                                  const char *protocol,
+                                                  size_t protocol_len) {
+  tinta_server_queue *queue = queue_acquire(handle);
+  int status_kind = TINTA_SERVER_OK;
+
+  if (queue == NULL) return queue_error(TINTA_SERVER_QUEUE_CLOSED);
+  if (protocol == NULL) protocol_len = 0;
+  if (protocol_len > 15) protocol_len = 15;
+  pthread_mutex_lock(&queue->lock);
+  if (queue->closed) {
+    status_kind = TINTA_SERVER_QUEUE_CLOSED;
+  } else if (queue->count == queue->capacity) {
+    queue->dropped += 1;
+    status_kind = TINTA_SERVER_QUEUE_FULL;
+  } else {
+    size_t slot = (queue->head + queue->count) % queue->capacity;
+    tinta_server_message *message = &queue->items[slot];
+    message->kind = TINTA_SERVER_MESSAGE_EVENT;
+    message->handle = target;
+    message->code = code;
+    message->flags = 0;
+    if (protocol_len > 0) memcpy(message->inline_data, protocol, protocol_len);
+    message->data = protocol_len > 0 ? message->inline_data : NULL;
+    message->len = protocol_len;
+    message->owns_data = 0;
+    queue->count += 1;
+    pthread_cond_signal(&queue->cond);
+  }
+  pthread_mutex_unlock(&queue->lock);
+  queue_release(queue);
+  if (status_kind == TINTA_SERVER_OK) return ok_status(0);
+  return queue_error(status_kind);
+}
+
+tinta_server_status tinta_server_connection_observe(int64_t handle,
+                                                     const char *protocol,
+                                                     size_t protocol_len) {
+  tinta_server_slot *slot = slot_acquire(handle, TINTA_SERVER_SLOT_CONNECTION);
+  size_t copia;
+
+  if (slot == NULL) return error_status(TINTA_SERVER_CLOSED);
+  if (protocol == NULL) protocol_len = 0;
+  if (protocol_len > 15) protocol_len = 15;
+  copia = protocol_len;
+  pthread_mutex_lock(&slot->lock);
+  if (copia > 0) memcpy(slot->event_protocol, protocol, copia);
+  slot->event_protocol[copia] = '\0';
+  slot->has_event_protocol = 1;
+  pthread_mutex_unlock(&slot->lock);
+  slot_release(slot);
+  return ok_status(0);
+}
+
+size_t tinta_server_queue_dropped(int64_t handle) {
+  tinta_server_queue *queue = queue_acquire(handle);
+  size_t dropped = 0;
+
+  if (queue == NULL) return 0;
+  pthread_mutex_lock(&queue->lock);
+  dropped = queue->dropped;
+  pthread_mutex_unlock(&queue->lock);
+  queue_release(queue);
+  return dropped;
 }
 
 tinta_server_queue_result tinta_server_queue_pop(int64_t handle, int timeout_ms,
@@ -1734,8 +1832,9 @@ tinta_server_queue_result tinta_server_queue_pop(int64_t handle, int timeout_ms,
   }
   result.ok = 1;
   result.kind = message->kind;
-  free(message->data);
+  if (message->owns_data) free(message->data);
   message->data = NULL;
+  message->owns_data = 0;
   message->len = 0;
   queue->head = (queue->head + 1) % queue->capacity;
   queue->count -= 1;
@@ -1788,6 +1887,7 @@ tinta_server_loop_status tinta_server_queue_state(int64_t handle) {
 typedef struct tinta_server_accept_args {
   int64_t listener;
   int64_t queue;
+  int64_t event_queue;
   size_t limit;
 } tinta_server_accept_args;
 
@@ -1801,7 +1901,8 @@ static int listener_under_limit(tinta_server_slot *listener) {
 }
 
 static void listener_connection_opened(tinta_server_slot *listener,
-                                       int64_t connection) {
+                                       int64_t connection,
+                                       int64_t event_queue) {
   tinta_server_slot *slot;
   pthread_mutex_lock(&listener->lock);
   listener->connections += 1;
@@ -1809,6 +1910,7 @@ static void listener_connection_opened(tinta_server_slot *listener,
   slot = slot_acquire(connection, TINTA_SERVER_SLOT_CONNECTION);
   if (slot != NULL) {
     slot->owner = listener->index + 1u;
+    slot->event_queue = event_queue;
     slot_release(slot);
   }
 }
@@ -1884,7 +1986,7 @@ static void *accept_thread_main(void *argument) {
           close(fd);
           continue;
         }
-        listener_connection_opened(listener, connection);
+        listener_connection_opened(listener, connection, args->event_queue);
         connection_inherit_tls(listener, connection);
         pushed = tinta_server_queue_push(
             args->queue, TINTA_SERVER_MESSAGE_CONNECTION, connection, 0, 0,
@@ -1908,6 +2010,7 @@ static void *accept_thread_main(void *argument) {
 
 tinta_server_status tinta_server_accept_loop_start(int64_t handle,
                                                    int64_t queue_handle,
+                                                   int64_t event_queue,
                                                    size_t max_connections) {
   tinta_server_slot *listener = slot_acquire(handle,
                                              TINTA_SERVER_SLOT_LISTENER);
@@ -1941,6 +2044,7 @@ tinta_server_status tinta_server_accept_loop_start(int64_t handle,
   if (args == NULL) return queue_error(TINTA_SERVER_BACKEND_FAILURE);
   args->listener = handle;
   args->queue = queue_handle;
+  args->event_queue = event_queue;
   args->limit = max_connections;
   if (pthread_create(&thread, NULL, accept_thread_main, args) != 0) {
     free(args);

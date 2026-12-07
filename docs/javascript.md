@@ -406,6 +406,16 @@ distinguirlos, pero no se simula un listener UDP, un cliente QUIC ni un
 servidor HTTP/3 falso. La alternativa documentada sigue siendo la API HTTP del
 host (`fetch`/`Promise`).
 
+**F11.B.6e** añade hooks de observabilidad. `Hooks`, `HookEvent`, `HookKind`,
+`HookDirection` y `HookOutcome` son tipos puros y existen en el núcleo
+portable, de modo que una aplicación JS puede construir y probar eventos. El
+transporte nativo no emite eventos en JavaScript: `Client.with_hooks`,
+`ClientSession.set_hooks`, `ServerConfig.with_hooks`,
+`H3ServerConfig.with_hooks` y `H3Client.with_hooks` son APIs C++ y un programa
+que pida `invoke "tinta/cpp"` con `--target js` responde `E0812` antes del
+codegen. No se fabrican eventos de un servidor ni de un cliente que no existen
+en JS, ni se conecta un `fetch` del host a un registro global.
+
 **F11.B.5d3** añade `open_request`, `BodyFraming`, `RequestWriter` y
 `finish_request` al cliente C++ para enviar el cuerpo de una petición HTTP/1.1
 por bloques. **F11.B.5d4** extiende el mismo `RequestWriter` a HTTP/2 (DATA

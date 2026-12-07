@@ -1,0 +1,45 @@
+invoke "std/int"
+invoke "std/io"
+invoke "std/string"
+invoke "../src/cpp"
+
+-- Hooks de observabilidad con logging estructurado (F11.B.6e).
+--
+-- El servidor sirve una sola petición y termina. Los eventos se imprimen como
+-- pares `clave=valor`; nunca incluyen cabeceras, cookies ni cuerpos. Cambia la
+-- función `registrar` por tu logger o por un adaptador a `faro`.
+
+registrar = (evento: tinta::HookEvent) -> tinta::HookOutcome
+  io::println("nivel=#{nivel_de(evento)} evento=#{evento.kind().name()} dir=#{evento.direction().name()} proto=#{evento.protocol()} metodo=#{evento.method()} ruta=#{evento.path()} status=#{evento.status()} req=#{evento.request_bytes()} resp=#{evento.response_bytes()} dur=#{evento.duration_ms()} err=#{evento.error_kind()}")
+  io::flush()
+  tinta::HookOutcome::Delivered
+
+nivel_de = (evento: tinta::HookEvent) -> string
+  if evento.kind() == tinta::HookKind::Error
+    return "error"
+  if evento.kind() == tinta::HookKind::ConnectionClosed
+    return "debug"
+  "info"
+
+atender = (pedido: tinta::Request) -> tinta::Response
+  base = tinta::response_new(200).value()
+  con_tipo = tinta::response_with_header(base, "Content-Type", "text/plain; charset=utf-8").value()
+  con_tipo.with_body(tinta::text_body("ok"))
+
+main = -> void
+  config = tinta::server_config().with_port(0).with_workers(1).with_hooks(tinta::hooks_on_event(registrar))
+  mut servidor = tinta::server(config)
+  fallo = servidor.bind()
+  if fallo.is_some()
+    io::println("bind_error=#{fallo.value().kind().name()}")
+    io::flush()
+    return
+  io::println("puerto=#{servidor.local_port()}")
+  io::flush()
+  error = servidor.serve_until(atender, 1)
+  if error.is_some()
+    io::println("serve_error=#{error.value().kind().name()}")
+  cierre = servidor.shutdown(1000)
+  if cierre.is_err()
+    io::println("shutdown_error=#{cierre.error().kind().name()}")
+  io::flush()

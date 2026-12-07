@@ -1,0 +1,35 @@
+invoke "std/int"
+invoke "std/io"
+invoke "std/os"
+invoke "std/string"
+invoke "std/time"
+invoke "../src/cpp"
+
+-- Benchmark local del coste de un hook (F11.B.6e). No publica cifras
+-- universales: mide en la máquina del usuario la creación del evento y la
+-- llamada `hooks_emit`, sin red, sin E/S y sin log. El hook devuelve
+-- `Delivered`; no se simula un servidor.
+--
+-- Uso:
+--   pengu run benchmarks/hooks_bench.pengu -- 1000000
+
+contar = (evento: tinta::HookEvent) -> tinta::HookOutcome
+  tinta::HookOutcome::Delivered
+
+main = -> void
+  argumentos = os::args()
+  mut iteraciones = 1000000
+  if argumentos.size() >= 2
+    iteraciones = argumentos[1].to_int().value_or(1000000)
+  if iteraciones <= 0
+    iteraciones = 1
+  hooks = tinta::hooks_new().with_request_start(contar)
+  evento = tinta::hook_event(tinta::HookKind::RequestStart, tinta::HookDirection::ServerSide, "http/1.1", "GET", "/hello", 200, size_t::from(0), size_t::from(2), 1, "")
+  inicio = time::monotonic_millis()
+  mut i = 0
+  while i < iteraciones
+    sin_uso = tinta::hooks_emit(hooks, evento)
+    i += 1
+  fin = time::monotonic_millis()
+  io::println("hooks-emit: #{iteraciones} eventos en #{fin - inicio} ms")
+  io::flush()

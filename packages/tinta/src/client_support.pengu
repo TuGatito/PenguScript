@@ -661,7 +661,8 @@ connection_pool_key = (modo_proxy: string, url_proxy: Url, url: Url, tls: TlsOpt
 
 http_exchange = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: CompressionOptions, proxy: Proxy) -> ClientResult
   mut pool = pool_new(pool_options())
-  http_exchange_pooled(metodo, url, base, extra, cuerpo, timeout_ms, max_body, max_header, tls, compresion, mut pool, false, proxy, http2_disabled())
+  mut protocolo = ""
+  http_exchange_pooled(metodo, url, base, extra, cuerpo, timeout_ms, max_body, max_header, tls, compresion, mut pool, false, proxy, http2_disabled(), mut protocolo)
 
 -- Clave de una sesión HTTP/2 persistente. Incluye origen, CA y ALPN, además
 -- del modo y los SETTINGS que afectan al protocolo; un cambio de cualquiera de
@@ -742,9 +743,10 @@ h2_retry_h2c = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo:
 -- destino de la conexión y el request-target, no el `Host` del destino: para
 -- `http://` usa la forma absoluta y para `https://` un túnel `CONNECT` con TLS
 -- de extremo a extremo.
-http_exchange_pooled = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: CompressionOptions, mut pool: ClientPool, usar_pool: bool, proxy: Proxy, http2: Http2Options) -> ClientResult
+http_exchange_pooled = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: CompressionOptions, mut pool: ClientPool, usar_pool: bool, proxy: Proxy, http2: Http2Options, mut protocolo: string) -> ClientResult
   if url.scheme() != "http" and url.scheme() != "https"
     return client_error(HttpErrorKind::UnsupportedScheme, "el cliente solo habla HTTP sobre http o https", url.scheme())
+  protocolo = "http/1.1"
   modo_proxy = proxy_mode(proxy, url)
   if modo_proxy == "unsupported"
     return ClientResult( none, proxy_tls_unsupported_error(url))
@@ -784,6 +786,7 @@ http_exchange_pooled = (metodo: Method, url: Url, base: Headers, extra: Headers,
       if http2.mode() == Http2Mode::PriorKnowledge
         return client_error(HttpErrorKind::Http2Unsupported, "h2c con conocimiento previo no se admite sobre https", url.scheme())
       if sesion_h2 != 0
+        protocolo = "h2"
         mut salida_pool = h2_roundtrip(1, 0, sesion_h2, clave_h2, usar_pool, mut pool, metodo, url, base, extra, cuerpo, compresion, timeout_ms, max_body, max_header, http2)
         if salida_pool.is_err() and salida_pool.retryable() and metodo.is_idempotent()
           salida_pool = h2_retry_tls(metodo, url, base, extra, cuerpo, compresion, timeout_ms, max_body, max_header, tls, mut pool, usar_pool, http2)
@@ -799,6 +802,7 @@ http_exchange_pooled = (metodo: Method, url: Url, base: Headers, extra: Headers,
       if negociado.is_err()
         return ClientResult( none, negociado.error())
       if negociado.protocol() == TLS_ALPN_H2
+        protocolo = "h2"
         mut salida = h2_roundtrip(1, negociado.handle(), 0, clave_h2, usar_pool, mut pool, metodo, url, base, extra, cuerpo, compresion, timeout_ms, max_body, max_header, http2)
         if salida.is_err() and salida.retryable() and metodo.is_idempotent()
           salida = h2_retry_tls(metodo, url, base, extra, cuerpo, compresion, timeout_ms, max_body, max_header, tls, mut pool, usar_pool, http2)
@@ -824,6 +828,7 @@ http_exchange_pooled = (metodo: Method, url: Url, base: Headers, extra: Headers,
       return resultado_h1
     if url.scheme() == "http"
       if http2.mode() == Http2Mode::PriorKnowledge
+        protocolo = "h2"
         if sesion_h2 != 0
           mut salida_pool_h2c = h2_roundtrip(0, 0, sesion_h2, clave_h2, usar_pool, mut pool, metodo, url, base, extra, cuerpo, compresion, timeout_ms, max_body, max_header, http2)
           if salida_pool_h2c.is_err() and salida_pool_h2c.retryable() and metodo.is_idempotent()
@@ -1044,11 +1049,45 @@ combine_cookie_header = (manual: string, jar: string) -> string
 -- envía las cookies del jar que correspondan y guarda sus `Set-Cookie`; un
 -- cambio de origen descarta la cookie manual pero no las cookies del jar que
 -- sigan siendo válidas para el nuevo dominio.
-http_follow_with_jar = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, redirects: RedirectPolicy, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: CompressionOptions, mut jar: CookieJar, usar_jar: bool, proxy: Proxy, http2: Http2Options) -> ClientResult
+http_follow_with_jar = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, redirects: RedirectPolicy, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: CompressionOptions, mut jar: CookieJar, usar_jar: bool, proxy: Proxy, http2: Http2Options, hooks: Hooks) -> ClientResult
   mut pool = pool_new(pool_options())
-  http_follow_with_jar_pooled(metodo, url, base, extra, cuerpo, redirects, timeout_ms, max_body, max_header, tls, compresion, mut jar, usar_jar, mut pool, false, proxy, http2)
+  http_follow_with_jar_pooled(metodo, url, base, extra, cuerpo, redirects, timeout_ms, max_body, max_header, tls, compresion, mut jar, usar_jar, mut pool, false, proxy, http2, hooks)
 
-http_follow_with_jar_pooled = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, redirects: RedirectPolicy, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: CompressionOptions, mut jar: CookieJar, usar_jar: bool, mut pool: ClientPool, usar_pool: bool, proxy: Proxy, http2: Http2Options) -> ClientResult
+client_hook_body_bytes = (cuerpo: Body) -> size_t
+  size_t::from(#body_as_bytes(cuerpo).value_or(vector<uint8_t>[]))
+
+-- Un intercambio bufferizado del cliente. Los eventos se emiten al terminar:
+-- la API bufferizada no expone el instante exacto en que llegan las cabeceras,
+-- pero conserva orden, estado, bytes, duración y protocolo real. Un `Client`
+-- sin pool abre y cierra una conexión por salto; una `ClientSession` reutiliza
+-- conexiones y no inventa eventos de conexión.
+client_emit_exchange = (hooks: Hooks, metodo: Method, url: Url, protocolo: string, status: int, peticion_bytes: size_t, respuesta_bytes: size_t, duracion: int64_t, abrir: bool, cerrar: bool) -> void
+  if not hooks.is_enabled()
+    return
+  metodo_texto = metodo.name()
+  camino = url.path()
+  if abrir
+    evento_abierto = HookEvent(HookKind::ConnectionOpened, HookDirection::ClientSide, protocolo, metodo_texto, camino, 0, size_t::from(0), size_t::from(0), 0, "")
+    emitido_abierto = hooks_emit(hooks, evento_abierto)
+  evento_inicio = hook_event(HookKind::RequestStart, HookDirection::ClientSide, protocolo, metodo_texto, camino, 0, peticion_bytes, size_t::from(0), 0, "")
+  emitido_inicio = hooks_emit(hooks, evento_inicio)
+  evento_peticion_fin = hook_event(HookKind::RequestEnd, HookDirection::ClientSide, protocolo, metodo_texto, camino, 0, peticion_bytes, size_t::from(0), duracion, "")
+  emitido_peticion_fin = hooks_emit(hooks, evento_peticion_fin)
+  evento_respuesta_inicio = hook_event(HookKind::ResponseStart, HookDirection::ClientSide, protocolo, metodo_texto, camino, status, peticion_bytes, respuesta_bytes, duracion, "")
+  emitido_respuesta_inicio = hooks_emit(hooks, evento_respuesta_inicio)
+  evento_respuesta_fin = hook_event(HookKind::ResponseEnd, HookDirection::ClientSide, protocolo, metodo_texto, camino, status, peticion_bytes, respuesta_bytes, duracion, "")
+  emitido_respuesta_fin = hooks_emit(hooks, evento_respuesta_fin)
+  if cerrar
+    evento_cerrado = HookEvent(HookKind::ConnectionClosed, HookDirection::ClientSide, protocolo, metodo_texto, camino, 0, size_t::from(0), size_t::from(0), 0, "")
+    emitido_cerrado = hooks_emit(hooks, evento_cerrado)
+
+client_emit_error = (hooks: Hooks, metodo: Method, url: Url, protocolo: string, duracion: int64_t, fallo: HttpError) -> void
+  if not hooks.is_enabled()
+    return
+  evento = hook_error_event(HookDirection::ClientSide, protocolo, metodo.name(), url.path(), 0, size_t::from(0), size_t::from(0), duracion, fallo.kind().name())
+  emitido_error = hooks_emit(hooks, evento)
+
+http_follow_with_jar_pooled = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, redirects: RedirectPolicy, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: CompressionOptions, mut jar: CookieJar, usar_jar: bool, mut pool: ClientPool, usar_pool: bool, proxy: Proxy, http2: Http2Options, hooks: Hooks) -> ClientResult
   limite = redirect_limit(redirects)
   fallo = validate_redirect_policy(redirects)
   if fallo.is_some()
@@ -1074,10 +1113,15 @@ http_follow_with_jar_pooled = (metodo: Method, url: Url, base: Headers, extra: H
         agregada = extra_salto.set("cookie", combinada)
         if agregada.is_err()
           return ClientResult( none, agregada.error())
-    resultado = http_exchange_pooled(metodo_actual, actual, base_salto, extra_salto, cuerpo_actual, timeout_ms, max_body, max_header, tls, compresion, mut pool, usar_pool, proxy, http2)
+    inicio_intercambio = time::monotonic_millis()
+    mut protocolo_intercambio = ""
+    resultado = http_exchange_pooled(metodo_actual, actual, base_salto, extra_salto, cuerpo_actual, timeout_ms, max_body, max_header, tls, compresion, mut pool, usar_pool, proxy, http2, mut protocolo_intercambio)
+    duracion_intercambio = time::monotonic_millis() - inicio_intercambio
     if resultado.is_err()
+      client_emit_error(hooks, metodo_actual, actual, protocolo_intercambio, duracion_intercambio, resultado.error())
       return resultado
     respuesta = resultado.value()
+    client_emit_exchange(hooks, metodo_actual, actual, protocolo_intercambio, respuesta.status(), client_hook_body_bytes(cuerpo_actual), client_hook_body_bytes(respuesta.body()), duracion_intercambio, not usar_pool, not usar_pool)
     if usar_jar
       jar.store_from_response(actual, respuesta.headers())
     if not is_redirect_status(respuesta.status())
@@ -1114,6 +1158,6 @@ http_follow_with_jar_pooled = (metodo: Method, url: Url, base: Headers, extra: H
   ClientResult( none, HttpError(HttpErrorKind::InvalidResponse, "el bucle de redirects no produjo una respuesta final", ""))
 
 -- Cliente sin jar: se conserva el comportamiento de B.2b.
-http_follow = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, redirects: RedirectPolicy, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: CompressionOptions, proxy: Proxy, http2: Http2Options) -> ClientResult
+http_follow = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, redirects: RedirectPolicy, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, compresion: CompressionOptions, proxy: Proxy, http2: Http2Options, hooks: Hooks) -> ClientResult
   mut jar = cookie_jar_new()
-  http_follow_with_jar(metodo, url, base, extra, cuerpo, redirects, timeout_ms, max_body, max_header, tls, compresion, mut jar, false, proxy, http2)
+  http_follow_with_jar(metodo, url, base, extra, cuerpo, redirects, timeout_ms, max_body, max_header, tls, compresion, mut jar, false, proxy, http2, hooks)

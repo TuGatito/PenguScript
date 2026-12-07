@@ -1,0 +1,69 @@
+invoke "std/int"
+invoke "std/io"
+invoke "std/os"
+invoke "std/string"
+invoke "../../src/cpp"
+
+-- Fixture HTTP/1.1 y h2c de hooks de observabilidad (F11.B.6e).
+--
+-- Uso: serve_hooks <h1|h2> <max_requests> <max_header> <fail_on>
+--
+-- Imprime cada evento en una línea estable. `fail_on` devuelve
+-- `HookOutcome::Failed` para ese tipo de evento y el servidor debe seguir
+-- sirviendo: no se puede abortar ni corromper el protocolo.
+
+respuesta_texto = (texto: string) -> tinta::Response
+  base = tinta::response_new(200).value()
+  con_tipo = tinta::response_with_header(base, "Content-Type", "text/plain; charset=utf-8").value()
+  con_tipo.with_body(tinta::text_body(texto))
+
+atender = (pedido: tinta::Request) -> tinta::Response
+  ruta = pedido.url().path()
+  if ruta == "/hello"
+    return respuesta_texto("ok")
+  if ruta == "/echo"
+    return tinta::response_new(201).value().with_body(pedido.body())
+  respuesta_texto("otra")
+
+main = -> void
+  argumentos = os::args()
+  mut modo = "h1"
+  if argumentos.size() >= 2
+    modo = argumentos[1]
+  mut limite = 0
+  if argumentos.size() >= 3
+    limite = argumentos[2].to_int().value_or(0)
+  mut max_header = 65536
+  if argumentos.size() >= 4
+    max_header = argumentos[3].to_int().value_or(65536)
+  mut fail_on = ""
+  if argumentos.size() >= 5
+    fail_on = argumentos[4]
+
+  imprimir = (evento: tinta::HookEvent) -> tinta::HookOutcome
+    io::println("evento=#{evento.kind().name()} dir=#{evento.direction().name()} proto=#{evento.protocol()} metodo=#{evento.method()} ruta=#{evento.path()} status=#{evento.status()} req=#{evento.request_bytes()} resp=#{evento.response_bytes()} dur=#{evento.duration_ms()} err=#{evento.error_kind()}")
+    io::flush()
+    if fail_on == evento.kind().name()
+      return tinta::HookOutcome::Failed
+    tinta::HookOutcome::Delivered
+
+  hooks = tinta::hooks_on_event(imprimir)
+  mut config = tinta::server_config().with_port(0).with_workers(2).with_drain_timeout(500).with_max_requests(1000).with_max_header(size_t::from(max_header)).with_hooks(hooks)
+  if modo == "h2"
+    config = config.with_http2_prior_knowledge( true)
+  mut servidor = tinta::server(config)
+  fallo = servidor.bind()
+  if fallo.is_some()
+    io::println("bind_error=#{fallo.value().kind().name()}")
+    io::flush()
+    return
+  io::println("puerto=#{servidor.local_port()}")
+  io::flush()
+  error = servidor.serve_until(atender, limite)
+  if error.is_some()
+    io::println("serve_error=#{error.value().kind().name()}")
+    io::flush()
+  cierre = servidor.shutdown(1000)
+  if cierre.is_err()
+    io::println("shutdown_error=#{cierre.error().kind().name()}")
+    io::flush()

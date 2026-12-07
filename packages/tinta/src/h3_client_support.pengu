@@ -7,6 +7,7 @@ realm tinta
 invoke "std/encoding"
 invoke "std/int"
 invoke "std/string"
+invoke "std/time"
 invoke "std/vector"
 invoke "./base"
 invoke "./body"
@@ -211,3 +212,33 @@ h3_client_exchange = (metodo: Method, url: Url, base: Headers, extra: Headers, c
   mut respuesta = Response(resultado.status(), cabeceras.value(), Body::Bytes(cuerpo_respuesta.value()), none)
   respuesta.set_trailers(trailers.value())
   ClientResult(respuesta, none)
+
+h3_hook_body_bytes = (cuerpo: Body) -> size_t
+  size_t::from(#body_as_bytes(cuerpo).value_or(vector<uint8_t>[]))
+
+-- Cada petición H3 abre y cierra una conexión QUIC: los eventos de conexión
+-- son reales, no simulados. La API bufferizada entrega los eventos al
+-- completar el intercambio, con orden y duración medidas.
+h3_client_emit_exchange = (hooks: Hooks, metodo: Method, url: Url, status: int, peticion_bytes: size_t, respuesta_bytes: size_t, duracion: int64_t) -> void
+  if not hooks.is_enabled()
+    return
+  metodo_texto = metodo.name()
+  camino = url.path()
+  evento_abierto = HookEvent(HookKind::ConnectionOpened, HookDirection::ClientSide, "h3", metodo_texto, camino, 0, size_t::from(0), size_t::from(0), 0, "")
+  emitido_abierto = hooks_emit(hooks, evento_abierto)
+  evento_inicio = hook_event(HookKind::RequestStart, HookDirection::ClientSide, "h3", metodo_texto, camino, 0, peticion_bytes, size_t::from(0), 0, "")
+  emitido_inicio = hooks_emit(hooks, evento_inicio)
+  evento_peticion_fin = hook_event(HookKind::RequestEnd, HookDirection::ClientSide, "h3", metodo_texto, camino, 0, peticion_bytes, size_t::from(0), duracion, "")
+  emitido_peticion_fin = hooks_emit(hooks, evento_peticion_fin)
+  evento_respuesta_inicio = hook_event(HookKind::ResponseStart, HookDirection::ClientSide, "h3", metodo_texto, camino, status, peticion_bytes, respuesta_bytes, duracion, "")
+  emitido_respuesta_inicio = hooks_emit(hooks, evento_respuesta_inicio)
+  evento_respuesta_fin = hook_event(HookKind::ResponseEnd, HookDirection::ClientSide, "h3", metodo_texto, camino, status, peticion_bytes, respuesta_bytes, duracion, "")
+  emitido_respuesta_fin = hooks_emit(hooks, evento_respuesta_fin)
+  evento_cerrado = HookEvent(HookKind::ConnectionClosed, HookDirection::ClientSide, "h3", metodo_texto, camino, 0, size_t::from(0), size_t::from(0), 0, "")
+  emitido_cerrado = hooks_emit(hooks, evento_cerrado)
+
+h3_client_emit_error = (hooks: Hooks, metodo: Method, url: Url, duracion: int64_t, fallo: HttpError) -> void
+  if not hooks.is_enabled()
+    return
+  evento = hook_error_event(HookDirection::ClientSide, "h3", metodo.name(), url.path(), 0, size_t::from(0), size_t::from(0), duracion, fallo.kind().name())
+  emitido_error = hooks_emit(hooks, evento)

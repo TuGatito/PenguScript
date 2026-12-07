@@ -64,7 +64,7 @@ main = -> void
   if cert.is_empty() or clave.is_empty()
     return
   opciones = tinta::server_compression().with_min_size(size_t::from(1)).with_brotli( true).with_zstd( true)
-  config = tinta::H3ServerConfig("127.0.0.1", 0, tinta::h3_tls(cert, clave), 30000, 60000, size_t::from(65536), size_t::from(16777216), 100, 10000, 2000, opciones)
+  config = tinta::H3ServerConfig("127.0.0.1", 0, tinta::h3_tls(cert, clave), 30000, 60000, size_t::from(65536), size_t::from(16777216), 100, 10000, 2000, opciones, tinta::hooks_new())
   mut servidor = tinta::h3_server(config)
   fallo = servidor.bind()
   if fallo.is_some()

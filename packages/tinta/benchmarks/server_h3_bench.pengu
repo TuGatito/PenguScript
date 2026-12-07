@@ -46,7 +46,7 @@ main = -> void
   mut peticiones = argumentos[4].to_int().value_or(100)
   if peticiones <= 0
     peticiones = 1
-  config = tinta::H3ServerConfig("127.0.0.1", puerto, tinta::h3_tls(cert, clave), 30000, 60000, size_t::from(65536), size_t::from(16777216), 100, 10000, 2000, none)
+  config = tinta::H3ServerConfig("127.0.0.1", puerto, tinta::h3_tls(cert, clave), 30000, 60000, size_t::from(65536), size_t::from(16777216), 100, 10000, 2000, none, tinta::hooks_new())
   mut servidor = tinta::h3_server(config)
   fallo = servidor.bind()
   if fallo.is_some()

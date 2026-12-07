@@ -1,0 +1,278 @@
+realm tinta
+
+-- Hooks de observabilidad de `tinta` (F11.B.6e).
+--
+-- Los hooks son valores explícitos: no hay registro global, no hay logger
+-- implícito y un valor por defecto no emite nada. Cada `Client`,
+-- `ClientSession`, `ServerConfig` y `H3ServerConfig` puede llevar su propio
+-- conjunto de funciones opcionales y pasarlo con `with_hooks`.
+--
+-- El evento es deliberadamente pequeño y sin secretos: nunca transporta
+-- cabeceras, cookies, `Authorization`, `Set-Cookie` ni cuerpos. Solo lleva
+-- tipo de evento, dirección, protocolo, método, ruta/origen, estado, bytes de
+-- cuerpo, duración y un nombre estable de error.
+--
+-- Una función devuelve `HookOutcome`. `Failed` se considera una entrega
+-- fallida y el transporte continúa: un hook no puede abortar el servidor ni
+-- corromper el protocolo. PenguScript no tiene excepciones; un `panic` dentro
+-- de un hook (por ejemplo `.value()` sobre un `none`) sigue siendo un error
+-- fatal del programa y no se puede capturar. Los hooks deben ser totales.
+
+invoke "std/int"
+invoke "std/string"
+
+omen HookKind
+  ConnectionAccepted
+  ConnectionOpened
+  ConnectionClosed
+  RequestStart
+  RequestEnd
+  ResponseStart
+  ResponseEnd
+  Error
+
+enchanting HookKind
+  name = -> string
+    match @
+      when ConnectionAccepted then "connection_accepted"
+      when ConnectionOpened then "connection_opened"
+      when ConnectionClosed then "connection_closed"
+      when RequestStart then "request_start"
+      when RequestEnd then "request_end"
+      when ResponseStart then "response_start"
+      when ResponseEnd then "response_end"
+      when Error then "error"
+
+  -- Código estable local al paquete. No cruza la frontera nativa.
+  code = -> int
+    match @
+      when ConnectionAccepted then 1
+      when ConnectionOpened then 2
+      when ConnectionClosed then 3
+      when RequestStart then 4
+      when RequestEnd then 5
+      when ResponseStart then 6
+      when ResponseEnd then 7
+      when Error then 8
+
+omen HookDirection
+  ClientSide
+  ServerSide
+
+enchanting HookDirection
+  name = -> string
+    match @
+      when ClientSide then "client"
+      when ServerSide then "server"
+
+-- Resultado de un hook. `Failed` no lanza: el transporte lo ignora y sigue.
+omen HookOutcome
+  Delivered
+  Failed
+
+enchanting HookOutcome
+  name = -> string
+    match @
+      when Delivered then "delivered"
+      when Failed then "failed"
+
+-- Evento inmutable de observabilidad. `protocol` usa `http/1.1`, `http/1.0`,
+-- `h2`, `h3` o vacío cuando el punto de emisión todavía no lo conoce.
+-- `method` y `path` son vacíos en eventos de conexión. `status` es 0 cuando
+-- no aplica. Los bytes son bytes de cuerpo, no de cabeceras. `duration_ms` es
+-- la duración medida en el punto de emisión; 0 en eventos instantáneos.
+rune HookEvent
+  _kind: HookKind
+  _direction: HookDirection
+  _protocol: string
+  _method: string
+  _path: string
+  _status: int
+  _request_bytes: size_t
+  _response_bytes: size_t
+  _duration_ms: int64_t
+  _error_kind: string
+
+  constructor(kind: HookKind, direction: HookDirection, protocol: string = "", method: string = "", path: string = "", status: int = 0, request_bytes: size_t = size_t::from(0), response_bytes: size_t = size_t::from(0), duration_ms: int64_t = 0, error_kind: string = "")
+    @_kind = kind
+    @_direction = direction
+    @_protocol = protocol
+    @_method = method
+    @_path = path
+    @_status = status
+    @_request_bytes = request_bytes
+    @_response_bytes = response_bytes
+    @_duration_ms = duration_ms
+    @_error_kind = error_kind
+
+enchanting HookEvent
+  kind = -> HookKind
+    @_kind
+
+  direction = -> HookDirection
+    @_direction
+
+  protocol = -> string
+    @_protocol
+
+  method = -> string
+    @_method
+
+  path = -> string
+    @_path
+
+  status = -> int
+    @_status
+
+  request_bytes = -> size_t
+    @_request_bytes
+
+  response_bytes = -> size_t
+    @_response_bytes
+
+  duration_ms = -> int64_t
+    @_duration_ms
+
+  -- Nombre del `HttpErrorKind` cuando el evento es `Error`; vacío en el resto.
+  error_kind = -> string
+    @_error_kind
+
+-- Conjunto explícito de hooks. Todos los campos son opcionales y el valor por
+-- defecto está desactivado. `_all` es un atajo para un adaptador que quiera
+-- recibir todos los eventos; los hooks concretos tienen prioridad.
+rune Hooks
+  _connection_accepted: function<(HookEvent) -> HookOutcome>?
+  _connection_opened: function<(HookEvent) -> HookOutcome>?
+  _connection_closed: function<(HookEvent) -> HookOutcome>?
+  _request_start: function<(HookEvent) -> HookOutcome>?
+  _request_end: function<(HookEvent) -> HookOutcome>?
+  _response_start: function<(HookEvent) -> HookOutcome>?
+  _response_end: function<(HookEvent) -> HookOutcome>?
+  _error: function<(HookEvent) -> HookOutcome>?
+  _all: function<(HookEvent) -> HookOutcome>?
+
+  constructor(connection_accepted: function<(HookEvent) -> HookOutcome>? = none, connection_opened: function<(HookEvent) -> HookOutcome>? = none, connection_closed: function<(HookEvent) -> HookOutcome>? = none, request_start: function<(HookEvent) -> HookOutcome>? = none, request_end: function<(HookEvent) -> HookOutcome>? = none, response_start: function<(HookEvent) -> HookOutcome>? = none, response_end: function<(HookEvent) -> HookOutcome>? = none, error: function<(HookEvent) -> HookOutcome>? = none, all: function<(HookEvent) -> HookOutcome>? = none)
+    @_connection_accepted = connection_accepted
+    @_connection_opened = connection_opened
+    @_connection_closed = connection_closed
+    @_request_start = request_start
+    @_request_end = request_end
+    @_response_start = response_start
+    @_response_end = response_end
+    @_error = error
+    @_all = all
+
+enchanting Hooks
+  connection_accepted = -> function<(HookEvent) -> HookOutcome>?
+    @_connection_accepted
+
+  connection_opened = -> function<(HookEvent) -> HookOutcome>?
+    @_connection_opened
+
+  connection_closed = -> function<(HookEvent) -> HookOutcome>?
+    @_connection_closed
+
+  request_start = -> function<(HookEvent) -> HookOutcome>?
+    @_request_start
+
+  request_end = -> function<(HookEvent) -> HookOutcome>?
+    @_request_end
+
+  response_start = -> function<(HookEvent) -> HookOutcome>?
+    @_response_start
+
+  response_end = -> function<(HookEvent) -> HookOutcome>?
+    @_response_end
+
+  error = -> function<(HookEvent) -> HookOutcome>?
+    @_error
+
+  all = -> function<(HookEvent) -> HookOutcome>?
+    @_all
+
+  -- Verdadero si hay al menos un hook conectado.
+  is_enabled = -> bool
+    @_connection_accepted.is_some() or @_connection_opened.is_some() or @_connection_closed.is_some() or @_request_start.is_some() or @_request_end.is_some() or @_response_start.is_some() or @_response_end.is_some() or @_error.is_some() or @_all.is_some()
+
+  with_connection_accepted = (hook: function<(HookEvent) -> HookOutcome>?) -> Hooks
+    Hooks(hook, @_connection_opened, @_connection_closed, @_request_start, @_request_end, @_response_start, @_response_end, @_error, @_all)
+
+  with_connection_opened = (hook: function<(HookEvent) -> HookOutcome>?) -> Hooks
+    Hooks(@_connection_accepted, hook, @_connection_closed, @_request_start, @_request_end, @_response_start, @_response_end, @_error, @_all)
+
+  with_connection_closed = (hook: function<(HookEvent) -> HookOutcome>?) -> Hooks
+    Hooks(@_connection_accepted, @_connection_opened, hook, @_request_start, @_request_end, @_response_start, @_response_end, @_error, @_all)
+
+  with_request_start = (hook: function<(HookEvent) -> HookOutcome>?) -> Hooks
+    Hooks(@_connection_accepted, @_connection_opened, @_connection_closed, hook, @_request_end, @_response_start, @_response_end, @_error, @_all)
+
+  with_request_end = (hook: function<(HookEvent) -> HookOutcome>?) -> Hooks
+    Hooks(@_connection_accepted, @_connection_opened, @_connection_closed, @_request_start, hook, @_response_start, @_response_end, @_error, @_all)
+
+  with_response_start = (hook: function<(HookEvent) -> HookOutcome>?) -> Hooks
+    Hooks(@_connection_accepted, @_connection_opened, @_connection_closed, @_request_start, @_request_end, hook, @_response_end, @_error, @_all)
+
+  with_response_end = (hook: function<(HookEvent) -> HookOutcome>?) -> Hooks
+    Hooks(@_connection_accepted, @_connection_opened, @_connection_closed, @_request_start, @_request_end, @_response_start, hook, @_error, @_all)
+
+  with_error = (hook: function<(HookEvent) -> HookOutcome>?) -> Hooks
+    Hooks(@_connection_accepted, @_connection_opened, @_connection_closed, @_request_start, @_request_end, @_response_start, @_response_end, hook, @_all)
+
+  -- Atajo para un único adaptador que recibe todos los eventos. Un hook
+  -- concreto, si existe, gana al atajo.
+  with_all = (hook: function<(HookEvent) -> HookOutcome>?) -> Hooks
+    Hooks(@_connection_accepted, @_connection_opened, @_connection_closed, @_request_start, @_request_end, @_response_start, @_response_end, @_error, hook)
+
+-- Valor por defecto: todos los hooks desactivados.
+hooks_new = -> Hooks
+  Hooks( none, none, none, none, none, none, none, none, none)
+
+-- Alias explícito del valor desactivado.
+hooks_disabled = -> Hooks
+  hooks_new()
+
+-- Construye un conjunto con un solo adaptador para todos los eventos.
+hooks_on_event = (hook: function<(HookEvent) -> HookOutcome>) -> Hooks
+  hooks_new().with_all(hook)
+
+-- Invoca un hook opcional. Un hook ausente se considera entrega correcta.
+hook_invoke = (hook: function<(HookEvent) -> HookOutcome>?, evento: HookEvent) -> bool
+  if hook.is_none()
+    return true
+  funcion = hook.value()
+  match funcion(evento)
+    when Delivered then true
+    when Failed then false
+
+-- Emite un evento al hook concreto o, si no existe, al atajo `all`. Devuelve
+-- `true` si no había hook o si devolvió `Delivered`; `false` si falló.
+hooks_emit = (hooks: Hooks, evento: HookEvent) -> bool
+  match evento.kind()
+    when ConnectionAccepted then hook_or_all(hooks.connection_accepted(), hooks.all(), evento)
+    when ConnectionOpened then hook_or_all(hooks.connection_opened(), hooks.all(), evento)
+    when ConnectionClosed then hook_or_all(hooks.connection_closed(), hooks.all(), evento)
+    when RequestStart then hook_or_all(hooks.request_start(), hooks.all(), evento)
+    when RequestEnd then hook_or_all(hooks.request_end(), hooks.all(), evento)
+    when ResponseStart then hook_or_all(hooks.response_start(), hooks.all(), evento)
+    when ResponseEnd then hook_or_all(hooks.response_end(), hooks.all(), evento)
+    when Error then hook_or_all(hooks.error(), hooks.all(), evento)
+
+hook_or_all = (concreto: function<(HookEvent) -> HookOutcome>?, todos: function<(HookEvent) -> HookOutcome>?, evento: HookEvent) -> bool
+  if concreto.is_some()
+    return hook_invoke(concreto, evento)
+  hook_invoke(todos, evento)
+
+-- Constructor de eventos. Evita repetir el orden de los diez campos.
+hook_event = (kind: HookKind, direction: HookDirection, protocol: string, method: string, path: string, status: int, request_bytes: size_t, response_bytes: size_t, duration_ms: int64_t, error_kind: string) -> HookEvent
+  HookEvent(kind, direction, protocol, method, path, status, request_bytes, response_bytes, duration_ms, error_kind)
+
+-- Evento de error estable, sin mensajes ni secretos.
+hook_error_event = (direction: HookDirection, protocol: string, method: string, path: string, status: int, request_bytes: size_t, response_bytes: size_t, duration_ms: int64_t, error_kind: string) -> HookEvent
+  HookEvent(HookKind::Error, direction, protocol, method, path, status, request_bytes, response_bytes, duration_ms, error_kind)
+
+-- Protocolo de un evento a partir de la versión HTTP/1.x del mensaje.
+hook_protocol_http1 = (version: string) -> string
+  if version == "HTTP/1.0"
+    "http/1.0"
+  else
+    "http/1.1"

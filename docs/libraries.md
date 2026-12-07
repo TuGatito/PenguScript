@@ -48,7 +48,9 @@ ALPN `h3`, QUIC/HTTP/3, QPACK, trailers, GOAWAY/RST_STREAM, timeouts y límites,
 sin fallback silencioso a HTTP/1.1/HTTP/2; F11.B.6d completado: compresión de
 respuestas bufferizadas del servidor HTTP/1.1, HTTP/2 y HTTP/3, opt-in, con
 gzip/deflate/Brotli/Zstandard, negociación por qvalues, `Vary: Accept-Encoding`,
-umbrales y límites de salida.
+umbrales y límites de salida; F11.B.6e completado: hooks explícitos de
+observabilidad en cliente y servidor HTTP/1.1, HTTP/2 y HTTP/3, sin registro
+global y sin Prometheus/OTLP.
 WebSocket
 sobre HTTP/2, la backpressure
 bidireccional completa, el reactor no bloqueante completo y el handler
@@ -1310,7 +1312,8 @@ F11.B.2g, F11.B.2h, F11.B.3a, F11.B.3b, F11.B.4a, F11.B.4b, F11.B.4c,
 F11.B.4d, F11.B.5a, F11.B.5b, F11.B.5c, F11.B.5d1, F11.B.5d2, F11.B.5d3,
 F11.B.5d4 y F11.B.6a implementados; F11.B.6b implementado (servidor
 HTTP/3); F11.B.6c implementado (cliente HTTP/3); F11.B.6d implementado
-(compresión de respuestas bufferizadas del servidor)**.
+(compresión de respuestas bufferizadas del servidor); F11.B.6e implementado
+(hooks explícitos de observabilidad)**.
 B.0 fija el
 contrato, la
 arquitectura,
@@ -1468,7 +1471,7 @@ el cliente JS en un navegador—, `tinta` documenta la divergencia en
 | B.3 | Servidor HTTP/1.1: acceptor `poll`, pool acotado de workers de transporte, routing con `umbral`, límites y graceful shutdown. B.3a entrega acceptor/workers/límites/parada; B.3b entrega routing. El reactor libuv completo, el handler concurrente y el cuerpo por bloques quedan pendientes y documentados | Servidor local bajo carga, 404/405, drenaje, cancelación y ausencia de fugas; el keep-alive secuencial ya está en B.1.2d; E0812 en JS |
 | B.4 | HTTP/2 cliente y servidor con nghttp2: ALPN, multiplexación, flow control, trailers y h2c explícito. B.4a entrega el cliente de un stream; B.4b entrega TLS servidor; B.4c el servidor HTTP/2; B.4d cierra el pool/multiplexación de cliente y el streaming | Interoperabilidad con un servidor/cliente de referencia, límites de streams y pruebas de flujo; B.4d cierra sesión persistente, lote, GOAWAY, RST_STREAM, reintento idempotente y flow control de streaming |
 | B.5 | WebSocket, SSE, multipart y streaming bidireccional con backpressure. B.5a entrega WebSocket RFC 6455 cliente y servidor sobre HTTP/1.1 y TLS; B.5b entrega SSE portable y cliente nativo; B.5c entrega multipart portable, constructor y helpers de cliente/servidor; B.5d1 entrega respuesta de servidor en vivo HTTP/1.1/TLS con backpressure bloqueante y SSE en vivo; B.5d2 entrega la misma respuesta en vivo sobre HTTP/2 con DATA, flow control, HEAD/204/304, RST_STREAM, GOAWAY, timeout y SSE; B.5d3 entrega streaming de petición HTTP/1.1 chunked y longitud fija con `RequestWriter`, backpressure bloqueante, abort, longitud exacta y política sin replay; B.5d4 entrega el mismo `RequestWriter` sobre HTTP/2 con HEADERS/DATA incrementales, flow control de envío, WINDOW_UPDATE, END_STREAM, RST_STREAM/GOAWAY, timeout, abort, sesiones persistentes y sin replay | Handshake, frames, fragmentación, cierre, límites y pruebas adversariales; B.5a cierra `ws`/`wss`, masking, ping/pong, close, UTF-8, timeout y servidor secuencial; B.5b cierra parser, formateador, cliente SSE, reconexión acotada y límites; B.5c cierra parser, constructor, límites, inyección CRLF, binario, duplicados y roundtrip C++/JS; B.5d1 cierra chunked, longitud fija, HEAD/204/304, TLS, keep-alive, desconexión, timeout, lector lento y SSE real; B.5d2 cierra h2/h2c/TLS, DATA incremental, WINDOW_UPDATE, lector lento, RST_STREAM, GOAWAY, timeout, longitudes y SSE sobre h2; B.5d3 cierra chunked/fijo de petición, 8 MiB/32 MiB, lector lento, desconexión, timeout, abort, redirect sin replay, proxy, cookies, pool y rechazo explícito de h2 en proxy; B.5d4 cierra h2c/TLS, longitud desconocida/fija, 8 MiB, lector lento, WINDOW_UPDATE, END_STREAM, RST_STREAM, GOAWAY, timeout, abort, cookies, pool y ausencia de replay |
-| B.6 | HTTP/3 con ngtcp2 + nghttp3, Brotli/Zstd opcionales, c-ares opcional, hooks de observabilidad y puerta final. B.6a entrega Brotli/Zstd en el cliente; B.6b entrega el servidor HTTP/3; B.6c entrega el cliente HTTP/3; B.6d entrega compresión de respuestas bufferizadas del servidor HTTP/1.1, HTTP/2 y HTTP/3 | Servidor probado con `curl --http3-only`; cliente probado contra el servidor B.6b con TLS/QUIC real, límites, timeouts, certificado/hostname y cierre; B.6d probado con `Accept-Encoding` gzip/deflate/br/zstd, qvalues, comodín, cabeceras malformadas, `Vary`, HEAD/204/304, umbrales, límites, h2 y h3 reales; auditoría multi-upstream, benchmarks, docs y CI. c-ares, hooks y la puerta final de B.6 siguen fuera de B.6d |
+| B.6 | HTTP/3 con ngtcp2 + nghttp3, Brotli/Zstd opcionales, c-ares opcional, hooks de observabilidad y puerta final. B.6a entrega Brotli/Zstd en el cliente; B.6b entrega el servidor HTTP/3; B.6c entrega el cliente HTTP/3; B.6d entrega compresión de respuestas bufferizadas del servidor HTTP/1.1, HTTP/2 y HTTP/3; B.6e entrega hooks explícitos de conexión, petición, respuesta y error en cliente y servidor HTTP/1.1, HTTP/2 y HTTP/3, con cola nativa acotada y descarte explícito | Servidor probado con `curl --http3-only`; cliente probado contra el servidor B.6b con TLS/QUIC real, límites, timeouts, certificado/hostname y cierre; B.6d probado con `Accept-Encoding` gzip/deflate/br/zstd, qvalues, comodín, cabeceras malformadas, `Vary`, HEAD/204/304, umbrales, límites, h2 y h3 reales; B.6e probado con hooks desactivados por defecto, eventos de conexión nativos, orden, bytes, duración, errores, ausencia de secretos, fallo de hook, desbordamiento de cola y servidor h1/h2/h3 real; auditoría multi-upstream, benchmarks, docs y CI. c-ares y la puerta final de B.6 siguen fuera de B.6e |
 
 No se empieza un corte si el anterior no ha cerrado su puerta. Una fase no se
 considera completa porque compile: necesita tests de runtime, pruebas
@@ -1688,8 +1691,9 @@ manifiesto pasa a `kind = "hybrid"`:
 
 `faro` sigue siendo `kind = "pengu"`, sin `[native]`, sin `[binding]` y sin
 dependencia de `tinta` o `umbral`. Prometheus, OTLP, StatsD y exportación
-remota quedan para después de F11.B. `tinta` solo ofrece hooks; la aplicación
-decide si los conecta a `faro`.
+remota quedan para después de F11.B. Desde F11.B.6e `tinta` ofrece hooks
+explícitos y opcionales; la aplicación decide si los conecta a `faro` o a su
+sistema, y `faro` conserva su independencia.
 
 #### 10.11.9 Paridad JavaScript y `E0812`
 
@@ -1702,6 +1706,12 @@ El backend JavaScript de `tinta` es un **cliente**:
 - Las APIs de servidor (`server`, `serve`, `shutdown`, `ServerConfig`,
   `ConnectionInfo` de servidor y `ServerTlsOptions`) responden `E0812` con una
   nota que indica que el servidor HTTP es solo C++.
+- `Hooks`, `HookEvent`, `HookKind`, `HookDirection` y `HookOutcome` son tipos
+  puros y existen en el núcleo portable para que una aplicación JS pueda
+  construir o probar eventos. El transporte nativo no emite hooks en JS:
+  `Client.with_hooks`, `ClientSession.set_hooks`, `ServerConfig.with_hooks`,
+  `H3ServerConfig.with_hooks` y `H3Client.with_hooks` son APIs C++; con
+  `--target js` responden `E0812` en lugar de fingir eventos.
 - No hay `async/await` nuevo en el lenguaje: el cliente JS usa las promesas del
   host; el cliente C++ sigue siendo bloqueante.
 
@@ -3523,6 +3533,74 @@ presenta el streaming como comprimido.
   JavaScript siguen devolviendo `E0812`. No se publican cifras de benchmark:
   el benchmark mide el entorno del usuario.
 
+#### 10.11.39 F11.B.6e — hooks explícitos de observabilidad
+
+B.6e añade observabilidad **explícita** a `tinta` sin Prometheus, OTLP, agente
+remoto ni registro global. Los hooks son valores `function<(HookEvent) ->
+HookOutcome>?` que el usuario conecta con `with_hooks`; el valor por defecto
+`hooks_new()` no emite nada.
+
+- **Tipos:** `HookKind` (`ConnectionAccepted`, `ConnectionOpened`,
+  `ConnectionClosed`, `RequestStart`, `RequestEnd`, `ResponseStart`,
+  `ResponseEnd`, `Error`), `HookDirection` (`ClientSide`/`ServerSide`),
+  `HookOutcome` (`Delivered`/`Failed`), `HookEvent` y `Hooks`. `HookEvent`
+  lleva `kind`, `direction`, `protocol` (`http/1.1`, `http/1.0`, `h2`, `h3` o
+  vacío cuando el punto de emisión no lo conoce), `method`, `path` (sin query
+  string ni fragmento), `status`, bytes de cuerpo de petición y respuesta,
+  `duration_ms` y `error_kind`. No lleva cabeceras, cookies, `Authorization`,
+  `Set-Cookie`, cuerpos ni mensajes de error. Un `HookEvent` no puede filtrar
+  un secreto que no recibió.
+- **Puntos de emisión:** el cliente `Client`/`ClientSession` emite
+  petición/respuesta/error por salto de redirect y, cuando no hay pool, eventos
+  de conexión abierta/cerrada; con `ClientSession` no inventa eventos de
+  conexión porque el pool reutiliza conexiones. `H3Client` abre una conexión
+  QUIC por petición y emite apertura/cierre reales. El servidor HTTP/1.1/h2
+  emite petición, respuesta y error desde el despachador y aceptación/cierre
+  desde una cola nativa alimentada por el acceptor y los workers. `H3Server`
+  emite petición/respuesta/error y `ConnectionAccepted` al ver el primer
+  stream de una conexión; la API HTTP/3 actual no expone un cierre por conexión
+  y no se inventa.
+- **Cola nativa acotada:** `tinta_server_queue_push_event` es un empuje no
+  bloqueante a una cola de 1024 eventos. Si está llena incrementa
+  `tinta_server_queue_dropped`; el despachador lo convierte en un evento
+  `error` con `error_kind = event_overflow` una sola vez por aumento, sin
+  bloquear workers ni inventar conexiones. La cola se cierra después de
+  `server_close_connections` y antes de liberar las demás colas.
+- **Sin callbacks C a closures:** los hooks no cruzan a C. El acceptor y los
+  workers solo empujan eventos a la cola nativa; el despachador —el hilo que
+  llama a `serve`— los drena y ejecuta los `function<...>` de PenguScript.
+  `ServerTransport` copia los campos sin funciones para capturarlos en
+  `thread`, porque `ServerConfig` contiene `function<...>` y no es
+  `ThreadSafe` (`E0609`).
+- **Fallos:** un hook devuelve `HookOutcome::Failed` y el transporte continúa;
+  se ignora la entrega de ese evento, no se aborta ni se corrompe el framing.
+  PenguScript no tiene excepciones: un `panic` dentro del hook (por ejemplo
+  `.value()` sobre `none`) sigue siendo fatal para el proceso y no se captura.
+  Un `Failed` en `request_start` no impide que el resto de eventos y la
+  respuesta se entreguen.
+- **Semántica de duración:** las APIs bufferizadas emiten los eventos al
+  completar el intercambio; `duration_ms` mide desde que el despachador/cliente
+  empieza el trabajo hasta que termina. Los eventos de streaming de
+  `ResponseWriter` se emiten al completar `finish` (no por bloque). Un evento
+  `ResponseStart` de un `Client` bufferizado comparte el instante de
+  `ResponseEnd`; no se finge una llegada de cabeceras que la API bufferizada no
+  expone.
+- **Adapter:** `packages/tinta/examples/hooks.pengu` muestra logging estructurado
+  y `packages/tinta/examples/hooks_faro.pengu` alimenta `faro` con un `Meter` y
+  `Tracer`. El ejemplo importa `faro` desde el monorepo; `faro` sigue sin
+  depender de `tinta` y `tinta` no declara `faro` como dependencia.
+- **Pruebas:** `tests/hooks_unit.pengu` comprueba el valor desactivado, el
+  payload y la cola nativa con descarte; `tests/packages/tinta_hooks.test.ts`
+  levanta HTTP/1.1, h2c y HTTP/3 reales y cubre aceptación/cierre nativos,
+  orden, bytes, duración, error de cabecera, fallo de hook, secretos ausentes,
+  cinco conexiones concurrentes, parada ordenada y shim `-Werror`.
+- **Límites honestos:** sin Prometheus/OTLP, sin sampling, sin exportador
+  remoto, sin hooks de streaming por bloque, sin cierre por conexión en
+  servidor HTTP/3, sin eventos de conexión en `ClientSession` (pool) y sin
+  hooks nativos en JavaScript. Si el worker HTTP/2 falla al leer una petición
+  antes de entregarla, el despachador puede observar solo el cierre de la
+  conexión y no un evento `Error`; no se inventa el error que el worker no
+  publicó. Los hooks no prometen aislamiento de un `panic` del usuario.
 
 ## 11. Roadmap
 

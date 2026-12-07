@@ -73,7 +73,7 @@ main = -> void
   router.get("/lento", lento)
   router.post("/eco", eco)
   router.get("/grande", grande)
-  config = tinta::H3ServerConfig("127.0.0.1", 0, tinta::h3_tls(cert, clave), 30000, 60000, size_t::from(max_header), size_t::from(max_body), 100, 10000, 2000, none)
+  config = tinta::H3ServerConfig("127.0.0.1", 0, tinta::h3_tls(cert, clave), 30000, 60000, size_t::from(max_header), size_t::from(max_body), 100, 10000, 2000, none, tinta::hooks_new())
   mut servidor = tinta::h3_server(config)
   fallo = servidor.bind()
   if fallo.is_some()

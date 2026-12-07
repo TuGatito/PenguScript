@@ -197,8 +197,8 @@ enchanting ServerH2Next
 
 -- Adjunta una sesión nghttp2 a una conexión ya aceptada. Es idempotente por
 -- conexión; el llamador debe estar en el worker que la tiene en exclusiva.
-server_h2_attach = (connection: int64_t, config: ServerConfig) -> ServerH2Session
-  resultado = tinta_native::tinta_h2_server_attach(connection, config.max_header_bytes(), config.max_body_bytes(), SERVER_H2_MAX_CONCURRENT_STREAMS, SERVER_H2_INITIAL_WINDOW, config.max_requests())
+server_h2_attach = (connection: int64_t, max_header_bytes: size_t, max_body_bytes: size_t, max_requests: int) -> ServerH2Session
+  resultado = tinta_native::tinta_h2_server_attach(connection, max_header_bytes, max_body_bytes, SERVER_H2_MAX_CONCURRENT_STREAMS, SERVER_H2_INITIAL_WINDOW, max_requests)
   if resultado.ok == 0
     return ServerH2Session(0, server_h2_error(resultado.kind), false)
   ServerH2Session(resultado.handle, none, true)

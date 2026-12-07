@@ -21,7 +21,7 @@ main = -> void
   test::equal<string>(tls.max_version().name(), "tls1.3")
   test::equal<int>(tls.handshake_timeout_ms(), 10000)
 
-  config = tinta::H3ServerConfig("127.0.0.1", 4433, none, 30000, 60000, size_t::from(65536), size_t::from(16777216), 100, 10000, 10000, none)
+  config = tinta::H3ServerConfig("127.0.0.1", 4433, none, 30000, 60000, size_t::from(65536), size_t::from(16777216), 100, 10000, 10000, none, tinta::hooks_new())
   test::equal<string>(config.host_name(), "127.0.0.1")
   test::equal<int>(config.port(), 4433)
   test::is_none(config.tls())
@@ -33,6 +33,7 @@ main = -> void
   test::equal<int>(config.handshake_timeout_ms(), 10000)
   test::equal<int>(config.drain_timeout_ms(), 10000)
   test::is_none(config.compression())
+  test::is_false(config.hooks().is_enabled())
   test::is_some(config.with_compression(tinta::server_compression()).compression())
   test::is_none(config.with_compression( none).compression())
 

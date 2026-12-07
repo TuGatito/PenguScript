@@ -90,7 +90,7 @@ vendored = "third_party/nghttp3"
 [binding.generated]
 "bindings/tinta/tinta_tcp.d.pengu" = "sha256:68931325106d60812b5c911bf3dd5855440f73a4cc04ac3a2a43a941fdd8cd0e"
 "bindings/tinta/tinta_tls.d.pengu" = "sha256:41c4b4b1448a256f4fbf1f257cb8c2f778d8d94248338844e5a3b6cbe5ba1b0b"
-"bindings/tinta/tinta_server.d.pengu" = "sha256:2a31d7a99df72fd66603de05ab9e8e1a5b7667072d985b0ac9841037761811ad"
+"bindings/tinta/tinta_server.d.pengu" = "sha256:72a28f06adaae2ba6a5651be7f4a3afdca9d8ec5abc2c212e3bb12b09892d5ab"
 "bindings/tinta/tinta_zlib.d.pengu" = "sha256:d53e5c6a14d3ebec4e69b2e909348f1efb8e46727df6e525caa6d0ce1302912a"
 "bindings/tinta/tinta_http.d.pengu" = "sha256:30e5a4054aada703aff087ed6afc17bf2f9e3f2d3f1d00d2154e9939d86781f5"
 "bindings/tinta/tinta_h2.d.pengu" = "sha256:b9b98440e75e093594465384e4fa6a11e18cbc16300866af53cfe12531e2e598"

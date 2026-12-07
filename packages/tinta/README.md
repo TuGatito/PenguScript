@@ -9,7 +9,7 @@ HTTP en **PenguScript**. `tinta` es una sola librería con dos capas explícitas
   TLS, zlib, llhttp, nghttp2 y ngtcp2/nghttp3 POSIX; servidor HTTP/1.1,
   HTTP/2 y HTTP/3 sobre shims propios. Solo C++.
 
-Este corte es **F11.B.6d**. Implementa HTTP/1.1 en claro, TLS cliente, un
+Este corte es **F11.B.6e**. Implementa HTTP/1.1 en claro, TLS cliente, un
 servidor HTTP/1.1 con acceptor `poll`, pool acotado de workers de transporte,
 handler serializado, keep-alive, HTTP/1.0 mínimo, `Connection: close`, timeout
 idle, límite de peticiones por conexión, chunked de entrada/salida con
@@ -105,6 +105,22 @@ respuestas ya codificadas y `ResponseWriter` en vivo, y añade
 codificador o un resultado que no reduce bytes cae a `identity` sin cerrar la
 conexión. `Content-Length` es el tamaño comprimido y no se usa chunked para
 una respuesta comprimida.
+F11.B.6e añade **hooks explícitos de observabilidad** en cliente y servidor
+HTTP/1.1, HTTP/2 y HTTP/3: `Hooks`, `HookEvent`, `HookKind`, `HookDirection` y
+`HookOutcome`. Cada `Client`, `ClientSession`, `ServerConfig`,
+`H3ServerConfig` y `H3Client` acepta `with_hooks` (la sesión también
+`set_hooks`); `hooks_new()` está desactivado. Los eventos son conexión
+aceptada/abierta/cerrada, petición inicio/fin, respuesta inicio/fin y error,
+con protocolo, dirección, método, ruta sin query, estado, bytes de cuerpo,
+duración y nombre de error. No llevan cabeceras, cookies, `Authorization`,
+cuerpos ni mensajes. Los workers HTTP/1.1/h2 solo empujan a una cola nativa
+acotada de 1024 eventos; el despachador PenguScript la drena y ejecuta los
+hooks, sin callbacks de C a closures. Un hook que devuelve
+`HookOutcome::Failed` no aborta el servidor ni corrompe el protocolo. La cola
+nunca crece: un descarte incrementa `tinta_server_queue_dropped` y se reporta
+como error `event_overflow`. No hay Prometheus/OTLP ni registro global;
+`examples/hooks.pengu` y `examples/hooks_faro.pengu` muestran logging
+estructurado y un adaptador a `faro`, que sigue sin depender de `tinta`.
 F11.B.6b añade el **servidor HTTP/3** sobre **ngtcp2 1.26.0** y **nghttp3
 1.19.0** (MIT), vendorizados en `third_party/ngtcp2` y `third_party/nghttp3`:
 socket UDP, handshake QUIC/TLS 1.3 con OpenSSL, SNI, ALPN `h3`, Retry con
@@ -1044,6 +1060,34 @@ HEAD, 1xx, 204, 304, 206, cuerpos vacíos y respuestas ya codificadas no se
 comprimen. `ResponseWriter`, SSE y WebSocket siguen sin compresión. Para HTTP/3
 se usa `H3ServerConfig.with_compression` con la misma política.
 
+### Hooks de observabilidad (F11.B.6e)
+
+Los hooks son valores explícitos y opcionales. No hay logger global ni
+registro de hooks: se conectan al `Client`, `ClientSession`, `ServerConfig`,
+`H3ServerConfig` o `H3Client` que los usa.
+
+```pengu
+registrar = (evento: tinta::HookEvent) -> tinta::HookOutcome
+  io::println("evento=#{evento.kind().name()} proto=#{evento.protocol()} status=#{evento.status()} err=#{evento.error_kind()}")
+  tinta::HookOutcome::Delivered
+
+config = tinta::server_config().with_port(8080).with_hooks(tinta::hooks_on_event(registrar))
+```
+
+`hooks_new()` está desactivado. `hooks_on_event` conecta un adaptador a todos
+los eventos; también existen `with_connection_accepted`, `with_request_start`,
+`with_response_end`, etc. El evento nunca incluye cabeceras, cookies, cuerpos
+ni secretos. Un hook que devuelve `HookOutcome::Failed` se considera una
+entrega fallida y el transporte continúa; el servidor no se cae ni cambia el
+framing. La cola nativa de eventos del servidor está acotada a 1024; al llenarse
+descarta y el despachador emite un error `event_overflow` una vez por aumento,
+sin bloquear a los workers.
+
+`examples/hooks.pengu` imprime un log estructurado y
+`examples/hooks_faro.pengu` traduce cada evento a un contador y un span de
+`faro`. `tinta` no declara `faro` como dependencia y `faro` sigue sin depender
+de `tinta`.
+
 ### Servidor HTTP/3 (F11.B.6b)
 
 `H3Server` es un listener UDP/QUIC explícito. Exige TLS 1.3 con ALPN `h3`;
@@ -1530,6 +1574,13 @@ librería criptográfica o fingir que `sello-tls` aplica plazos que no tiene.
 - Los redirects se limitan a 20 saltos como máximo (`follow(n)`, por defecto
   10). Una política fuera de 1..20 es `invalid_limit`; un bucle o el límite
   agotado es `too_many_redirects`. Cada salto abre una conexión nueva.
+- Los hooks de observabilidad no sustituyen cabeceras ni cuerpos. La ruta se
+  publica sin query string ni fragmento para no filtrar tokens; no hay hooks
+  de streaming por bloque, cierre por conexión en servidor HTTP/3 ni eventos
+  de conexión en `ClientSession` con pool. Un fallo del worker HTTP/2 antes de
+  entregar la petición puede producir solo el cierre de conexión, no un
+  `Error` inventado. Un `panic` dentro de un hook es fatal para el proceso;
+  `HookOutcome::Failed` no lo es.
 - TLS servidor exige certificado y clave PEM válidos; no hay modo inseguro.
   El rango por defecto es TLS 1.2..TLS 1.3 y el timeout de handshake es
   explícito. ALPN admite `http/1.1` y `h2`; el orden configurado es la

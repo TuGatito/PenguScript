@@ -197,7 +197,7 @@ enchanting Server
       limite = timeout_ms
     if limite <= 0
       limite = 1
-    parseado = read_server_request(@_connection, @_config, @_buffered, limite)
+    parseado = read_server_request(@_connection, @_config.max_header_bytes(), @_config.max_body_bytes(), @_buffered, limite)
     if parseado.is_err()
       fallo = parseado.error()
       if fallo.kind() == HttpErrorKind::Timeout
@@ -233,7 +233,7 @@ enchanting Server
         fallo = saludo.error()
         @.close_connection()
         return ServerAcceptResult( none, fallo, false, false)
-    parseado = read_server_request(@_connection, @_config, vector<uint8_t>[], @_config.timeout_ms())
+    parseado = read_server_request(@_connection, @_config.max_header_bytes(), @_config.max_body_bytes(), vector<uint8_t>[], @_config.timeout_ms())
     if parseado.is_err()
       fallo = parseado.error()
       if fallo.kind() == HttpErrorKind::Timeout
@@ -322,24 +322,31 @@ enchanting Server
       return senales
     cola_conexiones = server_queue_new(1024)
     cola_peticiones = server_queue_new(1024)
-    if cola_conexiones == 0 or cola_peticiones == 0
+    cola_eventos = server_queue_new(1024)
+    if cola_conexiones == 0 or cola_peticiones == 0 or cola_eventos == 0
       if cola_conexiones != 0
         server_queue_close(cola_conexiones)
       if cola_peticiones != 0
         server_queue_close(cola_peticiones)
+      if cola_eventos != 0
+        server_queue_close(cola_eventos)
       @_serving = false
       return HttpError(HttpErrorKind::IoFailure, "no se pudo crear la cola acotada del servidor", "")
-    arranque = server_accept_loop_start(@_handle, cola_conexiones, @_config.max_connections())
+    arranque = server_accept_loop_start(@_handle, cola_conexiones, cola_eventos, @_config.max_connections())
     if arranque.is_some()
+      server_queue_close(cola_eventos)
       server_queue_close(cola_peticiones)
       server_queue_close(cola_conexiones)
       @_serving = false
       return arranque
     escucha = @_handle
     config = @_config
+    transporte = server_transport_of(config)
+    hooks = config.hooks()
+    mut vistos_descartes = size_t::from(0)
     mut creados = 0
     while creados < config.workers()
-      mut hilo = thread(() -> void server_worker_loop(config, escucha, cola_conexiones, cola_peticiones))
+      mut hilo = thread(() -> void server_worker_loop(transporte, escucha, cola_conexiones, cola_peticiones, cola_eventos))
       hilo.detach()
       creados += 1
     mut contadores = vector<ServerConnectionCount>[]
@@ -349,6 +356,7 @@ enchanting Server
     mut forzadas = 0
     mut ultimo_error: HttpError? = none
     while true
+      server_drain_hook_events(cola_eventos, hooks, mut vistos_descartes)
       estado = server_loop_state(escucha)
       if estado.is_err()
         ultimo_error = estado.error()
@@ -374,14 +382,16 @@ enchanting Server
           break
         continue
       conexion = mensaje.handle()
+      server_drain_hook_events(cola_eventos, hooks, mut vistos_descartes)
       if mensaje.kind() == SERVER_MESSAGE_REQUEST and mensaje.flags_bits() == SERVER_FLAG_H2_REQUEST
         sobre_h2 = server_h2_decode_envelope(server_bytes_text(mensaje.payload()))
         if sobre_h2.is_none()
           close_server_stream(conexion)
           continue
         datos_h2 = sobre_h2.value()
-        sesion_h2_resultado = server_h2_attach(conexion, config)
+        sesion_h2_resultado = server_h2_attach(conexion, config.max_header_bytes(), config.max_body_bytes(), config.max_requests())
         if sesion_h2_resultado.is_err()
+          server_emit_error(hooks, "h2", "", "", 0, 0, sesion_h2_resultado.error().kind())
           close_server_stream(conexion)
           continue
         sesion_h2 = sesion_h2_resultado.handle()
@@ -395,17 +405,25 @@ enchanting Server
         if peticiones_h2 >= config.max_requests()
           sigue_h2 = false
         if pedido_h2.is_none()
+          server_emit_error(hooks, "h2", "", "", 400, 0, HttpErrorKind::InvalidRequest)
           error_h2 = server_error_response(HttpError(HttpErrorKind::InvalidRequest, "la petición HTTP/2 no se pudo reconstruir", ""))
           fallo_h2 = server_h2_respond(sesion_h2, datos_h2.stream_id(), Method::Get, headers_new(), error_h2, not sigue_h2, config.timeout_ms(), config.compression())
           if fallo_h2.is_some()
             close_server_stream(conexion)
             continue
         else
+          inicio_h2 = time::monotonic_millis()
+          server_emit_request_start(hooks, "h2", pedido_h2.value())
           respuesta_h2 = accion(pedido_h2.value())
+          fin_h2 = time::monotonic_millis()
+          server_emit_request_end(hooks, "h2", pedido_h2.value(), fin_h2 - inicio_h2)
+          server_emit_response_start(hooks, "h2", pedido_h2.value(), respuesta_h2, fin_h2 - inicio_h2)
           fallo_h2 = server_h2_respond(sesion_h2, datos_h2.stream_id(), pedido_h2.value().method(), pedido_h2.value().headers(), respuesta_h2, not sigue_h2, config.timeout_ms(), config.compression())
           if fallo_h2.is_some()
+            server_emit_error(hooks, "h2", pedido_h2.value().method().name(), hook_path_of(pedido_h2.value()), respuesta_h2.status(), time::monotonic_millis() - inicio_h2, fallo_h2.value().kind())
             close_server_stream(conexion)
             continue
+          server_emit_response_end(hooks, "h2", pedido_h2.value(), respuesta_h2, time::monotonic_millis() - inicio_h2)
         atendidas += 1
         if sigue_h2
           fallo_cola_h2 = server_queue_push(cola_conexiones, SERVER_MESSAGE_CONNECTION, conexion, 0, SERVER_FLAG_H2_RESUME, vector<uint8_t>[], 1000)
@@ -417,12 +435,14 @@ enchanting Server
       if mensaje.kind() == SERVER_MESSAGE_REQUEST
         contenido = server_decode_envelope(server_bytes_text(mensaje.payload()))
         if contenido.is_none()
+          server_emit_error(hooks, "http/1.1", "", "", 400, 0, HttpErrorKind::InvalidRequest)
           fallo_escritura = server_write_response(conexion, config, "HTTP/1.1", false, false, headers_new(), server_error_response(HttpError(HttpErrorKind::InvalidRequest, "el worker entregó una petición ilegible", "")))
           close_server_stream(conexion)
           continue
         sobre = contenido.value()
         pedido = server_request_from_parts(sobre.head(), sobre.body(), config.max_header_bytes())
         if pedido.is_none()
+          server_emit_error(hooks, "http/1.1", "", "", 400, 0, HttpErrorKind::InvalidRequest)
           fallo_escritura = server_write_response(conexion, config, "HTTP/1.1", false, false, headers_new(), server_error_response(HttpError(HttpErrorKind::InvalidRequest, "la petición no se pudo reconstruir", "")))
           close_server_stream(conexion)
           continue
@@ -432,11 +452,19 @@ enchanting Server
           sigue = false
         if max_requests > 0 and atendidas + 1 >= max_requests
           sigue = false
+        inicio_h1 = time::monotonic_millis()
+        protocolo_h1 = hook_protocol_http1(pedido.value().version())
+        server_emit_request_start(hooks, protocolo_h1, pedido.value())
         respuesta = accion(pedido.value())
+        fin_h1 = time::monotonic_millis()
+        server_emit_request_end(hooks, protocolo_h1, pedido.value(), fin_h1 - inicio_h1)
+        server_emit_response_start(hooks, protocolo_h1, pedido.value(), respuesta, fin_h1 - inicio_h1)
         fallo_escritura = server_write_response(conexion, config, pedido.value().version(), pedido.value().method() == Method::Head, sigue, pedido.value().headers(), respuesta)
         if fallo_escritura.is_some()
+          server_emit_error(hooks, protocolo_h1, pedido.value().method().name(), hook_path_of(pedido.value()), respuesta.status(), time::monotonic_millis() - inicio_h1, fallo_escritura.value().kind())
           close_server_stream(conexion)
           continue
+        server_emit_response_end(hooks, protocolo_h1, pedido.value(), respuesta, time::monotonic_millis() - inicio_h1)
         atendidas += 1
         if sigue
           fallo_cola = server_queue_push(cola_conexiones, SERVER_MESSAGE_CONNECTION, conexion, 0, 1, sobre.leftover(), 1000)
@@ -446,6 +474,7 @@ enchanting Server
           close_server_stream(conexion)
       else if mensaje.kind() == SERVER_MESSAGE_ERROR
         fallo = server_error_from_code(mensaje.code())
+        server_emit_error(hooks, "http/1.1", "", "", server_status_for_error(fallo.kind()), 0, fallo.kind())
         fallo_escritura = server_write_response(conexion, config, "HTTP/1.1", false, false, headers_new(), server_error_response(fallo))
         close_server_stream(conexion)
       else
@@ -458,6 +487,8 @@ enchanting Server
     while server_queue_state(cola_conexiones).active_workers() > size_t::from(0) and espera < 1000
       time::sleep_millis(10)
       espera += 10
+    server_drain_hook_events(cola_eventos, hooks, mut vistos_descartes)
+    server_queue_close(cola_eventos)
     server_queue_close(cola_peticiones)
     server_queue_close(cola_conexiones)
     @_serving = false
@@ -497,24 +528,31 @@ enchanting Server
       return senales
     cola_conexiones = server_queue_new(1024)
     cola_peticiones = server_queue_new(1024)
-    if cola_conexiones == 0 or cola_peticiones == 0
+    cola_eventos = server_queue_new(1024)
+    if cola_conexiones == 0 or cola_peticiones == 0 or cola_eventos == 0
       if cola_conexiones != 0
         server_queue_close(cola_conexiones)
       if cola_peticiones != 0
         server_queue_close(cola_peticiones)
+      if cola_eventos != 0
+        server_queue_close(cola_eventos)
       @_serving = false
       return HttpError(HttpErrorKind::IoFailure, "no se pudo crear la cola acotada del servidor", "")
-    arranque = server_accept_loop_start(@_handle, cola_conexiones, @_config.max_connections())
+    arranque = server_accept_loop_start(@_handle, cola_conexiones, cola_eventos, @_config.max_connections())
     if arranque.is_some()
+      server_queue_close(cola_eventos)
       server_queue_close(cola_peticiones)
       server_queue_close(cola_conexiones)
       @_serving = false
       return arranque
     escucha = @_handle
     config = @_config
+    transporte = server_transport_of(config)
+    hooks = config.hooks()
+    mut vistos_descartes = size_t::from(0)
     mut creados = 0
     while creados < config.workers()
-      mut hilo = thread(() -> void server_worker_loop(config, escucha, cola_conexiones, cola_peticiones))
+      mut hilo = thread(() -> void server_worker_loop(transporte, escucha, cola_conexiones, cola_peticiones, cola_eventos))
       hilo.detach()
       creados += 1
     mut contadores = vector<ServerConnectionCount>[]
@@ -524,6 +562,7 @@ enchanting Server
     mut forzadas = 0
     mut ultimo_error: HttpError? = none
     while true
+      server_drain_hook_events(cola_eventos, hooks, mut vistos_descartes)
       estado = server_loop_state(escucha)
       if estado.is_err()
         ultimo_error = estado.error()
@@ -549,14 +588,16 @@ enchanting Server
           break
         continue
       conexion = mensaje.handle()
+      server_drain_hook_events(cola_eventos, hooks, mut vistos_descartes)
       if mensaje.kind() == SERVER_MESSAGE_REQUEST and mensaje.flags_bits() == SERVER_FLAG_H2_REQUEST
         sobre_h2 = server_h2_decode_envelope(server_bytes_text(mensaje.payload()))
         if sobre_h2.is_none()
           close_server_stream(conexion)
           continue
         datos_h2 = sobre_h2.value()
-        sesion_h2_resultado = server_h2_attach(conexion, config)
+        sesion_h2_resultado = server_h2_attach(conexion, config.max_header_bytes(), config.max_body_bytes(), config.max_requests())
         if sesion_h2_resultado.is_err()
+          server_emit_error(hooks, "h2", "", "", 0, 0, sesion_h2_resultado.error().kind())
           close_server_stream(conexion)
           continue
         sesion_h2 = sesion_h2_resultado.handle()
@@ -570,6 +611,7 @@ enchanting Server
         if peticiones_h2 >= config.max_requests()
           sigue_h2 = false
         if pedido_h2.is_none()
+          server_emit_error(hooks, "h2", "", "", 400, 0, HttpErrorKind::InvalidRequest)
           error_h2 = server_error_response(HttpError(HttpErrorKind::InvalidRequest, "la petición HTTP/2 no se pudo reconstruir", ""))
           fallo_h2 = server_h2_respond(sesion_h2, datos_h2.stream_id(), Method::Get, headers_new(), error_h2, not sigue_h2, config.timeout_ms(), config.compression())
           atendidas += 1
@@ -583,13 +625,25 @@ enchanting Server
             close_server_stream(conexion)
           continue
         pedido_valor = pedido_h2.value()
+        inicio_h2 = time::monotonic_millis()
+        server_emit_request_start(hooks, "h2", pedido_valor)
         mut escritor_h2 = response_writer_h2(sesion_h2, datos_h2.stream_id(), config, pedido_valor.method() == Method::Head, sigue_h2)
         escritor_h2 = accion(pedido_valor, escritor_h2)
+        fin_h2 = time::monotonic_millis()
+        server_emit_request_end(hooks, "h2", pedido_valor, fin_h2 - inicio_h2)
+        evento_inicio_h2 = hook_event(HookKind::ResponseStart, HookDirection::ServerSide, "h2", pedido_valor.method().name(), hook_path_of(pedido_valor), escritor_h2.status(), hook_body_bytes(pedido_valor.body()), size_t::try_from(escritor_h2.bytes_written()).value_or(size_t::from(0)), fin_h2 - inicio_h2, "")
+        sin_uso = hooks_emit(hooks, evento_inicio_h2)
         fallo_escritura_h2 = escritor_h2.finish()
         atendidas += 1
         if fallo_escritura_h2.is_some() or escritor_h2.is_failed() or escritor_h2.is_aborted()
+          if fallo_escritura_h2.is_some()
+            server_emit_error(hooks, "h2", pedido_valor.method().name(), hook_path_of(pedido_valor), escritor_h2.status(), time::monotonic_millis() - inicio_h2, fallo_escritura_h2.value().kind())
+          else
+            server_emit_error(hooks, "h2", pedido_valor.method().name(), hook_path_of(pedido_valor), escritor_h2.status(), time::monotonic_millis() - inicio_h2, HttpErrorKind::IoFailure)
           close_server_stream(conexion)
           continue
+        evento_fin_h2 = hook_event(HookKind::ResponseEnd, HookDirection::ServerSide, "h2", pedido_valor.method().name(), hook_path_of(pedido_valor), escritor_h2.status(), hook_body_bytes(pedido_valor.body()), size_t::try_from(escritor_h2.bytes_written()).value_or(size_t::from(0)), time::monotonic_millis() - inicio_h2, "")
+        sin_uso_fin_h2 = hooks_emit(hooks, evento_fin_h2)
         if sigue_h2 and escritor_h2.keep_alive()
           fallo_cola_h2 = server_queue_push(cola_conexiones, SERVER_MESSAGE_CONNECTION, conexion, 0, SERVER_FLAG_H2_RESUME, vector<uint8_t>[], 1000)
           if fallo_cola_h2.is_some()
@@ -601,12 +655,14 @@ enchanting Server
       if mensaje.kind() == SERVER_MESSAGE_REQUEST
         contenido = server_decode_envelope(server_bytes_text(mensaje.payload()))
         if contenido.is_none()
+          server_emit_error(hooks, "http/1.1", "", "", 400, 0, HttpErrorKind::InvalidRequest)
           fallo_escritura = server_write_response(conexion, config, "HTTP/1.1", false, false, headers_new(), server_error_response(HttpError(HttpErrorKind::InvalidRequest, "el worker entregó una petición ilegible", "")))
           close_server_stream(conexion)
           continue
         sobre = contenido.value()
         pedido = server_request_from_parts(sobre.head(), sobre.body(), config.max_header_bytes())
         if pedido.is_none()
+          server_emit_error(hooks, "http/1.1", "", "", 400, 0, HttpErrorKind::InvalidRequest)
           fallo_escritura = server_write_response(conexion, config, "HTTP/1.1", false, false, headers_new(), server_error_response(HttpError(HttpErrorKind::InvalidRequest, "la petición no se pudo reconstruir", "")))
           close_server_stream(conexion)
           continue
@@ -616,13 +672,26 @@ enchanting Server
           sigue = false
         if max_requests > 0 and atendidas + 1 >= max_requests
           sigue = false
+        inicio_h1 = time::monotonic_millis()
+        protocolo_h1 = hook_protocol_http1(pedido.value().version())
+        server_emit_request_start(hooks, protocolo_h1, pedido.value())
         mut escritor = response_writer(conexion, config, pedido.value().version(), pedido.value().method() == Method::Head, sigue)
         escritor = accion(pedido.value(), escritor)
+        fin_h1 = time::monotonic_millis()
+        server_emit_request_end(hooks, protocolo_h1, pedido.value(), fin_h1 - inicio_h1)
+        evento_inicio_h1 = hook_event(HookKind::ResponseStart, HookDirection::ServerSide, protocolo_h1, pedido.value().method().name(), hook_path_of(pedido.value()), escritor.status(), hook_body_bytes(pedido.value().body()), size_t::try_from(escritor.bytes_written()).value_or(size_t::from(0)), fin_h1 - inicio_h1, "")
+        sin_uso = hooks_emit(hooks, evento_inicio_h1)
         fallo_escritura = escritor.finish()
         atendidas += 1
         if fallo_escritura.is_some() or escritor.is_failed() or escritor.is_aborted()
+          if fallo_escritura.is_some()
+            server_emit_error(hooks, protocolo_h1, pedido.value().method().name(), hook_path_of(pedido.value()), escritor.status(), time::monotonic_millis() - inicio_h1, fallo_escritura.value().kind())
+          else
+            server_emit_error(hooks, protocolo_h1, pedido.value().method().name(), hook_path_of(pedido.value()), escritor.status(), time::monotonic_millis() - inicio_h1, HttpErrorKind::IoFailure)
           close_server_stream(conexion)
           continue
+        evento_fin_h1 = hook_event(HookKind::ResponseEnd, HookDirection::ServerSide, protocolo_h1, pedido.value().method().name(), hook_path_of(pedido.value()), escritor.status(), hook_body_bytes(pedido.value().body()), size_t::try_from(escritor.bytes_written()).value_or(size_t::from(0)), time::monotonic_millis() - inicio_h1, "")
+        sin_uso_fin_h1 = hooks_emit(hooks, evento_fin_h1)
         if escritor.keep_alive()
           fallo_cola = server_queue_push(cola_conexiones, SERVER_MESSAGE_CONNECTION, conexion, 0, 1, sobre.leftover(), 1000)
           if fallo_cola.is_some()
@@ -631,6 +700,7 @@ enchanting Server
           close_server_stream(conexion)
       else if mensaje.kind() == SERVER_MESSAGE_ERROR
         fallo = server_error_from_code(mensaje.code())
+        server_emit_error(hooks, "http/1.1", "", "", server_status_for_error(fallo.kind()), 0, fallo.kind())
         fallo_escritura = server_write_response(conexion, config, "HTTP/1.1", false, false, headers_new(), server_error_response(fallo))
         close_server_stream(conexion)
       else
@@ -643,6 +713,8 @@ enchanting Server
     while server_queue_state(cola_conexiones).active_workers() > size_t::from(0) and espera < 1000
       time::sleep_millis(10)
       espera += 10
+    server_drain_hook_events(cola_eventos, hooks, mut vistos_descartes)
+    server_queue_close(cola_eventos)
     server_queue_close(cola_peticiones)
     server_queue_close(cola_conexiones)
     @_serving = false

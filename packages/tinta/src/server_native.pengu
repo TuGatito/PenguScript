@@ -227,6 +227,7 @@ const SERVER_MESSAGE_REQUEST = 1
 const SERVER_MESSAGE_ERROR = 2
 const SERVER_MESSAGE_TIMEOUT = 3
 const SERVER_MESSAGE_DISCONNECTED = 4
+const SERVER_MESSAGE_EVENT = 5
 
 server_queue_new = (capacity: int) -> int64_t
   tinta_native::tinta_server_queue_new(capacity)
@@ -250,6 +251,27 @@ server_queue_push_text = (queue: int64_t, kind: int, handle: int64_t, code: int,
   if empujado.ok == 0
     return server_error_for_status(empujado.kind)
   none
+
+-- Empuje de evento no bloqueante. Un fallo (cola llena o cerrada) no se
+-- propaga como error de transporte: el shim incrementa su contador de
+-- descartes, que el despachador consulta con `server_queue_dropped`.
+server_queue_push_event = (queue: int64_t, handle: int64_t, code: int, protocolo: string) -> bool
+  if queue == 0
+    return false
+  empujado = tinta_native::tinta_server_queue_push_event(queue, handle, code, protocolo, #protocolo)
+  empujado.ok != 0
+
+-- Descartes acumulados de la cola de eventos desde su creación.
+server_queue_dropped = (queue: int64_t) -> size_t
+  if queue == 0
+    return size_t::from(0)
+  tinta_native::tinta_server_queue_dropped(queue)
+
+-- Fija el protocolo de una conexión para el evento de cierre nativo.
+server_connection_observe = (connection: int64_t, protocolo: string) -> void
+  if connection == 0
+    return
+  sin_uso = tinta_native::tinta_server_connection_observe(connection, protocolo, #protocolo)
 
 server_queue_payload = (texto: string) -> vector<uint8_t>
   decodificado = encoding::hex_to_bytes(texto)
@@ -312,9 +334,9 @@ server_loop_state_of = (resultado: tinta_native::tinta_server_loop_status) -> Se
 server_queue_state = (queue: int64_t) -> ServerLoopState
   server_loop_state_of(tinta_native::tinta_server_queue_state(queue))
 
-server_accept_loop_start = (listener: int64_t, queue: int64_t, max_connections: int) -> HttpError?
+server_accept_loop_start = (listener: int64_t, queue: int64_t, event_queue: int64_t, max_connections: int) -> HttpError?
   limite = size_t::try_from(max_connections).value_or(size_t::from(0))
-  resultado = tinta_native::tinta_server_accept_loop_start(listener, queue, limite)
+  resultado = tinta_native::tinta_server_accept_loop_start(listener, queue, event_queue, limite)
   if resultado.ok == 0
     return server_error_for_status(resultado.kind)
   none

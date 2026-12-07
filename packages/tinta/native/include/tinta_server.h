@@ -151,7 +151,14 @@ enum {
   TINTA_SERVER_MESSAGE_REQUEST = 1,
   TINTA_SERVER_MESSAGE_ERROR = 2,
   TINTA_SERVER_MESSAGE_TIMEOUT = 3,
-  TINTA_SERVER_MESSAGE_DISCONNECTED = 4
+  TINTA_SERVER_MESSAGE_DISCONNECTED = 4,
+  TINTA_SERVER_MESSAGE_EVENT = 5
+};
+
+/* Códigos de evento de la cola de observabilidad (F11.B.6e). */
+enum {
+  TINTA_SERVER_EVENT_CONNECTION_ACCEPTED = 1,
+  TINTA_SERVER_EVENT_CONNECTION_CLOSED = 2
 };
 
 /*
@@ -177,12 +184,36 @@ tinta_server_status tinta_server_queue_worker_exit(int64_t queue);
 tinta_server_loop_status tinta_server_queue_state(int64_t queue);
 
 /*
+ * Empuje de evento no bloqueante. Si la cola está llena, incrementa el
+ * contador de descartes y devuelve `queue_full`; nunca espera. El payload es
+ * el nombre del protocolo (puede ser vacío) y no contiene secretos.
+ */
+tinta_server_status tinta_server_queue_push_event(int64_t queue,
+                                                  int64_t handle, int code,
+                                                  const char *protocol,
+                                                  size_t protocol_len);
+/* Descartes acumulados de la cola; el despachador los convierte en un error
+ * `event_overflow` explícito. */
+size_t tinta_server_queue_dropped(int64_t queue);
+
+/*
+ * Fija el protocolo (`http/1.1`, `h2`) de una conexión para que el evento de
+ * cierre nativo lo incluya. El worker lo llama tras el handshake/ALPN y antes
+ * de publicar el evento de aceptación. No cruza callbacks de C a PenguScript.
+ */
+tinta_server_status tinta_server_connection_observe(int64_t connection,
+                                                    const char *protocol,
+                                                    size_t protocol_len);
+
+/*
  * Arranca un acceptor basado en `poll` que alimenta `queue` con conexiones
- * aceptadas. Respeta `max_connections` (0 usa el límite interno). Es un
- * acceptor de un solo hilo; los workers que consumen la cola son explícitos.
+ * aceptadas y `event_queue` con eventos de conexión. Respeta
+ * `max_connections` (0 usa el límite interno). Es un acceptor de un solo
+ * hilo; los workers que consumen la cola son explícitos.
  */
 tinta_server_status tinta_server_accept_loop_start(int64_t listener,
                                                    int64_t queue,
+                                                   int64_t event_queue,
                                                    size_t max_connections);
 /* Detiene y une el acceptor. Idempotente. */
 tinta_server_status tinta_server_accept_loop_stop(int64_t listener);

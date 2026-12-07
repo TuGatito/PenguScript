@@ -1,0 +1,50 @@
+invoke "std/int"
+invoke "std/string"
+invoke "std/test"
+invoke "std/vector"
+invoke "../src/cpp"
+
+-- Unidad de hooks de observabilidad (F11.B.6e). No abre red: comprueba el
+-- valor por defecto desactivado, el evento sin secretos, la entrega fallida
+-- sin abortar y la cola nativa acotada con descarte explícito.
+
+main = -> void
+  test::is_false(tinta::hooks_new().is_enabled())
+  test::is_false(tinta::hooks_disabled().is_enabled())
+  entregar = (evento: tinta::HookEvent) -> tinta::HookOutcome
+    tinta::HookOutcome::Delivered
+  test::is_true(tinta::hooks_on_event(entregar).is_enabled())
+
+  evento = tinta::hook_event(tinta::HookKind::RequestStart, tinta::HookDirection::ServerSide, "http/1.1", "GET", "/ruta", 0, size_t::from(11), size_t::from(22), 7, "")
+  test::equal<string>(evento.kind().name(), "request_start")
+  test::equal<string>(evento.direction().name(), "server")
+  test::equal<string>(evento.protocol(), "http/1.1")
+  test::equal<string>(evento.method(), "GET")
+  test::equal<string>(evento.path(), "/ruta")
+  test::equal<int>(evento.status(), 0)
+  test::equal<size_t>(evento.request_bytes(), size_t::from(11))
+  test::equal<size_t>(evento.response_bytes(), size_t::from(22))
+  test::equal<int64_t>(evento.duration_ms(), 7)
+  test::equal<string>(evento.error_kind(), "")
+
+  fallar = (evento: tinta::HookEvent) -> tinta::HookOutcome
+    tinta::HookOutcome::Failed
+  fallido = tinta::hooks_on_event(fallar)
+  test::is_false(tinta::hooks_emit(fallido, evento))
+  test::is_true(tinta::hooks_emit(tinta::hooks_new(), evento))
+
+  mut cola = tinta::server_queue_new(1)
+  test::is_true(cola != 0)
+  primero = tinta::server_queue_push_event(cola, 7, tinta::SERVER_EVENT_CONNECTION_ACCEPTED, "h2")
+  test::is_true(primero)
+  segundo = tinta::server_queue_push_event(cola, 7, tinta::SERVER_EVENT_CONNECTION_ACCEPTED, "h2")
+  test::is_false(segundo)
+  test::equal<size_t>(tinta::server_queue_dropped(cola), size_t::from(1))
+  mensaje = tinta::server_queue_pop(cola, 0)
+  test::is_false(mensaje.is_err())
+  test::is_false(mensaje.is_timed_out())
+  test::equal<int>(mensaje.kind(), tinta::SERVER_MESSAGE_EVENT)
+  test::equal<int>(mensaje.code(), tinta::SERVER_EVENT_CONNECTION_ACCEPTED)
+  test::equal<string>(tinta::server_bytes_text(mensaje.payload()), "h2")
+  cierre = tinta::server_queue_close(cola)
+  test::is_none(cierre)

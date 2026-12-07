@@ -14,6 +14,7 @@ realm tinta
 -- siendo `fetch`.
 
 invoke "std/assert"
+invoke "std/time"
 invoke "./tinta"
 invoke "./client_types"
 invoke "./h3_native"
@@ -28,11 +29,13 @@ rune H3Client
   _options: Http3Options
   _closed: bool
   _error: HttpError?
+  _hooks: Hooks
 
-  constructor(options: Http3Options, closed: bool, error: HttpError?)
+  constructor(options: Http3Options, closed: bool, error: HttpError?, hooks: Hooks = hooks_new())
     @_options = options
     @_closed = closed
     @_error = error
+    @_hooks = hooks
 
 enchanting H3Client
   -- Configuración activa del cliente.
@@ -50,13 +53,21 @@ enchanting H3Client
   last_error = -> HttpError?
     @_error
 
+  -- Hooks de observabilidad del cliente HTTP/3. Por defecto desactivados.
+  hooks = -> Hooks
+    @_hooks
+
   with_options = (opciones: Http3Options) -> H3Client
     fallo = validate_http3_options(opciones)
     if fallo.is_some()
-      return H3Client(opciones, @_closed, fallo)
+      return H3Client(opciones, @_closed, fallo, @_hooks)
     if not h3_available()
-      return H3Client(opciones, @_closed, HttpError(HttpErrorKind::Http3Unsupported, "este binario no se compiló con OpenSSL >= 3.5 y su API QUIC TLS; el cliente HTTP/3 no está disponible", ""))
-    H3Client(opciones, @_closed, none)
+      return H3Client(opciones, @_closed, HttpError(HttpErrorKind::Http3Unsupported, "este binario no se compiló con OpenSSL >= 3.5 y su API QUIC TLS; el cliente HTTP/3 no está disponible", ""), @_hooks)
+    H3Client(opciones, @_closed, none, @_hooks)
+
+  -- Conecta hooks de observabilidad. `hooks_new()` los desactiva.
+  with_hooks = (hooks: Hooks) -> H3Client
+    H3Client(@_options, @_closed, @_error, hooks)
 
   with_ca_file = (ruta: string) -> H3Client
     @.with_options(@_options.with_ca_file(ruta))
@@ -91,14 +102,30 @@ enchanting H3Client
     resuelta = url_parse(target)
     if resuelta.is_err()
       return ClientResult( none, resuelta.error())
-    h3_client_exchange(metodo, resuelta.value(), headers_new(), headers_new(), cuerpo, @_options)
+    inicio = time::monotonic_millis()
+    resultado = h3_client_exchange(metodo, resuelta.value(), headers_new(), headers_new(), cuerpo, @_options)
+    duracion = time::monotonic_millis() - inicio
+    if resultado.is_err()
+      h3_client_emit_error(@_hooks, metodo, resuelta.value(), duracion, resultado.error())
+      return resultado
+    respuesta = resultado.value()
+    h3_client_emit_exchange(@_hooks, metodo, resuelta.value(), respuesta.status(), h3_hook_body_bytes(cuerpo), h3_hook_body_bytes(respuesta.body()), duracion)
+    resultado
 
   send = (pedido: Request) -> ClientResult
     if @_closed
       return h3_client_error(HttpErrorKind::Closed, "el cliente HTTP/3 ya está cerrado", "")
     if @_error.is_some()
       return ClientResult( none, @_error.value())
-    h3_client_exchange(pedido.method(), pedido.url(), headers_new(), pedido.headers(), pedido.body(), @_options)
+    inicio = time::monotonic_millis()
+    resultado = h3_client_exchange(pedido.method(), pedido.url(), headers_new(), pedido.headers(), pedido.body(), @_options)
+    duracion = time::monotonic_millis() - inicio
+    if resultado.is_err()
+      h3_client_emit_error(@_hooks, pedido.method(), pedido.url(), duracion, resultado.error())
+      return resultado
+    respuesta = resultado.value()
+    h3_client_emit_exchange(@_hooks, pedido.method(), pedido.url(), respuesta.status(), h3_hook_body_bytes(pedido.body()), h3_hook_body_bytes(respuesta.body()), duracion)
+    resultado
 
   get = (target: string) -> ClientResult
     @.request(Method::Get, target, empty_body())
@@ -126,8 +153,8 @@ enchanting H3Client
 -- error estable correspondiente.
 http3_client = (opciones: Http3Options = http3_options()) -> H3Client
   if not h3_available()
-    return H3Client(opciones, false, HttpError(HttpErrorKind::Http3Unsupported, "este binario no se compiló con OpenSSL >= 3.5 y su API QUIC TLS; el cliente HTTP/3 no está disponible", ""))
+    return H3Client(opciones, false, HttpError(HttpErrorKind::Http3Unsupported, "este binario no se compiló con OpenSSL >= 3.5 y su API QUIC TLS; el cliente HTTP/3 no está disponible", ""), hooks_new())
   fallo = validate_http3_options(opciones)
   if fallo.is_some()
-    return H3Client(opciones, false, fallo)
-  H3Client(opciones, false, none)
+    return H3Client(opciones, false, fallo, hooks_new())
+  H3Client(opciones, false, none, hooks_new())

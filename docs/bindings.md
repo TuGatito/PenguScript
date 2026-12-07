@@ -426,6 +426,19 @@ RFC 8878 con ventana 20 para que el propio decodificador acotado por
 `max_out` acepte el frame. `pengu audit`, `pengu bindgen --check` y la
 compilación del shim con `-Wall -Wextra -Werror` cierran la frontera.
 
+F11.B.6e añade a `tinta_server.h` una cola de eventos de observabilidad
+acotada y no bloqueante: `tinta_server_queue_push_event` copia como máximo 15
+bytes de nombre de protocolo, `tinta_server_queue_dropped` expone los descartes
+y `tinta_server_connection_observe` fija el protocolo de una conexión para el
+evento de cierre. El acceptor recibe `event_queue` en
+`tinta_server_accept_loop_start`; los workers y el despachador PenguScript
+drenan la cola. No hay callback de C a PenguScript ni se pasan `function<...>`
+por la frontera. `tinta_server.d.pengu` se regenera con `pengu bindgen`, su
+SHA-256 se actualiza en `[binding.generated]` y el shim compila con
+`-Wall -Wextra -Werror`. Un empuje fallido por cola llena no se silencia: el
+contador de descartes se convierte en un evento `event_overflow` en el
+despachador.
+
 ## 3. `.d.pengu` reproducible y `bindgen --check`
 
 El archivo generado es parte del contrato, no un artefacto desechable:
