@@ -2,6 +2,7 @@ import { TOOL_NAME, version_line } from "../version.ts";
 
 export const COMMANDS = [
   "build",
+  "emit-cpp",
   "run",
   "test",
   "doc",
@@ -39,6 +40,7 @@ export function main_help(): string {
     "",
     "Comandos:",
     "  build     Compila a un binario nativo (cpp) o a módulos JS (js).",
+    "  emit-cpp  Genera el C++ del programa sin compilarlo ni enlazarlo.",
     "  run       Compila (con caché) y ejecuta un programa.",
     "  test      Descubre y ejecuta archivos *.test.pengu.",
     "  doc       Genera una referencia Markdown de la API pública del proyecto.",
@@ -89,6 +91,14 @@ const COMMAND_HELP: Readonly<Record<CommandName, string>> = {
     "  --link <lib|obj>   Enlaza con una biblioteca (`raylib` → `-lraylib`) u objeto.",
     "  --int64 <bigint|number>  Enteros de 64 bits en JS (por defecto bigint).",
     "  --jsdoc            Añade comentarios JSDoc al código JS generado.",
+  ].join("\n"),
+  "emit-cpp": [
+    `Uso: ${TOOL_NAME} emit-cpp [archivo.pengu] [--out <dir>]`,
+    "",
+    "  Analiza el programa y escribe `module.cpp` + `pengu_rt.hpp`.",
+    "  No valida [native], no invoca al compilador y no enlaza: úsalo para",
+    "  compilar el C++ con CMake/NDK o Emscripten.",
+    "  --out, -o <dir>  Directorio de salida (por defecto build/generated).",
   ].join("\n"),
   run: [
     `Uso: ${TOOL_NAME} run <archivo.pengu> [-- args...]`,

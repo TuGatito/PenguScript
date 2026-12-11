@@ -90,6 +90,85 @@ export function compile_file(path: string, options: CompileOptions = {}): Compil
   return compile_cpp_file(source_path, options);
 }
 
+export interface EmitCppOptions {
+  /** Directorio donde se escriben `module.cpp` y `pengu_rt.hpp`. */
+  readonly out: string;
+}
+
+// Emite el C++ generado sin construir el plan nativo ni invocar al compilador.
+// Es la entrada de los builds Android/Web, que tienen su propio CMake/NDK o
+// Emscripten y no deben depender de `[native]` en tiempo de emisión.
+export function emit_cpp_file(path: string, options: EmitCppOptions): CompileResult {
+  const source_path = resolve(path);
+  if (!existsSync(source_path)) {
+    return {
+      ok: false,
+      target: "cpp",
+      output: "",
+      diagnostics: [
+        make_diagnostic({
+          code: CODES.file_not_found,
+          message: `no existe el archivo «${path}»`,
+          span: { file: source_path, start: { line: 1, column: 1, offset: 0 }, end: { line: 1, column: 1, offset: 0 } },
+        }),
+      ],
+    };
+  }
+
+  const text = readFileSync(source_path, "utf8");
+  const source = make_source(source_path, text);
+  const sink = make_sink({ max: 200 });
+  const analysis = analyze_graph(source_path, sink, { target: "cpp" });
+  const units = analysis.units;
+  const entry_module = analysis.entry_module;
+  if (entry_module === undefined) {
+    return { ok: false, target: "cpp", diagnostics: sink.diagnostics, output: "", source_path };
+  }
+  validate_target(units, "cpp", sink, analysis.graph.layout);
+  if (sink.has_errors()) {
+    return { ok: false, target: "cpp", diagnostics: sink.diagnostics, output: "", source_path };
+  }
+
+  const generated = generate_program(units, entry_module, sink);
+  if (sink.has_errors()) {
+    return { ok: false, target: "cpp", diagnostics: sink.diagnostics, output: "", source_path };
+  }
+
+  const out_dir = resolve(options.out);
+  const cpp_path = join(out_dir, "module.cpp");
+  const header_path = join(out_dir, "pengu_rt.hpp");
+  try {
+    mkdirSync(out_dir, { recursive: true });
+    writeFileSync(cpp_path, generated.code);
+    writeFileSync(header_path, RUNTIME_HEADER);
+  } catch (error) {
+    return {
+      ok: false,
+      target: "cpp",
+      output: "",
+      diagnostics: [
+        make_diagnostic({
+          code: CODES.compile_failed,
+          message: `no se pudo escribir el C++ generado en «${out_dir}»`,
+          span: span_from(source, 0, 0),
+          notes: [String(error)],
+        }),
+      ],
+      source_path,
+    };
+  }
+
+  return {
+    ok: true,
+    target: "cpp",
+    diagnostics: sink.diagnostics,
+    output: "",
+    source_path,
+    cpp_path,
+    cache_dir: out_dir,
+  };
+}
+
 function compile_cpp_file(path: string, options: CompileOptions): CompileResult {
   const source_path = resolve(path);
   const text = readFileSync(source_path, "utf8");

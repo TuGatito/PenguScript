@@ -3,6 +3,7 @@ import { parse_args } from "./cli/args.ts";
 import { command_help, is_command, main_help } from "./cli/help.ts";
 import { run_check } from "./cli/check_command.ts";
 import { run_build } from "./cli/build_command.ts";
+import { run_emit_cpp } from "./cli/emit_cpp_command.ts";
 import { run_run } from "./cli/run_command.ts";
 import { run_test } from "./cli/test_command.ts";
 import { run_doc } from "./cli/doc_command.ts";
@@ -77,6 +78,12 @@ function main(argv: readonly string[]): number {
     }
     case "build": {
       const result = run_build(args);
+      if (result.exit_code === 0) print(result.output);
+      else print_error(result.output);
+      return result.exit_code;
+    }
+    case "emit-cpp": {
+      const result = run_emit_cpp(args);
       if (result.exit_code === 0) print(result.output);
       else print_error(result.output);
       return result.exit_code;
