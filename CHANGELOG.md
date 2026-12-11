@@ -4,6 +4,16 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Desplazamientos seguros sin `__int128`
+
+- **Runtime C++:** `checked_shl` usa `__int128` solo si el target lo soporta.
+  En ABIs de 32 bits como `armeabi-v7a` comprueba el desbordamiento con
+  aritmética del tipo sin signo y evita el error de Clang
+  «`__int128` is not supported on this target».
+- **Cobertura:** nuevo `tests/codegen/runtime_shl.test.ts`, que compila el
+  runtime con `-U__SIZEOF_INT128__` y verifica desplazamientos positivos,
+  negativos y sin signo.
+
 ## `raw<void>` conserva el tipo void
 
 - **Checker:** `raw<void>(ref(x))` ya no hereda el tipo del referente. Antes

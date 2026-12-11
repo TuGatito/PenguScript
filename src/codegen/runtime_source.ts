@@ -1613,6 +1613,7 @@ constexpr T checked_shl(T a, unsigned long long count) {
     ::pengu::panic("desplazamiento fuera de rango");
   }
   if constexpr (std::is_signed_v<T>) {
+#if defined(__SIZEOF_INT128__)
     const __int128 value =
         static_cast<__int128>(a) * (static_cast<__int128>(1) << count);
     if (value < static_cast<__int128>(std::numeric_limits<T>::min()) ||
@@ -1620,6 +1621,24 @@ constexpr T checked_shl(T a, unsigned long long count) {
       ::pengu::panic("desbordamiento en desplazamiento a la izquierda");
     }
     return static_cast<T>(value);
+#else
+    // Sin __int128 (por ejemplo armv7) comprobamos el rango con aritmética
+    // sin signo para no depender de desplazamientos de negativos.
+    using U = std::make_unsigned_t<T>;
+    const U raw = static_cast<U>(a);
+    if (a >= 0) {
+      if (raw > (static_cast<U>(std::numeric_limits<T>::max()) >> count)) {
+        ::pengu::panic("desbordamiento en desplazamiento a la izquierda");
+      }
+    } else {
+      const U magnitude = static_cast<U>(0) - raw;
+      const U limit = (static_cast<U>(1) << (bits - 1)) >> count;
+      if (magnitude > limit) {
+        ::pengu::panic("desbordamiento en desplazamiento a la izquierda");
+      }
+    }
+    return static_cast<T>(static_cast<U>(raw << count));
+#endif
   } else {
     using U = std::make_unsigned_t<T>;
     return static_cast<T>(static_cast<U>(a) << count);
