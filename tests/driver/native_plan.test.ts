@@ -110,6 +110,20 @@ describe("plan_native", () => {
     if (!plan.ok) expect(plan.diagnostics[0]?.code).toBe(CODES.native_path);
   });
 
+  test("omite dependencias declaradas pero no importadas", () => {
+    const base = mkdtempSync(join(tmpdir(), "pengu_native_"));
+    const dep = package_record(join(base, "dep"), "demo", '[native]\ninclude_dirs = ["no-existe"]\n');
+    const root = package_record(join(base, "app"), "app", "", new Map([["demo", dep]]));
+    const layout = layout_of(root, [root, dep]);
+
+    const pure = plan_native(layout, "cpp", { used_packages: new Set([root.id]) });
+    expect(pure.ok).toBe(true);
+
+    const imported = plan_native(layout, "cpp", { used_packages: new Set([root.id, dep.id]) });
+    expect(imported.ok).toBe(false);
+    if (!imported.ok) expect(imported.diagnostics[0]?.code).toBe(CODES.native_path);
+  });
+
   test("un nombre suelto de librería se convierte en -l", () => {
     const base = mkdtempSync(join(tmpdir(), "pengu_native_"));
     const root = package_record(join(base, "app"), "app", '[native]\nstatic_libs = ["demo"]\nlinks = ["m"]\n');

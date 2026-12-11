@@ -30,6 +30,7 @@ import { link_flags } from "./link.ts";
 import { compile_js_file } from "./compile_js.ts";
 import type { NativePlan } from "./native.ts";
 import { plan_native } from "./native.ts";
+import { package_of } from "../project/layout.ts";
 import type { Target } from "./target.ts";
 import { DEFAULT_TARGET } from "./target.ts";
 import type { Int64Mode } from "../codegen/js_types.ts";
@@ -188,9 +189,18 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
   }
   // Los módulos pueden declarar sus bibliotecas con `link "..."`; se
   // suman a las de la línea de órdenes.
+  const used_packages = new Set<string>();
+  if (analysis.graph.layout !== undefined) {
+    used_packages.add(analysis.graph.layout.root.id);
+    for (const unit of units) {
+      const pkg = package_of(analysis.graph.layout, unit.module.file);
+      if (pkg !== undefined) used_packages.add(pkg.id);
+    }
+  }
   const native = plan_native(analysis.graph.layout, "cpp", {
     release: options.release === true,
     cc: options.cc,
+    used_packages,
   });
   if (!native.ok) {
     for (const diagnostic of native.diagnostics) sink.add(diagnostic);

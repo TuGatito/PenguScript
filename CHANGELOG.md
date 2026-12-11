@@ -4,6 +4,17 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Plan nativo limitado a los paquetes usados
+
+- **Tests puros sin dependencias nativas:** `plan_native` recibe el conjunto de
+  paquetes alcanzados por el grafo de módulos y omite los manifiestos de
+  dependencias declaradas pero no importadas. Así `pengu test` puede compilar
+  pruebas del núcleo en proyectos que también declaran raylib, aunque el
+  checkout de raylib no contenga sus bibliotecas estáticas.
+- **Cobertura:** nuevo caso en `tests/driver/native_plan.test.ts` con una
+  dependencia que declara un `include_dirs` inexistente; el plan pasa si no se
+  usa y falla si se incluye en `used_packages`.
+
 ## Fase 11.B.6f: puerta final y cierre de F11.B
 
 - **Puerta B.6 auditada:** se verificaron contra código y tests las

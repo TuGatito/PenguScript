@@ -35,6 +35,9 @@ export interface NativeOptions {
   readonly release?: boolean;
   readonly cc?: string;
   readonly platform?: { readonly os: NativeOS; readonly arch: NativeArch };
+  // Paquetes realmente alcanzados por el grafo de módulos. Si se indica, las
+  // dependencias declaradas pero no importadas no aportan rutas ni librerías.
+  readonly used_packages?: ReadonlySet<string>;
 }
 
 interface ResolvedNative {
@@ -192,11 +195,12 @@ function resolve_package_paths(
   };
 }
 
-function collect_order(layout: ProjectLayout): PackageRecord[] {
+function collect_order(layout: ProjectLayout, used: ReadonlySet<string> | undefined): PackageRecord[] {
   const seen = new Set<string>();
   const order: PackageRecord[] = [];
   const visit = (pkg: PackageRecord): void => {
     if (seen.has(pkg.id)) return;
+    if (used !== undefined && !used.has(pkg.id)) return;
     seen.add(pkg.id);
     for (const dependency of pkg.requires.values()) visit(dependency);
     order.push(pkg);
@@ -303,7 +307,7 @@ export function plan_native(layout: ProjectLayout | undefined, target: Target, o
     return { ok: true, plan: { paths: EMPTY_PATHS, objects: [], link_args: [], runtime_dirs: [], fingerprint: sha256("") } };
   }
   const platform = options.platform ?? default_platform();
-  const packages = collect_order(layout);
+  const packages = collect_order(layout, options.used_packages);
   const diagnostics: Diagnostic[] = [];
   const include_dirs: string[] = [];
   const lib_dirs: string[] = [];
