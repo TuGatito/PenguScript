@@ -4,6 +4,14 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## `raw<void>` conserva el tipo void
+
+- **Checker:** `raw<void>(ref(x))` ya no hereda el tipo del referente. Antes
+  generaba `raw<double>` (o el tipo que fuese) y no encajaba con firmas C que
+  esperan `void*`; ahora el parámetro de tipo manda y el C++ emite `raw<void>`.
+- **Cobertura:** nuevo caso en `tests/regression/f7.test.ts` con un `extern "C"`
+  que consume `raw<void>`; comprueba que no hay diagnósticos.
+
 ## Plan nativo limitado a los paquetes usados
 
 - **Tests puros sin dependencias nativas:** `plan_native` recibe el conjunto de

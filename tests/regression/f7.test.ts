@@ -212,6 +212,19 @@ main = ->
     expect(found).toContain(CODES.unsafe_required);
   });
 
+  test("raw<void> conserva el tipo void y no el del referente", () => {
+    const found = codes(`
+extern "C"
+  consumir = (p: raw<void>) -> void
+
+main = ->
+  x = 1.0
+  unsafe
+    consumir(raw<void>(ref(x)))
+`);
+    expect(found).toEqual([]);
+  });
+
   test("get_unchecked exige unsafe", () => {
     const found = codes(`
 main = ->

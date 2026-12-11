@@ -179,6 +179,10 @@ function infer_call_impl(ctx: CheckContext, node: CallNode): PenguType {
         node.span,
       );
     }
+    // `raw<void>` es un puntero sin tipo: el parámetro de tipo es `void`, no
+    // el tipo del referente. Sin este caso se generaba `raw<T>` con el tipo
+    // apuntado (por ejemplo `raw<double>`), que no encaja con las firmas C.
+    if (target.kind === "void") return { kind: "raw", inner: VOID };
     return target.kind === "raw" ? target : { kind: "raw", inner: payload };
   }
 
