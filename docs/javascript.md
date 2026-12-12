@@ -79,7 +79,7 @@ desde `main`, así que el resultado se lee como código escrito a mano.
 | Captura de closures | copia al crear | instantánea de la variable; un objeto conserva su identidad |
 | Iteración de `map`/`set` | ordenada | orden de inserción |
 | `int64_t` | exacto | `BigInt` (o `number` con `--int64 number`) |
-| `os::arch()` | `x86_64`, `aarch64` | se traduce desde Node |
+| `os::arch()` | `x86_64`, `aarch64`, `armv7`, `x86`, `wasm32` | se traduce desde Node |
 | `random` | `std::mt19937_64` | xorshift128+ |
 | `async`/`await` | E0804 (no soportado) | `Promise` |
 | `size`, `bindgen`, FFI, `thread`, `meld` | sí | no (solo `--target cpp`) |

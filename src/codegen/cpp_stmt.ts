@@ -41,10 +41,29 @@ export function emit_value_block(g: GenContext, block: Block, result_type: strin
   pop_scope(g);
 }
 
+function is_discardable_literal(node: ExprNode): boolean {
+  switch (node.kind) {
+    case "int_lit":
+    case "float_lit":
+    case "bool_lit":
+    case "char_lit":
+    case "none_lit":
+    case "nullptr_lit":
+      return true;
+    case "string_lit":
+      return node.parts.every((part) => part.kind === "text_part");
+    default:
+      return false;
+  }
+}
+
 export function emit_statement(g: GenContext, statement: StmtNode, need_value: boolean): void {
   switch (statement.kind) {
     case "expr_stmt": {
       if (!need_value && emit_as_statement(g, statement.expr)) return;
+      // Un literal suelto no tiene efectos: emitirlo produce `0;` y clang lo
+      // marca como -Wunused-value. Es habitual al final de `main`.
+      if (!need_value && is_discardable_literal(statement.expr)) return;
       const value = emit_expr(g, statement.expr);
       line(g, need_value ? `return ${value};` : `${value};`);
       return;

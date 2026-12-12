@@ -243,7 +243,7 @@ function emit_const(g: GenContext, decl: ConstDecl): void {
 
   if (info?.is_define === true) {
     // `define`: constante de compilación exportable (las macros de C).
-    line(g, `inline constexpr ${type} ${name} = ${value};`);
+    line(g, `[[maybe_unused]] inline constexpr ${type} ${name} = ${value};`);
     return;
   }
 
@@ -261,7 +261,7 @@ function emit_const(g: GenContext, decl: ConstDecl): void {
   }
 
   if (evaluable) {
-    line(g, `constexpr ${type} ${name} = ${value};`);
+    line(g, `[[maybe_unused]] constexpr ${type} ${name} = ${value};`);
     return;
   }
 

@@ -198,14 +198,19 @@ function resolve_package_paths(
 function collect_order(layout: ProjectLayout, used: ReadonlySet<string> | undefined): PackageRecord[] {
   const seen = new Set<string>();
   const order: PackageRecord[] = [];
-  const visit = (pkg: PackageRecord): void => {
+  // Un paquete usado puede necesitar los artefactos nativos de sus
+  // dependencias aunque su módulo no se importe (por ejemplo, un `.a` que
+  // referencia un objeto de B). Por eso solo se filtra el primer nivel: las
+  // dependencias directas no usadas se omiten, pero las de un paquete usado
+  // se incluyen siempre.
+  const visit = (pkg: PackageRecord, required: boolean): void => {
     if (seen.has(pkg.id)) return;
-    if (used !== undefined && !used.has(pkg.id)) return;
+    if (!required && used !== undefined && !used.has(pkg.id)) return;
     seen.add(pkg.id);
-    for (const dependency of pkg.requires.values()) visit(dependency);
+    for (const dependency of pkg.requires.values()) visit(dependency, pkg.id === layout.root.id ? false : true);
     order.push(pkg);
   };
-  visit(layout.root);
+  visit(layout.root, true);
   return order;
 }
 

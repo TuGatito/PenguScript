@@ -1446,10 +1446,21 @@ inline std::optional<std::string> home_dir() {
 }
 
 inline std::optional<std::string> temp_dir() {
+#if defined(__ANDROID__)
+  // Android no garantiza /tmp y std::filesystem suele devolverlo cuando
+  // TMPDIR no existe. Un directorio temporal inventado es peor que none:
+  // el programa intentaría escribir en una ruta no escribible.
+  const char* value = std::getenv("TMPDIR");
+  if (value == nullptr || value[0] == '\\0') return std::nullopt;
+  std::error_code error;
+  if (!std::filesystem::is_directory(value, error) || error) return std::nullopt;
+  return std::string(value);
+#else
   std::error_code error;
   const auto result = std::filesystem::temp_directory_path(error);
   if (error) return std::nullopt;
   return result.string();
+#endif
 }
 
 inline std::optional<std::string> current_dir() {
@@ -1464,23 +1475,38 @@ inline std::string platform_name() {
   return "windows";
 #elif defined(__APPLE__)
   return "macos";
+#elif defined(__ANDROID__)
+  return "android";
+#elif defined(__EMSCRIPTEN__)
+  return "emscripten";
 #else
   return "linux";
 #endif
 }
 
 inline std::string arch_name() {
-#if defined(__x86_64__) || defined(_M_X64)
+#if defined(__wasm32__) || defined(__EMSCRIPTEN__)
+  return "wasm32";
+#elif defined(__x86_64__) || defined(_M_X64)
   return "x86_64";
 #elif defined(__aarch64__) || defined(_M_ARM64)
   return "aarch64";
+#elif defined(__i386__) || defined(_M_IX86)
+  return "x86";
+#elif defined(__arm__) || defined(_M_ARM)
+  return "armv7";
 #else
   return "desconocida";
 #endif
 }
 
 inline std::int64_t cpu_count() {
-  return static_cast<std::int64_t>(std::thread::hardware_concurrency());
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+  return 1;
+#else
+  const unsigned int count = std::thread::hardware_concurrency();
+  return static_cast<std::int64_t>(count == 0 ? 1 : count);
+#endif
 }
 
 // --- Entrada y salida (F4) -------------------------------------------------

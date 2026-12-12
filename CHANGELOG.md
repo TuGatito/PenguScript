@@ -4,6 +4,41 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Enlace de dependencias nativas transitivas
+
+- **Plan nativo:** un paquete usado ya no corta la visita a sus dependencias.
+  Antes, si A enlazaba un `.a` que referenciaba un objeto de B pero el módulo
+  PenguScript de B no se importaba, B no aportaba su `c_sources` y el enlace
+  fallaba con `E0811`. Ahora se incluyen los artefactos nativos de las
+  dependencias de todo paquete usado; las dependencias directas de la raíz que
+  no se usan siguen omitiéndose.
+- **Cobertura:** `tests/e2e/native_transitive.test.ts` reproduce app → A → B y
+  comprueba el enlace real y la salida.
+
+## Fase 12.A — portabilidad de runtime para Android y Emscripten
+
+- **Runtime C++:** `os::platform()` distingue `android` y `emscripten` en lugar
+  de devolver `linux`; `os::arch()` reconoce `armv7`, `x86` y `wasm32`;
+  `os::cpu_count()` nunca devuelve cero y, sin pthreads de Emscripten, devuelve
+  uno. En Android, `os::temp_dir()` solo devuelve `TMPDIR` si existe y es un
+  directorio, en vez de inventar `/tmp` en un sandbox donde no se puede
+  escribir.
+- **Codegen C++:** las condiciones de `if`, `unless`, `while`, `repeat`,
+  `match` y comprensiones ya no emiten paréntesis exteriores redundantes;
+  los literales sin efectos no se emiten como sentencias sueltas y las
+  constantes y variables de rango no usadas llevan `[[maybe_unused]]`. El
+  código generado compila limpio con `-Wall -Wextra` bajo Clang, incluido el
+  NDK.
+- **Cobertura:** nuevo `tests/e2e/cross_runtime.test.ts`, que compila con
+  Emscripten y ejecuta con Node, compila las ABIs `arm64-v8a`, `armeabi-v7a` y
+  `x86_64` con el NDK y ejecuta en un dispositivo Android cuando
+  `PENGU_ANDROID_RUN=1`. Comprueba `platform`, `arch`, CPUs, directorios,
+  aleatoriedad y PID reales.
+- **Alcance:** esta entrada cierra la portabilidad del runtime. El comando
+  `--platform`, los artefactos Android/Emscripten y la integración de
+  toolchains se documentan en la siguiente entrada; no se anuncia todavía
+  soporte de bindings nativos ni de navegador.
+
 ## Desplazamientos seguros sin `__int128`
 
 - **Runtime C++:** `checked_shl` usa `__int128` solo si el target lo soporta.

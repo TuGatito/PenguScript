@@ -38,6 +38,27 @@ import { emit_block, emit_value_block } from "./cpp_stmt.ts";
 
 import { cpp_string, emit_expr } from "./cpp_expr.ts";
 
+// `emit_expr` envuelve las comparaciones y operaciones binarias en paréntesis
+// para conservar la precedencia. Dentro de `if (...)` esos paréntesis son
+// redundantes y clang los rechaza con -Wparentheses-equality. Se quita
+// exactamente una pareja exterior, sin tocar la expresión interior.
+function strip_outer_parens(code: string): string {
+  if (code.length < 2 || code[0] !== "(" || code[code.length - 1] !== ")") return code;
+  let depth = 0;
+  for (let index = 0; index < code.length; index += 1) {
+    if (code[index] === "(") depth += 1;
+    else if (code[index] === ")") {
+      depth -= 1;
+      if (depth === 0 && index < code.length - 1) return code;
+    }
+  }
+  return depth === 0 ? code.slice(1, -1) : code;
+}
+
+function condition_code(g: GenContext, expression: ExprNode): string {
+  return strip_outer_parens(emit_expr(g, expression));
+}
+
 export function emit_comprehension(g: GenContext, node: ComprehensionNode): string {
   const result_type = type_of(g, node);
   const result_cpp = cpp_value_type(result_type, g.type_realms);
@@ -85,12 +106,12 @@ export function emit_comprehension_clauses(g: GenContext, node: ComprehensionNod
   } else {
     const name = clause.variables[0] ?? "x";
     const prefix = clause.mutable ? "auto&" : "const auto&";
-    line(g, `for (${prefix} ${cpp_identifier(name)} : ${iterable}) {`);
+    line(g, `for (${prefix} ${cpp_identifier(name)} [[maybe_unused]] : ${iterable}) {`);
     declare_local(g, name);
   }
   g.indent += 1;
   if (clause.condition) {
-    line(g, `if (${emit_expr(g, clause.condition)}) {`);
+    line(g, `if (${condition_code(g, clause.condition)}) {`);
     g.indent += 1;
     emit_comprehension_clauses(g, node, out, index + 1);
     g.indent -= 1;
@@ -110,7 +131,7 @@ export function emit_as_statement(
   node: import("../frontend/ast_expr.ts").ExprNode,
 ): boolean {
   if (node.kind === "if") {
-    const condition = emit_expr(g, node.condition);
+    const condition = condition_code(g, node.condition);
     line(g, `if (${node.unless ? `!(${condition})` : condition}) {`);
     g.indent += 1;
     emit_block(g, node.then_block);
@@ -153,7 +174,7 @@ export function emit_as_statement(
 export function emit_if(g: GenContext, node: import("../frontend/ast_expr.ts").IfNode): string {
   const result = cpp_value_type(type_of(g, node), g.type_realms);
   return build_lambda(g, "", result, () => {
-    const condition = emit_expr(g, node.condition);
+    const condition = condition_code(g, node.condition);
     line(g, `if (${node.unless ? `!(${condition})` : condition}) {`);
     g.indent += 1;
     emit_value_block(g, node.then_block, result);
@@ -296,7 +317,7 @@ export function emit_guard_and_body(
 ): void {
   bind();
   if (arm.guard) {
-    line(g, `if (${emit_expr(g, arm.guard)}) {`);
+    line(g, `if (${condition_code(g, arm.guard)}) {`);
     g.indent += 1;
     matched?.();
     emit_value_block(g, arm.body, result);
@@ -354,7 +375,7 @@ export function emit_while(
 ): string {
   return emit_loop(g, node, as_value, (result_type) => {
     const result_var = begin_loop_result(g, result_type);
-    const condition = emit_expr(g, node.condition);
+    const condition = condition_code(g, node.condition);
     line(g, `while (${node.until ? `!(${condition})` : condition}) {`);
     g.indent += 1;
     emit_value_block(g, node.body, "void");
@@ -375,7 +396,7 @@ export function emit_repeat(
     g.indent += 1;
     emit_value_block(g, node.body, "void");
     g.indent -= 1;
-    line(g, `} while (!(${emit_expr(g, node.condition)}));`);
+    line(g, `} while (!(${condition_code(g, node.condition)}));`);
     end_loop_result(g, result_var);
   });
 }
@@ -452,7 +473,7 @@ export function emit_for_iter(
     } else {
       const name = node.variables[0] ?? "x";
       const prefix = node.mutable ? "auto&" : "const auto&";
-      line(g, `for (${prefix} ${cpp_identifier(name)} : ${iterable}) {`);
+      line(g, `for (${prefix} ${cpp_identifier(name)} [[maybe_unused]] : ${iterable}) {`);
       declare_local(g, name);
       g.indent += 1;
       emit_value_block(g, node.body, "void");
