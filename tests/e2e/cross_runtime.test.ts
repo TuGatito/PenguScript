@@ -4,7 +4,7 @@
 // Android solo se hace si PENGU_ANDROID_RUN=1 para no lanzar procesos en el
 // dispositivo del usuario por sorpresa.
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -53,7 +53,20 @@ function find_node(): string | undefined {
 }
 
 const emxx = find_emscripten();
-const ndk = find_ndk();
+const ndk_candidate = find_ndk();
+function ndk_major(root: string | undefined): number {
+  if (root === undefined) return 0;
+  try {
+    const text = readFileSync(join(root, "source.properties"), "utf8");
+    const match = /^Pkg\.Revision\s*=\s*(\d+)/m.exec(text);
+    return match === null ? 0 : Number(match[1]);
+  } catch {
+    return 0;
+  }
+}
+// El runner de CI puede traer un NDK anterior a r29. El runtime usa
+// std::from_chars para double, así que esa combinación no es soportada.
+const ndk = ndk_major(ndk_candidate) >= 29 ? ndk_candidate : undefined;
 const node = find_node();
 
 const source_text = [
@@ -143,6 +156,7 @@ describe("runtime portable", () => {
           { encoding: "utf8" },
         );
         expect(build.stderr).not.toContain("warning:");
+        if (build.status !== 0) throw new Error(`${abi} falló:\n${build.stderr}`);
         expect(build.status).toBe(0);
       }
     } finally {

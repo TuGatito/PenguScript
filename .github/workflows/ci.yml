@@ -107,9 +107,13 @@ jobs:
       - uses: mymindstorm/setup-emsdk@v14
         with:
           version: 4.0.10
-      - uses: android-actions/setup-android@v3
       - name: Instalar NDK r30
-        run: sdkmanager "ndk;30.0.16248370"
+        run: |
+          SDKMANAGER="$(find "${ANDROID_HOME}/cmdline-tools" -name sdkmanager -type f | head -n1)"
+          test -n "$SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" --install "ndk;30.0.16248370"
+          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/30.0.16248370" >> "$GITHUB_ENV"
       - run: bun install --frozen-lockfile
       - name: Tests de plataformas
         run: |
