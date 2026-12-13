@@ -12,6 +12,7 @@ import { render_entry_failure, resolve_entry } from "./entry.ts";
 import { parse_target } from "../driver/target.ts";
 import { parse_int64_mode } from "../codegen/js_types.ts";
 import { read_platform_options } from "./platform_options.ts";
+import { read_build_profile } from "./build_profile.ts";
 import type { BuildPlatform } from "../driver/platform.ts";
 import { is_directory } from "../driver/platform.ts";
 
@@ -100,6 +101,8 @@ export function run_build(args: ParsedArgs): CommandResult {
   if (!platform.ok) return { exit_code: 1, output: `error: ${platform.message}` };
   const em_out = platform.value.platform === "emscripten" && out !== undefined ? emscripten_out(resolve(out)) : undefined;
   if (em_out !== undefined && "error" in em_out) return { exit_code: 1, output: `error: ${em_out.error}` };
+  const profile = read_build_profile(args);
+  if (!profile.ok) return { exit_code: 1, output: `error: ${profile.message}` };
 
   if (platform.value.platform === "android" && platform.value.android_abis.length > 1) {
     const out_dir = out === undefined ? undefined : resolve(out);
@@ -126,7 +129,7 @@ export function run_build(args: ParsedArgs): CommandResult {
         link: link === undefined ? [] : link.split(",").map((item) => item.trim()).filter((item) => item.length > 0),
         target: choice.target,
         out: undefined,
-        release: flag_bool(args, "release"),
+        mode: "build", release: profile.value.release, size: profile.value.size, debug: profile.value.debug, lto: profile.value.lto, pch: profile.value.pch,
         int64: int64.mode,
         jsdoc: flag_bool(args, "jsdoc"),
         platform: platform.value.platform,
@@ -161,7 +164,7 @@ export function run_build(args: ParsedArgs): CommandResult {
         : out === undefined
           ? undefined
           : resolve(out),
-    release: flag_bool(args, "release"),
+    mode: "build", release: profile.value.release, size: profile.value.size, debug: profile.value.debug, lto: profile.value.lto, pch: profile.value.pch,
     int64: int64.mode,
     jsdoc: flag_bool(args, "jsdoc"),
     platform: platform.value.platform,

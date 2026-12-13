@@ -302,7 +302,11 @@ See [docs/arca.md](docs/arca.md) for the API, assembly formats, and limits.
 | `--target <cpp\|js>` | Code generator; default `cpp`. |
 | `--platform <host\|android\|emscripten>` | Build platform; default `host`. |
 | `--out`, `-o <path>` | Copy the artifact to a path. Multi-ABI Android requires a directory. |
-| `--release` | Optimized build. |
+| `--release` | `-O2`, `NDEBUG`, section GC, strip, and LLD when available. |
+| `--size` | Optimize for size (`-Os`, or `-Oz` on Emscripten). |
+| `--debug` | `-O0` with debug symbols. |
+| `--lto` | Link-time optimization; requires `--release` or `--size`. |
+| `--no-pch` | Do not use the cached runtime precompiled header. |
 | `--emit-cpp` | Keep the generated C++ and runtime header next to the source. |
 | `--cxx <path>` | C++ compiler for host builds. |
 | `--cc <path>` | C compiler; also `PENGU_CC`. |

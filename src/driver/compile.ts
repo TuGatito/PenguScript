@@ -9,7 +9,7 @@
 // el hash incluye ruta y contenido.
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { Diagnostic } from "../diagnostics/diagnostic.ts";
 import { make_diagnostic } from "../diagnostics/diagnostic.ts";
@@ -37,6 +37,7 @@ import type { Int64Mode } from "../codegen/js_types.ts";
 import type { AndroidAbi, BuildPlatform } from "./platform.ts";
 import {
   DEFAULT_PLATFORM,
+  find_executable,
   parse_android_abi,
   parse_android_api,
   parse_platform,
@@ -48,6 +49,7 @@ import { scan_arca } from "../project/arca.ts";
 import type { ArcaCatalog } from "../project/arca.ts";
 import { ARCA_FORMAT_VERSION, arca_embed_paths, embed_arca } from "./arca_embed.ts";
 import type { ArcaEmbedded, ArcaFormat } from "./arca_embed.ts";
+import { prepare_pch } from "./pch.ts";
 
 const NATIVE_ARCH_BY_ABI: Readonly<Record<AndroidAbi, NativeArch>> = {
   "arm64-v8a": "aarch64",
@@ -80,6 +82,16 @@ export interface CompileOptions {
   readonly ndk?: string;
   readonly emsdk?: string;
   readonly threads?: boolean;
+  // `run` usa por defecto un perfil de desarrollo rápido (-O0); `build`
+  // conserva -O1.
+  readonly mode?: "build" | "run";
+  // Perfil de compilación. `--release` optimiza y elimina código/símbolos;
+  // `--debug` conserva información de depuración; `--size` prioriza tamaño.
+  readonly debug?: boolean;
+  readonly size?: boolean;
+  readonly lto?: boolean;
+  // PCH del runtime; se desactiva con `--no-pch`.
+  readonly pch?: boolean;
 }
 
 export interface CompileResult {
@@ -511,10 +523,76 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
   }
   const arca_format = arca_catalog === undefined ? undefined : arca_format_for(build_platform);
 
+  const optimized = options.release === true || options.size === true;
+  const debug = options.debug === true;
+  const optimization =
+    options.size === true
+      ? build_platform === "emscripten"
+        ? "-Oz"
+        : "-Os"
+      : debug
+        ? "-O0"
+        : options.release === true
+          ? "-O2"
+          : options.mode === "run"
+            ? "-O0"
+            : "-O1";
+  // GCC usa su propio plugin de LTO, que LLD no entiende. Con LTO dejamos el
+  // enlazador nativo del compilador para no producir objetos sin `main`.
+  const use_lld =
+    (optimized || options.mode === "run") &&
+    options.lto !== true &&
+    build_platform === "host" &&
+    process.platform !== "darwin" &&
+    find_executable("ld.lld") !== undefined;
+  const profile_flags = [
+    ...(optimized ? ["-DNDEBUG", "-ffunction-sections", "-fdata-sections"] : []),
+    ...(debug ? ["-g"] : []),
+    ...(options.lto === true ? ["-flto"] : []),
+    ...(build_platform === "emscripten" ? [] : ["-pipe"]),
+  ];
+  const profile_link_flags = [
+    ...(use_lld ? ["-fuse-ld=lld"] : []),
+    ...(optimized && process.platform === "darwin" ? ["-Wl,-dead_strip"] : []),
+    ...(optimized && process.platform !== "darwin" ? ["-Wl,--gc-sections"] : []),
+    ...(optimized && (build_platform === "android" || (build_platform === "host" && process.platform === "linux"))
+      ? ["-Wl,--as-needed"]
+      : []),
+    ...(optimized && build_platform !== "emscripten" ? ["-s"] : []),
+    ...(options.lto === true ? ["-flto"] : []),
+  ];
+
   // La clave de caché depende del C++ generado, del runtime y de las
-  // opciones de enlace: si cambia cualquier módulo importado, cambia.
-  // En host se mantiene exactamente la clave histórica.
+  // opciones de enlace: si cambia cualquier módulo importado, cambia. La PCH
+  // entra como ruta (su digest ya cubre compilador, plataforma y flags).
+  const pch =
+    options.pch === false || options.lto === true
+      ? undefined
+      : prepare_pch({
+          compiler,
+          shell,
+          platform: build_platform,
+          profile_args: [optimization, ...profile_flags],
+          target_args: [],
+          compiler_version:
+            toolchain_version !== "" ? toolchain_version : compiler_version(compiler, shell),
+        });
+  const pch_warning = pch !== undefined && !pch.ok ? pch.warning : undefined;
   const cache_parts = [generated.code, RUNTIME_HEADER, compiler, native.plan.fingerprint, ...link];
+  // El perfil cambia los flags; debe cambiar la caché. El perfil por
+  // defecto de `build` conserva sus flags, pero la PCH también forma parte
+  // de la clave.
+  if (options.mode === "run") cache_parts.push("mode:run");
+  if (options.release === true) cache_parts.push("profile:release");
+  if (options.size === true) cache_parts.push("profile:size");
+  if (options.debug === true) cache_parts.push("profile:debug");
+  if (options.lto === true) cache_parts.push("lto");
+  if (pch?.ok === true) cache_parts.push("pch", pch.header);
+  else cache_parts.push("nopch");
+  if (use_lld) cache_parts.push("lld");
+  if (optimized || debug || options.lto === true) {
+    cache_parts.push(...profile_flags, ...profile_link_flags);
+  }
   const emscripten_name = build_platform === "emscripten" ? emscripten_artifact_name(options.out) : undefined;
   const emscripten_html = emscripten_name !== undefined && /\.html$/i.test(emscripten_name);
   if (arca_catalog !== undefined && arca_format !== undefined) {
@@ -546,6 +624,7 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
   const arca_ready = arca_assets === undefined || arca_assets.files.every((path) => existsSync(path));
 
   if (artifacts.every((path) => existsSync(path)) && existsSync(cpp_path) && arca_ready) {
+    writeFileSync(join(cache_dir, "pengu_rt.hpp"), RUNTIME_HEADER);
     return {
       ok: true,
       target: "cpp",
@@ -566,7 +645,13 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
     };
   }
 
-  writeFileSync(join(cache_dir, "pengu_rt.hpp"), RUNTIME_HEADER);
+  if (pch?.ok === true) {
+    // La PCH vive en la caché global; un `pengu_rt.hpp` local haría que el
+    // compilador ignorase la PCH por orden de búsqueda de `#include "..."`.
+    rmSync(join(cache_dir, "pengu_rt.hpp"), { force: true });
+  } else {
+    writeFileSync(join(cache_dir, "pengu_rt.hpp"), RUNTIME_HEADER);
+  }
   writeFileSync(cpp_path, generated.code);
   if (arca_catalog !== undefined && arca_format !== undefined) {
     const embedded = embed_arca(cache_dir, arca_catalog, arca_format);
@@ -591,13 +676,14 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
     arca_assets = embedded.embedded;
   }
 
-  const optimization = options.release === true ? "-O2" : "-O1";
   const common_args = [
+    ...(pch?.ok === true ? pch.args : []),
     ...(arca_assets === undefined ? [] : [arca_assets.cpp_path]),
     ...(arca_assets?.asm_path === undefined ? [] : [arca_assets.asm_path]),
     cpp_path,
     "-std=c++20",
     optimization,
+    ...profile_flags,
     "-Wall",
     "-Wextra",
     "-Wno-unused-parameter",
@@ -610,7 +696,7 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
   const spawn_link = arca_assets === undefined ? link : absolute_link_args(link);
   const compile_args =
     build_platform === "android"
-      ? [...common_args, "-fPIE", "-pie", "-static-libstdc++", "-o", binary_path, ...spawn_link]
+      ? [...common_args, "-fPIE", "-pie", "-static-libstdc++", ...profile_link_flags, "-o", binary_path, ...spawn_link]
       : build_platform === "emscripten"
         ? [
             ...common_args,
@@ -618,17 +704,22 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
             "-sALLOW_MEMORY_GROWTH=1",
             "-sFORCE_FILESYSTEM=1",
             "-sEXIT_RUNTIME=1",
+            ...(optimized ? ["-sASSERTIONS=0"] : []),
             ...(options.threads === true ? ["-pthread"] : []),
+            ...profile_link_flags,
             "-o",
             binary_path,
             ...spawn_link,
           ]
-        : [...common_args, "-o", binary_path, ...spawn_link];
+        : [...common_args, ...profile_link_flags, "-o", binary_path, ...spawn_link];
   const compile = spawnSync(compiler, compile_args, {
     encoding: "utf8",
     shell,
     ...(arca_assets === undefined ? {} : { cwd: cache_dir }),
   });
+  // La cabecera local se conserva para `--emit-cpp` y para la reutilización;
+  // si hay PCH, se escribe después de compilar para no taparla.
+  writeFileSync(join(cache_dir, "pengu_rt.hpp"), RUNTIME_HEADER);
 
   if (compile.status !== 0) {
     const stderr = (compile.stderr ?? "").trim();
@@ -636,13 +727,16 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
     return {
       ok: false,
       target: "cpp",
-      output: stderr,
+      output: [pch_warning, stderr].filter((line) => line !== undefined && line.length > 0).join("\n"),
       diagnostics: [
         make_diagnostic({
           code: linker ? CODES.native_link : CODES.compile_failed,
           message: linker ? "el enlazador rechazó el plan nativo" : "el compilador de C++ rechazó el código generado",
           span: span_from(source, 0, 0),
-          notes: stderr.length > 0 ? [stderr.slice(-4000)] : [],
+          notes: [
+            ...(pch_warning === undefined ? [] : [pch_warning]),
+            ...(stderr.length > 0 ? [stderr.slice(-4000)] : []),
+          ],
         }),
       ],
       source_path,
@@ -660,7 +754,7 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
     ok: true,
     target: "cpp",
     diagnostics: sink.diagnostics,
-    output: (compile.stderr ?? "").trim(),
+    output: [pch_warning, (compile.stderr ?? "").trim()].filter((line) => line !== undefined && line.length > 0).join("\n"),
     source_path,
     cpp_path,
     binary_path,
@@ -673,6 +767,11 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
     ...(toolchain_version === "" ? {} : { toolchain_version }),
     ...(arca_assets === undefined ? {} : { arca_assets }),
   };
+}
+
+function compiler_version(compiler: string, shell: boolean): string {
+  const result = spawnSync(compiler, ["--version"], { encoding: "utf8", shell });
+  return (result.stdout ?? "").trim().split("\n")[0] ?? "";
 }
 
 function arca_format_for(platform: BuildPlatform): ArcaFormat {

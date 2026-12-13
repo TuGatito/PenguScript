@@ -13,6 +13,7 @@ import { parse_int64_mode } from "../codegen/js_types.ts";
 import { run_js_entry } from "../driver/js_runner.ts";
 import { runtime_env } from "../driver/native.ts";
 import { read_platform_options } from "./platform_options.ts";
+import { read_build_profile } from "./build_profile.ts";
 import { resolve_adb, run_android, select_device } from "../driver/android.ts";
 import { resolve_node, run_node } from "../driver/emscripten.ts";
 
@@ -34,6 +35,8 @@ export function run_run(args: ParsedArgs): RunResult {
   if (!int64.ok) return { exit_code: 1, output: `error: ${int64.message}` };
   const platform = read_platform_options(args, choice.target, "run");
   if (!platform.ok) return { exit_code: 1, output: `error: ${platform.message}` };
+  const profile = read_build_profile(args);
+  if (!profile.ok) return { exit_code: 1, output: `error: ${profile.message}` };
   if (flag_string(args, "out") !== undefined) {
     return { exit_code: 1, output: "error: --out solo se aplica a `pengu build`" };
   }
@@ -43,7 +46,12 @@ export function run_run(args: ParsedArgs): RunResult {
     cc: flag_string(args, "cc"),
     link: link === undefined ? [] : link.split(",").map((item) => item.trim()).filter((item) => item.length > 0),
     target: choice.target,
-    release: flag_bool(args, "release"),
+    mode: "run",
+    release: profile.value.release,
+    size: profile.value.size,
+    debug: profile.value.debug,
+    lto: profile.value.lto,
+    pch: profile.value.pch,
     int64: int64.mode,
     platform: platform.value.platform,
     android_abi: platform.value.android_abi,

@@ -4,6 +4,33 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 13.A — perfiles de compilación y PCH
+
+- **Perfiles:** `pengu build` y `pengu run` aceptan `--release`, `--size`,
+  `--debug`, `--lto` y `--no-pch`. Las combinaciones contradictorias fallan
+  antes de compilar.
+- **Release honesto:** `--release` aplica `-O2`, `-DNDEBUG`,
+  `-ffunction-sections`, `-fdata-sections`, `--gc-sections`/`dead_strip`,
+  `--as-needed` y strip. Ya no promete ocultar símbolos sin hacerlo.
+- **Tamaño y depuración:** `--size` usa `-Os` (`-Oz` en Emscripten) y
+  `--debug` usa `-O0 -g`. `pengu run` compila por defecto con `-O0` para
+  acortar el ciclo de edición.
+- **LTO:** `--lto` añade `-flto` al compilador y al enlazador. Con GCC no se
+  fuerza LLD, porque su plugin de LTO no es compatible y producía objetos sin
+  `main`.
+- **PCH del runtime:** la cabecera generada se precompila una vez por
+  compilador, versión, plataforma y perfil, y se reutiliza entre proyectos.
+  GCC usa `.gch`; Clang usa `-include-pch`. Si la PCH falla, el build sigue con
+  un aviso visible y la cabecera normal.
+- **Caché:** la clave incluye perfil, LTO, PCH y flags efectivas; el build
+  plano conserva su clave histórica. La reutilización vuelve a escribir
+  `pengu_rt.hpp` para `emit-cpp` y para inspección local.
+- **Cobertura:** tests de validación de flags, compilación/ejecución de cada
+  perfil, reutilización de PCH, aviso con compilador roto y regresión de LTO
+  con GCC.
+- **Alcance:** Android y Emscripten usan la misma ruta de perfiles y PCH; los
+  artefactos siguen siendo ELF, `.cjs`/`.js` + `.wasm` o `.html`.
+
 ## Fase 12.H — Arca en Android y Emscripten
 
 - **Emscripten:** un programa con `[arca]` compila a `.cjs` + `.wasm` y lee

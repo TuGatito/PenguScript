@@ -43,6 +43,11 @@ pengu build app.pengu --platform emscripten --out build/app.cjs
 pengu run   app.pengu --platform emscripten
 ```
 
+`pengu build` usa `-O1` por defecto; `--release` (`-O2`, `NDEBUG`, strip),
+`--size` (`-Os`/`-Oz`), `--debug` (`-O0 -g`) y `--lto` eligen otro perfil.
+`pengu run` compila con `-O0` salvo que se pida un perfil. El runtime se
+precompila en una PCH cacheada; `--no-pch` la desactiva.
+
 **Estado en 0.1.0.** Android produce un ELF con el NDK (r29+) y puede
 ejecutarse por `adb`; Emscripten produce `.cjs` + `.wasm` para Node y, con
 `--out app.html`, un shell HTML. En cross, `[native]` raíz se ignora; solo
