@@ -191,6 +191,13 @@ main = -> void
     expect(cached.ok).toBe(true);
     if (!cached.ok) throw new Error(compile_error(cached));
     expect(cached.reused).toBe(true);
+
+    writeFileSync(join(root, "pengu.toml"), manifest('[arca]\ndir = "resources"\ncompress = "none"\n'));
+    const raw = compile_file(source);
+    expect(raw.ok).toBe(true);
+    if (!raw.ok) throw new Error(compile_error(raw));
+    expect(raw.reused).not.toBe(true);
+    expect(run(raw.binary_path!)).toBe(`text=true\nsize=${text.length} view=${text.length} view2=${text.length}\nbin=64\n`);
   });
 
   test("max usa DEFLATE y genera el decoder completo", () => {

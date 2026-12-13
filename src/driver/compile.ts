@@ -624,6 +624,7 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
       String(ARCA_CODEC_VERSION),
       arca_catalog.digest,
     );
+    if (arca_info!.compress === "max") cache_parts.push("zlib", process.versions.zlib ?? "unknown");
   }
   if (build_platform !== "host") {
     cache_parts.push(build_platform, toolchain_version, options.threads === true ? "pthread" : "single");

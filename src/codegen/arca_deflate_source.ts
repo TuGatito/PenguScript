@@ -92,6 +92,13 @@ class Huffman {
     for (std::size_t index = 0; index < count; ++index) {
       if (lengths[index] != 0) counts[lengths[index]] += 1;
     }
+    // Un árbol sobre-suscrito no es un DEFLATE válido. Los árboles
+    // incompletos sí se admiten; el símbolo que falte falla al decodificar.
+    std::int32_t left = 1;
+    for (std::uint32_t bits = 1; bits <= max_bits; ++bits) {
+      left = (left << 1) - static_cast<std::int32_t>(counts[bits]);
+      if (left < 0) return false;
+    }
     std::vector<std::uint32_t> next(max_bits + 1, 0);
     std::uint32_t code = 0;
     for (std::uint32_t bits = 1; bits <= max_bits; ++bits) {

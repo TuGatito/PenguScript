@@ -64,6 +64,6 @@ describe("códec LZ4 de Arca", () => {
     const input = Buffer.from("def late esto ".repeat(100));
     const compressed = deflate_compress(input);
     expect(inflateRawSync(compressed)).toEqual(input);
-    expect(ARCA_CODEC_VERSION).toBe(1);
+    expect(ARCA_CODEC_VERSION).toBe(2);
   });
 });

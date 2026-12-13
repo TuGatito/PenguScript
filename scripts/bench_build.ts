@@ -33,7 +33,7 @@ interface Measurement {
   readonly bytes: number;
 }
 
-const manifest = (name: string, arca: boolean): string =>
+const manifest = (name: string, arca: boolean, compress?: string): string =>
   [
     "[package]",
     `name = "${name}"`,
@@ -41,9 +41,20 @@ const manifest = (name: string, arca: boolean): string =>
     'type = "bin"',
     'kind = "cpp"',
     'entry = "src/main.pengu"',
-    ...(arca ? ["", "[arca]", 'dir = "resources"'] : []),
+    ...(arca ? ["", "[arca]", 'dir = "resources"', ...(compress === undefined ? [] : [`compress = "${compress}"`])] : []),
     "",
   ].join("\n");
+
+const arca_source = [
+  'invoke "std/io"',
+  'invoke "std/arca"',
+  "",
+  "main = -> void",
+  '  const asset = arca::find("hello.txt")',
+  '  io::println(asset.value().text().value_or("?"))',
+  "",
+].join("\n");
+const arca_files = { "resources/hello.txt": "hola arca compression ".repeat(4000) };
 
 const cases: readonly Case[] = [
   {
@@ -69,18 +80,22 @@ const cases: readonly Case[] = [
     files: {},
   },
   {
-    name: "arca",
-    manifest: manifest("bench_arca", true),
-    source: [
-      'invoke "std/io"',
-      'invoke "std/arca"',
-      "",
-      "main = -> void",
-      '  const asset = arca::find("hello.txt")',
-      '  io::println(asset.value().text().value_or("?"))',
-      "",
-    ].join("\n"),
-    files: { "resources/hello.txt": "hello arca\n" },
+    name: "arca-none",
+    manifest: manifest("bench_arca_none", true, "none"),
+    source: arca_source,
+    files: arca_files,
+  },
+  {
+    name: "arca-auto",
+    manifest: manifest("bench_arca_auto", true, "auto"),
+    source: arca_source,
+    files: arca_files,
+  },
+  {
+    name: "arca-max",
+    manifest: manifest("bench_arca_max", true, "max"),
+    source: arca_source,
+    files: arca_files,
   },
 ];
 

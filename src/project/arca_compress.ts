@@ -8,7 +8,7 @@ import { deflateRawSync } from "node:zlib";
 import type { ArcaCompression } from "./manifest.ts";
 
 /** Cambiar la implementación o el formato invalida la caché de Arca. */
-export const ARCA_CODEC_VERSION = 1;
+export const ARCA_CODEC_VERSION = 2;
 
 /** Bytes mínimos que debe ahorrar una compresión para compensar su coste. */
 const MIN_SAVINGS = 16;

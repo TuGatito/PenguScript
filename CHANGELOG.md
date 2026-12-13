@@ -4,6 +4,23 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 13.B.4 — benchmarks, cross y cierre de compresión
+
+- **Benchmark:** `scripts/bench_build.ts` compara `arca-none`, `arca-auto` y
+  `arca-max` en build frío/caliente y tamaño de binario. Con un recurso de
+  ~96 KB, `release` dio ~107 KB (`none`), ~20 KB (`auto`) y ~29 KB (`max`):
+  el decoder DEFLATE pesa varios KB y solo compensa con recursos grandes. Los
+  números quedan en la salida reproducible, no en una promesa de marketing.
+- **CI:** el job de toolchains ejecuta los e2e de Arca con Emscripten y Android,
+  además de los tests del decoder DEFLATE.
+- **Documentación:** README, cheatsheet y `docs/arca.md` documentan los tres
+  modos, la caché de `view()`, el coste del decoder y el comando manual con
+  `arca_codec.cpp`.
+- **Caché:** la versión del códec sube a 2 para invalidar artefactos de la fase
+  LZ4 y garantizar que `max` usa el decoder DEFLATE completo.
+- **Cobertura del decoder:** prueba C++ con flujos reales de zlib en bloques
+  almacenados, fijos/dinámicos, vacío y truncado.
+
 ## Fase 13.B.3 — DEFLATE para `compress = "max"`
 
 - **Compresión máxima:** `max` comprime con DEFLATE de zlib solo cuando reduce

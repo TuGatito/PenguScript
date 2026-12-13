@@ -41,6 +41,11 @@ quedarse intactos; en ese caso `view()` sigue siendo zero-copy.
 proyecto tiene al menos un recurso DEFLATE; en caso contrario se genera un
 stub mínimo. El decoder no enlaza zlib ni añade dependencias nativas.
 
+El decoder DEFLATE ocupa varios kilobytes en el binario. Para recursos pequeños
+o medianos, `auto` puede producir un ejecutable más pequeño que `max`; `max`
+compensa cuando hay recursos grandes y muy comprimibles. Mide con
+`bun run bench:build` si el tamaño es crítico.
+
 ## API
 
 ```pengu
@@ -127,8 +132,8 @@ No hay `pengu arca generate`: el compilador integra el catálogo y el archivo
 5. Se genera `arca_assets.cpp` con el catálogo (tamaño original, tamaño
    almacenado y códec), `arca_assets.s` con `.incbin` y `arca_codec.cpp` con el
    decoder necesario.
-6. El hash del catálogo, el modo de compresión y la versión del códec entran
-   en la clave de caché.
+6. El hash del catálogo, el modo de compresión, la versión del códec y, para
+   `max`, la versión de zlib entran en la clave de caché.
 
 Secciones del assembly:
 

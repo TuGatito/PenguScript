@@ -119,5 +119,6 @@ jobs:
         run: |
           bun test --timeout 30000 tests/driver/platform.test.ts tests/driver/android_toolchain.test.ts tests/driver/emscripten_toolchain.test.ts tests/driver/android_run.test.ts
           bun test --timeout 60000 tests/e2e/cross_platform.test.ts
+          bun test --timeout 180000 tests/e2e/arca.test.ts tests/e2e/arca_codec.test.ts
       - name: Doctor con toolchains
         run: bun run src/main.ts doctor --json

@@ -157,9 +157,9 @@ Formato: `archivo:línea:columna: severidad[código]: mensaje`.
 | E0811 | `native_link` | El enlazador rechazó el plan nativo (símbolo ausente, lib incompatible). |
 | E0812 | `package_layer` | El paquete no tiene capa C++/JS para el target solicitado, se compila una capa con el backend contrario o el núcleo de un híbrido usa host/FFI/`link`/`meld`. |
 | E0813 | `platform_unsupported` | `--target js` con una plataforma cruzada o ejecución Android sin dispositivo. |
-| E0814 | `arca_invalid` | `[arca]` inválido: directorio fuera del proyecto, ruta insegura o declarado en una dependencia. |
+| E0814 | `arca_invalid` | `[arca]` inválido: directorio fuera del proyecto, ruta insegura, `compress` desconocido o declarado en una dependencia. |
 | E0815 | `arca_asset_invalid` | Recurso inválido: symlink, nombre duplicado o con colisión de mayúsculas, archivo especial o nombre no UTF-8. |
-| E0816 | `arca_embed_failed` | Falló la generación o compilación de la tabla y el assembly de recursos. |
+| E0816 | `arca_embed_failed` | Falló la generación o compresión de la tabla, el assembly o el códec de recursos. |
 | E0817 | `arca_unsupported_target` | `[arca]` con `--target js`, que todavía no tiene backend de recursos embebidos. |
 
 ## LSP y bindgen (E09xx)

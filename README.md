@@ -275,8 +275,10 @@ retaining that cache. For strict zero-copy or tight embedded memory, use
 
 > **Decoder cost:** `max` generates a complete DEFLATE decoder in
 > `arca_codec.cpp`. `auto` only adds the small LZ4 decoder. Neither links zlib
-> or adds a runtime dependency. See [docs/arca.md](docs/arca.md) for the exact
-> trade-offs.
+> or adds a runtime dependency. The DEFLATE decoder costs several kilobytes,
+> so for small or medium resources `auto` can produce a smaller binary; `max`
+> pays off with large, highly compressible files. See
+> [docs/arca.md](docs/arca.md) for the exact trade-offs.
 
 ```sh
 pengu arca list          # name, size, SHA-256, compression mode
