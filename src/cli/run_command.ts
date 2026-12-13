@@ -42,7 +42,7 @@ export function run_run(args: ParsedArgs): RunResult {
   }
 
   const result = compile_file(file, {
-    compiler: flag_string(args, "compiler"),
+    compiler: flag_string(args, "cxx") ?? flag_string(args, "compiler"),
     cc: flag_string(args, "cc"),
     link: link === undefined ? [] : link.split(",").map((item) => item.trim()).filter((item) => item.length > 0),
     target: choice.target,

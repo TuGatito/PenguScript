@@ -33,6 +33,11 @@ describe("banderas de backend", () => {
     expect(args.flags["int64"]).toBe("number");
   });
 
+  test("--cxx lleva valor, igual que --compiler", () => {
+    expect(parse_args(["build", "main.pengu", "--cxx", "clang++"]).flags["cxx"]).toBe("clang++");
+    expect(parse_args(["build", "main.pengu", "--compiler", "clang++"]).flags["compiler"]).toBe("clang++");
+  });
+
   test("--out=dir no parte el valor", () => {
     expect(parse_args(["build", "main.pengu", "--out=dist/js"]).flags["out"]).toBe("dist/js");
   });

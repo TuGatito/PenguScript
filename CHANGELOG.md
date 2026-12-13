@@ -28,6 +28,9 @@ sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 - **Cobertura:** tests de validación de flags, compilación/ejecución de cada
   perfil, reutilización de PCH, aviso con compilador roto y regresión de LTO
   con GCC.
+- **Corrección:** `--cxx` vuelve a llevar valor (la ayuda lo documentaba, pero
+  el parser lo trataba como booleano y el build usaba el compilador por
+  defecto). `--compiler` sigue funcionando como alias.
 - **Alcance:** Android y Emscripten usan la misma ruta de perfiles y PCH; los
   artefactos siguen siendo ELF, `.cjs`/`.js` + `.wasm` o `.html`.
 

@@ -91,7 +91,7 @@ export function run_build(args: ParsedArgs): CommandResult {
   }
   const file = resolution.file;
   const out = flag_string(args, "out");
-  const compiler = flag_string(args, "compiler");
+  const compiler = flag_string(args, "cxx") ?? flag_string(args, "compiler");
   const link = flag_string(args, "link");
   const choice = parse_target(flag_string(args, "target"));
   if (!choice.ok) return { exit_code: 1, output: `error: ${choice.message}` };

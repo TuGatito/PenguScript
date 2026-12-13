@@ -21,6 +21,7 @@ const VALUE_FLAGS = new Set([
   "int64",
   "type",
   "compiler",
+  "cxx",
   "cc",
   "base",
   "base-realm",
