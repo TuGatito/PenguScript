@@ -146,16 +146,17 @@ Formato: `archivo:línea:columna: severidad[código]: mensaje`.
 | Código | Nombre | Cuándo aparece |
 | --- | --- | --- |
 | E0801 | `cpp_emit_failed` | El generador no puede traducir una construcción. |
-| E0802 | `toolchain_missing` | No hay compilador de C++ disponible. |
+| E0802 | `toolchain_missing` | No hay compilador de C++ disponible, ni NDK, emsdk, `adb` o Node para la plataforma pedida. |
 | E0803 | `compile_failed` | El compilador de C++ rechazó el código generado (incluye stderr). |
 | E0804 | `async_unsupported_target` | `async`/`await` con `--target cpp`, que todavía no los soporta. |
-| E0806 | `target_invalid` | `--target` con un backend desconocido (`cpp` o `js`). |
+| E0806 | `target_invalid` | `--target` con un backend desconocido (`cpp` o `js`), `--platform`/ABI/API inválida o `--out` incompatible. |
 | E0807 | `js_target_unsupported` | El backend JS todavía no cubre esa construcción o ese comando. |
 | E0808 | `js_intrinsic_missing` | Un `declare` de la stdlib no tiene equivalente en el runtime JS. |
 | E0809 | `js_emit_failed` | El generador de JavaScript no puede traducir una construcción. |
 | E0810 | `native_build` | El compilador de C rechazó una fuente de `c_sources`. |
 | E0811 | `native_link` | El enlazador rechazó el plan nativo (símbolo ausente, lib incompatible). |
 | E0812 | `package_layer` | El paquete no tiene capa C++/JS para el target solicitado, se compila una capa con el backend contrario o el núcleo de un híbrido usa host/FFI/`link`/`meld`. |
+| E0813 | `platform_unsupported` | `--target js` con una plataforma cruzada, `[native]` en un build Android/Emscripten o ejecución Android sin dispositivo. |
 
 ## LSP y bindgen (E09xx)
 

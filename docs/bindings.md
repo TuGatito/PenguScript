@@ -63,6 +63,19 @@ No promete:
 
 Un binding que oculta su frontera nativa no es confiable, aunque compile.
 
+### Bindings y builds cruzados
+
+Los bindings actuales se compilan para el host. `--platform android` y
+`--platform emscripten` rechazan un manifiesto con `[native]` (`E0813`) porque
+sus rutas, bibliotecas y fuentes pertenecen al host. Un binding que quiera
+soportar Android o wasm debe publicar artefactos para esa ABI y documentar la
+política de enlace; no basta con que el manifiesto compile.
+
+Para integrar un binding en una app Android o web, genera el C++ con
+`pengu emit-cpp` y enlaza en el CMake/NDK o emsdk del proyecto. Ese flujo no
+convierte el binding en portable ni promete seguridad sobre el código nativo.
+Consulta [platforms.md](platforms.md).
+
 ## 2. Identidad y fijación del upstream
 
 Todo binding declara su upstream en la tabla `[binding]` de `pengu.toml`. La

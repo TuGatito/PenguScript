@@ -33,6 +33,14 @@ const VALUE_FLAGS = new Set([
   "precise",
   "version",
   "registry",
+  "platform",
+  "android-abi",
+  "android-api",
+  "ndk",
+  "emsdk",
+  "node",
+  "adb",
+  "device",
 ]);
 
 // Estos flags aceptan valores que empiezan por `-` (`--link -lraylib`).

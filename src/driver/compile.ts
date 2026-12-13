@@ -10,7 +10,7 @@
 
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import type { Diagnostic } from "../diagnostics/diagnostic.ts";
 import { make_diagnostic } from "../diagnostics/diagnostic.ts";
 import { CODES } from "../diagnostics/codes.ts";
@@ -29,11 +29,21 @@ import { find_cxx } from "./toolchain.ts";
 import { link_flags } from "./link.ts";
 import { compile_js_file } from "./compile_js.ts";
 import type { NativePlan } from "./native.ts";
-import { plan_native } from "./native.ts";
+import { empty_native_plan, has_native_declarations, plan_native } from "./native.ts";
 import { package_of } from "../project/layout.ts";
 import type { Target } from "./target.ts";
 import { DEFAULT_TARGET } from "./target.ts";
 import type { Int64Mode } from "../codegen/js_types.ts";
+import type { AndroidAbi, BuildPlatform } from "./platform.ts";
+import {
+  DEFAULT_PLATFORM,
+  parse_android_abi,
+  parse_android_api,
+  parse_platform,
+  platform_label,
+} from "./platform.ts";
+import { resolve_android } from "./android.ts";
+import { resolve_emscripten } from "./emscripten.ts";
 
 export interface CompileOptions {
   // Objetos o bibliotecas extra para el enlazador (`.o`, `.a`, `-lm`...).
@@ -51,6 +61,14 @@ export interface CompileOptions {
   readonly int64?: Int64Mode;
   // Comentarios JSDoc en el código generado (`--jsdoc`, P6).
   readonly jsdoc?: boolean;
+  // Plataforma del backend C++ (`--platform`). Host conserva el camino
+  // histórico; Android y Emscripten usan su propio toolchain.
+  readonly platform?: BuildPlatform;
+  readonly android_abi?: AndroidAbi;
+  readonly android_api?: number;
+  readonly ndk?: string;
+  readonly emsdk?: string;
+  readonly threads?: boolean;
 }
 
 export interface CompileResult {
@@ -68,6 +86,10 @@ export interface CompileResult {
   readonly js_entry_path?: string;
   readonly files?: readonly string[];
   readonly native_plan?: NativePlan;
+  readonly platform?: BuildPlatform;
+  readonly wasm_path?: string;
+  readonly artifacts?: readonly string[];
+  readonly toolchain_version?: string;
 }
 
 export function compile_file(path: string, options: CompileOptions = {}): CompileResult {
@@ -83,6 +105,37 @@ export function compile_file(path: string, options: CompileOptions = {}): Compil
           code: CODES.file_not_found,
           message: `no existe el archivo «${path}»`,
           span: { file: source_path, start: { line: 1, column: 1, offset: 0 }, end: { line: 1, column: 1, offset: 0 } },
+        }),
+      ],
+    };
+  }
+  const platform = options.platform ?? DEFAULT_PLATFORM;
+  const parsed_platform = parse_platform(platform);
+  if (!parsed_platform.ok) {
+    return {
+      ok: false,
+      target,
+      output: "",
+      diagnostics: [
+        make_diagnostic({
+          code: CODES.target_invalid,
+          message: parsed_platform.message,
+          span: { file: source_path, start: { line: 1, column: 1, offset: 0 }, end: { line: 1, column: 1, offset: 0 } },
+        }),
+      ],
+    };
+  }
+  if (target === "js" && parsed_platform.value !== "host") {
+    return {
+      ok: false,
+      target,
+      output: "",
+      diagnostics: [
+        make_diagnostic({
+          code: CODES.platform_unsupported,
+          message: `--platform ${parsed_platform.value} no se aplica al backend JavaScript`,
+          span: { file: source_path, start: { line: 1, column: 1, offset: 0 }, end: { line: 1, column: 1, offset: 0 } },
+          notes: ["usa --target cpp; el backend js ya genera ESM portable"],
         }),
       ],
     };
@@ -197,11 +250,86 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
       if (pkg !== undefined) used_packages.add(pkg.id);
     }
   }
-  const native = plan_native(analysis.graph.layout, "cpp", {
-    release: options.release === true,
-    cc: options.cc,
-    used_packages,
-  });
+  const platform = parse_platform(options.platform ?? DEFAULT_PLATFORM);
+  if (!platform.ok) {
+    return {
+      ok: false,
+      target: "cpp",
+      diagnostics: [
+        make_diagnostic({
+          code: CODES.target_invalid,
+          message: platform.message,
+          span: span_from(source, 0, 0),
+        }),
+      ],
+      output: "",
+      source_path,
+    };
+  }
+  const build_platform = platform.value;
+  if (build_platform !== "host") {
+    if (options.compiler !== undefined) {
+      return {
+        ok: false,
+        target: "cpp",
+        diagnostics: [
+          make_diagnostic({
+            code: CODES.target_invalid,
+            message: `--cxx no se aplica a ${platform_label(build_platform)}`,
+            span: span_from(source, 0, 0),
+            notes: ["el compilador lo elige el NDK o emsdk; usa --ndk o --emsdk para cambiar de toolchain"],
+          }),
+        ],
+        output: "",
+        source_path,
+      };
+    }
+    if (options.cc !== undefined) {
+      return {
+        ok: false,
+        target: "cpp",
+        diagnostics: [
+          make_diagnostic({
+            code: CODES.target_invalid,
+            message: `--cc no se aplica a ${platform_label(build_platform)}`,
+            span: span_from(source, 0, 0),
+            notes: ["los builds cruzados no compilan [native]; usa --emit-cpp con tu CMake/NDK"],
+          }),
+        ],
+        output: "",
+        source_path,
+      };
+    }
+    if (has_native_declarations(analysis.graph.layout, used_packages)) {
+      return {
+        ok: false,
+        target: "cpp",
+        diagnostics: [
+          make_diagnostic({
+            code: CODES.platform_unsupported,
+            message: `[native] no está soportado en un build ${platform_label(build_platform)}`,
+            span: span_from(source, 0, 0),
+            notes: [
+              "usa `pengu emit-cpp` y compila el C++ con el CMake/NDK o el emsdk del proyecto",
+              "en F1 solo se garantiza la stdlib portable en Android y Emscripten",
+            ],
+          }),
+        ],
+        output: "",
+        source_path,
+      };
+    }
+  }
+  let native: { ok: true; plan: NativePlan } | { ok: false; diagnostics: readonly Diagnostic[] };
+  if (build_platform === "host") {
+    native = plan_native(analysis.graph.layout, "cpp", {
+      release: options.release === true,
+      cc: options.cc,
+      used_packages,
+    });
+  } else {
+    native = { ok: true, plan: empty_native_plan() };
+  }
   if (!native.ok) {
     for (const diagnostic of native.diagnostics) sink.add(diagnostic);
     return { ok: false, target: "cpp", diagnostics: sink.diagnostics, output: "", source_path };
@@ -217,39 +345,118 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
     return { ok: false, target: "cpp", diagnostics: sink.diagnostics, output: "", source_path };
   }
 
-  const compiler = options.compiler ?? find_cxx();
-  if (compiler === undefined) {
+  const abi_choice = parse_android_abi(options.android_abi);
+  if (!abi_choice.ok) {
     return {
       ok: false,
       target: "cpp",
       output: "",
       diagnostics: [
-        make_diagnostic({
-          code: CODES.toolchain_missing,
-          message: "no se encontró un compilador de C++20 (g++ o clang++)",
-          span: span_from(source, 0, 0),
-          notes: ["instala g++ o clang++ y vuelve a intentarlo"],
-        }),
+        make_diagnostic({ code: CODES.target_invalid, message: abi_choice.message, span: span_from(source, 0, 0) }),
+      ],
+      source_path,
+    };
+  }
+  const api_choice = parse_android_api(options.android_api);
+  if (!api_choice.ok) {
+    return {
+      ok: false,
+      target: "cpp",
+      output: "",
+      diagnostics: [
+        make_diagnostic({ code: CODES.target_invalid, message: api_choice.message, span: span_from(source, 0, 0) }),
       ],
       source_path,
     };
   }
 
+  let compiler: string | undefined;
+  let toolchain_version = "";
+  let shell = false;
+  if (build_platform === "host") {
+    compiler = options.compiler ?? find_cxx();
+    if (compiler === undefined) {
+      return {
+        ok: false,
+        target: "cpp",
+        output: "",
+        diagnostics: [
+          make_diagnostic({
+            code: CODES.toolchain_missing,
+            message: "no se encontró un compilador de C++20 (g++ o clang++)",
+            span: span_from(source, 0, 0),
+            notes: ["instala g++ o clang++ y vuelve a intentarlo"],
+          }),
+        ],
+        source_path,
+      };
+    }
+  } else if (build_platform === "android") {
+    const resolved = resolve_android({ ndk: options.ndk, abi: abi_choice.value, api: api_choice.value });
+    if (!resolved.ok) {
+      return {
+        ok: false,
+        target: "cpp",
+        output: "",
+        diagnostics: [
+          make_diagnostic({
+            code: resolved.kind === "invalid" ? CODES.target_invalid : CODES.toolchain_missing,
+            message: resolved.message,
+            span: span_from(source, 0, 0),
+            notes: [
+              "define ANDROID_NDK_HOME o pasa --ndk <ruta>",
+              "el NDK debe incluir toolchains/llvm/prebuilt y ser r29 o superior",
+            ],
+          }),
+        ],
+        source_path,
+      };
+    }
+    compiler = resolved.value.compiler;
+    toolchain_version = resolved.value.version;
+    shell = /\.cmd$/i.test(compiler);
+  } else {
+    const resolved = resolve_emscripten({ emsdk: options.emsdk });
+    if (!resolved.ok) {
+      return {
+        ok: false,
+        target: "cpp",
+        output: "",
+        diagnostics: [
+          make_diagnostic({
+            code: resolved.kind === "invalid" ? CODES.target_invalid : CODES.toolchain_missing,
+            message: resolved.message,
+            span: span_from(source, 0, 0),
+            notes: ["instala emsdk y activa su entorno, o pasa --emsdk <ruta>"],
+          }),
+        ],
+        source_path,
+      };
+    }
+    compiler = resolved.value.command;
+    toolchain_version = resolved.value.version;
+    shell = resolved.value.shell;
+  }
+
   // La clave de caché depende del C++ generado, del runtime y de las
   // opciones de enlace: si cambia cualquier módulo importado, cambia.
-  const cache_key = [
-    generated.code,
-    RUNTIME_HEADER,
-    compiler,
-    native.plan.fingerprint,
-    ...link,
-  ].join("\u0000");
+  // En host se mantiene exactamente la clave histórica.
+  const cache_parts = [generated.code, RUNTIME_HEADER, compiler, native.plan.fingerprint, ...link];
+  const emscripten_name = build_platform === "emscripten" ? emscripten_artifact_name(options.out) : undefined;
+  if (build_platform !== "host") {
+    cache_parts.push(build_platform, toolchain_version, options.threads === true ? "pthread" : "single");
+    if (build_platform === "android") cache_parts.push(abi_choice.value, String(api_choice.value));
+    if (emscripten_name !== undefined) cache_parts.push(emscripten_name);
+  }
+  const cache_key = cache_parts.join("\u0000");
   const cache_dir = options.out_dir ?? join(dirname(source_path), ".pengu-cache", content_hash(source_path, cache_key));
   mkdirSync(cache_dir, { recursive: true });
   const cpp_path = join(cache_dir, "module.cpp");
-  const binary_path = join(cache_dir, "program");
+  const binary_path = join(cache_dir, emscripten_name ?? "program");
+  const wasm_path = emscripten_name === undefined ? undefined : join(cache_dir, emscripten_name.replace(/\.(m?js|cjs)$/i, ".wasm"));
+  const artifacts = build_platform === "emscripten" ? [binary_path, wasm_path!] : [binary_path];
 
-  if (existsSync(binary_path) && existsSync(cpp_path)) {
+  if (artifacts.every((path) => existsSync(path)) && existsSync(cpp_path)) {
     return {
       ok: true,
       target: "cpp",
@@ -261,6 +468,10 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
       cache_dir,
       reused: true,
       native_plan: native.plan,
+      platform: build_platform,
+      artifacts,
+      ...(wasm_path === undefined ? {} : { wasm_path }),
+      ...(toolchain_version === "" ? {} : { toolchain_version }),
     };
   }
 
@@ -268,11 +479,33 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
   writeFileSync(cpp_path, generated.code);
 
   const optimization = options.release === true ? "-O2" : "-O1";
-  const compile = spawnSync(
-    compiler,
-    [cpp_path, "-std=c++20", optimization, "-Wall", "-Wextra", "-Wno-unused-parameter", "-Wno-unused-variable", "-Wno-unused-but-set-variable", "-o", binary_path, ...link],
-    { encoding: "utf8" },
-  );
+  const common_args = [
+    cpp_path,
+    "-std=c++20",
+    optimization,
+    "-Wall",
+    "-Wextra",
+    "-Wno-unused-parameter",
+    "-Wno-unused-variable",
+    "-Wno-unused-but-set-variable",
+  ];
+  const compile_args =
+    build_platform === "android"
+      ? [...common_args, "-fPIE", "-pie", "-static-libstdc++", "-o", binary_path, ...link]
+      : build_platform === "emscripten"
+        ? [
+            ...common_args,
+            "-fexceptions",
+            "-sALLOW_MEMORY_GROWTH=1",
+            "-sFORCE_FILESYSTEM=1",
+            "-sEXIT_RUNTIME=1",
+            ...(options.threads === true ? ["-pthread"] : []),
+            "-o",
+            binary_path,
+            ...link,
+          ]
+        : [...common_args, "-o", binary_path, ...link];
+  const compile = spawnSync(compiler, compile_args, { encoding: "utf8", shell });
 
   if (compile.status !== 0) {
     const stderr = (compile.stderr ?? "").trim();
@@ -292,6 +525,10 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
       source_path,
       cpp_path,
       cache_dir,
+      platform: build_platform,
+      artifacts,
+      ...(wasm_path === undefined ? {} : { wasm_path }),
+      ...(toolchain_version === "" ? {} : { toolchain_version }),
     };
   }
 
@@ -305,7 +542,20 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
     binary_path,
     cache_dir,
     native_plan: native.plan,
+    platform: build_platform,
+    artifacts,
+    ...(wasm_path === undefined ? {} : { wasm_path }),
+    ...(toolchain_version === "" ? {} : { toolchain_version }),
   };
+}
+
+// Emscripten incrusta el nombre del `.wasm` en el `.js`. El artefacto de la
+// caché debe usar el mismo nombre que el `--out` final para que al copiar
+// ambos archivos el glue encuentre su wasm.
+function emscripten_artifact_name(out: string | undefined): string {
+  if (out === undefined) return "program.cjs";
+  const name = basename(out);
+  return /\.(m?js|cjs)$/i.test(name) ? name : `${name}.cjs`;
 }
 
 function content_hash(path: string, text: string): string {

@@ -58,6 +58,10 @@ const EMPTY_PATHS: NativePaths = {
   c_sources: [],
 };
 
+export function empty_native_plan(): NativePlan {
+  return { paths: EMPTY_PATHS, objects: [], link_args: [], runtime_dirs: [], fingerprint: "" };
+}
+
 function default_platform(): { os: NativeOS; arch: NativeArch } {
   const os: NativeOS = process.platform === "win32" ? "windows" : process.platform === "darwin" ? "macos" : "linux";
   const arch: NativeArch = process.arch === "arm64" || String(process.arch) === "aarch64" ? "aarch64" : "x86_64";
@@ -212,6 +216,37 @@ function collect_order(layout: ProjectLayout, used: ReadonlySet<string> | undefi
   };
   visit(layout.root, true);
   return order;
+}
+
+function native_layer_declared(info: NativeInfo): boolean {
+  if (
+    info.include_dirs.length > 0 ||
+    info.lib_dirs.length > 0 ||
+    info.static_libs.length > 0 ||
+    info.shared_libs.length > 0 ||
+    info.links.length > 0 ||
+    info.c_sources.length > 0
+  ) {
+    return true;
+  }
+  for (const layer of info.platforms.values()) {
+    if (native_layer_declared(layer)) return true;
+  }
+  for (const layer of info.architectures.values()) {
+    if (native_layer_declared(layer)) return true;
+  }
+  return false;
+}
+
+// Un build cruzado no puede reutilizar las rutas ni las bibliotecas del host.
+// Esta comprobación permite rechazarlo con un diagnóstico claro en vez de
+// intentar compilar `[native]` con el `cc` equivocado.
+export function has_native_declarations(
+  layout: ProjectLayout | undefined,
+  used: ReadonlySet<string> | undefined,
+): boolean {
+  if (layout === undefined) return false;
+  return collect_order(layout, used).some((pkg) => native_layer_declared(pkg.manifest.native));
 }
 
 function unique(values: readonly string[]): string[] {

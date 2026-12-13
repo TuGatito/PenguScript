@@ -12,6 +12,9 @@ import { parse_target } from "../driver/target.ts";
 import { parse_int64_mode } from "../codegen/js_types.ts";
 import { run_js_entry } from "../driver/js_runner.ts";
 import { runtime_env } from "../driver/native.ts";
+import { read_platform_options } from "./platform_options.ts";
+import { resolve_adb, run_android, select_device } from "../driver/android.ts";
+import { resolve_node, run_node } from "../driver/emscripten.ts";
 
 export interface RunResult {
   readonly exit_code: number;
@@ -29,6 +32,8 @@ export function run_run(args: ParsedArgs): RunResult {
   if (!choice.ok) return { exit_code: 1, output: `error: ${choice.message}` };
   const int64 = parse_int64_mode(flag_string(args, "int64"));
   if (!int64.ok) return { exit_code: 1, output: `error: ${int64.message}` };
+  const platform = read_platform_options(args, choice.target, "run");
+  if (!platform.ok) return { exit_code: 1, output: `error: ${platform.message}` };
 
   const result = compile_file(file, {
     compiler: flag_string(args, "compiler"),
@@ -37,6 +42,12 @@ export function run_run(args: ParsedArgs): RunResult {
     target: choice.target,
     release: flag_bool(args, "release"),
     int64: int64.mode,
+    platform: platform.value.platform,
+    android_abi: platform.value.android_abi,
+    android_api: platform.value.android_api,
+    ndk: platform.value.ndk,
+    emsdk: platform.value.emsdk,
+    threads: platform.value.threads,
   });
   if (!result.ok) {
     return { exit_code: 1, output: explain_failure(result, file) };
@@ -51,6 +62,23 @@ export function run_run(args: ParsedArgs): RunResult {
 
   if (result.binary_path === undefined) {
     return { exit_code: 1, output: explain_failure(result, file) };
+  }
+  if (platform.value.platform === "emscripten") {
+    const node = resolve_node(platform.value.node);
+    if (!node.ok) return { exit_code: 1, output: `error: ${node.message}` };
+    return run_node(result.binary_path, args.passthrough, node.value);
+  }
+  if (platform.value.platform === "android") {
+    const adb = resolve_adb(platform.value.adb);
+    if (!adb.ok) return { exit_code: 1, output: `error: ${adb.message}` };
+    const device = select_device(adb.value, platform.value.device);
+    if (!device.ok) return { exit_code: 1, output: `error: ${device.message}` };
+    return run_android({
+      adb: adb.value,
+      device: device.value,
+      args: args.passthrough,
+      binary_path: result.binary_path,
+    });
   }
   const execution = spawnSync(result.binary_path, args.passthrough, {
     stdio: "inherit",

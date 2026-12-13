@@ -1,0 +1,169 @@
+# Plataformas: Android y Emscripten
+
+PenguScript mantiene `--target` para elegir el backend (`cpp` o `js`) y añade
+`--platform` para elegir la plataforma del backend C++. El valor por defecto
+es `host`, así que un build normal no cambia.
+
+```sh
+pengu build app.pengu
+pengu build app.pengu --platform android
+pengu build app.pengu --platform emscripten
+```
+
+Esta fase cubre **ejecutables**:
+
+- Android: un ELF compilado con el NDK y ejecutado con `adb`.
+- Emscripten: un `.cjs` + `.wasm` ejecutado con Node.
+
+No se genera un APK, un AAR ni un puente JNI. Tampoco se compilan bindings
+nativos como `raylib` o `tinta` para estas plataformas. Para integrar C++ en
+una app Android o en una página web, usa `pengu emit-cpp` y el CMake, Gradle
+o emsdk del proyecto.
+
+## Requisitos
+
+| Plataforma | Mínimo | Detección |
+| --- | --- | --- |
+| Android | NDK r29+ | `--ndk`, `ANDROID_NDK_HOME`, `ANDROID_NDK_ROOT`, `ANDROID_HOME/ndk/*`, `ANDROID_SDK_ROOT/ndk/*` |
+| Android adb | platform-tools | `--adb`, `ANDROID_HOME/platform-tools/adb`, `ANDROID_SDK_ROOT/platform-tools/adb`, PATH |
+| Emscripten | 4.0+ | `--emsdk`, `EMSDK`, `EMSCRIPTEN_ROOT`, `~/emsdk`, `em++` en PATH |
+| Node | cualquiera reciente | `--node`, `PENGU_NODE`, PATH |
+
+El NDK r29 es el mínimo práctico porque el runtime usa `std::from_chars` para
+`double`, implementado en libc++ 20. El NDK r30 es el que se prueba en este
+repositorio.
+
+No se descarga ninguna herramienta. Si falta, el compilador devuelve `E0802`
+con una nota accionable.
+
+## Android
+
+```sh
+pengu build app.pengu --platform android --android-abi arm64-v8a --android-api 24 --out build/app-arm64
+pengu run app.pengu --platform android --device R5CY341C1XL
+```
+
+ABIs:
+
+| `--android-abi` | Triple | Uso |
+| --- | --- | --- |
+| `arm64-v8a` | `aarch64-linux-android` | Dispositivos modernos; valor por defecto |
+| `armeabi-v7a` | `armv7a-linux-androideabi` | Dispositivos de 32 bits |
+| `x86_64` | `x86_64-linux-android` | Emulador de 64 bits |
+| `x86` | `i686-linux-android` | Emulador de 32 bits |
+
+`--android-api` selecciona la API mínima; por defecto 24 y nunca inferior a
+21. Se valida contra `meta/platforms.json` del NDK.
+
+El ejecutable se enlaza con `-static-libstdc++` para no depender de
+`libc++_shared.so` al copiarlo a `/data/local/tmp`. El artefacto es un ELF
+normal; puedes inspeccionarlo con `readelf` o `file`.
+
+`pengu run --platform android` compila, elige un dispositivo y ejecuta:
+
+1. `adb push` a `/data/local/tmp/pengu-<hash>/program`.
+2. `chmod 755`.
+3. `adb shell` con los argumentos posteriores a `--`.
+
+La selección del dispositivo sigue este orden: `--device`, `ANDROID_SERIAL`,
+el único dispositivo conectado. Si hay cero o varios, falla con un mensaje
+claro; no se arranca ningún emulador automáticamente.
+
+## Emscripten
+
+```sh
+pengu build app.pengu --platform emscripten --out build/app.cjs
+node build/app.cjs
+
+pengu run app.pengu --platform emscripten
+pengu run app.pengu --platform emscripten --threads
+```
+
+Artefactos: `app.cjs` + `app.wasm`. El `.cjs` es CommonJS y funciona con Node
+incluso dentro de un paquete con `"type": "module"`. Un `.js` también se
+acepta si el proyecto no es ESM; si lo es, `pengu build` lo rechaza y pide
+`.cjs`. `.mjs`, `.html` y `.wasm` standalone no están soportados en esta fase.
+
+El compilador añade:
+
+- `-fexceptions`, porque el `main` generado captura `std::exception`.
+- `-sALLOW_MEMORY_GROWTH=1`.
+- `-sFORCE_FILESYSTEM=1`.
+- `-sEXIT_RUNTIME=1`.
+- `-pthread` solo con `--threads`.
+
+El glue de JavaScript es obligatorio para que funcionen el filesystem, la
+aleatoriedad y los procesos. Un `.wasm` generado con `-o app.wasm` no tiene
+ese glue y no se considera soportado.
+
+`pengu run --platform emscripten` busca `node` (`--node`, `PENGU_NODE` o PATH)
+y ejecuta el `.cjs` con los argumentos posteriores a `--`.
+
+## Semántica de la stdlib
+
+| Superficie | Android | Emscripten + Node |
+| --- | --- | --- |
+| `os::platform()` | `android` | `emscripten` |
+| `os::arch()` | `aarch64`, `armv7`, `x86_64`, `x86` | `wasm32` |
+| `os::cpu_count()` | CPUs reales, mínimo 1 | 1 sin `--threads`; con pthreads, el valor del runtime |
+| `os::temp_dir()` | `TMPDIR` si existe y es un directorio; si no, `none` | `/tmp` de MEMFS |
+| Filesystem | Sandbox de Android; las rutas del host no aplican | MEMFS efímero salvo montaje explícito |
+| `std/process` | Bionic tiene `system`/`popen`, pero las apps tienen restricciones | Disponible con el glue de Node; no en navegador |
+| `std/crypto` | `/dev/urandom` de Android | `/dev/urandom` emulado con el glue JS |
+| Hilos | pthreads de Bionic | `--threads`; en navegador exige COOP/COEP |
+| `os::pid()` | PID del proceso en el dispositivo | PID del proceso Node |
+
+En Android, una app real no puede escribir en `/tmp`; `os::temp_dir()` devuelve
+`none` si `TMPDIR` no es utilizable. El programa debe elegir un directorio de su
+sandbox.
+
+## `[native]` y bindings
+
+En esta fase, `--platform android` y `--platform emscripten` rechazan cualquier
+manifiesto que declare `[native]`, con `E0813`. La razón es que las rutas,
+bibliotecas y fuentes de `[native]` pertenecen al host y compilarlas con el
+`cc` del host produciría un enlace incorrecto.
+
+La vía soportada es:
+
+```sh
+pengu emit-cpp app.pengu --out build/generated
+```
+
+Ese comando escribe `module.cpp` y `pengu_rt.hpp` sin validar `[native]` ni
+invocar al compilador. A partir de ahí, el proyecto decide:
+
+- Android: CMake + NDK, biblioteca `.so`, JNI y Gradle.
+- Web: CMake o emsdk, glue propio y carga del `.wasm`.
+
+Los bindings actuales (`tinta`, `raylib`, etc.) no se presentan como
+cross-compilados. Si un binding quiere soportar Android o wasm, debe publicar
+sus artefactos y su política de enlace; no se promete seguridad sobre código
+nativo.
+
+## Diagnósticos
+
+| Código | Cuándo |
+| --- | --- |
+| `E0802` | No se encuentra NDK, emsdk, `adb` o Node. |
+| `E0806` | `--platform`, ABI, API o extensión de `--out` inválida. |
+| `E0813` | Combinación no soportada: `--target js` con plataforma, `[native]` en cross o ejecución Android sin dispositivo. |
+| `E0803` / `E0811` | El compilador o el enlazador rechazan el código generado. |
+
+## Pruebas
+
+- Unitarias: parseo de flags y resolución con árboles de SDK falsos.
+- E2E Emscripten: compila y ejecuta con Node; se salta con motivo visible si
+  falta `em++` o Node.
+- E2E Android: compila `arm64-v8a`, `armeabi-v7a` y `x86_64`; la ejecución en
+  dispositivo solo ocurre con `PENGU_ANDROID_RUN=1`.
+- `pengu doctor` muestra el NDK, emsdk, `adb`, dispositivos y versiones.
+
+## Límites explícitos
+
+- Sin APK, AAR, JNI automático ni Gradle.
+- Sin navegador, HTML ni `.mjs` en esta fase.
+- Sin bindings nativos cross-compilados.
+- Sin emulador automático ni descarga de SDKs.
+- El filesystem de Emscripten no persiste por defecto.
+- Los procesos y el filesystem de Android dependen del sandbox de la app.

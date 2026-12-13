@@ -94,3 +94,26 @@ jobs:
           /tmp/pengu-hello
       - name: Build y ejecución JavaScript
         run: bun run src/main.ts run examples/01_hello/main.pengu --target js
+
+  cross:
+    name: Toolchains Android y Emscripten
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: 4.0.10
+      - uses: android-actions/setup-android@v3
+      - name: Instalar NDK r30
+        run: sdkmanager "ndk;30.0.16248370"
+      - run: bun install --frozen-lockfile
+      - name: Tests de plataformas
+        run: |
+          bun test tests/driver/platform.test.ts tests/driver/android_toolchain.test.ts tests/driver/emscripten_toolchain.test.ts tests/driver/android_run.test.ts
+          bun test tests/e2e/cross_platform.test.ts
+      - name: Doctor con toolchains
+        run: bun run src/main.ts doctor --json

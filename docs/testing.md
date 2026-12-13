@@ -79,6 +79,27 @@ ejecuta todo el conjunto con el backend C++. Las pruebas comparten el sistema
 de archivos y el directorio de trabajo; no hay aislamiento adicional entre
 ellas.
 
+## Plataformas cruzadas
+
+Los tests de Android y Emscripten no fingen disponibilidad:
+
+- `tests/driver/platform.test.ts`, `android_toolchain.test.ts` y
+  `emscripten_toolchain.test.ts` usan árboles de SDK falsos y no necesitan
+  toolchains reales.
+- `tests/e2e/cross_platform.test.ts` compila con el NDK y ejecuta con Node;
+  si falta el toolchain, el test se salta con un motivo visible.
+- `tests/e2e/cross_runtime.test.ts` comprueba `platform`, `arch`, CPUs,
+  directorios, aleatoriedad y PID reales.
+- La ejecución en un dispositivo Android solo ocurre con
+  `PENGU_ANDROID_RUN=1`; nunca se ejecuta en el móvil de un usuario por
+  sorpresa.
+
+```sh
+PENGU_ANDROID_RUN=1 bun test tests/e2e/cross_platform.test.ts tests/e2e/cross_runtime.test.ts
+```
+
+Los límites de cada plataforma están en [platforms.md](platforms.md).
+
 ## Caché
 
 Cada ejecución usa la caché normal del compilador (`.pengu-cache/` junto al

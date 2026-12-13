@@ -116,6 +116,7 @@ export const CODES = {
   js_target_unsupported: "E0807",
   js_intrinsic_missing: "E0808",
   js_emit_failed: "E0809",
+  platform_unsupported: "E0813",
 
   lsp_protocol: "E0901",
   bindgen_failed: "E0902",

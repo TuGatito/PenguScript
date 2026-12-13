@@ -31,6 +31,26 @@ Consulta [packages.md](packages.md) y [templates.md](templates.md).
 las aserciones de `std/test` y los códigos de salida están en
 [testing.md](testing.md).
 
+## Plataformas de compilación
+
+`--target` elige el backend (`cpp` o `js`). `--platform` elige la plataforma
+del backend C++ y por defecto es `host`:
+
+```sh
+pengu build app.pengu --platform android --android-abi arm64-v8a --out build/app
+pengu run   app.pengu --platform android --device <serial>
+pengu build app.pengu --platform emscripten --out build/app.cjs
+pengu run   app.pengu --platform emscripten
+```
+
+**Estado en 0.1.0.** Android produce un ELF con el NDK (r29+) y puede
+ejecutarse por `adb`; Emscripten produce `.cjs` + `.wasm` para Node. No hay
+APK/AAR, JNI automático, navegador, `.mjs`, `.wasm` standalone ni bindings
+nativos cross-compilados. Un manifiesto con `[native]` se rechaza en cross con
+`E0813`; para integrar C++ propio usa `pengu emit-cpp` y el CMake/NDK o emsdk
+del proyecto. Requisitos, detección, semántica de la stdlib y límites:
+[platforms.md](platforms.md).
+
 ## Whitespace
 ---
 

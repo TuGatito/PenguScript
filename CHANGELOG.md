@@ -4,6 +4,33 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 12.B — ejecutables Android y Emscripten
+
+- **CLI:** `build` y `run` aceptan `--platform host|android|emscripten`.
+  Android añade `--android-abi`, `--android-api`, `--ndk`, `--device` y
+  `--adb`; Emscripten añade `--emsdk`, `--node` y `--threads`. Las
+  combinaciones que no aplican fallan con `E0806`/`E0813` en vez de ignorarse.
+- **Android:** se resuelve el NDK por `--ndk`, `ANDROID_NDK_HOME`,
+  `ANDROID_NDK_ROOT` o `ANDROID_HOME/ndk/*`, se valida la API contra
+  `meta/platforms.json` y se usa el wrapper `<triple><api>-clang++`. El
+  ejecutable se enlaza con `-static-libstdc++`; `run` lo copia a
+  `/data/local/tmp`, lo marca ejecutable y lo lanza por `adb` con selección
+  explícita de dispositivo.
+- **Emscripten:** se resuelve emsdk por `--emsdk`, `EMSDK`,
+  `EMSCRIPTEN_ROOT`, `~/emsdk` o PATH. El build usa `-fexceptions`,
+  `-sALLOW_MEMORY_GROWTH`, `-sFORCE_FILESYSTEM` y `-sEXIT_RUNTIME`, y produce
+  `.cjs` + `.wasm` para Node. `.js` se acepta fuera de un paquete ESM; `.mjs`,
+  HTML y `.wasm` standalone se rechazan en esta fase. `run` ejecuta con Node.
+- **Límites:** `[native]` se rechaza en cross con `E0813` y remite a
+  `pengu emit-cpp`; no se generan APK/AAR, JNI ni Gradle. Los bindings actuales
+  no se presentan como cross-compilados.
+- **Doctor:** informa del NDK, emsdk, `adb`, dispositivos y versiones.
+- **Cobertura:** tests unitarios con SDK falsos, e2e de compilación Android en
+  tres ABIs y ejecución Emscripten/Node; la ejecución Android real queda
+  gated por `PENGU_ANDROID_RUN=1`.
+- **Documentación:** nueva `docs/platforms.md`; actualizados cheatsheet,
+  errores, bindings, testing y README.
+
 ## Enlace de dependencias nativas transitivas
 
 - **Plan nativo:** un paquete usado ya no corta la visita a sus dependencias.

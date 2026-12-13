@@ -296,8 +296,8 @@ están en [editors/vscode/README.md](editors/vscode/README.md).
 
 | Comando | Descripción |
 | --- | --- |
-| `pengu run <archivo>` | Compila y ejecuta; lo que sigue a `--` va al programa |
-| `pengu build <archivo>` | Compila a nativo (`-o`/`--out`, `--compiler`, `--link`, `--release`, `--emit-cpp`) |
+| `pengu run <archivo>` | Compila y ejecuta; admite `--platform android\|emscripten` y lo que sigue a `--` va al programa |
+| `pengu build <archivo>` | Compila a nativo (`-o`/`--out`, `--compiler`, `--link`, `--release`, `--emit-cpp`, `--platform`) |
 | `pengu check <archivo>` | Solo análisis: lexer, parser y checker (`--target`) |
 | `pengu doc [ruta]` | Referencia Markdown determinista de la API pública (`--out`, `--force`) |
 | `pengu fmt [ruta]` | Formatea (`--check` para verificar sin escribir) |
@@ -323,6 +323,11 @@ por defecto es C++20. El backend JavaScript (ES2022/ESM) emite un `.mjs` por
 ejecuta con `bun` o `node`. Cubre el lenguaje y la stdlib disponibles para
 `--target js`; las divergencias conocidas con C++ están documentadas en
 `docs/javascript.md`.
+
+`build` y `run` aceptan `--platform host|android|emscripten`. Android usa el
+NDK (r29+) y `adb`; Emscripten genera `.cjs` + `.wasm` para Node. No hay APK,
+JNI automático, navegador ni bindings nativos cross-compilados; los detalles y
+límites están en [`docs/platforms.md`](docs/platforms.md).
 
 `pengu fmt` reconstruye el texto desde los tokens del lexer con dos espacios por
 nivel y como máximo una línea en blanco consecutiva. Normaliza CRLF, espacios
