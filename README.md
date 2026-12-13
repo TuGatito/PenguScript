@@ -325,9 +325,12 @@ ejecuta con `bun` o `node`. Cubre el lenguaje y la stdlib disponibles para
 `docs/javascript.md`.
 
 `build` y `run` aceptan `--platform host|android|emscripten`. Android usa el
-NDK (r29+) y `adb`; Emscripten genera `.cjs` + `.wasm` para Node. No hay APK,
-JNI automático, navegador ni bindings nativos cross-compilados; los detalles y
-límites están en [`docs/platforms.md`](docs/platforms.md).
+NDK (r29+) y `adb`, y `--android-abi all` genera un ELF por ABI; Emscripten
+genera `.cjs` + `.wasm` para Node o un shell `.html` + `.js` + `.wasm`. En
+cross, `[native]` raíz se ignora y solo aplican `[native.android]` y
+`[native.emscripten]`. No hay APK, JNI automático, `.mjs` ni bindings nativos
+cross-compilados; los detalles y límites están en
+[`docs/platforms.md`](docs/platforms.md).
 
 `pengu fmt` reconstruye el texto desde los tokens del lexer con dos espacios por
 nivel y como máximo una línea en blanco consecutiva. Normaliza CRLF, espacios

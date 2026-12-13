@@ -100,8 +100,9 @@ es, `pengu build` lo rechaza y pide `.cjs`. `.mjs` y `.wasm` standalone no
 están soportados: el primero necesita un launcher y el segundo pierde el glue
 del filesystem, la aleatoriedad y los procesos.
 
-Un artefacto `.html` no se ejecuta con `pengu run`; el comando lo rechaza y
-remite al navegador. La CI compila el HTML, pero no lo abre en un navegador.
+Un artefacto `.html` no se ejecuta con `pengu run`: el comando no acepta
+`--out` y compila el `.cjs` por defecto para Node. Para el HTML, usa
+`pengu build` y ábrelo en un navegador. La CI compila el HTML, pero no lo abre.
 
 El compilador añade:
 

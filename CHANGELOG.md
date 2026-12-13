@@ -42,8 +42,9 @@ sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 - **CLI:** `pengu build --platform emscripten --out app.html` produce
   `app.html`, `app.js` y `app.wasm`. El HTML carga el glue generado por
   Emscripten y no necesita un launcher propio.
-- **Validación:** `run` rechaza un artefacto `.html` con un mensaje que remite
-  al navegador; `.mjs` y `.wasm` standalone siguen fuera de alcance.
+- **Validación:** `run` no acepta `--out` y compila el `.cjs` por defecto; para
+  el HTML se usa `build` y se abre en el navegador. `.mjs` y `.wasm` standalone
+  siguen fuera de alcance.
 - **Artefactos:** `CompileResult` distingue el HTML del glue JS y del WASM, y
   la caché comprueba que existen los tres antes de reutilizarlos.
 - **Cobertura:** el e2e de plataformas compila el modo HTML y verifica los tres

@@ -34,6 +34,9 @@ export function run_run(args: ParsedArgs): RunResult {
   if (!int64.ok) return { exit_code: 1, output: `error: ${int64.message}` };
   const platform = read_platform_options(args, choice.target, "run");
   if (!platform.ok) return { exit_code: 1, output: `error: ${platform.message}` };
+  if (flag_string(args, "out") !== undefined) {
+    return { exit_code: 1, output: "error: --out solo se aplica a `pengu build`" };
+  }
 
   const result = compile_file(file, {
     compiler: flag_string(args, "compiler"),
@@ -64,12 +67,6 @@ export function run_run(args: ParsedArgs): RunResult {
     return { exit_code: 1, output: explain_failure(result, file) };
   }
   if (platform.value.platform === "emscripten") {
-    if (/\.html$/i.test(result.binary_path)) {
-      return {
-        exit_code: 1,
-        output: "error: un artefacto HTML no se ejecuta con `pengu run`; ábrelo en un navegador o compila sin --out .html",
-      };
-    }
     const node = resolve_node(platform.value.node);
     if (!node.ok) return { exit_code: 1, output: `error: ${node.message}` };
     return run_node(result.binary_path, args.passthrough, node.value);

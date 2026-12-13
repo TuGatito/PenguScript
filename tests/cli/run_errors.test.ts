@@ -10,6 +10,19 @@ import { parse_args } from "../../src/cli/args.ts";
 import { run_run } from "../../src/cli/run_command.ts";
 
 describe("errores de `pengu run`", () => {
+  test("--out no se ignora en silencio", () => {
+    const dir = mkdtempSync(join(tmpdir(), "pengu-run-out-"));
+    try {
+      const source = join(dir, "main.pengu");
+      writeFileSync(source, "main = ->\n  0\n");
+      const result = run_run(parse_args(["run", source, "--out", join(dir, "program")]));
+      expect(result.exit_code).toBe(1);
+      expect(result.output).toContain("--out solo se aplica a `pengu build`");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("un compilador de C++ inexistente no oculta E0803", () => {
     const dir = mkdtempSync(join(tmpdir(), "pengu-run-compiler-"));
     try {
