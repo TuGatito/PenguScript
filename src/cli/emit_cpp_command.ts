@@ -5,6 +5,7 @@
 
 import { resolve } from "node:path";
 import { emit_cpp_file } from "../driver/compile.ts";
+import { parse_platform, DEFAULT_PLATFORM } from "../driver/platform.ts";
 import { flag_string, type ParsedArgs } from "./args.ts";
 import { explain_failure } from "./build_command.ts";
 import { render_entry_failure, resolve_entry } from "./entry.ts";
@@ -23,12 +24,16 @@ export function run_emit_cpp(args: ParsedArgs): CommandResult {
     return { exit_code: 2, output: "error: --out necesita un directorio" };
   }
   const out = resolve(out_flag ?? DEFAULT_OUT);
-  const result = emit_cpp_file(file, { out });
+  const platform = parse_platform(flag_string(args, "platform") ?? DEFAULT_PLATFORM);
+  if (!platform.ok) {
+    return { exit_code: 1, output: `error: ${platform.message}` };
+  }
+  const result = emit_cpp_file(file, { out, platform: platform.value });
   if (!result.ok) {
     return { exit_code: 1, output: explain_failure(result, file) };
   }
   return {
     exit_code: 0,
-    output: `✓ C++ generado en ${result.cpp_path ?? out}\n  runtime: ${result.cache_dir === undefined ? out : resolve(result.cache_dir, "pengu_rt.hpp")}`,
+    output: `✓ C++ generado en ${result.cpp_path ?? out}\n  runtime: ${result.cache_dir === undefined ? out : resolve(result.cache_dir, "pengu_rt.hpp")}${result.arca_assets === undefined ? "" : `\n  arca: ${result.arca_assets.cpp_path}`}`,
   };
 }

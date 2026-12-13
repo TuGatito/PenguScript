@@ -13,6 +13,7 @@ declare
   from_text_raw = (texto: string, capacidad: size_t) -> vector<char>
   read_raw = (texto: raw<char>) -> string
   write_raw = (texto: raw<char>, valor: string) -> void
+  bytes_ptr_raw = (vista: string_view) -> raw<uint8_t>
 
 rune CString
   datos: vector<char>
@@ -58,3 +59,8 @@ read = (texto: raw<char>) -> string
   -- Escribe en un buffer de C. El buffer debe tener espacio para `valor` y NUL.
 write = (texto: raw<char>, valor: string) -> void
   write_raw(texto, valor)
+
+  -- Puntero de solo lectura al contenido de `vista`. Úsalo dentro de «unsafe»
+  -- para pasarlo a una API C; esa API no debe escribirlo ni liberarlo.
+bytes_ptr = (vista: string_view) -> raw<uint8_t>
+  bytes_ptr_raw(vista)

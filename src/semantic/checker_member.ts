@@ -77,6 +77,7 @@ import type { PenguType } from "./types.ts";
 import { STRING_TYPES, is_primitive_type } from "../frontend/ast_type.ts";
 import type { TypeNode } from "../frontend/ast_type.ts";
 import type { OmenVariantInfo } from "./type_env.ts";
+import type { AliasInfo } from "./type_env.ts";
 import { function_type_of, omen_methods_of } from "./module_info.ts";
 import { find_free_operator } from "./operators.ts";
 import { substitute_generics } from "./types.ts";
@@ -350,6 +351,22 @@ export function infer_member(
         );
       }
     }
+    // Un seal importado conserva sus métodos en el entorno del módulo que
+    // lo declara. Sin esta búsqueda, `find(...).value().name()` perdería el
+    // tipo nominal en la frontera del módulo.
+    const external_alias = external_alias_of(ctx, object.name);
+    if (external_alias !== undefined) {
+      const method = external_alias.alias.methods.get(name);
+      if (method !== undefined) {
+        if (node !== undefined) ctx.member_methods.set(node, method);
+        return function_type(
+          method.params,
+          method.result,
+          method.variadic,
+          method.required,
+        );
+      }
+    }
     const omen = ctx.module.env.omens.get(object.name);
     if (omen !== undefined) {
       const method = omen_methods_of(omen)?.get(name);
@@ -434,6 +451,19 @@ function external_omen_of(
   for (const module of ctx.external?.modules.values() ?? []) {
     const omen = module.env.omens.get(name);
     if (omen !== undefined) return { omen, realm: module.realm };
+  }
+  return undefined;
+}
+
+// Busca un seal/echo declarado en un módulo importado. Los métodos de un
+// seal viven en su AliasInfo, no en el entorno del módulo que lo usa.
+function external_alias_of(
+  ctx: CheckContext,
+  name: string,
+): { alias: AliasInfo; realm: string } | undefined {
+  for (const module of ctx.external?.modules.values() ?? []) {
+    const alias = module.env.aliases.get(name);
+    if (alias !== undefined) return { alias, realm: module.realm };
   }
   return undefined;
 }

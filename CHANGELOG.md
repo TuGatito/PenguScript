@@ -4,6 +4,41 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 12.H — Arca en Android y Emscripten
+
+- **Emscripten:** un programa con `[arca]` compila a `.cjs` + `.wasm` y lee
+  los recursos embebidos con Node; no hay ficheros de recursos externos.
+- **Android:** el catálogo y el assembly `.incbin` se generan con el
+  compilador del NDK para `arm64-v8a`, `armeabi-v7a` y `x86_64`.
+- **Runtime Android:** prueba opcional con `PENGU_ANDROID_RUN=1` que ejecuta
+  el ELF por `adb` y comprueba el contenido de un recurso. Sin dispositivo se
+  omite con motivo visible; CI no inventa hardware.
+- **Cobertura:** los tests cruzados comprueban ejecución real en Emscripten,
+  formato ELF de las tres ABIs y el camino `adb` cuando hay dispositivo.
+
+## Fase 12.G — Arca: recursos embebidos
+
+- `std/arca` añade `seal Asset = int` con `name`, `size`, `text`, `view`,
+  `bytes` y `valid`. Los métodos comprueban el índice: un `Asset` forjado no
+  puede producir UB.
+- `text` solo devuelve contenido para UTF-8 válido; `view` ofrece un
+  `string_view` de solo lectura y `bytes` una copia propietaria.
+- `std/ffi` añade `bytes_ptr(view) -> raw<uint8_t>` para Raylib/WebUI. El
+  puntero es de solo lectura y el llamador lo usa dentro de `unsafe`; Arca no
+  expone `raw` ni `unsafe` en su API normal.
+- `pengu build`, `pengu run` y `pengu emit-cpp` integran el catálogo de
+  `[arca]` en el ejecutable. Los recursos se copian a una instantánea con
+  SHA-256 y se enlazan con `.incbin` en `.rodata` (ELF/Android), `__TEXT,__const`
+  (Mach-O), `.rdata` (COFF) o `.rodata` (wasm).
+- El hash del catálogo entra en la caché: cambiar un recurso recompila; no
+  cambiarlo reutiliza el artefacto. `--emit-cpp` copia `arca_assets.cpp`,
+  `arca_assets.s` y la carpeta `arca/`.
+- `--target js` con Arca falla con `E0817`: no se implementa una tabla base64
+  a medias. La compresión de recursos queda para una fase posterior.
+- Pruebas e2e: texto, binario con NUL, vacío, Unicode, orden determinista,
+  UTF-8 inválido, `Asset` fuera de rango, invalidación de caché, `emit-cpp` y
+  formatos de ensamblado para Android/Emscripten.
+
 ## Fase 12.F — Arca: configuración y catálogo
 
 - **Manifiesto:** nueva tabla `[arca]` con `dir` (por defecto `resources`) y

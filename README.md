@@ -236,6 +236,45 @@ WebAssembly; do not assume they work there.
 
 See [docs/platforms.md](docs/platforms.md) for the full matrix and limits.
 
+## Embedded assets with Arca
+
+Arca packs files into the executable, so a desktop, Android, or WebAssembly
+program does not need a loose `resources/` directory at runtime.
+
+```toml
+[arca]
+dir = "resources"
+exclude = ["**/*.psd", "**/.DS_Store"]
+```
+
+```pengu
+invoke "std/arca"
+invoke "std/io"
+
+main = -> void
+  const logo = arca::find("images/logo.png").value()
+  io::println("#{logo.name().value_or("?")}: #{logo.size().value_or(0)} bytes")
+  0
+```
+
+`Asset` is a bounds-checked handle. `text()` returns `none` for invalid UTF-8,
+`view()` is a read-only `string_view`, and `bytes()` returns an owned copy.
+For Raylib, WebUI, or another C API, pass `ffi::bytes_ptr(asset.view().value())`
+inside `unsafe`; the pointer is read-only and lives for the whole process.
+
+```sh
+pengu arca list          # name, size, SHA-256
+pengu arca list --json   # machine-readable catalogue
+pengu arca check         # validate configuration and assets
+```
+
+`pengu build`, `pengu run`, and `pengu emit-cpp` embed the catalogue
+automatically. `--emit-cpp` also copies `arca_assets.cpp`, `arca_assets.s`, and
+the `arca/` snapshot for a custom CMake/JNI/Gradle build. JavaScript output is
+not supported yet (`E0817`); compression is planned for a later phase.
+
+See [docs/arca.md](docs/arca.md) for the API, assembly formats, and limits.
+
 ## CLI guide
 
 ### Everyday commands
@@ -253,6 +292,7 @@ See [docs/platforms.md](docs/platforms.md) for the full matrix and limits.
 | `pengu size` | Inspect native object sizes and layouts. |
 | `pengu lsp` | Start the language server over stdio. |
 | `pengu doctor` | Probe compilers, standard library, NDK, emsdk, and devices. |
+| `pengu arca list\|check` | Inspect or validate embedded resources declared in `[arca]`. |
 | `pengu clean` | Remove the project's `.pengu-cache` directory. |
 
 ### Build and run flags
@@ -434,6 +474,7 @@ and an Android/Emscripten toolchain job. See [docs/testing.md](docs/testing.md).
 - [Language cheat sheet](docs/cheatsheet.md)
 - [Error catalog](docs/errors.md)
 - [Platform guide](docs/platforms.md)
+- [Embedded assets](docs/arca.md)
 - [JavaScript backend](docs/javascript.md)
 - [FFI and bindings](docs/ffi.md), [binding contract](docs/bindings.md)
 - [Package manager](docs/packages.md)

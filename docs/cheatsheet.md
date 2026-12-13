@@ -52,6 +52,44 @@ automático, `.mjs` ni `.wasm` standalone, y los bindings existentes no se
 presentan como cross-compilados. Requisitos, detección, semántica de la stdlib
 y límites: [platforms.md](platforms.md).
 
+## Arca: recursos embebidos
+
+`[arca]` embebe una carpeta de recursos en el ejecutable. El catálogo se
+ordena de forma determinista, se hashea y entra en la caché de compilación:
+
+```toml
+[arca]
+dir = "resources"
+exclude = ["**/*.psd", "**/.DS_Store"]
+```
+
+```pengu
+invoke "std/arca"
+
+main = -> void
+  const indice = arca::find("ui/index.html")
+  if indice.is_some()
+    const asset = indice.value()
+    io::println(asset.text().value_or("no es UTF-8"))
+  0
+```
+
+`Asset` ofrece `name`, `size`, `text`, `view`, `bytes` y `valid`. `text` solo
+devuelve contenido para UTF-8 válido; `view` es un `string_view` de solo
+lectura y `bytes` una copia propietaria. Para pasar bytes a una API C
+(Raylib/WebUI), usa `ffi::bytes_ptr(asset.view().value())` dentro de `unsafe`.
+
+```sh
+pengu arca list
+pengu arca list --json
+pengu arca check
+```
+
+**Estado en 0.1.0.** Solo proyecto raíz, sin modo disco, sin compresión y sin
+backend JavaScript (`E0817`). `pengu build`, `pengu run` y `pengu emit-cpp`
+integran los recursos. En `emit-cpp` se copian `arca_assets.cpp`,
+`arca_assets.s` y `arca/`. Detalles y límites: [arca.md](arca.md).
+
 ## Whitespace
 ---
 

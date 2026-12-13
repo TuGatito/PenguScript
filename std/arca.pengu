@@ -1,0 +1,71 @@
+-- Recursos embebidos en el binario.
+--
+-- El compilador genera el catálogo y los bytes a partir de `[arca]` en
+-- `pengu.toml`. Un `Asset` es un índice validado: los métodos nunca acceden
+-- fuera del catálogo, aunque el valor se construya a mano.
+
+realm arca
+
+invoke "std/vector"
+invoke "std/string"
+
+declare
+  count = -> int
+  _name_at = (indice: int) -> string?
+  _size_at = (indice: int) -> size_t?
+  _text_at = (indice: int) -> string?
+  _view_at = (indice: int) -> string_view?
+  _bytes_at = (indice: int) -> vector<uint8_t>?
+  _valid_at = (indice: int) -> bool
+
+seal Asset = int
+
+enchanting Asset
+  -- Nombre lógico relativo al directorio `[arca].dir`.
+  name = -> string?
+    _name_at(@)
+
+  size = -> size_t?
+    _size_at(@)
+
+  -- Copia como texto. Devuelve `none` si el contenido no es UTF-8 válido.
+  text = -> string?
+    _text_at(@)
+
+  -- Vista de solo lectura, sin copia. Los datos viven todo el proceso.
+  view = -> string_view?
+    _view_at(@)
+
+  -- Copia propietaria de los bytes.
+  bytes = -> vector<uint8_t>?
+    _bytes_at(@)
+
+  valid = -> bool
+    _valid_at(@)
+
+-- Todos los recursos en el mismo orden que `pengu arca list`.
+assets = -> vector<Asset>
+  mut salida: vector<Asset> = []
+  mut indice = 0
+  while indice < count()
+    salida.push(Asset(indice))
+    indice += 1
+  salida
+
+-- Búsqueda binaria por nombre lógico.
+find = (nombre: string) -> Asset?
+  mut bajo = 0
+  mut alto = count()
+  while bajo < alto
+    const medio = bajo + (alto - bajo) / 2
+    const actual = _name_at(medio)
+    if actual.is_none()
+      return none
+    const orden = actual.value().compare(nombre)
+    if orden == 0
+      return Asset(medio)
+    if orden < 0
+      bajo = medio + 1
+    else
+      alto = medio
+  none

@@ -1,0 +1,133 @@
+# Arca: recursos embebidos
+
+Arca empaqueta una carpeta de recursos dentro del ejecutable. El programa
+accede a ellos con `std/arca` sin abrir archivos en runtime: un solo binario
+para host y Android, y un bundle JS/WASM sin recursos externos para
+Emscripten.
+
+## Configuración
+
+```toml
+[arca]
+dir = "resources"
+exclude = ["**/*.psd", "**/.tmp", "**/.DS_Store"]
+```
+
+- `dir` es relativo al proyecto y por defecto es `resources`.
+- `exclude` acepta `*`, `?` y `**`. Un patrón sin `/` se aplica al nombre base
+  en cualquier profundidad.
+- `[arca]` solo se admite en el proyecto raíz. Una dependencia que lo declare
+  produce `E0814`.
+- No existe `embed = false`: Arca siempre embebe. El objetivo es un ejecutable
+  sin recursos externos.
+
+## API
+
+```pengu
+invoke "std/arca"
+
+main = -> void
+  const indice = arca::find("ui/index.html")
+  if indice.is_some()
+    const asset = indice.value()
+    io::println(asset.name().value_or("?"))
+    io::println(asset.text().value_or("no es UTF-8"))
+  0
+```
+
+`seal Asset = int` representa una entrada del catálogo:
+
+| Método | Resultado |
+|---|---|
+| `name()` | `string?` con la ruta lógica |
+| `size()` | `size_t?` en bytes |
+| `text()` | `string?` solo si el contenido es UTF-8 válido |
+| `view()` | `string_view?` de solo lectura, sin copia |
+| `bytes()` | `vector<uint8_t>?` con una copia propietaria |
+| `valid()` | `bool` |
+
+`arca::assets()` devuelve todas las entradas ordenadas por nombre UTF-8.
+`arca::find(nombre)` hace búsqueda binaria. Un `Asset` forjado, por ejemplo
+`Asset(999)`, devuelve `none`/`false`; no hay acceso fuera de rango.
+
+Los datos embebidos son inmutables y viven durante todo el proceso. `view()`
+no se puede escribir. Para una API C que necesite un puntero:
+
+```pengu
+invoke "std/arca"
+invoke "std/ffi"
+
+unsafe
+  const asset = arca::find("textures/hero.png").value()
+  const data = ffi::bytes_ptr(asset.view().value())
+  const size = asset.size().value()
+  const image = LoadImageFromMemory(".png", data, size)
+```
+
+`ffi::bytes_ptr` devuelve `raw<uint8_t>`; el llamador debe usar `unsafe` y la
+API C no debe escribir ni liberar el puntero. Arca no expone `raw` ni `unsafe`
+en su API normal.
+
+## CLI
+
+```sh
+pengu arca list
+pengu arca list --json
+pengu arca check
+```
+
+- `list` muestra nombre, tamaño y SHA-256.
+- `list --json` devuelve `ok`, `dir`, `count`, `digest` y `assets`.
+- `check` valida configuración, rutas, symlinks, colisiones y exclusiones.
+
+No hay `pengu arca generate`: el compilador integra el catálogo y el archivo
+`.pengu` generado ya no existe.
+
+## Cómo se embebe
+
+1. Se escanea `dir` sin seguir symlinks.
+2. Se rechazan rutas fuera del proyecto, archivos especiales, nombres no
+   UTF-8, duplicados y colisiones que solo cambian mayúsculas/minúsculas.
+3. Los nombres lógicos se normalizan a NFC y se ordenan por bytes UTF-8.
+4. Cada archivo se copia a una instantánea en caché y se verifica su SHA-256.
+5. Se genera `arca_assets.cpp` con el catálogo y `arca_assets.s` con `.incbin`.
+6. El hash del catálogo entra en la clave de caché.
+
+Secciones del assembly:
+
+| Destino | Sección |
+|---|---|
+| ELF / Android | `.rodata` |
+| Mach-O | `__TEXT,__const` |
+| COFF | `.rdata` |
+| wasm / Emscripten | `.rodata` |
+
+Los archivos vacíos reciben un byte dummy para que `string_view(ptr, 0)` sea
+válido. Los NUL y cualquier byte binario se conservan por tamaño.
+
+## `emit-cpp`
+
+`pengu emit-cpp` copia `module.cpp`, `pengu_rt.hpp`, `arca_assets.cpp`,
+`arca_assets.s` y la carpeta `arca/`. Para compilar a mano:
+
+```sh
+g++ -std=c++20 module.cpp arca_assets.cpp arca_assets.s -o program
+```
+
+El `.s` usa rutas relativas a `arca/`, así que el bloque se puede mover junto.
+Usa `--platform emscripten` para generar la sección wasm o `--platform android`
+para ELF.
+
+## Límites actuales
+
+- Sin compresión; los recursos ocupan su tamaño en el binario.
+- Sin backend JavaScript: `--target js` produce `E0817`.
+- Solo el proyecto raíz; las dependencias no pueden declarar `[arca]`.
+- No hay APK/AAR/JNI/Gradle automático; `emit-cpp` es la vía para un proyecto
+  Android propio.
+- Los bindings existentes (`tinta`, `raylib`, etc.) no se cross-compilan por
+  declarar Arca.
+- `text()` no convierte binario a texto: devuelve `none` si el UTF-8 no es
+  válido. Usa `view()` o `bytes()`.
+- Los symlinks se rechazan, incluso si apuntan dentro del proyecto, para que el
+  catálogo sea determinista.

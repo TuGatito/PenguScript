@@ -1,0 +1,178 @@
+// Arca: materializa el catálogo de recursos en C++ y assembly.
+//
+// El assembly usa `.incbin` para que un recurso grande no se convierta en un
+// array de bytes gigante en el C++ generado. Los archivos se copian primero a
+// una instantánea dentro de la caché: así el `.incbin` siempre referencia una
+// ruta ASCII relativa y una compilación no puede leer un archivo que cambió
+// entre el escaneo y el ensamblado.
+
+import { copyFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { createHash } from "node:crypto";
+import type { ArcaCatalog, ArcaEntry } from "../project/arca.ts";
+import { CODES } from "../diagnostics/codes.ts";
+
+// Cambiar el formato del catálogo o de los símbolos invalida la caché.
+export const ARCA_FORMAT_VERSION = 1;
+
+export type ArcaFormat = "elf" | "macho" | "coff" | "wasm";
+
+export interface ArcaEmbedded {
+  readonly cpp_path: string;
+  readonly asm_path: string | undefined;
+  readonly assets_dir: string;
+  readonly files: readonly string[];
+}
+
+export type ArcaEmbed =
+  | { readonly ok: true; readonly embedded: ArcaEmbedded }
+  | { readonly ok: false; readonly code: string; readonly message: string };
+
+function snapshot_name(index: number): string {
+  return `${String(index).padStart(6, "0")}.bin`;
+}
+
+// Rutas que produce la integración, sin tocar disco. Permite comprobar la
+// caché antes de volver a copiar recursos grandes.
+export function arca_embed_paths(cache_dir: string, count: number): ArcaEmbedded {
+  const cpp_path = join(cache_dir, "arca_assets.cpp");
+  const asm_path = count === 0 ? undefined : join(cache_dir, "arca_assets.s");
+  const assets_dir = join(cache_dir, "arca");
+  const files = [
+    cpp_path,
+    ...(asm_path === undefined ? [] : [asm_path]),
+    ...Array.from({ length: count }, (_, index) => join(assets_dir, snapshot_name(index))),
+  ];
+  return { cpp_path, asm_path, assets_dir, files };
+}
+
+function sha256(path: string): string {
+  return createHash("sha256").update(readFileSync(path)).digest("hex");
+}
+
+function section(format: ArcaFormat): string {
+  switch (format) {
+    case "macho":
+      return ".section __TEXT,__const";
+    case "coff":
+      return ".section .rdata,\"dr\"";
+    case "wasm":
+      return ".section .rodata,\"\",@";
+    default:
+      return ".section .rodata";
+  }
+}
+
+function symbol(name: string, format: ArcaFormat): string {
+  return format === "macho" ? `_${name}` : name;
+}
+
+function cpp_table(entries: readonly ArcaEntry[]): string {
+  const lines = [
+    "// Generado por PenguScript. No editar.",
+    "#include \"pengu_rt.hpp\"",
+    "",
+  ];
+  for (let index = 0; index < entries.length; index += 1) {
+    lines.push(`extern "C" const unsigned char arca_asset_${index}[];`);
+  }
+  lines.push("");
+  lines.push("namespace pengu {");
+  if (entries.length === 0) {
+    lines.push("extern const arca_detail::ArcaEntry ARCA_ENTRIES[] = { {\"\", 0, nullptr} };");
+  } else {
+    lines.push("extern const arca_detail::ArcaEntry ARCA_ENTRIES[] = {");
+    for (let index = 0; index < entries.length; index += 1) {
+      const entry = entries[index]!;
+      lines.push(`  {${JSON.stringify(entry.name)}, ${entry.size}, arca_asset_${index}},`);
+    }
+    lines.push("};");
+  }
+  lines.push(`extern const std::size_t ARCA_COUNT = ${entries.length};`);
+  lines.push("}");
+  lines.push("");
+  return lines.join("\n");
+}
+
+function asm_file(entries: readonly ArcaEntry[], format: ArcaFormat): string {
+  const lines: string[] = [];
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index]!;
+    const start = symbol(`arca_asset_${index}`, format);
+    const end = symbol(`arca_asset_${index}_end`, format);
+    const path = `arca/${snapshot_name(index).replace(/\\/g, "/")}`;
+    lines.push(section(format));
+    lines.push(`.globl ${start}`);
+    lines.push(`${start}:`);
+    if (entry.size === 0) {
+      // Un string_view(ptr, 0) necesita un puntero no nulo.
+      lines.push(".byte 0");
+    } else {
+      lines.push(`.incbin "${path}"`);
+    }
+    lines.push(`.globl ${end}`);
+    lines.push(`${end}:`);
+    if (format === "elf" || format === "wasm") {
+      lines.push(`.size ${start}, ${end} - ${start}`);
+      lines.push(`.size ${end}, 0`);
+    }
+    lines.push("");
+  }
+  return lines.join("\n");
+}
+
+export function embed_arca(
+  cache_dir: string,
+  catalog: ArcaCatalog,
+  format: ArcaFormat,
+): ArcaEmbed {
+  const assets_dir = join(cache_dir, "arca");
+  mkdirSync(assets_dir, { recursive: true });
+
+  for (let index = 0; index < catalog.entries.length; index += 1) {
+    const entry = catalog.entries[index]!;
+    const target = join(assets_dir, snapshot_name(index));
+    try {
+      copyFileSync(entry.path, target);
+      const size = statSync(target).size;
+      if (size !== entry.size) {
+        return {
+          ok: false,
+          code: CODES.arca_embed_failed,
+          message: `el recurso «${entry.name}» cambió de tamaño durante la compilación`,
+        };
+      }
+      if (sha256(target) !== entry.sha256) {
+        return {
+          ok: false,
+          code: CODES.arca_embed_failed,
+          message: `el recurso «${entry.name}» cambió durante la compilación`,
+        };
+      }
+    } catch (error) {
+      return {
+        ok: false,
+        code: CODES.arca_embed_failed,
+        message: `no se pudo preparar el recurso «${entry.name}»: ${String(error)}`,
+      };
+    }
+  }
+
+  const cpp_path = join(cache_dir, "arca_assets.cpp");
+  writeFileSync(cpp_path, cpp_table(catalog.entries), "utf8");
+
+  const asm_path = catalog.entries.length === 0 ? undefined : join(cache_dir, "arca_assets.s");
+  if (asm_path !== undefined) {
+    writeFileSync(asm_path, asm_file(catalog.entries, format), "utf8");
+  }
+
+  const files = [
+    cpp_path,
+    ...(asm_path === undefined ? [] : [asm_path]),
+    ...catalog.entries.map((_, index) => join(assets_dir, snapshot_name(index))),
+  ];
+  return {
+    ok: true,
+    embedded: { cpp_path, asm_path, assets_dir, files },
+  };
+}

@@ -5,6 +5,23 @@
 Firmas exactas de cada módulo de `std/`, tomadas del parser del compilador.
 Los módulos previstos para 0.2.0 no aparecen aquí porque todavía no existen.
 
+## `std/arca`
+
+Recursos embebidos en el binario.  El compilador genera el catálogo y los bytes a partir de `[arca]` en `pengu.toml`. Un `Asset` es un índice validado: los métodos nunca acceden fuera del catálogo, aunque el valor se construya a mano.
+
+Realm: `arca`.
+
+Métodos (enchantings):
+
+- `enchanting Asset` — `name() -> string?`, `size() -> size_t?`, `text() -> string?`, `view() -> string_view?`, `bytes() -> vector<uint8_t>?`, `valid() -> bool`
+
+Funciones:
+
+- `assets() -> vector<Asset>`
+- `find(nombre: string) -> Asset?`
+
+Intrínsecos (`declare`): `count`, `_name_at`, `_size_at`, `_text_at`, `_view_at`, `_bytes_at`, `_valid_at`.
+
 ## `std/array`
 
 Realm: `array`.
@@ -259,8 +276,9 @@ Funciones:
 - `cstring(texto: string, capacidad: size_t = …) -> CString`
 - `read(texto: raw<char>) -> string`
 - `write(texto: raw<char>, valor: string) -> void`
+- `bytes_ptr(vista: string_view) -> raw<uint8_t>`
 
-Intrínsecos (`declare`): `ptr_raw`, `text_raw`, `from_text_raw`, `read_raw`, `write_raw`.
+Intrínsecos (`declare`): `ptr_raw`, `text_raw`, `from_text_raw`, `read_raw`, `write_raw`, `bytes_ptr_raw`.
 
 ## `std/file`
 

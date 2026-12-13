@@ -1,7 +1,7 @@
 // Comando `pengu build`: compila un archivo a un binario nativo (backend
 // C++) o a un conjunto de módulos ESM (backend JavaScript).
 
-import { copyFileSync, existsSync, mkdirSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { compile_file } from "../driver/compile.ts";
 import { render_diagnostics } from "../diagnostics/render.ts";
@@ -254,6 +254,13 @@ function emit_cpp_notice(
     mkdirSync(target_dir, { recursive: true });
     copyFileSync(result.cpp_path, cpp_out);
     copyFileSync(join(result.cache_dir, "pengu_rt.hpp"), header_out);
+    if (result.arca_assets !== undefined) {
+      copyFileSync(result.arca_assets.cpp_path, join(target_dir, "arca_assets.cpp"));
+      if (result.arca_assets.asm_path !== undefined) {
+        copyFileSync(result.arca_assets.asm_path, join(target_dir, "arca_assets.s"));
+      }
+      cpSync(result.arca_assets.assets_dir, join(target_dir, "arca"), { recursive: true });
+    }
   } catch (error) {
     return `aviso: no se pudo conservar el C++ generado (${String(error)})`;
   }

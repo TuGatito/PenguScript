@@ -106,7 +106,9 @@ const COMMAND_HELP: Readonly<Record<CommandName, string>> = {
     "  Analiza el programa y escribe `module.cpp` + `pengu_rt.hpp`.",
     "  No valida [native], no invoca al compilador y no enlaza: úsalo para",
     "  compilar el C++ con CMake/NDK o Emscripten.",
+    "  Con [arca], también escribe arca_assets.cpp/.s y la carpeta arca/.",
     "  --out, -o <dir>  Directorio de salida (por defecto build/generated).",
+    "  --platform <host|android|emscripten>  Formato del assembly de Arca.",
   ].join("\n"),
   run: [
     `Uso: ${TOOL_NAME} run <archivo.pengu> [-- args...]`,

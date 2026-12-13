@@ -8,6 +8,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { make_sink } from "../diagnostics/sink.ts";
+import { CODES } from "../diagnostics/codes.ts";
+import { make_diagnostic } from "../diagnostics/diagnostic.ts";
 import { generate_js_program } from "../codegen/js_module.ts";
 import { DEFAULT_INT64_MODE } from "../codegen/js_types.ts";
 import { analyze_graph } from "./analyze.ts";
@@ -26,6 +28,25 @@ export function compile_js_file(path: string, options: CompileOptions = {}): Com
     return { ok: false, target: "js", diagnostics: sink.diagnostics, output: "", source_path };
   }
   validate_target(analysis.units, "js", sink, analysis.graph.layout);
+  const uses_arca =
+    analysis.graph.layout?.root.manifest.arca !== undefined ||
+    analysis.units.some((unit) => unit.module.realm === "arca");
+  if (uses_arca) {
+    return {
+      ok: false,
+      target: "js",
+      diagnostics: [
+        make_diagnostic({
+          code: CODES.arca_unsupported_target,
+          message: "Arca aún no tiene backend JavaScript",
+          span: { file: source_path, start: { line: 1, column: 1, offset: 0 }, end: { line: 1, column: 1, offset: 0 } },
+          notes: ["compila con --target cpp; el backend js se añadirá en una fase posterior"],
+        }),
+      ],
+      output: "",
+      source_path,
+    };
+  }
   if (sink.has_errors()) {
     return { ok: false, target: "js", diagnostics: sink.diagnostics, output: "", source_path };
   }

@@ -10,7 +10,7 @@
 
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { Diagnostic } from "../diagnostics/diagnostic.ts";
 import { make_diagnostic } from "../diagnostics/diagnostic.ts";
 import { CODES } from "../diagnostics/codes.ts";
@@ -44,6 +44,10 @@ import {
 } from "./platform.ts";
 import { resolve_android, android_c_compiler } from "./android.ts";
 import { resolve_emscripten, emscripten_c_compiler } from "./emscripten.ts";
+import { scan_arca } from "../project/arca.ts";
+import type { ArcaCatalog } from "../project/arca.ts";
+import { ARCA_FORMAT_VERSION, arca_embed_paths, embed_arca } from "./arca_embed.ts";
+import type { ArcaEmbedded, ArcaFormat } from "./arca_embed.ts";
 
 const NATIVE_ARCH_BY_ABI: Readonly<Record<AndroidAbi, NativeArch>> = {
   "arm64-v8a": "aarch64",
@@ -99,6 +103,8 @@ export interface CompileResult {
   readonly js_path?: string;
   readonly artifacts?: readonly string[];
   readonly toolchain_version?: string;
+  // Arca: C++ y assembly del catálogo, más la instantánea de recursos.
+  readonly arca_assets?: ArcaEmbedded;
 }
 
 export function compile_file(path: string, options: CompileOptions = {}): CompileResult {
@@ -156,6 +162,8 @@ export function compile_file(path: string, options: CompileOptions = {}): Compil
 export interface EmitCppOptions {
   /** Directorio donde se escriben `module.cpp` y `pengu_rt.hpp`. */
   readonly out: string;
+  /** Formato del assembly de Arca cuando se compila a mano. */
+  readonly platform?: BuildPlatform;
 }
 
 // Emite el C++ generado sin construir el plan nativo ni invocar al compilador.
@@ -197,13 +205,51 @@ export function emit_cpp_file(path: string, options: EmitCppOptions): CompileRes
     return { ok: false, target: "cpp", diagnostics: sink.diagnostics, output: "", source_path };
   }
 
+  const arca_info = analysis.graph.layout?.root.manifest.arca;
+  const uses_arca = units.some((unit) => unit.module.realm === "arca");
+  let arca_catalog: ArcaCatalog | undefined;
+  if (arca_info !== undefined) {
+    const scanned = scan_arca(analysis.graph.layout!.root.root, arca_info);
+    if (!scanned.ok) {
+      for (const diagnostic of scanned.diagnostics) sink.add(diagnostic);
+      return { ok: false, target: "cpp", diagnostics: sink.diagnostics, output: "", source_path };
+    }
+    arca_catalog = scanned.catalog;
+  } else if (uses_arca) {
+    sink.add(
+      make_diagnostic({
+        code: CODES.arca_invalid,
+        message: "std/arca requiere una tabla [arca] en pengu.toml",
+        span: span_from(source, 0, 0),
+        notes: ['añade [arca] con dir = "resources" y vuelve a compilar'],
+      }),
+    );
+    return { ok: false, target: "cpp", diagnostics: sink.diagnostics, output: "", source_path };
+  }
+
   const out_dir = resolve(options.out);
   const cpp_path = join(out_dir, "module.cpp");
   const header_path = join(out_dir, "pengu_rt.hpp");
+  let arca_assets: ArcaEmbedded | undefined;
   try {
     mkdirSync(out_dir, { recursive: true });
     writeFileSync(cpp_path, generated.code);
     writeFileSync(header_path, RUNTIME_HEADER);
+    if (arca_catalog !== undefined) {
+      const embedded = embed_arca(out_dir, arca_catalog, arca_format_for(options.platform ?? "host"));
+      if (!embedded.ok) {
+        return {
+          ok: false,
+          target: "cpp",
+          output: "",
+          diagnostics: [
+            make_diagnostic({ code: embedded.code, message: embedded.message, span: span_from(source, 0, 0) }),
+          ],
+          source_path,
+        };
+      }
+      arca_assets = embedded.embedded;
+    }
   } catch (error) {
     return {
       ok: false,
@@ -229,6 +275,7 @@ export function emit_cpp_file(path: string, options: EmitCppOptions): CompileRes
     source_path,
     cpp_path,
     cache_dir: out_dir,
+    ...(arca_assets === undefined ? {} : { arca_assets }),
   };
 }
 
@@ -439,12 +486,40 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
     ...(options.link ?? []),
   ]);
 
+  // Arca: el catálogo se lee antes de calcular la caché. El hash de los
+  // recursos forma parte de la clave, igual que el C++ generado.
+  const arca_info = analysis.graph.layout?.root.manifest.arca;
+  const uses_arca = units.some((unit) => unit.module.realm === "arca");
+  let arca_catalog: ArcaCatalog | undefined;
+  if (arca_info !== undefined) {
+    const scanned = scan_arca(analysis.graph.layout!.root.root, arca_info);
+    if (!scanned.ok) {
+      for (const diagnostic of scanned.diagnostics) sink.add(diagnostic);
+      return { ok: false, target: "cpp", diagnostics: sink.diagnostics, output: "", source_path };
+    }
+    arca_catalog = scanned.catalog;
+  } else if (uses_arca) {
+    sink.add(
+      make_diagnostic({
+        code: CODES.arca_invalid,
+        message: "std/arca requiere una tabla [arca] en pengu.toml",
+        span: span_from(source, 0, 0),
+        notes: ['añade [arca] con dir = "resources" y vuelve a compilar'],
+      }),
+    );
+    return { ok: false, target: "cpp", diagnostics: sink.diagnostics, output: "", source_path };
+  }
+  const arca_format = arca_catalog === undefined ? undefined : arca_format_for(build_platform);
+
   // La clave de caché depende del C++ generado, del runtime y de las
   // opciones de enlace: si cambia cualquier módulo importado, cambia.
   // En host se mantiene exactamente la clave histórica.
   const cache_parts = [generated.code, RUNTIME_HEADER, compiler, native.plan.fingerprint, ...link];
   const emscripten_name = build_platform === "emscripten" ? emscripten_artifact_name(options.out) : undefined;
   const emscripten_html = emscripten_name !== undefined && /\.html$/i.test(emscripten_name);
+  if (arca_catalog !== undefined && arca_format !== undefined) {
+    cache_parts.push("arca", String(ARCA_FORMAT_VERSION), arca_format, arca_catalog.digest);
+  }
   if (build_platform !== "host") {
     cache_parts.push(build_platform, toolchain_version, options.threads === true ? "pthread" : "single");
     if (build_platform === "android") cache_parts.push(abi_choice.value, String(api_choice.value));
@@ -467,8 +542,10 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
     build_platform === "emscripten"
       ? [binary_path, ...(js_path === undefined ? [] : [js_path]), wasm_path!]
       : [binary_path];
+  let arca_assets = arca_catalog === undefined ? undefined : arca_embed_paths(cache_dir, arca_catalog.entries.length);
+  const arca_ready = arca_assets === undefined || arca_assets.files.every((path) => existsSync(path));
 
-  if (artifacts.every((path) => existsSync(path)) && existsSync(cpp_path)) {
+  if (artifacts.every((path) => existsSync(path)) && existsSync(cpp_path) && arca_ready) {
     return {
       ok: true,
       target: "cpp",
@@ -485,14 +562,39 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
       ...(wasm_path === undefined ? {} : { wasm_path }),
       ...(js_path === undefined ? {} : { js_path }),
       ...(toolchain_version === "" ? {} : { toolchain_version }),
+      ...(arca_assets === undefined ? {} : { arca_assets }),
     };
   }
 
   writeFileSync(join(cache_dir, "pengu_rt.hpp"), RUNTIME_HEADER);
   writeFileSync(cpp_path, generated.code);
+  if (arca_catalog !== undefined && arca_format !== undefined) {
+    const embedded = embed_arca(cache_dir, arca_catalog, arca_format);
+    if (!embedded.ok) {
+      return {
+        ok: false,
+        target: "cpp",
+        output: "",
+        diagnostics: [
+          make_diagnostic({
+            code: embedded.code,
+            message: embedded.message,
+            span: span_from(source, 0, 0),
+          }),
+        ],
+        source_path,
+        cache_dir,
+        platform: build_platform,
+        artifacts,
+      };
+    }
+    arca_assets = embedded.embedded;
+  }
 
   const optimization = options.release === true ? "-O2" : "-O1";
   const common_args = [
+    ...(arca_assets === undefined ? [] : [arca_assets.cpp_path]),
+    ...(arca_assets?.asm_path === undefined ? [] : [arca_assets.asm_path]),
     cpp_path,
     "-std=c++20",
     optimization,
@@ -502,9 +604,13 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
     "-Wno-unused-variable",
     "-Wno-unused-but-set-variable",
   ];
+  // `.incbin` se resuelve desde el directorio de trabajo. Solo cambiamos de
+  // cwd cuando hay Arca; en ese caso, los argumentos de enlace relativos se
+  // absolutizan para no romper `--link ./foo.a` ni `-Llib`.
+  const spawn_link = arca_assets === undefined ? link : absolute_link_args(link);
   const compile_args =
     build_platform === "android"
-      ? [...common_args, "-fPIE", "-pie", "-static-libstdc++", "-o", binary_path, ...link]
+      ? [...common_args, "-fPIE", "-pie", "-static-libstdc++", "-o", binary_path, ...spawn_link]
       : build_platform === "emscripten"
         ? [
             ...common_args,
@@ -515,10 +621,14 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
             ...(options.threads === true ? ["-pthread"] : []),
             "-o",
             binary_path,
-            ...link,
+            ...spawn_link,
           ]
-        : [...common_args, "-o", binary_path, ...link];
-  const compile = spawnSync(compiler, compile_args, { encoding: "utf8", shell });
+        : [...common_args, "-o", binary_path, ...spawn_link];
+  const compile = spawnSync(compiler, compile_args, {
+    encoding: "utf8",
+    shell,
+    ...(arca_assets === undefined ? {} : { cwd: cache_dir }),
+  });
 
   if (compile.status !== 0) {
     const stderr = (compile.stderr ?? "").trim();
@@ -561,7 +671,28 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
     ...(wasm_path === undefined ? {} : { wasm_path }),
     ...(js_path === undefined ? {} : { js_path }),
     ...(toolchain_version === "" ? {} : { toolchain_version }),
+    ...(arca_assets === undefined ? {} : { arca_assets }),
   };
+}
+
+function arca_format_for(platform: BuildPlatform): ArcaFormat {
+  if (platform === "android") return "elf";
+  if (platform === "emscripten") return "wasm";
+  if (process.platform === "darwin") return "macho";
+  if (process.platform === "win32") return "coff";
+  return "elf";
+}
+
+function absolute_link_args(args: readonly string[]): readonly string[] {
+  return args.map((arg) => {
+    if (arg.startsWith("-L")) {
+      const path = arg.slice(2);
+      return path.length === 0 || isAbsolute(path) ? arg : `-L${resolve(path)}`;
+    }
+    if (arg.startsWith("-") || isAbsolute(arg)) return arg;
+    const absolute = resolve(arg);
+    return existsSync(absolute) ? absolute : arg;
+  });
 }
 
 // Emscripten incrusta el nombre del `.wasm` en el `.js`. El artefacto de la

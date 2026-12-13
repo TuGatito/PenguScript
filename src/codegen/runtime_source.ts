@@ -1988,6 +1988,66 @@ inline std::optional<std::string> bytes_string(const std::vector<std::uint8_t>& 
   return text;
 }
 
+// --- Arca: recursos embebidos ----------------------------------------------
+
+namespace arca_detail {
+struct ArcaEntry {
+  const char* name;
+  std::size_t size;
+  const unsigned char* data;
+};
+}  // namespace arca_detail
+
+extern const arca_detail::ArcaEntry ARCA_ENTRIES[];
+extern const std::size_t ARCA_COUNT;
+
+inline const arca_detail::ArcaEntry* arca_entry_at(std::size_t index) {
+  if (index >= ARCA_COUNT) return nullptr;
+  return &ARCA_ENTRIES[index];
+}
+
+inline std::size_t arca_count() { return ARCA_COUNT; }
+
+inline std::optional<std::string> arca_name_at(std::size_t index) {
+  const arca_detail::ArcaEntry* entry = arca_entry_at(index);
+  if (entry == nullptr) return std::nullopt;
+  return std::string(entry->name);
+}
+
+inline std::optional<std::size_t> arca_size_at(std::size_t index) {
+  const arca_detail::ArcaEntry* entry = arca_entry_at(index);
+  if (entry == nullptr) return std::nullopt;
+  return entry->size;
+}
+
+inline std::optional<std::string> arca_text_at(std::size_t index) {
+  const arca_detail::ArcaEntry* entry = arca_entry_at(index);
+  if (entry == nullptr) return std::nullopt;
+  const std::string text(reinterpret_cast<const char*>(entry->data), entry->size);
+  if (!valid_utf8(text)) return std::nullopt;
+  return text;
+}
+
+inline std::optional<std::string_view> arca_view_at(std::size_t index) {
+  const arca_detail::ArcaEntry* entry = arca_entry_at(index);
+  if (entry == nullptr) return std::nullopt;
+  return std::string_view(reinterpret_cast<const char*>(entry->data), entry->size);
+}
+
+inline std::optional<std::vector<std::uint8_t>> arca_bytes_at(std::size_t index) {
+  const arca_detail::ArcaEntry* entry = arca_entry_at(index);
+  if (entry == nullptr) return std::nullopt;
+  return std::vector<std::uint8_t>(entry->data, entry->data + entry->size);
+}
+
+inline bool arca_valid_at(std::size_t index) { return arca_entry_at(index) != nullptr; }
+
+// El puntero es de solo lectura y vive todo el proceso. La API C no debe
+// escribirlo ni liberarlo.
+inline std::uint8_t* ffi_bytes_ptr(std::string_view view) {
+  return reinterpret_cast<std::uint8_t*>(const_cast<char*>(view.data()));
+}
+
 // --- Buffers de C (F5 de los bindings) -------------------------------------
 
 // Puntero char* escribible: la cadena vive en un vector de char terminado
