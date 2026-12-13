@@ -47,6 +47,7 @@ import { resolve_android, android_c_compiler } from "./android.ts";
 import { resolve_emscripten, emscripten_c_compiler } from "./emscripten.ts";
 import { scan_arca } from "../project/arca.ts";
 import type { ArcaCatalog } from "../project/arca.ts";
+import { ARCA_CODEC_VERSION } from "../project/arca_compress.ts";
 import { ARCA_FORMAT_VERSION, arca_embed_paths, embed_arca } from "./arca_embed.ts";
 import type { ArcaEmbedded, ArcaFormat } from "./arca_embed.ts";
 import { prepare_pch } from "./pch.ts";
@@ -248,7 +249,7 @@ export function emit_cpp_file(path: string, options: EmitCppOptions): CompileRes
     writeFileSync(cpp_path, generated.code);
     writeFileSync(header_path, RUNTIME_HEADER);
     if (arca_catalog !== undefined) {
-      const embedded = embed_arca(out_dir, arca_catalog, arca_format_for(options.platform ?? "host"));
+      const embedded = embed_arca(out_dir, arca_catalog, arca_format_for(options.platform ?? "host"), arca_info!.compress);
       if (!embedded.ok) {
         return {
           ok: false,
@@ -615,7 +616,14 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
   const emscripten_name = build_platform === "emscripten" ? emscripten_artifact_name(options.out) : undefined;
   const emscripten_html = emscripten_name !== undefined && /\.html$/i.test(emscripten_name);
   if (arca_catalog !== undefined && arca_format !== undefined) {
-    cache_parts.push("arca", String(ARCA_FORMAT_VERSION), arca_format, arca_catalog.digest);
+    cache_parts.push(
+      "arca",
+      String(ARCA_FORMAT_VERSION),
+      arca_format,
+      arca_info!.compress,
+      String(ARCA_CODEC_VERSION),
+      arca_catalog.digest,
+    );
   }
   if (build_platform !== "host") {
     cache_parts.push(build_platform, toolchain_version, options.threads === true ? "pthread" : "single");
@@ -673,7 +681,7 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
   }
   writeFileSync(cpp_path, generated.code);
   if (arca_catalog !== undefined && arca_format !== undefined) {
-    const embedded = embed_arca(cache_dir, arca_catalog, arca_format);
+    const embedded = embed_arca(cache_dir, arca_catalog, arca_format, arca_info!.compress);
     if (!embedded.ok) {
       return {
         ok: false,
@@ -698,6 +706,7 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
   const common_args = [
     ...(pch?.ok === true ? pch.args : []),
     ...(arca_assets === undefined ? [] : [arca_assets.cpp_path]),
+    ...(arca_assets?.codec_path === undefined ? [] : [arca_assets.codec_path]),
     ...(arca_assets?.asm_path === undefined ? [] : [arca_assets.asm_path]),
     cpp_path,
     "-std=c++20",

@@ -259,6 +259,7 @@ function emit_cpp_notice(
     copyFileSync(join(result.cache_dir, "pengu_rt.hpp"), header_out);
     if (result.arca_assets !== undefined) {
       copyFileSync(result.arca_assets.cpp_path, join(target_dir, "arca_assets.cpp"));
+      copyFileSync(result.arca_assets.codec_path, join(target_dir, "arca_codec.cpp"));
       if (result.arca_assets.asm_path !== undefined) {
         copyFileSync(result.arca_assets.asm_path, join(target_dir, "arca_assets.s"));
       }

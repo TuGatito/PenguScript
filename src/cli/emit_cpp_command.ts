@@ -34,6 +34,6 @@ export function run_emit_cpp(args: ParsedArgs): CommandResult {
   }
   return {
     exit_code: 0,
-    output: `✓ C++ generado en ${result.cpp_path ?? out}\n  runtime: ${result.cache_dir === undefined ? out : resolve(result.cache_dir, "pengu_rt.hpp")}${result.arca_assets === undefined ? "" : `\n  arca: ${result.arca_assets.cpp_path}`}`,
+    output: `✓ C++ generado en ${result.cpp_path ?? out}\n  runtime: ${result.cache_dir === undefined ? out : resolve(result.cache_dir, "pengu_rt.hpp")}${result.arca_assets === undefined ? "" : `\n  arca: ${result.arca_assets.cpp_path}\n  codec: ${result.arca_assets.codec_path}`}`,
   };
 }

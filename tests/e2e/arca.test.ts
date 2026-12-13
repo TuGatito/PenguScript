@@ -157,6 +157,42 @@ main = -> void
     expect(run(third.binary_path!)).toBe("two\n");
   });
 
+  test("auto comprime LZ4 y deja intactos los binarios sin ganancia", () => {
+    const text = "lorem ipsum dolor sit amet ".repeat(120);
+    const random = new Uint8Array(64);
+    for (let index = 0; index < random.length; index += 1) random[index] = (index * 73 + 19) % 256;
+    const root = project("lz4", manifest('[arca]\ndir = "resources"\ncompress = "auto"\n'), {
+      "src/main.pengu": `invoke "std/io"
+invoke "std/arca"
+
+main = -> void
+  const big = arca::find("big.txt").value()
+  io::println("text=#{big.text().value_or("?").starts_with("lorem ipsum")}")
+  io::println("size=#{big.size().value()} view=#{#big.view().value()} view2=#{#big.view().value()}")
+  const bin = arca::find("random.bin").value()
+  io::println("bin=#{#bin.bytes().value()}")
+  0
+`,
+      "resources/big.txt": text,
+      "resources/random.bin": random,
+    });
+    const source = join(root, "src/main.pengu");
+    const result = compile_file(source);
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error(compile_error(result));
+    expect(result.arca_assets?.compressed).toBe(1);
+    expect(result.arca_assets?.original_size).toBeGreaterThan(result.arca_assets?.stored_size ?? 0);
+    const output = run(result.binary_path!);
+    expect(output).toBe(`text=true\nsize=${text.length} view=${text.length} view2=${text.length}\nbin=64\n`);
+    expect(readFileSync(join(result.cache_dir!, "arca", "000000.bin")).length).toBeLessThan(text.length);
+    expect(readFileSync(join(result.cache_dir!, "arca", "000001.bin")).length).toBe(64);
+
+    const cached = compile_file(source);
+    expect(cached.ok).toBe(true);
+    if (!cached.ok) throw new Error(compile_error(cached));
+    expect(cached.reused).toBe(true);
+  });
+
   test("--emit-cpp copia el catálogo y el C++ compila a mano", () => {
     const compiler = find_cxx();
     if (compiler === undefined) return;
@@ -180,7 +216,7 @@ main = -> void
     const binary = join(generated, "manual");
     const manual = spawnSync(
       compiler,
-      ["-std=c++20", "main.cpp", "arca_assets.cpp", "arca_assets.s", "-o", binary],
+      ["-std=c++20", "main.cpp", "arca_assets.cpp", "arca_codec.cpp", "arca_assets.s", "-o", binary],
       { cwd: generated, encoding: "utf8" },
     );
     expect(manual.status).toBe(0);

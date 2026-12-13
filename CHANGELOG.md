@@ -4,6 +4,26 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 13.B.2 — compresión LZ4 en el binario
+
+- **Formato:** el catálogo embebido guarda tamaño original, tamaño almacenado
+  y códec por recurso. `ARCA_FORMAT_VERSION` sube a 2 e invalida las cachés
+  anteriores.
+- **Embedding:** `compress = "auto"` comprime con LZ4 antes del `.incbin`; los
+  recursos que no ahorran al menos 16 bytes se guardan intactos. Los snapshots
+  siguen viviendo en `arca/` y el assembly no cambia de sección.
+- **Runtime:** `view()` conserva el zero-copy en recursos sin comprimir y usa
+  una caché lazy, protegida por mutex, para los comprimidos. `text()` y
+  `bytes()` descomprimen en local sin retener memoria. Un bloque corrupto
+  devuelve `none`, nunca UB.
+- **Codec:** se genera `arca_codec.cpp` junto al catálogo. En esta fase es el
+  stub de DEFLATE; la implementación completa llega con `compress = "max"`.
+  `emit-cpp` copia también el códec.
+- **Caché:** la clave incluye el modo de compresión y la versión del códec.
+- **Cobertura:** e2e de LZ4 con texto repetitivo, binario incompresible, NUL,
+  Unicode, `view()` repetido, `bytes()`, reutilización de caché y compilación
+  manual con `arca_codec.cpp`.
+
 ## Fase 13.B.1 — configuración de compresión y códec LZ4 de Arca
 
 - **Configuración:** `[arca]` acepta `compress = "none" | "auto" | "max"`.

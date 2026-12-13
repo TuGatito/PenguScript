@@ -1994,16 +1994,107 @@ namespace arca_detail {
 struct ArcaEntry {
   const char* name;
   std::size_t size;
+  std::size_t stored_size;
+  std::uint8_t compression;
   const unsigned char* data;
 };
+
+inline std::mutex& cache_mutex() {
+  static std::mutex value;
+  return value;
+}
+
+inline std::unordered_map<std::size_t, std::shared_ptr<const std::vector<std::uint8_t>>>& cache() {
+  static std::unordered_map<std::size_t, std::shared_ptr<const std::vector<std::uint8_t>>> value;
+  return value;
+}
 }  // namespace arca_detail
 
 extern const arca_detail::ArcaEntry ARCA_ENTRIES[];
 extern const std::size_t ARCA_COUNT;
 
+std::optional<std::vector<std::uint8_t>> arca_deflate_decode(
+    const unsigned char* data, std::size_t stored_size, std::size_t size);
+
 inline const arca_detail::ArcaEntry* arca_entry_at(std::size_t index) {
   if (index >= ARCA_COUNT) return nullptr;
   return &ARCA_ENTRIES[index];
+}
+
+inline std::optional<std::vector<std::uint8_t>> arca_lz4_decode(
+    const unsigned char* data, std::size_t stored_size, std::size_t size) {
+  std::vector<std::uint8_t> output(size);
+  std::size_t input = 0;
+  std::size_t written = 0;
+  while (input < stored_size) {
+    const std::uint8_t token = data[input++];
+    std::size_t literals = token >> 4;
+    if (literals == 15) {
+      std::uint8_t extra = 0;
+      do {
+        if (input >= stored_size) return std::nullopt;
+        extra = data[input++];
+        literals += extra;
+      } while (extra == 255);
+    }
+    if (input + literals > stored_size || written + literals > size) return std::nullopt;
+    if (literals > 0) {
+      std::memcpy(output.data() + written, data + input, literals);
+      input += literals;
+      written += literals;
+    }
+    if (input == stored_size) break;
+    if (input + 2 > stored_size) return std::nullopt;
+    const std::size_t distance = static_cast<std::size_t>(data[input]) |
+                                 (static_cast<std::size_t>(data[input + 1]) << 8);
+    input += 2;
+    if (distance == 0 || distance > written) return std::nullopt;
+    std::size_t match = token & 0x0f;
+    if (match == 15) {
+      std::uint8_t extra = 0;
+      do {
+        if (input >= stored_size) return std::nullopt;
+        extra = data[input++];
+        match += extra;
+      } while (extra == 255);
+    }
+    match += 4;
+    if (written + match > size) return std::nullopt;
+    for (std::size_t index = 0; index < match; ++index) {
+      output[written + index] = output[written - distance + index];
+    }
+    written += match;
+  }
+  if (written != size) return std::nullopt;
+  return output;
+}
+
+inline std::optional<std::vector<std::uint8_t>> arca_decode(const arca_detail::ArcaEntry* entry) {
+  if (entry == nullptr) return std::nullopt;
+  if (entry->compression == 0) {
+    return std::vector<std::uint8_t>(entry->data, entry->data + entry->size);
+  }
+  if (entry->compression == 1) {
+    return arca_lz4_decode(entry->data, entry->stored_size, entry->size);
+  }
+  if (entry->compression == 2) {
+    return arca_deflate_decode(entry->data, entry->stored_size, entry->size);
+  }
+  return std::nullopt;
+}
+
+inline std::shared_ptr<const std::vector<std::uint8_t>> arca_cached(std::size_t index) {
+  const arca_detail::ArcaEntry* entry = arca_entry_at(index);
+  if (entry == nullptr) return {};
+  std::lock_guard<std::mutex> lock(arca_detail::cache_mutex());
+  auto& cache = arca_detail::cache();
+  const auto found = cache.find(index);
+  if (found != cache.end()) return found->second;
+  auto decoded = arca_decode(entry);
+  if (!decoded.has_value()) return {};
+  auto value = std::make_shared<const std::vector<std::uint8_t>>(std::move(*decoded));
+  cache.emplace(index, value);
+  return value;
 }
 
 inline std::size_t arca_count() { return ARCA_COUNT; }
@@ -2023,7 +2114,9 @@ inline std::optional<std::size_t> arca_size_at(std::size_t index) {
 inline std::optional<std::string> arca_text_at(std::size_t index) {
   const arca_detail::ArcaEntry* entry = arca_entry_at(index);
   if (entry == nullptr) return std::nullopt;
-  const std::string text(reinterpret_cast<const char*>(entry->data), entry->size);
+  auto decoded = arca_decode(entry);
+  if (!decoded.has_value()) return std::nullopt;
+  const std::string text(reinterpret_cast<const char*>(decoded->data()), decoded->size());
   if (!valid_utf8(text)) return std::nullopt;
   return text;
 }
@@ -2031,13 +2124,16 @@ inline std::optional<std::string> arca_text_at(std::size_t index) {
 inline std::optional<std::string_view> arca_view_at(std::size_t index) {
   const arca_detail::ArcaEntry* entry = arca_entry_at(index);
   if (entry == nullptr) return std::nullopt;
-  return std::string_view(reinterpret_cast<const char*>(entry->data), entry->size);
+  if (entry->compression == 0) {
+    return std::string_view(reinterpret_cast<const char*>(entry->data), entry->size);
+  }
+  auto cached = arca_cached(index);
+  if (!cached) return std::nullopt;
+  return std::string_view(reinterpret_cast<const char*>(cached->data()), cached->size());
 }
 
 inline std::optional<std::vector<std::uint8_t>> arca_bytes_at(std::size_t index) {
-  const arca_detail::ArcaEntry* entry = arca_entry_at(index);
-  if (entry == nullptr) return std::nullopt;
-  return std::vector<std::uint8_t>(entry->data, entry->data + entry->size);
+  return arca_decode(arca_entry_at(index));
 }
 
 inline bool arca_valid_at(std::size_t index) { return arca_entry_at(index) != nullptr; }
