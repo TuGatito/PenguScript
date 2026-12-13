@@ -27,6 +27,7 @@ function options_out(args: ParsedArgs): boolean {
 interface EmscriptenOut {
   readonly js: string;
   readonly wasm: string;
+  readonly html?: string;
 }
 
 function package_is_esm(path: string): boolean {
@@ -52,10 +53,17 @@ function package_is_esm(path: string): boolean {
 
 function emscripten_out(path: string): EmscriptenOut | { readonly error: string } {
   const lower = path.toLowerCase();
-  if (lower.endsWith(".wasm") || lower.endsWith(".html") || lower.endsWith(".mjs")) {
+  if (lower.endsWith(".wasm") || lower.endsWith(".mjs")) {
     return {
       error:
-        "en esta fase --out debe ser .cjs o .js; .mjs, .wasm standalone y .html no están soportados",
+        "en esta fase --out debe ser .cjs, .js o .html; .mjs y .wasm standalone no están soportados",
+    };
+  }
+  if (lower.endsWith(".html")) {
+    return {
+      html: path,
+      js: path.replace(/\.html$/i, ".js"),
+      wasm: path.replace(/\.html$/i, ".wasm"),
     };
   }
   const js = /\.(m?js|cjs)$/i.test(path) ? path : `${path}.cjs`;
@@ -70,7 +78,8 @@ function emscripten_out(path: string): EmscriptenOut | { readonly error: string 
 
 function emscripten_message(platform: BuildPlatform, result: ReturnType<typeof compile_file>): string | undefined {
   if (platform !== "emscripten" || result.binary_path === undefined || result.wasm_path === undefined) return undefined;
-  return `  artefactos: ${result.binary_path}, ${result.wasm_path}`;
+  const artifacts = [result.binary_path, ...(result.js_path === undefined ? [] : [result.js_path]), result.wasm_path];
+  return `  artefactos: ${artifacts.join(", ")}`;
 }
 
 export function run_build(args: ParsedArgs): CommandResult {
@@ -96,7 +105,12 @@ export function run_build(args: ParsedArgs): CommandResult {
     cc: flag_string(args, "cc"),
     link: link === undefined ? [] : link.split(",").map((item) => item.trim()).filter((item) => item.length > 0),
     target: choice.target,
-    out: em_out !== undefined && !("error" in em_out) ? em_out.js : out === undefined ? undefined : resolve(out),
+    out:
+      em_out !== undefined && !("error" in em_out)
+        ? em_out.html ?? em_out.js
+        : out === undefined
+          ? undefined
+          : resolve(out),
     release: flag_bool(args, "release"),
     int64: int64.mode,
     jsdoc: flag_bool(args, "jsdoc"),
@@ -128,12 +142,22 @@ export function run_build(args: ParsedArgs): CommandResult {
   if (result.binary_path !== undefined) {
     if (platform.value.platform === "emscripten") {
       if (em_out !== undefined && result.wasm_path !== undefined) {
-        copyFileSync(result.binary_path, em_out.js);
-        copyFileSync(result.wasm_path, em_out.wasm);
-        message =
-          result.reused === true
-            ? `✓ ${file} sin cambios (caché)`
-            : `✓ ${file} compilado en ${em_out.js} (+ ${em_out.wasm})`;
+        if (em_out.html !== undefined) {
+          copyFileSync(result.binary_path, em_out.html);
+          if (result.js_path !== undefined) copyFileSync(result.js_path, em_out.js);
+          copyFileSync(result.wasm_path, em_out.wasm);
+          message =
+            result.reused === true
+              ? `✓ ${file} sin cambios (caché)`
+              : `✓ ${file} compilado en ${em_out.html} (+ ${em_out.js}, ${em_out.wasm})`;
+        } else {
+          copyFileSync(result.binary_path, em_out.js);
+          copyFileSync(result.wasm_path, em_out.wasm);
+          message =
+            result.reused === true
+              ? `✓ ${file} sin cambios (caché)`
+              : `✓ ${file} compilado en ${em_out.js} (+ ${em_out.wasm})`;
+        }
       } else {
         message =
           result.reused === true

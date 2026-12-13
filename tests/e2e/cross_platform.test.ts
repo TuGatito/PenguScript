@@ -4,7 +4,7 @@
 // La ejecución en un dispositivo real solo ocurre con PENGU_ANDROID_RUN=1.
 
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -12,6 +12,8 @@ import { compile_file } from "../../src/driver/compile.ts";
 import { resolve_android } from "../../src/driver/android.ts";
 import { resolve_emscripten } from "../../src/driver/emscripten.ts";
 import { find_executable } from "../../src/driver/platform.ts";
+import { run_build } from "../../src/cli/build_command.ts";
+import { parse_args } from "../../src/cli/args.ts";
 
 const emscripten = resolve_emscripten();
 const android = resolve_android({ abi: "arm64-v8a", api: 24 });
@@ -50,6 +52,32 @@ describe("plataformas cruzadas", () => {
     const run = spawnSync(node!, [result.binary_path!], { encoding: "utf8" });
     expect(run.status).toBe(0);
     expect(run.stdout).toContain("platform=emscripten arch=wasm32");
+  });
+
+  test.skipIf(!emscripten.ok)("Emscripten genera HTML, JS y WASM con --out .html", () => {
+    if (!emscripten.ok) return;
+    const out = join(mkdtempSync(join(tmpdir(), "pengu_cross_html_")), "app.html");
+    const result = compile_file(temp_source(), { platform: "emscripten", out });
+    if (!result.ok) throw new Error(result.diagnostics.map((item) => item.code + ": " + item.message).join("\n"));
+    expect(result.binary_path?.endsWith("app.html")).toBe(true);
+    expect(result.js_path?.endsWith("app.js")).toBe(true);
+    expect(result.wasm_path?.endsWith("app.wasm")).toBe(true);
+    expect(result.artifacts?.length).toBe(3);
+    expect(readFileSync(result.binary_path!, "utf8")).toContain("app.js");
+  });
+
+  test.skipIf(!emscripten.ok)("el CLI copia HTML, JS y WASM al --out", () => {
+    if (!emscripten.ok) return;
+    const dir = mkdtempSync(join(tmpdir(), "pengu_cross_html_cli_"));
+    const out = join(dir, "app.html");
+    const built = run_build(
+      parse_args(["build", temp_source(), "--platform", "emscripten", "--out", out]),
+    );
+    expect(built.exit_code).toBe(0);
+    expect(existsSync(out)).toBe(true);
+    expect(existsSync(join(dir, "app.js"))).toBe(true);
+    expect(existsSync(join(dir, "app.wasm"))).toBe(true);
+    expect(readFileSync(out, "utf8")).toContain("app.js");
   });
 
   test.skipIf(!android.ok)("Android compila un ELF para arm64-v8a", () => {

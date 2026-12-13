@@ -88,6 +88,8 @@ export interface CompileResult {
   readonly native_plan?: NativePlan;
   readonly platform?: BuildPlatform;
   readonly wasm_path?: string;
+  // Emscripten con `--out app.html`: glue JS que acompaña al HTML.
+  readonly js_path?: string;
   readonly artifacts?: readonly string[];
   readonly toolchain_version?: string;
 }
@@ -443,6 +445,7 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
   // En host se mantiene exactamente la clave histórica.
   const cache_parts = [generated.code, RUNTIME_HEADER, compiler, native.plan.fingerprint, ...link];
   const emscripten_name = build_platform === "emscripten" ? emscripten_artifact_name(options.out) : undefined;
+  const emscripten_html = emscripten_name !== undefined && /\.html$/i.test(emscripten_name);
   if (build_platform !== "host") {
     cache_parts.push(build_platform, toolchain_version, options.threads === true ? "pthread" : "single");
     if (build_platform === "android") cache_parts.push(abi_choice.value, String(api_choice.value));
@@ -453,8 +456,18 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
   mkdirSync(cache_dir, { recursive: true });
   const cpp_path = join(cache_dir, "module.cpp");
   const binary_path = join(cache_dir, emscripten_name ?? "program");
-  const wasm_path = emscripten_name === undefined ? undefined : join(cache_dir, emscripten_name.replace(/\.(m?js|cjs)$/i, ".wasm"));
-  const artifacts = build_platform === "emscripten" ? [binary_path, wasm_path!] : [binary_path];
+  const js_path =
+    emscripten_html && emscripten_name !== undefined
+      ? join(cache_dir, emscripten_name.replace(/\.html$/i, ".js"))
+      : undefined;
+  const wasm_path =
+    emscripten_name === undefined
+      ? undefined
+      : join(cache_dir, emscripten_name.replace(/\.(m?js|cjs|html)$/i, ".wasm"));
+  const artifacts =
+    build_platform === "emscripten"
+      ? [binary_path, ...(js_path === undefined ? [] : [js_path]), wasm_path!]
+      : [binary_path];
 
   if (artifacts.every((path) => existsSync(path)) && existsSync(cpp_path)) {
     return {
@@ -471,6 +484,7 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
       platform: build_platform,
       artifacts,
       ...(wasm_path === undefined ? {} : { wasm_path }),
+      ...(js_path === undefined ? {} : { js_path }),
       ...(toolchain_version === "" ? {} : { toolchain_version }),
     };
   }
@@ -528,6 +542,7 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
       platform: build_platform,
       artifacts,
       ...(wasm_path === undefined ? {} : { wasm_path }),
+      ...(js_path === undefined ? {} : { js_path }),
       ...(toolchain_version === "" ? {} : { toolchain_version }),
     };
   }
@@ -545,6 +560,7 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
     platform: build_platform,
     artifacts,
     ...(wasm_path === undefined ? {} : { wasm_path }),
+    ...(js_path === undefined ? {} : { js_path }),
     ...(toolchain_version === "" ? {} : { toolchain_version }),
   };
 }
@@ -555,7 +571,7 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
 function emscripten_artifact_name(out: string | undefined): string {
   if (out === undefined) return "program.cjs";
   const name = basename(out);
-  return /\.(m?js|cjs)$/i.test(name) ? name : `${name}.cjs`;
+  return /\.(m?js|cjs|html)$/i.test(name) ? name : `${name}.cjs`;
 }
 
 function content_hash(path: string, text: string): string {

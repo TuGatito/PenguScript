@@ -4,6 +4,20 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 12.C — shell HTML de Emscripten
+
+- **CLI:** `pengu build --platform emscripten --out app.html` produce
+  `app.html`, `app.js` y `app.wasm`. El HTML carga el glue generado por
+  Emscripten y no necesita un launcher propio.
+- **Validación:** `run` rechaza un artefacto `.html` con un mensaje que remite
+  al navegador; `.mjs` y `.wasm` standalone siguen fuera de alcance.
+- **Artefactos:** `CompileResult` distingue el HTML del glue JS y del WASM, y
+  la caché comprueba que existen los tres antes de reutilizarlos.
+- **Cobertura:** el e2e de plataformas compila el modo HTML y verifica los tres
+  archivos y su referencia desde el HTML.
+- **Documentación:** `docs/platforms.md` explica los artefactos, el límite de
+  `run` y que la CI no abre un navegador real.
+
 ## Fase 12.B — ejecutables Android y Emscripten
 
 - **CLI:** `build` y `run` aceptan `--platform host|android|emscripten`.

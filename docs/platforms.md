@@ -10,10 +10,11 @@ pengu build app.pengu --platform android
 pengu build app.pengu --platform emscripten
 ```
 
-Esta fase cubre **ejecutables**:
+Esta fase cubre **ejecutables y artefactos web básicos**:
 
 - Android: un ELF compilado con el NDK y ejecutado con `adb`.
-- Emscripten: un `.cjs` + `.wasm` ejecutado con Node.
+- Emscripten: un `.cjs` + `.wasm` ejecutado con Node, o un shell `.html` +
+  `.js` + `.wasm` para abrirlo en un navegador.
 
 No se genera un APK, un AAR ni un puente JNI. Tampoco se compilan bindings
 nativos como `raylib` o `tinta` para estas plataformas. Para integrar C++ en
@@ -75,14 +76,26 @@ claro; no se arranca ningún emulador automáticamente.
 pengu build app.pengu --platform emscripten --out build/app.cjs
 node build/app.cjs
 
+pengu build app.pengu --platform emscripten --out build/app.html
+
 pengu run app.pengu --platform emscripten
 pengu run app.pengu --platform emscripten --threads
 ```
 
-Artefactos: `app.cjs` + `app.wasm`. El `.cjs` es CommonJS y funciona con Node
-incluso dentro de un paquete con `"type": "module"`. Un `.js` también se
-acepta si el proyecto no es ESM; si lo es, `pengu build` lo rechaza y pide
-`.cjs`. `.mjs`, `.html` y `.wasm` standalone no están soportados en esta fase.
+Artefactos:
+
+- `.cjs` o `.js`: el glue y `app.wasm`; se ejecuta con Node.
+- `.html`: `app.html`, `app.js` y `app.wasm`; el HTML carga el glue y sirve
+  para abrirlo en un navegador.
+
+El `.cjs` es CommonJS y funciona con Node incluso dentro de un paquete con
+`"type": "module"`. Un `.js` también se acepta si el proyecto no es ESM; si lo
+es, `pengu build` lo rechaza y pide `.cjs`. `.mjs` y `.wasm` standalone no
+están soportados: el primero necesita un launcher y el segundo pierde el glue
+del filesystem, la aleatoriedad y los procesos.
+
+Un artefacto `.html` no se ejecuta con `pengu run`; el comando lo rechaza y
+remite al navegador. La CI compila el HTML, pero no lo abre en un navegador.
 
 El compilador añade:
 
@@ -153,8 +166,8 @@ nativo.
 ## Pruebas
 
 - Unitarias: parseo de flags y resolución con árboles de SDK falsos.
-- E2E Emscripten: compila y ejecuta con Node; se salta con motivo visible si
-  falta `em++` o Node.
+- E2E Emscripten: compila y ejecuta con Node y comprueba los tres artefactos
+  del modo HTML; se salta con motivo visible si falta `em++` o Node.
 - E2E Android: compila `arm64-v8a`, `armeabi-v7a` y `x86_64`; la ejecución en
   dispositivo solo ocurre con `PENGU_ANDROID_RUN=1`.
 - `pengu doctor` muestra el NDK, emsdk, `adb`, dispositivos y versiones.
@@ -162,7 +175,8 @@ nativo.
 ## Límites explícitos
 
 - Sin APK, AAR, JNI automático ni Gradle.
-- Sin navegador, HTML ni `.mjs` en esta fase.
+- Sin `.mjs` ni `.wasm` standalone; el HTML se genera pero no se prueba en un
+  navegador real.
 - Sin bindings nativos cross-compilados.
 - Sin emulador automático ni descarga de SDKs.
 - El filesystem de Emscripten no persiste por defecto.
