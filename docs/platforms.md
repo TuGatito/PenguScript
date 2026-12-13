@@ -132,27 +132,42 @@ sandbox.
 
 ## `[native]` y bindings
 
-En esta fase, `--platform android` y `--platform emscripten` rechazan cualquier
-manifiesto que declare `[native]`, con `E0813`. La razón es que las rutas,
-bibliotecas y fuentes de `[native]` pertenecen al host y compilarlas con el
-`cc` del host produciría un enlace incorrecto.
+En un build cruzado, la tabla `[native]` raíz es **solo del host** y se ignora.
+Solo aplican las capas de la plataforma:
 
-La vía soportada es:
+```toml
+[native.android]
+c_sources = ["native/android.c"]
+
+[native.emscripten]
+static_libs = ["native/libfoo.a"]
+```
+
+`c_sources` se compila con el `clang` del NDK o con `emcc`, nunca con el `cc`
+del host. Los objetos de caché incluyen plataforma, ABI y API, así que un mismo
+proyecto puede compilar para varios destinos sin colisiones. No se añade
+`-Wl,-rpath` en cross.
+
+Android acepta `.a` y `.so`; una `.so` compartida debe empaquetarse con la app o
+copiarse al dispositivo con su dependencia resuelta. Emscripten solo acepta
+bibliotecas estáticas `.a`; `shared_libs` en `[native.emscripten]` es `E0810`.
+
+Los bindings actuales (`tinta`, `raylib`, etc.) no se presentan como
+cross-compilados. Que el proyecto pueda compilar su propio `[native.android]`
+no significa que un binding existente tenga artefactos para esa ABI. Si un
+binding quiere soportar Android o wasm, debe publicar sus artefactos y su
+política de enlace; no se promete seguridad sobre código nativo.
+
+Para una integración que no encaje en `[native]` (JNI, Gradle, un `.so` con API
+propia), la vía sigue siendo:
 
 ```sh
 pengu emit-cpp app.pengu --out build/generated
 ```
 
 Ese comando escribe `module.cpp` y `pengu_rt.hpp` sin validar `[native]` ni
-invocar al compilador. A partir de ahí, el proyecto decide:
-
-- Android: CMake + NDK, biblioteca `.so`, JNI y Gradle.
-- Web: CMake o emsdk, glue propio y carga del `.wasm`.
-
-Los bindings actuales (`tinta`, `raylib`, etc.) no se presentan como
-cross-compilados. Si un binding quiere soportar Android o wasm, debe publicar
-sus artefactos y su política de enlace; no se promete seguridad sobre código
-nativo.
+invocar al compilador. A partir de ahí, el proyecto decide el CMake, el NDK,
+Gradle o el glue de emsdk.
 
 ## Diagnósticos
 
@@ -160,7 +175,8 @@ nativo.
 | --- | --- |
 | `E0802` | No se encuentra NDK, emsdk, `adb` o Node. |
 | `E0806` | `--platform`, ABI, API o extensión de `--out` inválida. |
-| `E0813` | Combinación no soportada: `--target js` con plataforma, `[native]` en cross o ejecución Android sin dispositivo. |
+| `E0810` | `c_sources` nativas fallan o Emscripten recibe `shared_libs`. |
+| `E0813` | Combinación no soportada: `--target js` con plataforma o ejecución Android sin dispositivo. |
 | `E0803` / `E0811` | El compilador o el enlazador rechazan el código generado. |
 
 ## Pruebas

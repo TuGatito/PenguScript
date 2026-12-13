@@ -28,8 +28,8 @@ import { make_source, span_from } from "../util/span.ts";
 import { find_cxx } from "./toolchain.ts";
 import { link_flags } from "./link.ts";
 import { compile_js_file } from "./compile_js.ts";
-import type { NativePlan } from "./native.ts";
-import { empty_native_plan, has_native_declarations, plan_native } from "./native.ts";
+import type { NativePlan, NativePlatform, NativeArch } from "./native.ts";
+import { plan_native } from "./native.ts";
 import { package_of } from "../project/layout.ts";
 import type { Target } from "./target.ts";
 import { DEFAULT_TARGET } from "./target.ts";
@@ -42,8 +42,15 @@ import {
   parse_platform,
   platform_label,
 } from "./platform.ts";
-import { resolve_android } from "./android.ts";
-import { resolve_emscripten } from "./emscripten.ts";
+import { resolve_android, android_c_compiler } from "./android.ts";
+import { resolve_emscripten, emscripten_c_compiler } from "./emscripten.ts";
+
+const NATIVE_ARCH_BY_ABI: Readonly<Record<AndroidAbi, NativeArch>> = {
+  "arm64-v8a": "aarch64",
+  "armeabi-v7a": "armv7",
+  x86_64: "x86_64",
+  x86: "x86",
+};
 
 export interface CompileOptions {
   // Objetos o bibliotecas extra para el enlazador (`.o`, `.a`, `-lm`...).
@@ -295,26 +302,7 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
             code: CODES.target_invalid,
             message: `--cc no se aplica a ${platform_label(build_platform)}`,
             span: span_from(source, 0, 0),
-            notes: ["los builds cruzados no compilan [native]; usa --emit-cpp con tu CMake/NDK"],
-          }),
-        ],
-        output: "",
-        source_path,
-      };
-    }
-    if (has_native_declarations(analysis.graph.layout, used_packages)) {
-      return {
-        ok: false,
-        target: "cpp",
-        diagnostics: [
-          make_diagnostic({
-            code: CODES.platform_unsupported,
-            message: `[native] no está soportado en un build ${platform_label(build_platform)}`,
-            span: span_from(source, 0, 0),
-            notes: [
-              "usa `pengu emit-cpp` y compila el C++ con el CMake/NDK o el emsdk del proyecto",
-              "en F1 solo se garantiza la stdlib portable en Android y Emscripten",
-            ],
+            notes: ["el compilador de C lo elige el NDK o emsdk; usa --ndk o --emsdk"],
           }),
         ],
         output: "",
@@ -322,25 +310,6 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
       };
     }
   }
-  let native: { ok: true; plan: NativePlan } | { ok: false; diagnostics: readonly Diagnostic[] };
-  if (build_platform === "host") {
-    native = plan_native(analysis.graph.layout, "cpp", {
-      release: options.release === true,
-      cc: options.cc,
-      used_packages,
-    });
-  } else {
-    native = { ok: true, plan: empty_native_plan() };
-  }
-  if (!native.ok) {
-    for (const diagnostic of native.diagnostics) sink.add(diagnostic);
-    return { ok: false, target: "cpp", diagnostics: sink.diagnostics, output: "", source_path };
-  }
-  const link = link_flags([
-    ...native.plan.link_args,
-    ...units.flatMap((unit) => unit.module.links),
-    ...(options.link ?? []),
-  ]);
   const generated = generate_program(units, entry_module, sink);
 
   if (sink.has_errors()) {
@@ -373,6 +342,7 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
   }
 
   let compiler: string | undefined;
+  let cross_cc: string | undefined;
   let toolchain_version = "";
   let shell = false;
   if (build_platform === "host") {
@@ -415,6 +385,7 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
       };
     }
     compiler = resolved.value.compiler;
+    cross_cc = android_c_compiler(resolved.value);
     toolchain_version = resolved.value.version;
     shell = /\.cmd$/i.test(compiler);
   } else {
@@ -436,9 +407,37 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
       };
     }
     compiler = resolved.value.command;
+    cross_cc = emscripten_c_compiler(resolved.value);
     toolchain_version = resolved.value.version;
     shell = resolved.value.shell;
   }
+
+  const native_platform: NativePlatform | undefined =
+    build_platform === "android"
+      ? {
+          os: "android",
+          arch: NATIVE_ARCH_BY_ABI[abi_choice.value],
+          abi: abi_choice.value,
+          api: api_choice.value,
+        }
+      : build_platform === "emscripten"
+        ? { os: "emscripten", arch: "wasm32" }
+        : undefined;
+  const native = plan_native(analysis.graph.layout, "cpp", {
+    release: options.release === true,
+    cc: build_platform === "host" ? options.cc : cross_cc,
+    platform: native_platform,
+    used_packages,
+  });
+  if (!native.ok) {
+    for (const diagnostic of native.diagnostics) sink.add(diagnostic);
+    return { ok: false, target: "cpp", diagnostics: sink.diagnostics, output: "", source_path };
+  }
+  const link = link_flags([
+    ...native.plan.link_args,
+    ...units.flatMap((unit) => unit.module.links),
+    ...(options.link ?? []),
+  ]);
 
   // La clave de caché depende del C++ generado, del runtime y de las
   // opciones de enlace: si cambia cualquier módulo importado, cambia.

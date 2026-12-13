@@ -96,6 +96,11 @@ export function resolve_emscripten(
   return { ok: false, message: "no se pudo ejecutar em++ --version; revisa la instalación de emsdk" };
 }
 
+export function emscripten_c_compiler(toolchain: EmscriptenToolchain): string {
+  const name = /\.bat$/i.test(toolchain.compiler) ? "emcc.bat" : "emcc";
+  return join(dirname(toolchain.compiler), name);
+}
+
 export function resolve_node(
   explicit: string | undefined,
   env: NodeJS.ProcessEnv = process.env,

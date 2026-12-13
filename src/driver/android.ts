@@ -41,6 +41,10 @@ const ABI_TRIPLES: Readonly<Record<AndroidAbi, string>> = {
   x86: "i686-linux-android",
 };
 
+export function android_c_compiler(toolchain: AndroidToolchain): string {
+  return toolchain.compiler.replace(/clang\+\+(\.cmd)?$/i, "clang$1");
+}
+
 const MIN_NDK_MAJOR = 29;
 
 function version_major(version: string): number {

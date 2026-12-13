@@ -156,7 +156,7 @@ Formato: `archivo:línea:columna: severidad[código]: mensaje`.
 | E0810 | `native_build` | El compilador de C rechazó una fuente de `c_sources`. |
 | E0811 | `native_link` | El enlazador rechazó el plan nativo (símbolo ausente, lib incompatible). |
 | E0812 | `package_layer` | El paquete no tiene capa C++/JS para el target solicitado, se compila una capa con el backend contrario o el núcleo de un híbrido usa host/FFI/`link`/`meld`. |
-| E0813 | `platform_unsupported` | `--target js` con una plataforma cruzada, `[native]` en un build Android/Emscripten o ejecución Android sin dispositivo. |
+| E0813 | `platform_unsupported` | `--target js` con una plataforma cruzada o ejecución Android sin dispositivo. |
 
 ## LSP y bindgen (E09xx)
 

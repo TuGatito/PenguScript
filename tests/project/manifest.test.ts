@@ -304,6 +304,37 @@ include_dirs = ["include"]
     expect(messages(text).join("\n")).toContain("solo se admite");
   });
 
+  test("acepta capas nativas de Android y Emscripten con sus arquitecturas", () => {
+    const manifest = ok(`
+[package]
+name = "mi-cpp-lib"
+version = "1.2.3"
+type = "lib"
+kind = "cpp"
+entry = "src/lib.pengu"
+
+[native.android]
+c_sources = ["native/android.c"]
+
+[native.android.arm64-v8a]
+static_libs = ["native/android-arm64/libdemo.a"]
+
+[native.emscripten]
+static_libs = ["native/wasm/libdemo.a"]
+
+[native.emscripten.wasm32]
+links = ["m"]
+`);
+    const android = manifest.native.platforms.get("android");
+    expect(android?.c_sources).toEqual(["native/android.c"]);
+    expect(android?.architectures.get("arm64-v8a")?.static_libs).toEqual([
+      "native/android-arm64/libdemo.a",
+    ]);
+    const emscripten = manifest.native.platforms.get("emscripten");
+    expect(emscripten?.static_libs).toEqual(["native/wasm/libdemo.a"]);
+    expect(emscripten?.architectures.get("wasm32")?.links).toEqual(["m"]);
+  });
+
   test("rechaza sistemas operativos y arquitecturas desconocidos", () => {
     const bad_os = `
 [package]

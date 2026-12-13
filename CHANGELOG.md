@@ -4,6 +4,23 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 12.D — `[native]` en builds cruzados
+
+- **Manifiesto:** `[native.android]` y `[native.emscripten]` son capas válidas;
+  también se aceptan sus arquitecturas `armv7`, `x86` y `wasm32`. La tabla
+  `[native]` raíz es solo del host y se ignora en cross, de modo que las rutas
+  del host no contaminan el destino.
+- **Compilación:** `c_sources` se compilan con el `clang` del NDK o con `emcc`,
+  no con el `cc` del host. Los objetos de caché y su clave incluyen plataforma,
+  ABI y API para evitar colisiones entre destinos.
+- **Enlace:** no se añade `-Wl,-rpath` en cross. Android acepta `.a` y `.so`;
+  Emscripten solo `.a` y rechaza `shared_libs` con `E0810`.
+- **Cobertura:** e2e que demuestra que un `[native]` raíz con `#error` se
+  ignora en Android y Emscripten, que las fuentes de la capa del destino se
+  compilan y enlazan, y que Emscripten rechaza una `.so`.
+- **Límites:** los bindings existentes no se presentan como cross-compilados;
+  `emit-cpp` sigue siendo la vía para JNI, Gradle o un `.so` con API propia.
+
 ## Fase 12.C — shell HTML de Emscripten
 
 - **CLI:** `pengu build --platform emscripten --out app.html` produce

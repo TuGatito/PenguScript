@@ -16,8 +16,30 @@ import type { Target } from "./target.ts";
 import { find_cc } from "./toolchain.ts";
 import { link_flag } from "./link.ts";
 
-export type NativeOS = "linux" | "windows" | "macos";
-export type NativeArch = "x86_64" | "aarch64";
+export type NativeOS = "linux" | "windows" | "macos" | "android" | "emscripten";
+export type NativeArch = "x86_64" | "aarch64" | "armv7" | "x86" | "wasm32";
+
+export interface NativePlatform {
+  readonly os: NativeOS;
+  readonly arch: NativeArch;
+  // Etiqueta estable para la caché de objetos cruzados. En host se omite para
+  // conservar las rutas históricas de `.pengu-cache/native`.
+  readonly abi?: string;
+  readonly api?: number;
+}
+
+function is_cross(platform: NativePlatform): boolean {
+  return platform.os === "android" || platform.os === "emscripten";
+}
+
+export function native_platform_tag(platform: NativePlatform): string {
+  if (!is_cross(platform)) return "";
+  const parts: string[] = [platform.os, platform.arch];
+  if (platform.abi !== undefined) parts.push(platform.abi);
+  if (platform.api !== undefined) parts.push(String(platform.api));
+  return parts.join("-");
+}
+
 
 export interface NativePlan {
   readonly paths: NativePaths;
@@ -34,7 +56,7 @@ export type NativeResult =
 export interface NativeOptions {
   readonly release?: boolean;
   readonly cc?: string;
-  readonly platform?: { readonly os: NativeOS; readonly arch: NativeArch };
+  readonly platform?: NativePlatform;
   // Paquetes realmente alcanzados por el grafo de módulos. Si se indica, las
   // dependencias declaradas pero no importadas no aportan rutas ni librerías.
   readonly used_packages?: ReadonlySet<string>;
@@ -62,14 +84,30 @@ export function empty_native_plan(): NativePlan {
   return { paths: EMPTY_PATHS, objects: [], link_args: [], runtime_dirs: [], fingerprint: "" };
 }
 
-function default_platform(): { os: NativeOS; arch: NativeArch } {
+function default_platform(): NativePlatform {
   const os: NativeOS = process.platform === "win32" ? "windows" : process.platform === "darwin" ? "macos" : "linux";
-  const arch: NativeArch = process.arch === "arm64" || String(process.arch) === "aarch64" ? "aarch64" : "x86_64";
+  const arch: NativeArch =
+    process.arch === "arm64" || String(process.arch) === "aarch64"
+      ? "aarch64"
+      : process.arch === "ia32" || String(process.arch) === "x86"
+        ? "x86"
+        : "x86_64";
   return { os, arch };
 }
 
 function arch_keys(arch: NativeArch): readonly string[] {
-  return arch === "aarch64" ? ["aarch64", "arm64"] : ["x86_64", "x64", "amd64"];
+  switch (arch) {
+    case "aarch64":
+      return ["aarch64", "arm64", "arm64-v8a"];
+    case "armv7":
+      return ["armv7", "armeabi-v7a", "arm"];
+    case "x86":
+      return ["x86", "i686", "i386"];
+    case "wasm32":
+      return ["wasm32", "wasm"];
+    default:
+      return ["x86_64", "x64", "amd64"];
+  }
 }
 
 function combine_layers(layers: readonly NativeInfo[]): NativePaths {
@@ -93,9 +131,11 @@ function combine_layers(layers: readonly NativeInfo[]): NativePaths {
   return out;
 }
 
-function merged_native(pkg: PackageRecord, platform: { os: NativeOS; arch: NativeArch }): NativePaths {
+function merged_native(pkg: PackageRecord, platform: NativePlatform): NativePaths {
   const native = pkg.manifest.native;
-  const layers: NativeInfo[] = [native];
+  // En un build cruzado, [native] es la capa del host y no debe filtrarse:
+  // solo aplican [native.android] / [native.emscripten] y sus arquitecturas.
+  const layers: NativeInfo[] = is_cross(platform) ? [] : [native];
   const os_layer = native.platforms.get(platform.os);
   if (os_layer !== undefined) {
     layers.push(os_layer);
@@ -128,10 +168,20 @@ function path_error(pkg: PackageRecord, message: string, note: string): Diagnost
 
 function resolve_package_paths(
   pkg: PackageRecord,
-  platform: { os: NativeOS; arch: NativeArch },
+  platform: NativePlatform,
   diagnostics: Diagnostic[],
 ): ResolvedNative {
   const merged = merged_native(pkg, platform);
+  if (platform.os === "emscripten" && merged.shared_libs.length > 0) {
+    diagnostics.push(
+      make_error(
+        CODES.native_build,
+        "Emscripten no admite shared_libs en [native.emscripten]",
+        pkg.manifest.native.span,
+        "usa bibliotecas estáticas .a en static_libs",
+      ),
+    );
+  }
   const include_dirs: string[] = [];
   const lib_dirs: string[] = [];
   const static_args: string[] = [];
@@ -218,45 +268,22 @@ function collect_order(layout: ProjectLayout, used: ReadonlySet<string> | undefi
   return order;
 }
 
-function native_layer_declared(info: NativeInfo): boolean {
-  if (
-    info.include_dirs.length > 0 ||
-    info.lib_dirs.length > 0 ||
-    info.static_libs.length > 0 ||
-    info.shared_libs.length > 0 ||
-    info.links.length > 0 ||
-    info.c_sources.length > 0
-  ) {
-    return true;
-  }
-  for (const layer of info.platforms.values()) {
-    if (native_layer_declared(layer)) return true;
-  }
-  for (const layer of info.architectures.values()) {
-    if (native_layer_declared(layer)) return true;
-  }
-  return false;
-}
-
-// Un build cruzado no puede reutilizar las rutas ni las bibliotecas del host.
-// Esta comprobación permite rechazarlo con un diagnóstico claro en vez de
-// intentar compilar `[native]` con el `cc` equivocado.
-export function has_native_declarations(
-  layout: ProjectLayout | undefined,
-  used: ReadonlySet<string> | undefined,
-): boolean {
-  if (layout === undefined) return false;
-  return collect_order(layout, used).some((pkg) => native_layer_declared(pkg.manifest.native));
-}
-
 function unique(values: readonly string[]): string[] {
   return [...new Set(values)];
 }
 
-function object_path(layout: ProjectLayout, pkg: PackageRecord, source: string): string {
+function object_path(layout: ProjectLayout, pkg: PackageRecord, source: string, platform: NativePlatform): string {
   const rel = relative(pkg.root, source);
   const safe = (rel === "" ? "source" : rel).replace(/[\\/]+/g, "__").replace(/\.\./g, "up");
-  return join(layout.root.root, ".pengu-cache", "native", sha256(pkg.id).slice(0, 12), safe + ".o");
+  const tag = native_platform_tag(platform);
+  return join(
+    layout.root.root,
+    ".pengu-cache",
+    "native",
+    ...(tag === "" ? [] : [tag]),
+    sha256(pkg.id).slice(0, 12),
+    safe + ".o",
+  );
 }
 
 function compile_c_sources(
@@ -264,11 +291,13 @@ function compile_c_sources(
   sources: readonly { readonly pkg: PackageRecord; readonly source: string }[],
   include_dirs: readonly string[],
   options: NativeOptions,
+  platform: NativePlatform,
 ): { ok: true; objects: string[] } | { ok: false; diagnostics: readonly Diagnostic[] } {
   if (sources.length === 0) return { ok: true, objects: [] };
   const cc = find_cc(options.cc);
   if (cc === undefined) {
     const first = sources[0]!;
+    const cross = is_cross(platform);
     return {
       ok: false,
       diagnostics: [
@@ -276,25 +305,29 @@ function compile_c_sources(
           CODES.native_build,
           "no se encontró un compilador de C para las fuentes de [native]",
           first.pkg.manifest.native.span,
-          "instala cc, gcc o clang, o define PENGU_CC/--cc",
+          cross
+            ? "el compilador C lo elige el NDK/emsdk; revisa --ndk o --emsdk"
+            : "instala cc, gcc o clang, o define PENGU_CC/--cc",
         ),
       ],
     };
   }
   const optimization = options.release === true ? "-O2" : "-O1";
   const includeArgs = unique(include_dirs).map((dir) => "-I" + dir);
+  const pic = platform.os === "emscripten" ? [] : ["-fPIC"];
+  const tag = native_platform_tag(platform);
   const objects: string[] = [];
   for (const item of sources) {
-    const object = object_path(layout, item.pkg, item.source);
+    const object = object_path(layout, item.pkg, item.source, platform);
     const key_file = object + ".key";
     const content = readFileSync(item.source, "utf8");
-    const key = sha256([item.source, content, cc, optimization, ...includeArgs].join("\u0000"));
+    const key = sha256([item.source, content, cc, optimization, tag, ...includeArgs].join("\u0000"));
     if (existsSync(object) && existsSync(key_file) && readFileSync(key_file, "utf8") === key) {
       objects.push(object);
       continue;
     }
     mkdirSync(dirname(object), { recursive: true });
-    const result = spawnSync(cc, ["-c", optimization, "-fPIC", ...includeArgs, "-o", object, item.source], {
+    const result = spawnSync(cc, ["-c", optimization, ...pic, ...includeArgs, "-o", object, item.source], {
       encoding: "utf8",
     });
     if (result.status !== 0) {
@@ -347,6 +380,7 @@ export function plan_native(layout: ProjectLayout | undefined, target: Target, o
     return { ok: true, plan: { paths: EMPTY_PATHS, objects: [], link_args: [], runtime_dirs: [], fingerprint: sha256("") } };
   }
   const platform = options.platform ?? default_platform();
+  const cross = is_cross(platform);
   const packages = collect_order(layout, options.used_packages);
   const diagnostics: Diagnostic[] = [];
   const include_dirs: string[] = [];
@@ -371,17 +405,17 @@ export function plan_native(layout: ProjectLayout | undefined, target: Target, o
   const libs = unique(lib_dirs);
   const static_libs = unique(static_args);
   const shared_libs = unique(shared_args);
-  const compiled = compile_c_sources(layout, c_sources, dirs, options);
+  const compiled = compile_c_sources(layout, c_sources, dirs, options, platform);
   if (!compiled.ok) return compiled;
 
-  const runtime_dirs = shared_runtime_dirs(libs, shared_libs);
+  const runtime_dirs = cross ? [] : shared_runtime_dirs(libs, shared_libs);
   const link_args: string[] = [];
   for (const dir of [...libs].sort()) link_args.push("-L" + dir);
   link_args.push(...compiled.objects);
   link_args.push(...static_libs);
   link_args.push(...shared_libs);
   for (const value of links) link_args.push(link_flag(value));
-  if (platform.os !== "windows") {
+  if (!cross && platform.os !== "windows") {
     for (const dir of runtime_dirs) link_args.push("-Wl,-rpath," + dir);
   }
   const final_link_args = unique(link_args);
@@ -392,6 +426,7 @@ export function plan_native(layout: ProjectLayout | undefined, target: Target, o
     ...final_link_args,
     ...runtime_dirs,
     options.release === true ? "release" : "debug",
+    native_platform_tag(platform),
     c_sources.length > 0 ? (find_cc(options.cc) ?? "sin-cc") : "sin-c",
   ];
   for (const source of c_sources) fingerprint_parts.push(source.source, sha256(readFileSync(source.source, "utf8")));

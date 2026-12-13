@@ -145,8 +145,23 @@ const NATIVE_ARRAY_KEYS = new Set([
   "links",
   "c_sources",
 ]);
-const OS_NAMES = new Set(["linux", "windows", "macos"]);
-const ARCH_NAMES = new Set(["x86_64", "x64", "amd64", "aarch64", "arm64"]);
+const OS_NAMES = new Set(["linux", "windows", "macos", "android", "emscripten"]);
+const ARCH_NAMES = new Set([
+  "x86_64",
+  "x64",
+  "amd64",
+  "aarch64",
+  "arm64",
+  "arm64-v8a",
+  "armv7",
+  "armeabi-v7a",
+  "arm",
+  "x86",
+  "i686",
+  "i386",
+  "wasm32",
+  "wasm",
+]);
 
 const PACKAGE_NAME = /^[a-z][a-z0-9_-]*$/;
 const VERSION = /^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?$/;
@@ -407,11 +422,11 @@ function parse_native_layer(
       continue;
     }
     if (allow_platforms && is_table(node)) {
-      report(state, "sistema operativo desconocido «" + key + "»", node.span, "usa «linux», «windows» o «macos»");
+      report(state, "sistema operativo desconocido «" + key + "»", node.span, "usa «linux», «windows», «macos», «android» o «emscripten»");
       continue;
     }
     if (allow_architectures && is_table(node)) {
-      report(state, "arquitectura desconocida «" + key + "»", node.span, "usa «x86_64» o «aarch64»");
+      report(state, "arquitectura desconocida «" + key + "»", node.span, "usa «x86_64», «aarch64», «armv7», «x86» o «wasm32»");
       continue;
     }
     report(state, "clave desconocida «" + key + "» en [native]", node.span);

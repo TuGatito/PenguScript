@@ -6,7 +6,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { compile_file } from "../../src/driver/compile.ts";
 import { resolve_android } from "../../src/driver/android.ts";
@@ -32,6 +32,34 @@ function temp_source(): string {
   const file = join(dir, "main.pengu");
   writeFileSync(file, source);
   return file;
+}
+
+function native_project(native_toml: string): string {
+  const dir = mkdtempSync(join(tmpdir(), "pengu_cross_native_"));
+  mkdirSync(join(dir, "src"), { recursive: true });
+  mkdirSync(join(dir, "native"), { recursive: true });
+  writeFileSync(join(dir, "native", "root.c"), "#error el [native] raíz no debe compilarse en cross\n");
+  writeFileSync(join(dir, "native", "target.c"), "int pengu_target_marker(void) { return 1; }\n");
+  writeFileSync(join(dir, "native", "arch.c"), "int pengu_arch_marker(void) { return 2; }\n");
+  writeFileSync(
+    join(dir, "pengu.toml"),
+    [
+      "[package]",
+      'name = "cross-native"',
+      'version = "0.1.0"',
+      'type = "bin"',
+      'kind = "cpp"',
+      'entry = "src/main.pengu"',
+      "",
+      "[native]",
+      'c_sources = ["native/root.c"]',
+      "",
+      native_toml,
+      "",
+    ].join("\n"),
+  );
+  writeFileSync(join(dir, "src", "main.pengu"), "main = ->\n  0\n");
+  return join(dir, "src", "main.pengu");
 }
 
 const previous_cache = process.env.PENGU_CACHE_DIR;
@@ -112,19 +140,40 @@ describe("plataformas cruzadas", () => {
     expect(result.diagnostics[0]?.code).toBe("E0813");
   });
 
-  test("un [native] no se compila en cross y remite a emit-cpp", () => {
-    const dir = mkdtempSync(join(tmpdir(), "pengu_cross_native_"));
-    mkdirSync(join(dir, "src"), { recursive: true });
-    mkdirSync(join(dir, "native"), { recursive: true });
-    writeFileSync(join(dir, "native", "extra.c"), "int extra(void) { return 1; }\n");
-    writeFileSync(
-      join(dir, "pengu.toml"),
-      '[package]\nname = "cross-native"\nversion = "0.1.0"\ntype = "bin"\nkind = "cpp"\nentry = "src/main.pengu"\n\n[native]\nc_sources = ["native/extra.c"]\n',
+  test.skipIf(!android.ok)("Android ignora [native] raíz y compila [native.android]", () => {
+    if (!android.ok) return;
+    const file = native_project(
+      '[native.android]\nc_sources = ["native/target.c"]\n\n[native.android.arm64-v8a]\nc_sources = ["native/arch.c"]\n',
     );
-    writeFileSync(join(dir, "src", "main.pengu"), "main = ->\n  0\n");
-    const result = compile_file(join(dir, "src", "main.pengu"), { platform: "android" });
+    const result = compile_file(file, {
+      platform: "android",
+      android_abi: "arm64-v8a",
+      android_api: 24,
+    });
+    if (!result.ok) throw new Error(result.diagnostics.map((item) => item.code + ": " + item.message).join("\n"));
+    expect(result.binary_path?.endsWith("program")).toBe(true);
+    expect(result.native_plan?.objects.length).toBe(2);
+    expect(readFileSync(result.binary_path!).subarray(0, 4).toString("latin1")).toBe("\u007fELF");
+  });
+
+  test.skipIf(!emscripten.ok || node === undefined)("Emscripten compila [native.emscripten] y ejecuta con Node", () => {
+    if (!emscripten.ok) return;
+    const file = native_project('[native.emscripten]\nc_sources = ["native/target.c"]\n');
+    const result = compile_file(file, { platform: "emscripten" });
+    if (!result.ok) throw new Error(result.diagnostics.map((item) => item.code + ": " + item.message).join("\n"));
+    const run = spawnSync(node!, [result.binary_path!], { encoding: "utf8" });
+    expect(run.status).toBe(0);
+  });
+
+  test.skipIf(!emscripten.ok)("Emscripten rechaza shared_libs y pide .a", () => {
+    if (!emscripten.ok) return;
+    const file = native_project('[native.emscripten]\nshared_libs = ["lib/libx.so"]\n');
+    const root = dirname(dirname(file));
+    mkdirSync(join(root, "lib"), { recursive: true });
+    writeFileSync(join(root, "lib", "libx.so"), "");
+    const result = compile_file(file, { platform: "emscripten" });
     expect(result.ok).toBe(false);
-    expect(result.diagnostics[0]?.code).toBe("E0813");
-    expect(result.diagnostics[0]?.notes.join(" ")).toContain("emit-cpp");
+    expect(result.diagnostics[0]?.code).toBe("E0810");
+    expect(result.diagnostics[0]?.notes.join(" ")).toContain(".a");
   });
 });

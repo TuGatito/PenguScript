@@ -65,11 +65,14 @@ Un binding que oculta su frontera nativa no es confiable, aunque compile.
 
 ### Bindings y builds cruzados
 
-Los bindings actuales se compilan para el host. `--platform android` y
-`--platform emscripten` rechazan un manifiesto con `[native]` (`E0813`) porque
-sus rutas, bibliotecas y fuentes pertenecen al host. Un binding que quiera
-soportar Android o wasm debe publicar artefactos para esa ABI y documentar la
-política de enlace; no basta con que el manifiesto compile.
+Los bindings actuales se compilan para el host. En un build cruzado, la tabla
+`[native]` raíz se ignora; solo se aplican `[native.android]` y
+`[native.emscripten]`. Eso permite compilar fuentes propias para el destino,
+pero no convierte un binding existente en portable: si `tinta` o `raylib` no
+publican artefactos para esa ABI, el enlace fallará o producirá una biblioteca
+incompatible. Un binding que quiera soportar Android o wasm debe publicar
+artefactos para esa ABI y documentar la política de enlace; no basta con que el
+manifiesto compile.
 
 Para integrar un binding en una app Android o web, genera el C++ con
 `pengu emit-cpp` y enlaza en el CMake/NDK o emsdk del proyecto. Ese flujo no

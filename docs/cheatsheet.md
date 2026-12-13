@@ -44,12 +44,13 @@ pengu run   app.pengu --platform emscripten
 ```
 
 **Estado en 0.1.0.** Android produce un ELF con el NDK (r29+) y puede
-ejecutarse por `adb`; Emscripten produce `.cjs` + `.wasm` para Node. No hay
-APK/AAR, JNI automático, navegador, `.mjs`, `.wasm` standalone ni bindings
-nativos cross-compilados. Un manifiesto con `[native]` se rechaza en cross con
-`E0813`; para integrar C++ propio usa `pengu emit-cpp` y el CMake/NDK o emsdk
-del proyecto. Requisitos, detección, semántica de la stdlib y límites:
-[platforms.md](platforms.md).
+ejecutarse por `adb`; Emscripten produce `.cjs` + `.wasm` para Node y, con
+`--out app.html`, un shell HTML. En cross, `[native]` raíz se ignora; solo
+aplican `[native.android]` y `[native.emscripten]`, con `c_sources` compiladas
+por el toolchain del destino. Emscripten solo enlaza `.a`. No hay APK/AAR, JNI
+automático, `.mjs` ni `.wasm` standalone, y los bindings existentes no se
+presentan como cross-compilados. Requisitos, detección, semántica de la stdlib
+y límites: [platforms.md](platforms.md).
 
 ## Whitespace
 ---
