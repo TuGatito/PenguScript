@@ -11,15 +11,35 @@ Emscripten.
 [arca]
 dir = "resources"
 exclude = ["**/*.psd", "**/.tmp", "**/.DS_Store"]
+compress = "auto"
 ```
 
 - `dir` es relativo al proyecto y por defecto es `resources`.
 - `exclude` acepta `*`, `?` y `**`. Un patrón sin `/` se aplica al nombre base
   en cualquier profundidad.
+- `compress` elige el modo de compresión: `none` (por defecto), `auto` o
+  `max`.
 - `[arca]` solo se admite en el proyecto raíz. Una dependencia que lo declare
   produce `E0814`.
 - No existe `embed = false`: Arca siempre embebe. El objetivo es un ejecutable
   sin recursos externos.
+
+### Compresión
+
+| Modo | Algoritmo | Cuándo usarlo |
+|---|---|---|
+| `none` | Ninguno | Zero-copy estricto, embedded, mínimo tiempo de build |
+| `auto` | LZ4 | Uso normal; comprime texto/JSON/HTML si ahorra al menos 16 bytes |
+| `max` | DEFLATE | Cuando el tamaño del binario importa más que el build |
+
+`auto` y `max` nunca inflan un recurso: si el resultado no es más pequeño, se
+guarda el original. Los PNG, JPEG, MP3 y otros formatos ya comprimidos suelen
+quedarse intactos; en ese caso `view()` sigue siendo zero-copy.
+
+`max` usa DEFLATE (zlib en el build) y genera un decoder C++ propio en
+`arca_codec.cpp`. Ese archivo solo contiene el decoder completo cuando el
+proyecto tiene al menos un recurso DEFLATE; en caso contrario se genera un
+stub mínimo. El decoder no enlaza zlib ni añade dependencias nativas.
 
 ## API
 
@@ -42,7 +62,7 @@ main = -> void
 | `name()` | `string?` con la ruta lógica |
 | `size()` | `size_t?` en bytes |
 | `text()` | `string?` solo si el contenido es UTF-8 válido |
-| `view()` | `string_view?` de solo lectura, sin copia |
+| `view()` | `string_view?` de solo lectura; zero-copy si no está comprimido |
 | `bytes()` | `vector<uint8_t>?` con una copia propietaria |
 | `valid()` | `bool` |
 
@@ -51,7 +71,17 @@ main = -> void
 `Asset(999)`, devuelve `none`/`false`; no hay acceso fuera de rango.
 
 Los datos embebidos son inmutables y viven durante todo el proceso. `view()`
-no se puede escribir. Para una API C que necesite un puntero:
+no se puede escribir. En recursos comprimidos, `view()` descomprime la primera
+vez y conserva el resultado en una caché interna protegida por mutex; las
+llamadas siguientes reutilizan la misma vista. `text()` y `bytes()` descomprimen
+en local y no retienen memoria en esa caché. Si un bloque está corrupto,
+devuelven `none`, nunca producen UB.
+
+Para liberar la memoria de un recurso comprimido, usa `bytes()` en lugar de
+`view()` y deja que el vector muera. Para zero-copy estricto, usa
+`compress = "none"`.
+
+Para una API C que necesite un puntero:
 
 ```pengu
 invoke "std/arca"
@@ -76,9 +106,11 @@ pengu arca list --json
 pengu arca check
 ```
 
-- `list` muestra nombre, tamaño y SHA-256.
-- `list --json` devuelve `ok`, `dir`, `count`, `digest` y `assets`.
-- `check` valida configuración, rutas, symlinks, colisiones y exclusiones.
+- `list` muestra nombre, tamaño, SHA-256 y el modo de compresión.
+- `list --json` devuelve `ok`, `dir`, `compress`, `count`, `digest` y
+  `assets`.
+- `check` valida configuración, rutas, symlinks, colisiones, exclusiones y el
+  valor de `compress`.
 
 No hay `pengu arca generate`: el compilador integra el catálogo y el archivo
 `.pengu` generado ya no existe.
@@ -90,8 +122,13 @@ No hay `pengu arca generate`: el compilador integra el catálogo y el archivo
    UTF-8, duplicados y colisiones que solo cambian mayúsculas/minúsculas.
 3. Los nombres lógicos se normalizan a NFC y se ordenan por bytes UTF-8.
 4. Cada archivo se copia a una instantánea en caché y se verifica su SHA-256.
-5. Se genera `arca_assets.cpp` con el catálogo y `arca_assets.s` con `.incbin`.
-6. El hash del catálogo entra en la clave de caché.
+   Si `compress` es `auto` o `max`, la instantánea guarda el resultado
+   comprimido; si no ahorra, guarda el original.
+5. Se genera `arca_assets.cpp` con el catálogo (tamaño original, tamaño
+   almacenado y códec), `arca_assets.s` con `.incbin` y `arca_codec.cpp` con el
+   decoder necesario.
+6. El hash del catálogo, el modo de compresión y la versión del códec entran
+   en la clave de caché.
 
 Secciones del assembly:
 
@@ -108,10 +145,10 @@ válido. Los NUL y cualquier byte binario se conservan por tamaño.
 ## `emit-cpp`
 
 `pengu emit-cpp` copia `module.cpp`, `pengu_rt.hpp`, `arca_assets.cpp`,
-`arca_assets.s` y la carpeta `arca/`. Para compilar a mano:
+`arca_codec.cpp`, `arca_assets.s` y la carpeta `arca/`. Para compilar a mano:
 
 ```sh
-g++ -std=c++20 module.cpp arca_assets.cpp arca_assets.s -o program
+g++ -std=c++20 module.cpp arca_assets.cpp arca_codec.cpp arca_assets.s -o program
 ```
 
 El `.s` usa rutas relativas a `arca/`, así que el bloque se puede mover junto.
@@ -120,7 +157,9 @@ para ELF.
 
 ## Límites actuales
 
-- Sin compresión; los recursos ocupan su tamaño en el binario.
+- `max` añade el decoder DEFLATE a `arca_codec.cpp`; `auto` solo añade LZ4.
+- `view()` de un recurso comprimido retiene su descompresión hasta el final
+  del proceso. Usa `bytes()` si necesitas liberar memoria.
 - Sin backend JavaScript: `--target js` produce `E0817`.
 - Solo el proyecto raíz; las dependencias no pueden declarar `[arca]`.
 - No hay APK/AAR/JNI/Gradle automático; `emit-cpp` es la vía para un proyecto

@@ -193,6 +193,64 @@ main = -> void
     expect(cached.reused).toBe(true);
   });
 
+  test("max usa DEFLATE y genera el decoder completo", () => {
+    const text = "deflate deflate deflate deflate ".repeat(80);
+    const root = project("deflate", manifest('[arca]\ndir = "resources"\ncompress = "max"\n'), {
+      "src/main.pengu": `invoke "std/io"
+invoke "std/arca"
+
+main = -> void
+  const big = arca::find("big.txt").value()
+  io::println("text=#{big.text().value_or("?").starts_with("deflate")}")
+  io::println("size=#{big.size().value()} view=#{#big.view().value()} bytes=#{#big.bytes().value()}")
+  const bad = arca::find("bad.bin").value()
+  io::println("bad=#{bad.text().is_none()} view=#{#bad.view().value()}")
+  0
+`,
+      "resources/big.txt": text,
+      "resources/bad.bin": new Uint8Array([0xff, 0xfe]),
+    });
+    const result = compile_file(join(root, "src/main.pengu"));
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error(compile_error(result));
+    expect(result.arca_assets?.compressed).toBe(1);
+    expect(readFileSync(result.arca_assets!.codec_path, "utf8")).toContain("class BitReader");
+    expect(readFileSync(join(result.cache_dir!, "arca", "000001.bin")).length).toBeLessThan(text.length);
+    expect(run(result.binary_path!)).toBe(
+      `text=true\nsize=${text.length} view=${text.length} bytes=${text.length}\nbad=true view=2\n`,
+    );
+  });
+
+  test("max decodifica bloques fijos, dinámicos y binarios", () => {
+    const small = "abc".repeat(20);
+    const mixed = new Uint8Array(4096);
+    for (let index = 0; index < mixed.length; index += 1) mixed[index] = index % 251;
+    let sum = 0;
+    for (const value of mixed) sum = (sum + value) % 1000000007;
+    const root = project("deflate-mixed", manifest('[arca]\ndir = "resources"\ncompress = "max"\n'), {
+      "src/main.pengu": `invoke "std/io"
+invoke "std/arca"
+
+main = -> void
+  const short = arca::find("small.txt").value()
+  io::println("small=#{short.text().value_or("?")}")
+  const binary = arca::find("mixed.bin").value()
+  mut total = 0
+  for value in binary.bytes().value()
+    total = (total + value) % 1000000007
+  io::println("mixed=#{total} len=#{#binary.bytes().value()}")
+  0
+`,
+      "resources/small.txt": small,
+      "resources/mixed.bin": mixed,
+    });
+    const result = compile_file(join(root, "src/main.pengu"));
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error(compile_error(result));
+    expect(result.arca_assets?.compressed).toBe(2);
+    expect(run(result.binary_path!)).toBe(`small=${small}\nmixed=${sum} len=4096\n`);
+  });
+
   test("--emit-cpp copia el catálogo y el C++ compila a mano", () => {
     const compiler = find_cxx();
     if (compiler === undefined) return;
@@ -278,16 +336,18 @@ main = -> void
 describe("arca en plataformas cruzadas", () => {
   const emscripten = resolve_emscripten();
   const node = find_executable("node");
-  test.skipIf(!emscripten.ok || node === undefined)("Emscripten ejecuta los recursos con Node", () => {
-    const root = project("wasm", manifest('[arca]\ndir = "resources"\n'), {
+  test.skipIf(!emscripten.ok || node === undefined)("Emscripten ejecuta recursos DEFLATE con Node", () => {
+    const text = "hello arca ".repeat(40);
+    const root = project("wasm", manifest('[arca]\ndir = "resources"\ncompress = "max"\n'), {
       "src/main.pengu": `invoke "std/io"
 invoke "std/arca"
 
 main = -> void
-  io::println(arca::find("hello.txt").value().text().value_or("?"))
+  const asset = arca::find("hello.txt").value()
+  io::println("ok=#{asset.text().value_or("?").starts_with("hello arca")} len=#{asset.size().value()}")
   0
 `,
-      "resources/hello.txt": "hello arca",
+      "resources/hello.txt": text,
     });
     const built = compile_file(join(root, "src/main.pengu"), {
       platform: "emscripten",
@@ -296,19 +356,19 @@ main = -> void
     if (!built.ok) throw new Error(compile_error(built));
     const run = spawnSync(node!, [built.binary_path!], { encoding: "utf8" });
     expect(run.status).toBe(0);
-    expect(run.stdout).toBe("hello arca\n");
+    expect(run.stdout).toBe(`ok=true len=${text.length}\n`);
   });
 
   const android = resolve_android({ abi: "arm64-v8a", api: 24 });
   test.skipIf(!android.ok)("Android compila recursos para las tres ABIs", () => {
-    const root = project("android", manifest('[arca]\ndir = "resources"\n'), {
+    const root = project("android", manifest('[arca]\ndir = "resources"\ncompress = "auto"\n'), {
       "src/main.pengu": `invoke "std/arca"
 
 main = -> void
   arca::count()
   0
 `,
-      "resources/hello.txt": "hello arca",
+      "resources/hello.txt": "hello arca ".repeat(40),
     });
     for (const abi of ["arm64-v8a", "armeabi-v7a", "x86_64"] as const) {
       const built = compile_file(join(root, "src/main.pengu"), {
@@ -327,16 +387,16 @@ main = -> void
   const can_run = process.env.PENGU_ANDROID_RUN === "1" && adb.ok && device.ok;
   test.skipIf(!can_run)("Android ejecuta los recursos en un dispositivo", () => {
     if (!adb.ok || !device.ok) throw new Error("adb o dispositivo no disponibles");
-    const root = project("android-run", manifest('[arca]\ndir = "resources"\n'), {
+    const root = project("android-run", manifest('[arca]\ndir = "resources"\ncompress = "auto"\n'), {
       "src/main.pengu": `invoke "std/arca"
 invoke "std/os"
 
 main = -> void
-  if arca::find("hello.txt").value().text().value_or("?") != "hello arca"
+  if arca::find("hello.txt").value().text().value_or("?") != "${"hello arca ".repeat(40)}"
     os::exit(1)
   0
 `,
-      "resources/hello.txt": "hello arca",
+      "resources/hello.txt": "hello arca ".repeat(40),
     });
     const built = compile_file(join(root, "src/main.pengu"), {
       platform: "android",

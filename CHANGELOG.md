@@ -4,6 +4,23 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 13.B.3 — DEFLATE para `compress = "max"`
+
+- **Compresión máxima:** `max` comprime con DEFLATE de zlib solo cuando reduce
+  el recurso; si no, guarda el original. `auto` sigue usando LZ4.
+- **Decoder propio:** `arca_codec.cpp` contiene un decoder DEFLATE C++ sin
+  dependencias, con bloques almacenados, fijos y dinámicos. Solo se genera
+  completo cuando hay al menos un recurso DEFLATE; en otro caso queda un stub.
+- **Seguridad:** el decoder valida longitudes, distancias, árboles Huffman,
+  repeticiones y el tamaño final; un bloque corrupto devuelve `none`.
+- **Runtime:** `view()`, `text()` y `bytes()` funcionan igual con LZ4 y
+  DEFLATE. La caché lazy solo se usa para `view()`.
+- **Documentación:** README y `docs/arca.md` explican `none/auto/max`, el coste
+  del decoder, la memoria retenida por `view()` y el uso de `bytes()` para
+  liberarla.
+- **Cobertura:** e2e de DEFLATE con texto, binario, UTF-8 inválido, bloques
+  fijos/dinámicos, Emscripten con Node y Android en tres ABIs.
+
 ## Fase 13.B.2 — compresión LZ4 en el binario
 
 - **Formato:** el catálogo embebido guarda tamaño original, tamaño almacenado

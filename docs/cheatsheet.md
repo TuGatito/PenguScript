@@ -66,6 +66,7 @@ ordena de forma determinista, se hashea y entra en la caché de compilación:
 [arca]
 dir = "resources"
 exclude = ["**/*.psd", "**/.DS_Store"]
+compress = "auto"
 ```
 
 ```pengu
@@ -90,10 +91,13 @@ pengu arca list --json
 pengu arca check
 ```
 
-**Estado en 0.1.0.** Solo proyecto raíz, sin modo disco, sin compresión y sin
-backend JavaScript (`E0817`). `pengu build`, `pengu run` y `pengu emit-cpp`
-integran los recursos. En `emit-cpp` se copian `arca_assets.cpp`,
-`arca_assets.s` y `arca/`. Detalles y límites: [arca.md](arca.md).
+**Estado en 0.1.0.** Solo proyecto raíz, sin modo disco y sin backend
+JavaScript (`E0817`). `compress = "none" | "auto" | "max"`: `auto` usa LZ4 y
+`max` DEFLATE, ambos solo si ahorran bytes. `view()` es zero-copy sin compresión
+y usa una caché lazy con compresión; `bytes()` no retiene memoria.
+`pengu build`, `pengu run` y `pengu emit-cpp` integran los recursos. En
+`emit-cpp` se copian `arca_assets.cpp`, `arca_codec.cpp`, `arca_assets.s` y
+`arca/`. Detalles y límites: [arca.md](arca.md).
 
 ## Whitespace
 ---

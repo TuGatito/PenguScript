@@ -245,7 +245,13 @@ program does not need a loose `resources/` directory at runtime.
 [arca]
 dir = "resources"
 exclude = ["**/*.psd", "**/.DS_Store"]
+compress = "auto"   # none | auto | max
 ```
+
+`compress = "auto"` uses LZ4 when it saves at least 16 bytes; `compress = "max"`
+uses DEFLATE. Both leave already-compressed files (PNG, JPEG, MP3) untouched.
+`none` keeps the raw bytes and guarantees zero-copy `view()`. The default is
+`none` for backwards compatibility.
 
 ```pengu
 invoke "std/arca"
@@ -262,16 +268,26 @@ main = -> void
 For Raylib, WebUI, or another C API, pass `ffi::bytes_ptr(asset.view().value())`
 inside `unsafe`; the pointer is read-only and lives for the whole process.
 
+With compression, `view()` decompresses on first access and caches the result
+for the rest of the process; `text()` and `bytes()` decompress locally without
+retaining that cache. For strict zero-copy or tight embedded memory, use
+`compress = "none"`, or use `bytes()` and let the vector die.
+
+> **Decoder cost:** `max` generates a complete DEFLATE decoder in
+> `arca_codec.cpp`. `auto` only adds the small LZ4 decoder. Neither links zlib
+> or adds a runtime dependency. See [docs/arca.md](docs/arca.md) for the exact
+> trade-offs.
+
 ```sh
-pengu arca list          # name, size, SHA-256
+pengu arca list          # name, size, SHA-256, compression mode
 pengu arca list --json   # machine-readable catalogue
 pengu arca check         # validate configuration and assets
 ```
 
 `pengu build`, `pengu run`, and `pengu emit-cpp` embed the catalogue
-automatically. `--emit-cpp` also copies `arca_assets.cpp`, `arca_assets.s`, and
-the `arca/` snapshot for a custom CMake/JNI/Gradle build. JavaScript output is
-not supported yet (`E0817`); compression is planned for a later phase.
+automatically. `--emit-cpp` also copies `arca_assets.cpp`, `arca_codec.cpp`,
+`arca_assets.s`, and the `arca/` snapshot for a custom CMake/JNI/Gradle build.
+JavaScript output is not supported yet (`E0817`).
 
 See [docs/arca.md](docs/arca.md) for the API, assembly formats, and limits.
 
