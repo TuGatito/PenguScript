@@ -696,20 +696,30 @@ describe("arca", () => {
     const manifest = ok(`${MINIMAL}\n[arca]\n`);
     expect(manifest.arca?.dir).toBe("resources");
     expect(manifest.arca?.exclude).toEqual([]);
+    expect(manifest.arca?.compress).toBe("none");
   });
 
-  test("acepta dir y exclude", () => {
+  test("acepta dir, exclude y compress", () => {
     const manifest = ok(`${MINIMAL}
 [arca]
 dir = "assets/ui"
 exclude = ["**/*.psd", "**/.DS_Store"]
+compress = "max"
 `);
     expect(manifest.arca?.dir).toBe("assets/ui");
     expect(manifest.arca?.exclude).toEqual(["**/*.psd", "**/.DS_Store"]);
+    expect(manifest.arca?.compress).toBe("max");
   });
 
   test("una clave desconocida se rechaza", () => {
     expect(codes(`${MINIMAL}\n[arca]\nembed = false\n`)).toContain(CODES.manifest_invalid);
+  });
+
+  test("compress solo admite none, auto o max", () => {
+    const result = parse_manifest("pengu.toml", `${MINIMAL}\n[arca]\ncompress = "zip"\n`);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.diagnostics.map((item) => item.code)).toContain(CODES.arca_invalid);
   });
 
   test("dir debe ser una ruta relativa segura", () => {

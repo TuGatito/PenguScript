@@ -45,6 +45,7 @@ describe("pengu arca", () => {
     expect(result.exit_code).toBe(0);
     const data = JSON.parse(result.output);
     expect(data.ok).toBe(true);
+    expect(data.compress).toBe("none");
     expect(data.count).toBe(2);
     expect(data.assets.map((asset: { name: string }) => asset.name)).toEqual(["hello.txt", "logo.bin"]);
   });
@@ -53,6 +54,7 @@ describe("pengu arca", () => {
     const result = run(project(true), ["check"]);
     expect(result.exit_code).toBe(0);
     expect(result.output).toContain("✓ 2 recurso(s)");
+    expect(result.output).toContain("compresión none");
     expect(result.output).toMatch(/digest [0-9a-f]{64}/);
   });
 

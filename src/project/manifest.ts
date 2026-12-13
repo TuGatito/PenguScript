@@ -32,6 +32,8 @@ export interface TargetInfo {
   readonly span: Span;
 }
 
+export type ArcaCompression = "none" | "auto" | "max";
+
 /**
  * Recursos embebidos del proyecto raíz. `dir` es relativo al `pengu.toml` y
  * `exclude` usa globs lógicos con `/`; no existe modo disco.
@@ -39,6 +41,7 @@ export interface TargetInfo {
 export interface ArcaInfo {
   readonly dir: string;
   readonly exclude: readonly string[];
+  readonly compress: ArcaCompression;
   readonly span: Span;
 }
 
@@ -134,7 +137,7 @@ export type ManifestParse =
 const TOP_LEVEL = new Set(["package", "targets", "native", "arca", "registry", "binding", "dependencies", "dev-dependencies"]);
 const PACKAGE_KEYS = new Set(["name", "version", "type", "kind", "entry", "description", "license"]);
 const TARGET_KEYS = new Set(["entry"]);
-const ARCA_KEYS = new Set(["dir", "exclude"]);
+const ARCA_KEYS = new Set(["dir", "exclude", "compress"]);
 const DEPENDENCY_KEYS = new Set(["git", "ref", "version", "subpath"]);
 const REGISTRY_KEYS = new Set(["url"]);
 const BINDING_KEYS = new Set([
@@ -292,7 +295,24 @@ function parse_arca(state: ManifestState, root: TomlTable): ArcaInfo | undefined
     );
   }
   const exclude = read_string_array(state, table, "exclude");
-  return { dir, exclude, span: table.span };
+  const compress_node = read_string(state, table, "compress", false, "[arca]");
+  let compress: ArcaCompression = "none";
+  if (compress_node !== undefined) {
+    if (compress_node.value === "none" || compress_node.value === "auto" || compress_node.value === "max") {
+      compress = compress_node.value;
+    } else {
+      state.diagnostics.push(
+        make_error(
+          CODES.arca_invalid,
+          "«compress» de [arca] debe ser «none», «auto» o «max»",
+          compress_node.span,
+          `se recibió «${compress_node.value}»`,
+          "usa «auto» para LZ4 y «max» para DEFLATE",
+        ),
+      );
+    }
+  }
+  return { dir, exclude, compress, span: table.span };
 }
 
 function parse_package(state: ManifestState, table: TomlTable): PackageInfo | undefined {

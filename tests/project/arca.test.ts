@@ -16,7 +16,7 @@ function root(): string {
 
 function info(dir = "resources", exclude: readonly string[] = []): ArcaInfo {
   const source = make_source("pengu.toml", `[arca]\ndir = "${dir}"\n`);
-  return { dir, exclude, span: span_from(source, 0, source.text.length) };
+  return { dir, exclude, compress: "none", span: span_from(source, 0, source.text.length) };
 }
 
 function codes(result: ReturnType<typeof scan_arca>): readonly string[] {

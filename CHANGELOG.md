@@ -4,6 +4,23 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 13.B.1 — configuración de compresión y códec LZ4 de Arca
+
+- **Configuración:** `[arca]` acepta `compress = "none" | "auto" | "max"`.
+  `none` conserva el comportamiento actual; `auto` usa LZ4 cuando ahorra
+  bytes; `max` usará DEFLATE en la siguiente fase. Un valor desconocido
+  produce `E0814`.
+- **Códec LZ4:** compresor determinista en TypeScript y decoder de bloque LZ4
+  con comprobaciones de longitud, offset y salida. No hay dependencias
+  nativas.
+- **Selección:** `auto` solo comprime si el resultado ahorra al menos 16 bytes
+  y el recurso no es diminuto; los assets ya comprimidos se guardan intactos.
+- **CLI:** `pengu arca list`, `list --json` y `check` muestran el modo de
+  compresión activo.
+- **Cobertura:** roundtrip de texto, binario, NUL, Unicode y datos aleatorios;
+  determinismo; rechazo de bloques truncados y offsets inválidos; validación
+  del manifiesto.
+
 ## Fase 13.A — perfiles de compilación y PCH
 
 - **Perfiles:** `pengu build` y `pengu run` aceptan `--release`, `--size`,

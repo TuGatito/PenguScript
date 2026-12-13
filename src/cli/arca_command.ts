@@ -44,10 +44,11 @@ export function run_arca(args: ParsedArgs, cwd: string): ArcaCommandResult {
   }
 
   const catalog = scanned.catalog;
+  const compress = project.manifest.arca.compress;
   if (action === "check") {
     return {
       exit_code: 0,
-      output: `✓ ${catalog.entries.length} recurso(s), digest ${catalog.digest}`,
+      output: `✓ ${catalog.entries.length} recurso(s), digest ${catalog.digest}, compresión ${compress}`,
     };
   }
   if (flag_bool(args, "json")) {
@@ -56,6 +57,7 @@ export function run_arca(args: ParsedArgs, cwd: string): ArcaCommandResult {
       output: JSON.stringify({
         ok: true,
         dir: catalog.dir,
+        compress,
         count: catalog.entries.length,
         digest: catalog.digest,
         assets: catalog.entries.map((entry) => ({
@@ -69,6 +71,7 @@ export function run_arca(args: ParsedArgs, cwd: string): ArcaCommandResult {
 
   const lines = [
     `arca: ${catalog.entries.length} recurso(s) en ${catalog.dir}`,
+    `compresión: ${compress}`,
     `digest: ${catalog.digest}`,
     ...catalog.entries.map((entry) => `${entry.name}\t${entry.size}\t${entry.sha256}`),
   ];
