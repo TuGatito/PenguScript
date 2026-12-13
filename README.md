@@ -461,6 +461,7 @@ bun run src/main.ts run examples/01_hello/main.pengu
 bun run src/main.ts test
 bun run src/main.ts doc
 bun run src/main.ts audit
+bun run bench:build
 ```
 
 Cross-platform tests are skipped when the required SDK is unavailable, with an

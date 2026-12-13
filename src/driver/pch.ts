@@ -7,7 +7,7 @@
 // `-include-pch` (Clang).
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { cache_root } from "../packages/cache.ts";
@@ -74,7 +74,17 @@ export function prepare_pch(request: PchRequest): PchResult {
 
   try {
     mkdirSync(dir, { recursive: true });
-    writeFileSync(header, RUNTIME_HEADER);
+  } catch (error) {
+    return { ok: false, warning: `aviso: no se pudo preparar la PCH del runtime (${String(error)})` };
+  }
+
+  // Se compila en archivos temporales y se renombra al final: dos builds
+  // concurrentes pueden compartir la misma PCH y nunca deben leer un archivo
+  // a medio escribir.
+  const header_tmp = `${header}.${process.pid}.tmp`;
+  const pch_tmp = `${pch}.${process.pid}.tmp`;
+  try {
+    writeFileSync(header_tmp, RUNTIME_HEADER);
   } catch (error) {
     return { ok: false, warning: `aviso: no se pudo preparar la PCH del runtime (${String(error)})` };
   }
@@ -87,18 +97,37 @@ export function prepare_pch(request: PchRequest): PchResult {
       ...request.profile_args,
       "-x",
       "c++-header",
-      header,
+      header_tmp,
       "-o",
-      pch,
+      pch_tmp,
     ],
     { encoding: "utf8", shell: request.shell },
   );
   if (build.status !== 0) {
+    rmSync(header_tmp, { force: true });
+    rmSync(pch_tmp, { force: true });
     const stderr = (build.stderr ?? "").trim();
     return {
       ok: false,
       warning: `aviso: la PCH del runtime no se pudo compilar; se usa la cabecera normal${stderr.length === 0 ? "" : `: ${stderr.slice(-1000)}`}`,
     };
+  }
+
+  try {
+    renameSync(header_tmp, header);
+    renameSync(pch_tmp, pch);
+  } catch (error) {
+    rmSync(header_tmp, { force: true });
+    rmSync(pch_tmp, { force: true });
+    // Otra compilación concurrente puede haber publicado la pareja primero.
+    if (existsSync(header) && existsSync(pch)) {
+      return {
+        ok: true,
+        header,
+        args: clang ? ["-include-pch", pch, "-I", dir] : ["-I", dir],
+      };
+    }
+    return { ok: false, warning: `aviso: no se pudo publicar la PCH del runtime (${String(error)})` };
   }
 
   return {

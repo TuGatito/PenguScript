@@ -47,7 +47,7 @@ describe("PCH del runtime", () => {
       compiler,
       shell: false,
       platform: "host" as const,
-      profile_args: ["-O1", "-pipe"],
+      profile_args: ["-O1", "-pipe", "-DPENGU_PCH_TEST=1"],
       target_args: [],
       compiler_version: version,
     };

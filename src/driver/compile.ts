@@ -565,6 +565,19 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
   // La clave de caché depende del C++ generado, del runtime y de las
   // opciones de enlace: si cambia cualquier módulo importado, cambia. La PCH
   // entra como ruta (su digest ya cubre compilador, plataforma y flags).
+  // La versión forma parte de la identidad del compilador: actualizar g++
+  // en la misma ruta no debe reutilizar un binario viejo.
+  const compiler_id =
+    toolchain_version !== "" ? toolchain_version : compiler_version(compiler, shell);
+  // La PCH debe compilarse con los mismos flags de lenguaje que el programa:
+  // en Emscripten las excepciones están desactivadas por defecto y en Android
+  // el ejecutable es PIE.
+  const pch_target_args = [
+    ...(build_platform === "android" ? ["-fPIE"] : []),
+    ...(build_platform === "emscripten"
+      ? ["-fexceptions", ...(options.threads === true ? ["-pthread"] : [])]
+      : []),
+  ];
   const pch =
     options.pch === false || options.lto === true
       ? undefined
@@ -573,12 +586,18 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
           shell,
           platform: build_platform,
           profile_args: [optimization, ...profile_flags],
-          target_args: [],
-          compiler_version:
-            toolchain_version !== "" ? toolchain_version : compiler_version(compiler, shell),
+          target_args: pch_target_args,
+          compiler_version: compiler_id,
         });
   const pch_warning = pch !== undefined && !pch.ok ? pch.warning : undefined;
-  const cache_parts = [generated.code, RUNTIME_HEADER, compiler, native.plan.fingerprint, ...link];
+  const cache_parts = [
+    generated.code,
+    RUNTIME_HEADER,
+    compiler,
+    compiler_id,
+    native.plan.fingerprint,
+    ...link,
+  ];
   // El perfil cambia los flags; debe cambiar la caché. El perfil por
   // defecto de `build` conserva sus flags, pero la PCH también forma parte
   // de la clave.

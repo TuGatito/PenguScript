@@ -119,6 +119,7 @@ const COMMAND_HELP: Readonly<Record<CommandName, string>> = {
     "",
     "  Compila con caché y ejecuta el programa.",
     "  --target <cpp|js>  Backend de ejecución (por defecto cpp).",
+    "  --cxx <compilador> g++ (por defecto) o clang++.",
     "  --release          Optimiza antes de ejecutar (por defecto -O0).",
     "  --debug            -O0 con símbolos de depuración.",
     "  --size             Optimiza por tamaño (-Os; -Oz en Emscripten).",
