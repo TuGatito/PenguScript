@@ -4,6 +4,22 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Documentación — README en inglés
+
+- **README:** reescrito en inglés y ampliado con estado del proyecto,
+  instalación desde release y desde fuente, ejemplo del lenguaje, guía del CLI,
+  plataformas nativas/JavaScript/Android/Emscripten, paquetes oficiales y
+  límites reales del toolchain.
+- **Agradecimientos:** nueva sección de terceros con libyaml, OpenSSL, zlib,
+  llhttp, nghttp2, ngtcp2, nghttp3, Brotli y Zstandard, incluyendo versiones,
+  licencias y los avisos requeridos; los textos completos siguen en
+  `packages/*/NOTICE` y `third_party/`.
+- **Contratos:** los tests de documentación aceptan los equivalentes en inglés
+  de las afirmaciones de versión, F10.7, F11.A, F11.B.0 y F11.B.6f sin relajar
+  ninguna comprobación.
+- **Cobertura:** `bun run test:docs` sigue compilando el bloque marcado del
+  README y verifica los enlaces y las frases de contrato.
+
 ## Fase 12.E — builds Android multi-ABI
 
 - **CLI:** `--android-abi` acepta una ABI, una lista separada por comas o

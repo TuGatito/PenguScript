@@ -173,9 +173,9 @@ describe("upstreams y manifiesto — ocho entradas reales", () => {
 
 describe("README, CHANGELOG, JavaScript y scripts", () => {
   test("README refleja el cierre y el benchmark agregado", () => {
-    expect(readme).toContain("F11.B.6f cierra la fase");
+    expect(readme).toContain("F11.B.6f closes the phase.");
     expect(readme).toContain("scripts/bench_f11b.sh");
-    expect(readme).toContain("c-ares se difiere a F12");
+    expect(readme).toContain("c-ares is deferred to F12.");
     expect(readme).not.toContain("no hay HTTP/3");
   });
 

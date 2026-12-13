@@ -1,682 +1,469 @@
-# PenguScript
+<p align="center">
+  <strong>PenguScript</strong><br />
+  A small, statically typed language for serious software.<br />
+  Indented syntax, C++20 performance, and a JavaScript backend for the web.
+</p>
 
-PenguScript es un lenguaje con bloques por indentación, tipado estático y
-compilación a C++20. Este repositorio contiene el compilador, el checker, el
-formateador, el servidor LSP y las herramientas de enlace con código nativo,
-escritos en TypeScript y ejecutados con [Bun](https://bun.sh).
+---
 
-Versión actual del *toolchain*: **0.1.0**. La especificación del lenguaje es
-**0.2.0**; `pengu --version` muestra ambas.
+PenguScript is a language with magical, readable syntax and a boringly practical
+implementation. It compiles ahead of time to C++20 or JavaScript ESM, has no
+classes and no implicit globals, and keeps its safety rules explicit. The goal
+is not to add every feature another language has; the goal is to write real
+applications quickly without lying about memory safety.
 
-`src/version.ts` es la fuente única de verdad. Los tests de
-`tests/docs/version.test.ts` fallan si `package.json`, `pengu.toml`, este
-README o la cabecera de `docs/cheatsheet.md` se desincronizan.
+Current toolchain version: **0.1.0**. The language specification is **0.2.0**.
 
-## Requisitos
+```text
+pengu 0.1.0 (PenguScript 0.2.0)
+```
 
-- [Bun](https://bun.sh) ≥ 1.4
-- Un compilador de C++20: `g++` o `clang++`
-- Opcional, para `pengu bindgen`: `clang`
+> **Pre-1.0 status.** The language and toolchain are usable, but APIs and
+> diagnostics may still change. The documented limits are part of the contract:
+> if a guarantee is not implemented, the documentation says so.
 
-```bash
+## Why PenguScript?
+
+- **Magical where it helps.** `rune`, `omen`, `enchanting`, `seal`, `echo`,
+  `realm`, and `sigil` are part of the language's identity, not decoration.
+- **Static types without lifetime annotations.** References are checked at
+  their origin, closures capture by copy, and safe code cannot produce
+  undefined behavior.
+- **Two real backends.** Native C++20 for performance and JavaScript ESM for the
+  web, with documented parity and divergences.
+- **No classes, no implicit globals.** State is explicit; shared mutable state
+  requires `static mut` and `unsafe`.
+- **No black boxes.** Every rule is documented, tested, and explainable.
+- **Small standard library.** Pure PenguScript where possible, honest bindings
+  where native code is the right tool.
+
+## Install
+
+### Requirements
+
+- [Bun](https://bun.sh/) **1.4 or newer** for the toolchain.
+- A C++20 compiler for native builds: `g++` or `clang++`.
+- Optional: `clang` for C/C++ bindgen.
+- Optional: Android NDK and `adb` for Android builds.
+- Optional: Emscripten and Node.js for WebAssembly builds.
+
+### From a release
+
+Download the standalone binary for your platform from the releases page, put it
+on your `PATH`, and verify it:
+
+```sh
+pengu --version
+```
+
+Release archives include the compiler, the standard library, and
+`SHA256SUMS`. Packaging details and platform support are documented in
+[docs/releases.md](docs/releases.md).
+
+### From source
+
+```sh
 bun install
+./scripts/install.sh
 ```
 
-## Uso rápido
+On Windows:
 
-```bash
-bun run src/main.ts --version      # pengu 0.1.0 (PenguScript 0.2.0)
-bun run src/main.ts run examples/01_hello/main.pengu
-bun run src/main.ts check examples/03_control/main.pengu
-bun run src/main.ts fmt examples
-bun run src/main.ts lsp            # servidor LSP por stdio
-bun run src/main.ts size examples/11_polimorfismo/main.pengu   # tamaños medidos
+```powershell
+bun install
+.\scripts\install.ps1
 ```
 
-Programa mínimo:
+The installer copies `pengu` into a directory on your `PATH`; it does not edit
+your shell profile. Use `--prefix <dir>` to choose the destination or
+`--skip-build` to reuse an existing build. The VS Code extension can be packaged
+with `./scripts/vsix.sh` (or `scripts\vsix.ps1` on Windows).
+
+## Hello, PenguScript
 
 <!-- compile -->
 ```pengu
 invoke "std/io"
 
 main = -> void
-  io::println("¡Hola, PenguScript!")
+  io::println("Hello, PenguScript!")
 ```
-
-Para tener el comando en el `PATH` y la extensión de VS Code instalada:
-
-```bash
-./scripts/install.sh        # compila y deja «pengu» en un directorio del PATH
-pengu run examples/01_hello/main.pengu
-
-./scripts/vsix.sh           # empaqueta la extensión .vsix y la instala en VS Code
-```
-
-Los scripts no editan perfiles de shell: funcionan igual desde bash, zsh o fish.
-En Windows hay equivalentes `scripts\install.ps1` y `scripts\vsix.ps1`.
-Detalles en [scripts/README.md](scripts/README.md).
-
-### Releases
-
-Los tags `vX.Y.Z` publican binarios standalone para Linux x86-64/ARM64, macOS
-x86-64/ARM64 y Windows x86-64, con la biblioteca estándar embebida y checksums
-`SHA256SUMS`. La validación del tag contra `src/version.ts`, la matriz de
-artefactos, el build local con
-`bun run scripts/build_release.ts --target <target>` y los límites (sin firma
-ni notarización, binarios cruzados no ejecutados en CI) están en
-[docs/releases.md](docs/releases.md).
-
-### Proyectos, plantillas y paquetes
 
 ```sh
-pengu new mi-app
-cd mi-app
-pengu add usuario/mi-lib#v1.2.0
+pengu run hello.pengu
+```
+
+## A taste of the language
+
+```pengu
+invoke "std/io"
+
+rune Point
+  x: double
+  y: double
+
+  constructor(x: double, y: double)
+    @x = x
+    @y = y
+
+enchanting Point
+  describe = -> string
+    "(#{@x}, #{@y})"
+
+omen Shape
+  Circle(double)
+  Rect(double, double)
+
+area = (shape: Shape) -> double
+  match shape
+    when Circle(r) then 3.14159265 * r * r
+    when Rect(w, h) then w * h
+
+main = -> void
+  const point = Point(3.0, 4.0)
+  io::println(point.describe())
+  io::println("area = #{area(Shape::Rect(2.0, 3.0))}")
+```
+
+The core ideas:
+
+| Concept | What it means |
+| --- | --- |
+| `rune` | A value type with fields, constructors, and methods. |
+| `omen` | A sum type with exhaustive `match`. |
+| `enchanting` | Methods attached to a rune, omen, echo, or seal. |
+| `seal` | An opaque type that controls its representation. |
+| `echo` | A transparent alias for a type or declaration. |
+| `realm` | A module boundary. |
+| `sigil` | A generic type parameter, monomorphized at compile time. |
+
+## Targets and platforms
+
+`--target` chooses the code generator. `--platform` chooses the operating
+environment and toolchain. They are separate on purpose: `cpp` is still the
+backend when you build for Android or WebAssembly.
+
+| Backend | Command | Output |
+| --- | --- | --- |
+| Native C++20 | `pengu build app.pengu` | Host executable |
+| JavaScript ESM | `pengu build app.pengu --target js` | ES modules plus runtime |
+| Android | `pengu build app.pengu --platform android` | Android ELF executable |
+| Emscripten | `pengu build app.pengu --platform emscripten` | `.cjs`/`.js` + `.wasm`, or `.html` + assets |
+
+### Native, JavaScript, and custom C++
+
+```sh
+pengu build app.pengu
+pengu run app.pengu
+pengu build app.pengu --target js --out dist
+pengu emit-cpp app.pengu --out build/generated
+```
+
+`--target js` emits ES2022 modules and the `pengu_rt.mjs` runtime. Known
+differences from C++20 are documented in [docs/javascript.md](docs/javascript.md).
+
+`pengu emit-cpp` writes `module.cpp` and `pengu_rt.hpp` without invoking a
+compiler or validating `[native]`. It is the supported escape hatch for custom
+CMake, NDK, Gradle, or JNI integration.
+
+### Android
+
+Requirements: NDK **r29 or newer** (r30 tested) and Android platform-tools for
+`adb`.
+
+```sh
+pengu build app.pengu --platform android --android-abi arm64-v8a --out build/app
+pengu run app.pengu --platform android --device emulator-5554
+
+# Every supported ABI; --out must be a directory
+pengu build app.pengu --platform android --android-abi all --out build/android
+```
+
+Supported ABIs: `arm64-v8a`, `armeabi-v7a`, `x86_64`, and `x86`. The default API
+level is 24 (minimum 21). The toolchain is discovered from `--ndk`,
+`ANDROID_NDK_HOME`, `ANDROID_NDK_ROOT`, or `ANDROID_HOME`/`ANDROID_SDK_ROOT`.
+
+`pengu run` pushes the executable to `/data/local/tmp`, marks it executable, and
+runs it through `adb`. Device selection uses `--device`, `ANDROID_SERIAL`, or the
+single connected device. PenguScript does not create emulators.
+
+PenguScript produces executables, not APKs or AARs. It does not generate a JNI
+bridge or Gradle project: each application has different native needs. Use
+`pengu emit-cpp` with your own NDK/Gradle build for those.
+
+### Emscripten / WebAssembly
+
+Requirements: Emscripten **4.0 or newer** (7.0.5 tested) and Node.js for the
+default command-line output.
+
+```sh
+pengu build app.pengu --platform emscripten --out build/app.cjs
+pengu run app.pengu --platform emscripten
+pengu build app.pengu --platform emscripten --out build/app.html
+```
+
+The default output is a CommonJS `.cjs` file plus `.wasm` for Node. A `.js`
+output is allowed outside ESM packages. An `.html` output produces an HTML
+shell, JavaScript glue, and WebAssembly; serve it over HTTP so the browser can
+fetch the `.wasm` file. `.mjs` and standalone `.wasm` are deliberately not
+supported yet.
+
+The Emscripten filesystem is in-memory and non-persistent unless you mount or
+preload data. Randomness, filesystem access, and process APIs need the
+JavaScript glue; a standalone `.wasm` module is not enough. Browser threads
+require `--threads` and cross-origin isolation (`COOP`/`COEP`).
+
+### Native packages and cross builds
+
+`[native]` is host-only. Cross builds use only the matching platform and
+architecture layers:
+
+```toml
+[native.android.arm64-v8a]
+include_dirs = ["native/include"]
+static_libs = ["native/libfoo.a"]
+
+[native.emscripten.wasm32]
+include_dirs = ["native/include"]
+static_libs = ["native/libfoo.a"]
+```
+
+`c_sources` are compiled with the NDK or Emscripten C compiler. Object caches
+include the platform, ABI, API level, and flags. Android accepts static and
+shared libraries; Emscripten accepts static libraries only. Existing optional
+bindings such as `tinta` and `raylib` are not cross-compiled for Android or
+WebAssembly; do not assume they work there.
+
+See [docs/platforms.md](docs/platforms.md) for the full matrix and limits.
+
+## CLI guide
+
+### Everyday commands
+
+| Command | Purpose |
+| --- | --- |
+| `pengu new <name>` | Create a project from a template. |
+| `pengu init` | Add PenguScript metadata to the current directory. |
+| `pengu build [file]` | Compile the project entry point. |
+| `pengu run [file]` | Compile and run. Arguments after `--` go to the program. |
+| `pengu test` | Run `*.test.pengu` files with the C++ backend. |
+| `pengu check [file]` | Type-check without generating code. |
+| `pengu fmt [file]` | Format tokens; `--check` verifies, `--stdout` prints. |
+| `pengu doc` | Generate API documentation. |
+| `pengu size` | Inspect native object sizes and layouts. |
+| `pengu lsp` | Start the language server over stdio. |
+| `pengu doctor` | Probe compilers, standard library, NDK, emsdk, and devices. |
+| `pengu clean` | Remove the project's `.pengu-cache` directory. |
+
+### Build and run flags
+
+| Flag | Meaning |
+| --- | --- |
+| `--target <cpp\|js>` | Code generator; default `cpp`. |
+| `--platform <host\|android\|emscripten>` | Build platform; default `host`. |
+| `--out`, `-o <path>` | Copy the artifact to a path. Multi-ABI Android requires a directory. |
+| `--release` | Optimized build. |
+| `--emit-cpp` | Keep the generated C++ and runtime header next to the source. |
+| `--cxx <path>` | C++ compiler for host builds. |
+| `--cc <path>` | C compiler; also `PENGU_CC`. |
+| `--link <libs>` | Extra linker arguments, comma-separated. |
+| `--int64 <bigint\|number>` | JavaScript integer mode; default `bigint`. |
+| `--jsdoc` | Emit JSDoc in JavaScript output. |
+| `--android-abi <abi\|list\|all>` | Android ABI selection. |
+| `--android-api <n>` | Android API level; default 24. |
+| `--ndk <dir>`, `--adb <path>`, `--device <serial>` | Android toolchain and device. |
+| `--emsdk <dir>`, `--node <path>` | Emscripten toolchain and Node. |
+| `--threads` | Enable Emscripten pthreads. |
+
+### Projects and packages
+
+```sh
+pengu new app
+pengu add user/lib#v1.2.0
 pengu install --frozen
 pengu run
 ```
 
-`pengu new` crea un proyecto con una de las cinco plantillas oficiales
-(`bin`, `pengu-lib`, `cpp-lib`, `js-lib` y `hybrid-lib`). `pengu add` resuelve
-la dependencia Git antes de editar `pengu.toml` y escribe `pengu.lock`;
-`pengu install --frozen` verifica la caché sin red; `pengu run` compila y
-ejecuta el `entry` del manifiesto.
+Other package commands:
 
-La referencia completa está en [docs/packages.md](docs/packages.md) y
-[docs/templates.md](docs/templates.md).
-
-### Familias oficiales
-
-La biblioteca estándar (`std/`) es el núcleo siempre presente. Las familias
-oficiales de la fase 10 —`bruma`, `sello`, `eco` y `vela`— se instalan como
-paquetes separados y sus núcleos son puros. `bruma` ya está disponible en
-[`packages/bruma`](packages/bruma): JSON, TOML y CSV sin código nativo.
-`bruma-yaml` está disponible en [`packages/bruma-yaml`](packages/bruma-yaml)
-como binding C++ opcional sobre libyaml 0.2.5, con límites y auditoría.
-`sello` está disponible en [`packages/sello`](packages/sello) con hashes,
-HMAC, KDF, entropía y UUID puros. `eco` está disponible en
-[`packages/eco`](packages/eco) con logs estructurados: niveles, campos, logger
-explícito y sinks de texto, JSON, archivo, memoria y multi-sink, con paridad
-C++/JavaScript. `vela` está disponible en [`packages/vela`](packages/vela) con
-configuración por capas, precedencia explícita, procedencia, entorno con
-nombres declarados, argumentos y accesos tipados, también con paridad
-C++/JavaScript.
-`sello-aes` está disponible en [`packages/sello-aes`](packages/sello-aes) como
-binding C++ opcional de AES-256-GCM sobre EVP de OpenSSL 3, con vectores NIST.
-`sello-sign` está disponible en [`packages/sello-sign`](packages/sello-sign)
-como binding C++ opcional de firmas Ed25519 sobre OpenSSL 3, con vectores
-RFC 8032. `sello-tls` está disponible en [`packages/sello-tls`](packages/sello-tls)
-como binding C++ opcional de cliente TLS sobre OpenSSL 3: verificación de
-cadena y nombre obligatoria, SNI, TLS 1.2/1.3 y ALPN opcional; el servidor TLS
-queda para un corte posterior. Cada binding es un paquete independiente: solo
-añade código nativo si se declara como dependencia. El contrato de F10.0, la
-matriz de cobertura y el orden de entrega están en
-[docs/libraries.md](docs/libraries.md#9-fase-10--familias-de-paquetes-oficiales).
-
-F10.7 cierra la integración con flujos ejecutables:
-[`examples/f10_integration`](examples/f10_integration) compone `bruma`, `vela`,
-`sello` y `eco` con paridad C++/JavaScript; los ejemplos de `bruma-yaml`,
-`sello-aes`, `sello-sign` y `sello-tls` muestran cada binding con el núcleo puro;
-y `scripts/bench_f10.sh` ejecuta los benchmarks reales de los ocho paquetes.
-La puerta de librerías 1.0, las licencias, la fijación de upstreams, el split
-puro/binding y los límites conocidos están en
-[docs/libraries.md](docs/libraries.md#910-puerta-de-librerías-10-para-f10).
-El TLS servidor de `tinta` se entrega en F11.B.4b, el servidor HTTP/2 en
-F11.B.4c y el pool/multiplexación de cliente HTTP/2 en F11.B.4d; `tinta`,
-`umbral` y `faro` no forman parte de F10.
-
-F11.A está completada: `tinta` es el núcleo HTTP puro sin sockets ni TLS,
-`umbral` el router puro que depende de `tinta`, y `faro` la observabilidad
-pura sin depender de `tinta`. `examples/f11_integration` compone los tres sin
-red con paridad C++/JavaScript, y `scripts/bench_f11.sh` ejecuta sus
-benchmarks.
-
-F11.B.0 fijó el contrato de `tinta` completa. F11.B ya está cerrada: `tinta`
-sigue siendo una sola librería y pasó a `kind = "hybrid"` con cliente C++
-bloqueante, servidor C++ con acceptor `poll` y pool de workers, y núcleo
-portable que compila en JavaScript. No hay un wrapper de cliente
-`fetch`/`Promise` ni servidor JavaScript: el host usa su propio `fetch` y las
-APIs nativas responden `E0812`; `async/await` en C++ queda fuera. La matriz de
-paridad frente a Node/Python/Go, los no objetivos, las fases B.0–B.6, los
-upstreams con sus licencias y los límites están en
-[docs/libraries.md](docs/libraries.md#10-fase-11--red-y-observabilidad), con
-el detalle del contrato en
-[docs/libraries.md](docs/libraries.md#1011-fase-11b--contrato-de-tinta-completa)
-y la puerta final en
-[docs/libraries.md](docs/libraries.md#101140-f11b6f--puerta-final-y-cierre-de-f11b);
-la metadata multi-upstream y la auditoría, en
-[docs/bindings.md](docs/bindings.md#21-bindings-agregados-varios-upstreams).
-`umbral` pasó a híbrido en F11.B porque depende de `tinta`; `faro` sigue puro.
-
-F11.B.1.2a entrega el primer corte nativo de `tinta`: `kind = "hybrid"`, shim
-TCP POSIX y cliente HTTP/1.1 en claro con GET/POST, cabeceras, `Content-Length`,
-timeouts y límites de cabeceras/cuerpo. F11.B.1.2b añade TLS cliente sobre
-OpenSSL 3 con verificación de certificado y nombre siempre activa, SNI, CA del
-sistema o PEM, ALPN y los mismos timeouts y límites. F11.B.1.2c añade un
-servidor HTTP/1.1 básico en C++/POSIX con el shim `tinta_server.c`, modelo
-explícito `bind`/`accept_request`/`send_response`/`close`, una conexión por vez,
-límites 400/413/431 y `HEAD` sin cuerpo. F11.B.1.2d añade keep-alive secuencial,
-HTTP/1.0 mínimo, `Connection: close`, timeout idle, límite de peticiones por
-conexión, chunked de entrada/salida con extensiones y trailers y decodificación
-chunked en el cliente. F11.B.2a añade redirects configurables en el cliente
-(`RedirectPolicy`, resolución relativa, método/cuerpo por estado, límite y
-detección de bucles). F11.B.2b añade compresión de respuesta en el cliente:
-`Accept-Encoding: gzip, deflate` por defecto, decodificación gzip/deflate con
-zlib, `max_body` aplicado al cuerpo descomprimido y `unsupported_encoding` para
-codificaciones desconocidas. F11.B.2c añade cookies de cliente: `Cookie`,
-`CookieJar` y `SameSite` portables, parser `Set-Cookie`, matching de
-dominio/path/secure, expiración y `ClientSession` nativa con un jar explícito;
-no hay jar global. F11.B.2d añade un pool de conexiones keep-alive propio de
-cada `ClientSession`: reutiliza conexiones por origen solo si la respuesta no
-pide `Connection: close`, con límites por origen y total, timeout idle y cierre
-ordenado; `Client` sigue sin pool y no hay pool global. F11.B.2f añade proxy
-HTTP para peticiones `http://`: `Proxy` portable (`None`, `Http`, `Https`,
-`NoProxy`), `Client.with_proxy`, request-target absoluto y `Host` del destino;
-`NoProxy` no lee variables de entorno. F11.B.2g añade `CONNECT` y TLS de extremo
-a extremo para `https://` sobre un proxy HTTP: la respuesta del túnel se lee con
-límite y se exige 2xx, el handshake usa el hostname del destino y verifica
-cadena y nombre, el pool reutiliza el túnel y `open_stream` lo comparte.
-`Https(proxy)` (TLS contra el proxy) devuelve `proxy_tls_unsupported`. F11.B.2h
-vendoriza llhttp 9.5.0 (MIT) y lo usa para parsear la línea inicial y las
-cabeceras de cliente y servidor; el parser histórico queda solo como
-compatibilidad para formas que llhttp rechaza y `tinta` aceptaba, y el cuerpo,
-chunked y framing conservan sus decodificadores probados. F11.B.3a añade un
-acceptor `poll`, colas acotadas, pool acotado de workers de transporte y parada
-ordenada; el handler se ejecuta serializado en el hilo de `serve`, sin prometer
-un pool de handlers. F11.B.3b conecta `umbral::serve_router` con ese servidor
-para 404/405, HEAD sobre GET, OPTIONS, middleware y error handler. F11.B.4a
-añade un cliente HTTP/2 de un solo stream sobre nghttp2 1.71.0 vendorizado:
-ALPN `h2` explícito, fallback opcional a HTTP/1.1, h2c de conocimiento previo,
-trailers, SETTINGS, flow control, GOAWAY y RST_STREAM. F11.B.4b añade TLS
-servidor sobre OpenSSL 3 al acceptor y a los workers: certificado y clave PEM,
-mTLS con CA de cliente explícita, rango TLS 1.2/1.3, timeout de handshake y ALPN
-`http/1.1`/`h2`; un handshake fallido cierra solo esa conexión con un error
-estable. F11.B.4c añade el servidor HTTP/2 sobre nghttp2: ALPN `h2`, h2c de
-conocimiento previo, HEADERS/DATA/trailers, SETTINGS, flow control, RST_STREAM,
-GOAWAY y routing con `umbral`; los streams de una conexión se atienden en
-secuencia y el handler no es concurrente. F11.B.4d añade el pool de sesiones
-HTTP/2 del cliente, multiplexación real de streams, `send_batch` bloqueante,
-`open_stream` con flow control y reintento acotado solo para métodos
-idempotentes. F11.B.5d3 añade streaming de petición HTTP/1.1 chunked y de
-longitud fija con `RequestWriter`, backpressure bloqueante, abort y sin replay;
-F11.B.5d4 extiende el mismo escritor a HTTP/2 con DATA incremental, flow
-control de envío, END_STREAM, RST_STREAM/GOAWAY y sesiones persistentes.
-HTTP/1.1 sigue siendo el protocolo por defecto. F11.B.6a añade Brotli y
-Zstandard opt-in al cliente; F11.B.6b entrega el servidor HTTP/3 y F11.B.6c el
-cliente HTTP/3 explícito sobre ngtcp2/nghttp3; F11.B.6d comprime respuestas
-bufferizadas del servidor en HTTP/1.1, HTTP/2 y HTTP/3; F11.B.6e añade hooks
-explícitos de observabilidad. No hay autenticación de proxy, reactor libuv
-completo, c-ares/DNS asíncrono ni handlers concurrentes.
-`tinta` declara `[binding.upstreams.openssl]` para el TLS nativo,
-`[binding.upstreams.zlib]` para gzip/deflate, `[binding.upstreams.llhttp]` para
-el parser HTTP/1.1, `[binding.upstreams.brotli]` y `[binding.upstreams.zstd]`
-para las codificaciones opcionales, `[binding.upstreams.nghttp2]` para HTTP/2 y
-`[binding.upstreams.ngtcp2]`/`[binding.upstreams.nghttp3]` para HTTP/3.
-`umbral` queda reclasificado como híbrido y conserva su router portable.
-
-F11.B.6f cierra la fase con la puerta auditada: servidor HTTP/3 probado con
-`curl --http3-only` y cliente HTTP/3 contra el servidor B.6b donde el toolchain
-expone OpenSSL >= 3.5; compresión h1/h2/h3; hooks h1/h2/h3; auditoría de ocho
-upstreams y 8/8 `.d.pengu`; integración local multi-protocolo en
-`tests/packages/f11b_integration.test.ts`; y benchmark agregado
-`scripts/bench_f11b.sh`. c-ares se difiere a F12 y el cliente sigue usando
-`getaddrinfo` bloqueante. Quedan fuera de F11.B el handler concurrente, el
-reactor no bloqueante, la multiplexación/pool/0-RTT/migración/push/prioridades/
-mTLS de HTTP/3, el streaming de respuesta y petición HTTP/3, WebSocket sobre
-HTTP/2/HTTP/3, la compresión incremental y un servidor HTTP en JavaScript. El
-detalle y los límites están en
-[docs/libraries.md §10.11.40](docs/libraries.md#101140-f11b6f--puerta-final-y-cierre-de-f11b).
-El detalle histórico de cada corte está en
-[packages/tinta/README.md](packages/tinta/README.md),
-[docs/libraries.md](docs/libraries.md#101113-f11b12c--servidor-http11-básico),
-[docs/libraries.md](docs/libraries.md#101114-f11b12d--keep-alive-y-chunked),
-[docs/libraries.md](docs/libraries.md#101115-f11b2a--redirects-del-cliente),
-[docs/libraries.md](docs/libraries.md#101116-f11b2b--gzip-y-deflate-en-el-cliente) y
-[docs/libraries.md](docs/libraries.md#101118-f11b2d--pool-de-conexiones-del-cliente),
-[docs/libraries.md](docs/libraries.md#101119-f11b2e--streaming-de-respuesta) y
-[docs/libraries.md](docs/libraries.md#101120-f11b2f--proxy-http),
-[docs/libraries.md](docs/libraries.md#101121-f11b2g--connect-y-tls-sobre-proxy),
-[docs/libraries.md](docs/libraries.md#101123-f11b3ab3b--servidor-con-acceptor-pool-y-routing),
-[docs/libraries.md](docs/libraries.md#101124-f11b4a--cliente-http2-sobre-nghttp2) y
-[docs/libraries.md](docs/libraries.md#101125-f11b4b--tls-servidor-sobre-openssl-3).
-
-```sh
-scripts/bench_f10.sh              # los ocho paquetes
-scripts/bench_f10.sh bruma vela   # solo los indicados
-scripts/bench_f11b.sh             # superficie cerrada de tinta F11.B
-```
-
-### Pruebas
-
-`pengu test` descubre los archivos `*.test.pengu` del proyecto, ejecuta cada
-uno como un programa completo y resume el resultado con `N pass / M fail`. La
-convención de descubrimiento y las aserciones de `std/test` están en
-[docs/testing.md](docs/testing.md).
-
-### Documentación de API
-
-`pengu doc` recorre los archivos `.pengu` del proyecto, lee las firmas con el
-parser y escribe en stdout una referencia Markdown determinista con los
-metadatos del paquete y sus símbolos públicos. `--out <archivo>` la escribe en
-un archivo y `--force` permite sobrescribirlo. Los comentarios por símbolo no
-existen en el lenguaje: solo el bloque `--` al inicio de cada archivo se usa
-como resumen del módulo. Los detalles y los límites están en
-[docs/api_docs.md](docs/api_docs.md).
-
-```sh
-pengu doc
-pengu doc --out docs/API.md
-```
-
-## Extensión de VS Code
-
-`editors/vscode/` incluye la extensión completa: resaltado de todo el lenguaje,
-diagnósticos del LSP (y opcionalmente `pengu check` al guardar), snippets,
-autocompletado de valores, tipos, miembros y `std/`, ayuda de firma, ir a la
-definición, referencias y renombrado por proyecto, inlay hints de tipos
-inferidos, tokens semánticos, plegado, enlaces y lentes, formato y comandos
-para **ejecutar**, **compilar**, **verificar**, **formatear** y **ver el tamaño
-del símbolo** bajo el cursor, además de tareas con el *problem matcher*
-`$pengu`.
-
-El servidor está pensado para escribir rápido: agrupa los cambios (120 ms),
-publica solo los archivos cuyos diagnósticos cambiaron y mide los tamaños en
-segundo plano, así que el hover responde en milisegundos aunque el proyecto
-cambie.
-
-```bash
-./scripts/vsix.sh           # empaqueta e instala la extensión
-```
-
-Atajos en archivos `.pengu`: `Ctrl+Alt+R` ejecutar, `Ctrl+Alt+B` compilar,
-`Ctrl+Alt+K` verificar. Los detalles (comandos, ajustes, tareas y snippets)
-están en [editors/vscode/README.md](editors/vscode/README.md).
-
-## Comandos
-
-| Comando | Descripción |
+| Command | Purpose |
 | --- | --- |
-| `pengu run <archivo>` | Compila y ejecuta; admite `--platform android\|emscripten` y lo que sigue a `--` va al programa |
-| `pengu build <archivo>` | Compila a nativo (`-o`/`--out`, `--compiler`, `--link`, `--release`, `--emit-cpp`, `--platform`) |
-| `pengu check <archivo>` | Solo análisis: lexer, parser y checker (`--target`) |
-| `pengu doc [ruta]` | Referencia Markdown determinista de la API pública (`--out`, `--force`) |
-| `pengu fmt [ruta]` | Formatea (`--check` para verificar sin escribir) |
-| `pengu lsp` | Servidor LSP por stdin/stdout |
-| `pengu size [archivo]` | Bytes y alineación medidos (`--json`, `--type`, `--fields`) |
-| `pengu bindgen <cabecera>` | Genera `*.d.pengu` desde una cabecera C/C++ |
-| `pengu ts-bindgen <archivo.d.ts>` | Genera `*.d.pengu` desde tipos de TypeScript (`--realm`, `--out`, `--check`, `--report`) |
-| `pengu init [dir] [--template <tipo>] [--name <paquete>]` | Crea un proyecto o librería con una plantilla oficial |
-| `pengu new <nombre> [--template <tipo>]` | Crea el directorio y lo rellena con una plantilla |
-| `pengu install [--frozen] [--force]` | Resuelve dependencias Git, escribe `pengu.lock` y extrae los checkouts |
-| `pengu add <spec> [--subpath] [--dev] [--name]` | Resuelve antes de editar y añade o reemplaza una dependencia |
-| `pengu remove <alias> [--dev]` | Elimina una dependencia y recalcula el lock |
-| `pengu update [alias] [--precise <ref>]` | Re-resuelve todas las refs o solo una dependencia |
-| `pengu publish --registry <ruta>` | Publica la versión actual en un registro estático local |
-| `pengu yank <nombre>@<versión> --registry <ruta>` | Marca una versión del registro como no instalable |
-| `pengu doctor` | Toolchain y huella de la stdlib; avisa si el proyecto tiene otra (`--json`) |
-| `pengu clean` | Borra las cachés `.pengu-cache` |
+| `pengu remove <name>` | Remove a dependency. |
+| `pengu update [name] --precise` | Update dependencies or pin an exact version. |
+| `pengu audit` | Verify manifests, lockfile, vendored trees, and checksums. |
+| `pengu publish --registry <dir>` | Publish to a static local registry. |
+| `pengu yank <name@version>` | Mark a published version as yanked. |
 
-Los comandos `build`, `run` y `check` aceptan `--target <cpp|js>`: el backend
-por defecto es C++20. El backend JavaScript (ES2022/ESM) emite un `.mjs` por
-`realm` más `pengu_rt.mjs` (runtime) e `index.mjs` (lanzador) en
-`.pengu-cache/js-<hash>/`, o en el directorio que indique `--out`; el código se
-ejecuta con `bun` o `node`. Cubre el lenguaje y la stdlib disponibles para
-`--target js`; las divergencias conocidas con C++ están documentadas en
-`docs/javascript.md`.
+Templates: `bin`, `pengu-lib`, `cpp-lib`, `js-lib`, and `hybrid-lib`. The package
+cache lives in `PENGU_CACHE_DIR` or
+`${XDG_CACHE_HOME:-~/.cache}/pengu`; `pengu clean` only removes the project
+cache.
 
-`build` y `run` aceptan `--platform host|android|emscripten`. Android usa el
-NDK (r29+) y `adb`, y `--android-abi all` genera un ELF por ABI; Emscripten
-genera `.cjs` + `.wasm` para Node o un shell `.html` + `.js` + `.wasm`. En
-cross, `[native]` raíz se ignora y solo aplican `[native.android]` y
-`[native.emscripten]`. No hay APK, JNI automático, `.mjs` ni bindings nativos
-cross-compilados; los detalles y límites están en
-[`docs/platforms.md`](docs/platforms.md).
+### Tools for native and TypeScript interop
 
-`pengu fmt` reconstruye el texto desde los tokens del lexer con dos espacios por
-nivel y como máximo una línea en blanco consecutiva. Normaliza CRLF, espacios
-finales y el salto final, conserva el contenido de cadenas e interpolaciones y
-escribe cada comentario en su propia línea, en el nivel del bloque que marca su
-columna. `--check` no
-escribe y sale con 1 si algún archivo cambiaría; el LSP usa el mismo
-formateador.
+| Command | Purpose |
+| --- | --- |
+| `pengu bindgen <header>` | Generate C/C++ bindings from a header. |
+| `pengu ts-bindgen` | Generate TypeScript declarations and bindings. |
+| `pengu emit-cpp` | Emit C++ for an external build system. |
+| `pengu doctor --json` | Machine-readable toolchain report. |
 
-### Dependencias Git
+## Official packages
 
-Las dependencias se declaran en `pengu.toml` y se materializan con
-`pengu install` en una caché compartida:
+The official families live in [`packages/`](packages) and follow the ecosystem
+rules in [docs/libraries.md](docs/libraries.md). Pure libraries use magical
+single-word names; bindings keep the upstream name and are never presented as
+pure.
 
-```toml
-[dependencies.mi-lib]
-git = "https://github.com/usuario/mi-lib"
-ref = "v1.2.0"
-subpath = "."
+| Package | Kind | What it provides |
+| --- | --- | --- |
+| `bruma` | Pure | JSON, TOML, and CSV. |
+| `bruma-yaml` | Binding | Optional YAML over libyaml. |
+| `sello` | Pure | Hashes, HMAC, KDFs, constant-time comparison, entropy, UUIDs. |
+| `sello-aes` | Binding | AES-256-GCM over OpenSSL EVP. |
+| `sello-sign` | Binding | Ed25519 over OpenSSL, RFC 8032. |
+| `sello-tls` | Binding | TLS client with chain/name verification, SNI, TLS 1.2/1.3, ALPN. |
+| `eco` | Pure | Structured logs, levels, fields, and sinks. |
+| `vela` | Pure | Layered configuration with provenance and typed access. |
+| `tinta` | Hybrid | HTTP core/client/server, TLS, HTTP/1.1, HTTP/2, HTTP/3, compression, cookies, pools, streaming, proxying, WebSocket, SSE. |
+| `umbral` | Hybrid | Routing and middleware over `tinta`; no network or threads in the core. |
+| `faro` | Pure | Metrics, spans, and deterministic exporters. |
+
+`tinta` and `umbral` are hybrids: their public API is PenguScript, but the
+transport and server layers are native C++. The JavaScript backend exposes the
+portable core and client APIs; native server APIs answer `E0812`. C++ does not
+support `async/await`. `tinta` HTTP/3 is available; `c-ares` support is not yet
+integrated.
+
+The ecosystem history is part of the contract. F10.7 closed integration and its
+benchmark is [scripts/bench_f10.sh](scripts/bench_f10.sh). F11.A is complete:
+`tinta`'s pure HTTP core, `umbral`'s pure router, and `faro`'s pure observability
+shipped without sockets or TLS; their benchmark is
+[scripts/bench_f11.sh](scripts/bench_f11.sh). F11.B.0 fixed the contract for the
+full `tinta` library, and F11.B.6f closes the phase. The closing audit covers
+eight upstreams, 8/8 `.d.pengu` files, and the local multi-protocol integration
+in `tests/packages/f11b_integration.test.ts`; the aggregate benchmark is
+[scripts/bench_f11b.sh](scripts/bench_f11b.sh). `c-ares is deferred to F12.`
+HTTP/3 is supported.
+
+See the [official families](docs/libraries.md) and the
+[road and observability phase](docs/libraries.md#10-fase-11--red-y-observabilidad)
+for the full policy.
+
+## Third-party acknowledgements
+
+PenguScript stands on excellent open-source software. Thank you to the
+maintainers and contributors of:
+
+| Project | Version | License | Used by |
+| --- | --- | --- | --- |
+| [libyaml](https://github.com/yaml/libyaml) | 0.2.5 | MIT | `bruma-yaml` (vendored) |
+| [OpenSSL](https://www.openssl.org/) | 3.0.0 API | Apache-2.0 | `sello-aes`, `sello-sign`, `sello-tls`, `tinta` |
+| [zlib](https://zlib.net/) | 1.4 | Zlib | `tinta` |
+| [llhttp](https://github.com/nodejs/llhttp) | 9.5.0 | MIT | `tinta` (vendored) |
+| [nghttp2](https://github.com/nghttp2/nghttp2) | 1.71.0 | MIT | `tinta` (vendored) |
+| [ngtcp2](https://github.com/ngtcp2/ngtcp2) | 1.26.0 | MIT | `tinta` (vendored) |
+| [nghttp3](https://github.com/nghttp3/nghttp3) | 1.19.0 | MIT | `tinta` (vendored) |
+| [Brotli](https://github.com/google/brotli) | 1.2.1 | MIT | `tinta` (vendored decode subset) |
+| [Zstandard](https://github.com/facebook/zstd) | 1.6.0 | BSD-3-Clause | `tinta` (vendored decode subset) |
+
+Required notices:
+
+> This product includes software developed by the OpenSSL Project for use in
+> the OpenSSL Toolkit (https://www.openssl.org/).
+
+> zlib: Copyright (C) 1995-2026 Jean-loup Gailly and Mark Adler.
+
+The MIT-licensed components (libyaml, llhttp, nghttp2, ngtcp2, nghttp3, and
+Brotli) are distributed under the MIT license. Zstandard is used exclusively
+under its BSD-3-Clause terms, never under a GPL option. Full license texts and
+per-package notices are in [`packages/*/NOTICE`](packages) and
+[`third_party/`](third_party).
+
+## Repository layout
+
+| Path | Contents |
+| --- | --- |
+| `src/frontend/` | Lexer, parser, AST, and indentation syntax. |
+| `src/semantic/` | Type checker, modules, realms, borrow origins, and diagnostics. |
+| `src/codegen/` | C++20 and JavaScript backends, plus runtime sources. |
+| `src/driver/` | Analysis, cache, toolchains, native plans, and build/run. |
+| `src/cli/` | Commands, flags, help, and user-facing errors. |
+| `src/lsp/` | Language server and navigation. |
+| `src/formatter/` | Token-based formatter. |
+| `src/project/`, `src/packages/` | Manifests, lockfile, semver, registry, audit. |
+| `src/bindgen/`, `src/tsbindgen/` | C/C++ and TypeScript binding generators. |
+| `std/`, `std/js/` | Native and JavaScript standard libraries. |
+| `packages/` | Official pure libraries, hybrids, and bindings. |
+| `tests/` | Unit, checker, conformance, e2e, safety, LSP, packages, release. |
+| `examples/` | Programs that must compile and run. |
+
+## Development
+
+```sh
+bun install
+bun run typecheck
+bun run test:docs
+bun run test
+SHARD=0 SHARDS=4 bun run test:shard
 ```
 
-`pengu add <spec>` resuelve el paquete antes de escribir; si falla, el
-manifiesto y el lock quedan intactos. `pengu remove <alias>` recalcula el
-grafo restante y `pengu update [alias]` conserva los commits de los demás
-paquetes. `--precise <ref>` reescribe solo esa ref.
+Focused examples:
 
-Una vez instalado, el paquete se usa como cualquier módulo:
-
-```pengu
-invoke "mi-lib"
-
-main = -> int
-  mi_lib::sumar(1, 2)
+```sh
+bun test tests/checker
+bun run src/main.ts check examples/01_hello/main.pengu
+bun run src/main.ts run examples/01_hello/main.pengu
+bun run src/main.ts test
+bun run src/main.ts doc
+bun run src/main.ts audit
 ```
 
-`invoke "mi-lib/src/extra"` resuelve una ruta interna y
-`invoke "mi-lib/js"` / `mi-lib/cpp` elige la capa de un paquete híbrido.
-`std/` siempre tiene prioridad sobre los alias de dependencia.
+Cross-platform tests are skipped when the required SDK is unavailable, with an
+explicit reason. To exercise the Android device path locally:
 
-`pengu.lock` guarda el commit completo, el checksum del subpath y los
-requerimientos de cada paquete. `pengu install --frozen` falla si el
-manifiesto o un checkout derivan del lock; `--force` reextrae el paquete
-afectado. La caché vive en `PENGU_CACHE_DIR` si está definida, o en
-`${XDG_CACHE_HOME:-~/.cache}/pengu` en Linux. `pengu clean` no la borra.
-
-### Registro estático
-
-Sin servidor ni autenticación, un directorio con `index.json` actúa como
-registro local. Se configura una vez:
-
-```toml
-[registry]
-url = "file:///srv/pengu-registry"
-
-[dependencies.mi-lib]
-version = "^1.2.0"
+```sh
+PENGU_ANDROID_RUN=1 bun test tests/e2e/cross_runtime.test.ts
 ```
 
-`pengu publish --registry <ruta>` publica la versión actual desde un repositorio
-Git limpio y `pengu yank <nombre>@<versión> --registry <ruta>` retira una
-versión de la resolución. El contrato del índice, los checksums y los límites
-(sin servidor, firmas ni `unyank`) están en
-[docs/packages.md](docs/packages.md#registro-estático).
+CI runs the host suite in four shards on Linux, plus macOS and Windows checks
+and an Android/Emscripten toolchain job. See [docs/testing.md](docs/testing.md).
 
-### Dependencias nativas
+## Documentation
 
-Un paquete `cpp` o `hybrid` declara sus artefactos en `[native]`:
+- [Language cheat sheet](docs/cheatsheet.md)
+- [Error catalog](docs/errors.md)
+- [Platform guide](docs/platforms.md)
+- [JavaScript backend](docs/javascript.md)
+- [FFI and bindings](docs/ffi.md), [binding contract](docs/bindings.md)
+- [Package manager](docs/packages.md)
+- [Library ecosystem](docs/libraries.md)
+- [Testing](docs/testing.md), [releases](docs/releases.md)
+- [API docs](docs/api_docs.md), [templates](docs/templates.md)
+- [LSP](docs/lsp.md)
 
-```toml
-[native]
-include_dirs = ["native/include"]
-lib_dirs = ["native/lib"]
-static_libs = ["native/lib/libdemo.a"]
-shared_libs = ["native/lib/libdemo.so"]
-c_sources = ["native/src/demo.c"]
-links = ["m"]
-```
+## Status and limits
 
-Las rutas son relativas al `pengu.toml`; `[native.linux]`,
-`[native.windows]`, `[native.macos]` y sus variantes por arquitectura se
-mezclan en orden base → sistema → arquitectura. Las fuentes C se compilan y
-cachean en `.pengu-cache/native/`; `pengu build` añade `-L`, objetos, `.a`,
-`.so` y `-l`, con `rpath` en Linux/macOS. `pengu build` avisa de las
-dinámicas con `  dinámicas:` y `pengu run` prepara `LD_LIBRARY_PATH` (o
-`DYLD_LIBRARY_PATH`/`PATH` según el sistema) sin que haya que exportar nada.
-`--cc` o `PENGU_CC` eligen el compilador de C.
+PenguScript is pre-1.0. The safe subset is designed to avoid undefined behavior,
+but the following limits are real and documented:
 
-### Capas y paquetes híbridos
+- `E0605` checks the origin of a reference; it does not prove that the borrow
+  lives long enough.
+- Closures capture by copy. Capturing a reference, `@`, a non-copyable value, or
+  a rune with its own destructor is `E0607`; mutating a capture is `E0608`.
+- `thread` uses conservative capture checks (`E0609`), not whole-program escape
+  analysis.
+- Float arithmetic, strings, and user-defined rune operators keep native
+  semantics.
+- Integer arithmetic in C++ is checked; JavaScript uses `BigInt` by default and
+  `Number` only with `--int64 number`.
+- Android builds are executables. APK, AAR, JNI, and Gradle integration are
+  user-side.
+- Emscripten output requires its JavaScript glue for filesystem, randomness, and
+  process support. The filesystem is not persistent by default.
+- Existing native bindings are not automatically cross-compiled for Android or
+  WebAssembly.
+- The remote registry and package signing are not part of 0.1.0.
 
-Un paquete `kind = "hybrid"` combina un núcleo portable y dos capas:
-
-```toml
-[package]
-name = "mi-hybrid"
-kind = "hybrid"
-entry = "src/core.pengu"
-
-[targets.cpp]
-entry = "src/cpp.pengu"
-
-[targets.js]
-entry = "src/js.pengu"
-```
-
-`invoke "mi-hybrid"` usa solo el núcleo y funciona en ambos targets;
-`invoke "mi-hybrid/cpp"` solo compila con `--target cpp` e
-`invoke "mi-hybrid/js"` solo con `--target js`. El núcleo no puede importar
-`std/js/*`, declarar `extern "C"`, usar `meld` ni usar `link`: esos usos pertenecen a una
-capa y se reportan como E0812/E0518/E0807 antes del codegen. Un paquete `cpp`
-consumido desde JS, o un `js` desde C++, también falla con E0812.
-
-Los módulos `std/js/*` describen objetos del navegador (DOM, Canvas,
-`localStorage`, `fetch`…) y solo existen con `--target js`: compilar con
-`--target cpp` un programa que los invoque informa `E0518`. Junto al catálogo
-escrito a mano hay archivos **generados** desde los `.d.ts` del navegador con
-`pengu ts-bindgen` (`std/js/dom_generated.d.pengu` trae 1 123 tipos y 9 534
-miembros de `lib.dom.d.ts`); se regeneran con `bun run gen:std-js` y la suite
-falla si se quedan viejos.
-
-## Si el LSP marca errores que `pengu check` no ve
-
-Casi siempre hay dos copias distintas de `std/` en juego (el binario instalado
-trae una empotrada y el proyecto puede tener la suya). Ejecuta `pengu doctor`:
-
-```
-std 44 archivo(s) · 732383169c004163
-proyecto /home/tu/proyecto
-  std/ del proyecto 44 archivo(s) · 732383169c004163 (coincide con el binario)
-```
-
-Si dice **NO coincide**, reinstala el compilador (`bash scripts/install.sh`) y
-recarga el editor. Si el proyecto tiene su propio `std/` y no hay `pengu.toml`
-en la raíz, el LSP no puede saber que es del proyecto: crea el manifiesto con
-`pengu init`. Los detalles están en `docs/errors.md`.
-
-## Estructura
-
-```
-src/
-  frontend/    lexer, parser y AST
-  semantic/    checker de tipos, scopes, entornos
-  codegen/     emisión de C++20 y runtime (`pengu_rt.hpp`)
-  driver/      compilación, toolchain y caché
-  project/     resolución de módulos e `invoke`
-  formatter/   formateador de código
-  lsp/         protocolo, transporte y servidor
-  bindgen/     lectura del AST de clang y generación de enlaces
-  cli/         comandos de la línea de órdenes
-  diagnostics/ códigos, diagnósticos y render con caret
-std/           biblioteca estándar: firmas `*.d.pengu` que declara el bloque `declare`
-examples/      programas de ejemplo, de `01_hello` a `16_herramienta`
-editors/vscode extensión de VS Code (gramática, snippets, comandos y LSP)
-scripts/       instalación del ejecutable y empaquetado del .vsix (sh + ps1)
-tests/         lexer, parser, checker, formatter, lsp, bindgen, extensión y e2e
-docs/          especificación del lenguaje (cheatsheet y stdlib)
-```
-
-El `pengu.toml` de la raíz marca el repositorio como proyecto: así `std/` es
-la biblioteca del repositorio (y no la copia empotrada en el binario `pengu`).
-Sin manifiesto, la raíz es el directorio del archivo y una importación desde
-`src/` no resolvería.
-
-La biblioteca estándar se escribe en `std/*.pengu` (con un bloque `declare`
-para lo intrínseco); las firmas generadas se documentan en
-`docs/stdlib_api.md`; el catálogo del navegador tiene la suya en
-`docs/stdlib_js.md`.
-(el runtime en C++ las implementa). `io`, `format` y `log` son módulos
-`.pengu` que envuelven intrínsecos sobre `vector<any>`: las funciones
-variádicas aceptan cualquier valor que implemente `Display`.
-
-El estilo del propio compilador sigue las convenciones de PenguScript:
-`snake_case` para valores y archivos, `PascalCase` para tipos, sin clases,
-funciones puras y módulos pequeños de una sola responsabilidad.
-
-## Ejemplos
-
-- `examples/01_hello` — hola mundo e `invoke`.
-- `examples/02_variables` — `mut`, `const`, interpolación.
-- `examples/03_control` — `if`, `switch`, bucles, comprensiones.
-- `examples/04_functions` — funciones, valores por defecto, recursión.
-- `examples/05_runes` — runes, `enchanting` y operadores.
-- `examples/06_omens` — omens unitarios, flags y algebraicos con `match`.
-- `examples/07_seal` — `echo`, `seal` y métodos.
-- `examples/08_modules` — varios archivos, `realm`, `invoke` selectivo.
-- `examples/09_stdlib` — vectores, mapas, conjuntos, opcionales, `math` y `format`.
-- `examples/10_ownership` — `unique<T>`, movimiento y `use after move`.
-- `examples/11_polimorfismo` — herencia, `parent`, operadores y despacho estático.
-- `examples/12_colecciones` — `std/string`, `vector`, `map`, `set`, `optional` e `int` enhechizados.
-- `examples/13_enchanting` — `enchanting`: métodos que añaden los módulos de `std/` a tipos incorporados.
-- `examples/14_geometria` — `std/geometry`: vectores, rectángulos, intersecciones y transformaciones.
-- `examples/15_juego` — física, easing y color en un bucle de juego.
-- `examples/16_herramienta` — `std/cli`, `std/hash` y `std/json` en una herramienta de línea de comandos.
-
-## Recetas
-
-Tres programas de una pantalla que muestran lo que ya se puede escribir hoy.
-Todos se compilan y ejecutan con `pengu run` y usan solo la biblioteca estándar.
-
-**Física de un cuerpo** (`std/physics`, `std/easing` y `std/color`):
-
-```coffee
-invoke "std/color"
-invoke "std/easing"
-invoke "std/geometry"
-invoke "std/io"
-invoke "std/physics"
-
-main = -> void
-  mut cuerpo = physics::body_moving(geometry::vec2(0.0, 0.0), geometry::vec2(12.0, 0.0))
-  gravedad = geometry::vec2(0.0, 9.81)
-  for paso in 1..240
-    cuerpo = physics::step(cuerpo, gravedad, 0.0, 0.05)
-    if cuerpo.position.y >= 20.0
-      break
-  t = easing::bounce_out(0.5)
-  io::println("impacto: #{cuerpo.position} velocidad: #{cuerpo.speed()}")
-  io::println("color de impacto: #{(color::rgb(1.0, t, 0.5)).to_hex()}")
-```
-
-**Una CLI con flags y JSON** (`std/cli`, `std/json` y `std/hash`):
-
-```coffee
-invoke "std/cli"
-invoke "std/hash"
-invoke "std/io"
-invoke "std/json"
-invoke "std/os"
-invoke "std/vector"
-
-main = -> void
-  banderas = vector<cli::Flag>[cli::short_option("nombre", "n", "a quién saludar"), cli::short_flag("seco", "s", "sin mayúsculas")]
-  argv = os::args()
-  opciones = cli::parse(ref(banderas), ref(argv))
-  if !opciones.is_ok()
-    io::println(cli::usage("saluda", ref(banderas)))
-    os::exit(1)
-  nombre = opciones.value_or("nombre", "mundo")
-  saludo = if opciones.has("seco") then "hola, #{nombre}" else "Hola, #{nombre}"
-  claves = vector<string>["saludo", "huella"]
-  valores = vector<json::Value>[json::text_value(saludo), json::text_value(hash::fnv1a32_hex(saludo))]
-  datos = json::object_value(claves, valores)
-  io::println(json::stringify(datos))
-```
-
-**Tiro parabólico** (`std/geometry` y `std/math`):
-
-```coffee
-invoke "std/geometry"
-invoke "std/io"
-invoke "std/math"
-
-main = -> void
-  mut velocidad = geometry::vec2(8.0, 12.0)
-  mut posicion = geometry::zero_vec2()
-  mut altura_maxima = 0.0
-  for paso in 1..60
-    velocidad = velocidad + geometry::vec2(0.0, -9.81 * 0.05)
-    posicion = posicion + velocidad * 0.05
-    if posicion.y > altura_maxima
-      altura_maxima = posicion.y
-  io::println("caída en: #{posicion.x} m, altura máxima: #{altura_maxima} m")
-```
-
-## Enlaces con C
-
-```bash
-pengu bindgen include/demo.h --realm demo --out demo.d.pengu
-gcc -c -O1 -o demo.o demo.c
-pengu build main.pengu --link demo.o
-```
-
-`bindgen` traduce también los **tipos** de la cabecera: `omen` para los enums,
-`rune` para los structs, `meld` para las uniones, `bits` para los bitfields,
-`echo` para los typedefs y `opaque` para los records incompletos. El orden
-respeta las dependencias y un record con un campo no traducible se omite con
-motivo. Las firmas las valida el checker y el layout coincide con C:
-`pengu size --fields` muestra los mismos bytes, alineación y desplazamientos.
-
-Las **macros constantes** también se traducen: enteros y decimales como
-`define`, colores como `const Color`, alias de enums con su valor. Las macros
-de función y las de plataforma se omiten con motivo en el informe.
-
-Con `raylib` instalada, `pengu bindgen /usr/include/raylib.h --realm raylib
---out raylib.d.pengu --link raylib` genera 619 funciones y 40 constantes
-(colores, versión, `PI`, `DEG2RAD`…), listas para compilar y enlazar.
-
-Los bindings completos de raylib, raymath, rcamera, rlgl y raygui se mantienen
-en el repositorio satélite
-[raylib-penguscript](https://github.com/TuGatito/raylib-penguscript); los de
-WebUI, en [webui-penguscript](https://github.com/TuGatito/webui-penguscript).
-Este repositorio no conserva copias: genera el `.d.pengu` en el proyecto que lo
-consume.
-
-```bash
-pengu bindgen /usr/include/raylib.h --realm raylib --link raylib \
-  --out raylib.d.pengu
-pengu bindgen ../raylib-pengu/include/raygui.h -I ../raylib-pengu/include \
-  --base /usr/include/raylib.h --base-realm raylib --base-module ../raylib/raylib.d \
-  --realm raygui --link raylib --out raygui.d.pengu
-```
-
-Añade `--check` para fallar si el archivo está desactualizado. `--base`
-reutiliza otra cabecera: sus tipos se cualifican (`raylib::Rectangle`) y no se
-repiten, así que `raygui.d.pengu` solo declara las 61 funciones `Gui*` y sus 6
-constantes. Si la cabecera da por hecho que otra ya está incluida (raygui y
-rcamera esperan `raylib.h`), `--include raylib.h` la pre-incluye con clang sin
-re-emitir sus tipos. Cada satélite mantiene sus propios ejemplos y su
-`scripts/verify.sh`.
-
-## Enlaces con TypeScript
-
-`ts-bindgen` es el hermano del anterior para el navegador: parte de un `.d.ts`
-y produce un `.d.pengu` con bloques `host`.
-
-```bash
-pengu ts-bindgen third_party/dts/lib.dom.d.ts --realm js_dom --out dom.d.pengu
-pengu ts-bindgen mi-libreria.d.ts --realm js_mi_lib --check   # en la suite
-```
-
-Traduce interfaces y clases a `host js::Nombre` (con `heir` para la herencia,
-`mut` para las propiedades escribibles, `constructor`, `static` e índices),
-`declare var` a `host global`, `declare namespace` a `host namespace`,
-`declare function` a `declare`, y los typedefs simples a `echo`/`seal`. Lo que
-no se puede escribir se omite con motivo (`--report` o `--json` lo detallan) y
-las sobrecargas se colapsan en la primera firma. La salida es determinista, así
-que `--check` sirve para el catálogo comprometido (`bun run gen:std-js`).
-
-Estos enlaces describen objetos de JavaScript: compilar un archivo que invoque
-`std/js/*` (o un catálogo generado) con `--target cpp` da **E0518**.
-
-## Documentación
-
-- [`docs/cheatsheet.md`](docs/cheatsheet.md): referencia del lenguaje.
-- [`docs/stdlib.md`](docs/stdlib.md): biblioteca estándar por capas.
-- [`docs/stdlib_api.md`](docs/stdlib_api.md): referencia generada desde el código (firmas exactas).
-- [`docs/stdlib_js.md`](docs/stdlib_js.md): catálogo del navegador (`std/js/`), también generado.
-- [`docs/ffi.md`](docs/ffi.md): enlaces con C, ABI, `.d.pengu` y `pengu bindgen`.
-- [`docs/bindings.md`](docs/bindings.md): contrato de confianza de un binding: upstream fijado, reproducibilidad, ABI, callbacks, buffers y límites.
-- [`docs/lsp.md`](docs/lsp.md): capacidades del servidor LSP y ajustes de la extensión.
-- [`docs/javascript.md`](docs/javascript.md): backend JavaScript (`--target js`), forma del código emitido y diferencias con C++20.
-- [`docs/releases.md`](docs/releases.md): tags, artefactos standalone, CI multiplataforma y límites de publicación.
-- [`docs/testing.md`](docs/testing.md): `pengu test` y la convención `*.test.pengu`.
-- [`docs/api_docs.md`](docs/api_docs.md): `pengu doc`, la referencia Markdown de la API de un proyecto y sus límites.
-- [`docs/libraries.md`](docs/libraries.md): política de librerías puras, bindings, híbridos, nombres mágicos y contrato de las familias oficiales F10.
-- [`docs/cheatsheet.md`](docs/cheatsheet.md): chuleta del lenguaje, con las secciones de objetos del host y de funciones `async`.
-- `docs/errors.md`: catálogo de códigos de diagnóstico.
-- [`scratch/plan_typescript.md`](scratch/plan_typescript.md): plan por fases.
-- [`scratch/plan_extension_vscode.md`](scratch/plan_extension_vscode.md): auditoría y fases de la extensión.
-- [`scratch/plan_lsp_intellisense.md`](scratch/plan_lsp_intellisense.md): plan de IntelliSense, tamaños e inlay hints.
+When in doubt, the [cheat sheet](docs/cheatsheet.md) and the error catalog are
+the source of truth. A guarantee that is not implemented is not promised here.

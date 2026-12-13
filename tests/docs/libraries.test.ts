@@ -115,7 +115,7 @@ describe("README y CHANGELOG — enlaces de F10.0", () => {
   test("README describe las familias oficiales y enlaza el contrato", () => {
     const readme = read("../../README.md");
     expect(readme).toContain("docs/libraries.md");
-    expect(readme).toContain("familias oficiales");
+    expect(readme).toContain("official families");
   });
 
   test("CHANGELOG registra F10.0 sin anunciar implementaciones", () => {

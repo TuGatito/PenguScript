@@ -184,9 +184,9 @@ describe("puerta F11.A — paquetes puros y dependencias", () => {
 describe("README y CHANGELOG — contrato F11.A.0", () => {
   test("README enlaza el contrato y no promete transporte", () => {
     const readme = read("../../README.md");
-    expect(readme).toContain("F11.A está completada");
+    expect(readme).toContain("F11.A is complete");
     expect(readme).toContain("docs/libraries.md#10-fase-11--red-y-observabilidad");
-    expect(readme).toContain("sin sockets ni TLS");
+    expect(readme).toContain("without sockets or TLS");
   });
 
   test("CHANGELOG registra el contrato sin implementar F11.B", () => {

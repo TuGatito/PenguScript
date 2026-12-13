@@ -28,7 +28,7 @@ describe("versión única", () => {
 
   test("README y cheatsheet muestran toolchain y lenguaje", () => {
     const readme = read("README.md");
-    expect(readme).toContain(`Versión actual del *toolchain*: **${VERSION}**`);
+    expect(readme).toContain(`Current toolchain version: **${VERSION}**`);
     expect(readme).toContain(`**${LANGUAGE_VERSION}**`);
     expect(readme).toContain(`${TOOL_NAME} ${VERSION} (${LANGUAGE_NAME} ${LANGUAGE_VERSION})`);
 

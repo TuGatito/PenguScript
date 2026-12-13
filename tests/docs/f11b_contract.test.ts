@@ -257,8 +257,8 @@ describe("códigos, paquetes y documentos de cierre", () => {
 
   test("README, AGENTS y CHANGELOG reflejan el corte", () => {
     expect(readme).toContain("F11.B.0");
-    expect(readme).toContain("F11.A está completada");
-    expect(readme).toContain("sin sockets ni TLS");
+    expect(readme).toContain("F11.A is complete");
+    expect(readme).toContain("without sockets or TLS");
     expect(readme).toContain("E0812");
     expect(readme).toContain("async/await");
     expect(agents).toContain("Fase 11.B.0");
