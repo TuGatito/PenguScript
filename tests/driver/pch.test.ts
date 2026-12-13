@@ -62,4 +62,39 @@ describe("PCH del runtime", () => {
     if (!second.ok) return;
     expect(second.header).toBe(first.header);
   }, 120000);
+
+  test("Clang usa la PCH publicada sin rutas temporales", () => {
+    const compiler = find_cxx("clang++");
+    if (compiler === undefined) return;
+    const version = spawnSync(compiler, ["--version"], { encoding: "utf8" }).stdout ?? "";
+    const result = prepare_pch({
+      compiler,
+      shell: false,
+      platform: "host",
+      profile_args: ["-O1", "-pipe", "-DPENGU_PCH_CLANG=1"],
+      target_args: [],
+      compiler_version: version,
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const binary = join(dir, "pch-clang-probe");
+    const check = spawnSync(
+      compiler,
+      [
+        ...result.args,
+        "-std=c++20",
+        "-O1",
+        "-pipe",
+        "-DPENGU_PCH_CLANG=1",
+        "-x",
+        "c++",
+        "-",
+        "-o",
+        binary,
+      ],
+      { input: '#include "pengu_rt.hpp"\nint main() { return 0; }\n', encoding: "utf8" },
+    );
+    expect(check.status).toBe(0);
+    if (check.status !== 0) throw new Error(check.stderr ?? "");
+  }, 120000);
 });

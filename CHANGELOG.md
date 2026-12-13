@@ -22,7 +22,9 @@ sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
   compilador, versión, plataforma y perfil, y se reutiliza entre proyectos.
   GCC usa `.gch`; Clang usa `-include-pch`. Si la PCH falla, el build sigue con
   un aviso visible y la cabecera normal. La publicación es atómica para que
-  builds concurrentes no lean una PCH a medio escribir.
+  builds concurrentes no lean una PCH a medio escribir. El header se publica
+  antes de compilar: Clang guarda su ruta dentro del `.pch` (formato v2, que
+  invalida las PCH antiguas).
 - **Caché:** la clave incluye perfil, LTO, PCH y flags efectivas; el build
   plano conserva su clave histórica. La reutilización vuelve a escribir
   `pengu_rt.hpp` para `emit-cpp` y para inspección local.

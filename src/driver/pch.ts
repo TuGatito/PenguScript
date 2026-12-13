@@ -41,8 +41,14 @@ function is_clang(version: string): boolean {
   return /clang/i.test(version);
 }
 
+// Cambiar el formato de la PCH invalida las cachés antiguas. La v2 publica el
+// header final antes de compilar: Clang guarda esa ruta dentro del `.pch`.
+const PCH_FORMAT_VERSION = 2;
+
 function digest(request: PchRequest, clang: boolean): string {
   const hash = createHash("sha256");
+  hash.update(`pch-v${PCH_FORMAT_VERSION}`);
+  hash.update("\0");
   hash.update(RUNTIME_HEADER);
   hash.update("\0");
   hash.update(request.compiler);
@@ -78,15 +84,21 @@ export function prepare_pch(request: PchRequest): PchResult {
     return { ok: false, warning: `aviso: no se pudo preparar la PCH del runtime (${String(error)})` };
   }
 
-  // Se compila en archivos temporales y se renombra al final: dos builds
-  // concurrentes pueden compartir la misma PCH y nunca deben leer un archivo
-  // a medio escribir.
+  // El header se publica antes de compilar la PCH: Clang guarda en el `.pch`
+  // la ruta del header original y la exige al usarlo. La PCH se compila en un
+  // archivo temporal y se renombra al final para que dos builds concurrentes
+  // nunca lean una PCH a medio escribir.
   const header_tmp = `${header}.${process.pid}.tmp`;
   const pch_tmp = `${pch}.${process.pid}.tmp`;
   try {
     writeFileSync(header_tmp, RUNTIME_HEADER);
+    renameSync(header_tmp, header);
   } catch (error) {
-    return { ok: false, warning: `aviso: no se pudo preparar la PCH del runtime (${String(error)})` };
+    rmSync(header_tmp, { force: true });
+    // Otra compilación concurrente puede haber publicado el mismo header.
+    if (!existsSync(header)) {
+      return { ok: false, warning: `aviso: no se pudo preparar la PCH del runtime (${String(error)})` };
+    }
   }
 
   const build = spawnSync(
@@ -97,14 +109,13 @@ export function prepare_pch(request: PchRequest): PchResult {
       ...request.profile_args,
       "-x",
       "c++-header",
-      header_tmp,
+      header,
       "-o",
       pch_tmp,
     ],
     { encoding: "utf8", shell: request.shell },
   );
   if (build.status !== 0) {
-    rmSync(header_tmp, { force: true });
     rmSync(pch_tmp, { force: true });
     const stderr = (build.stderr ?? "").trim();
     return {
@@ -114,12 +125,9 @@ export function prepare_pch(request: PchRequest): PchResult {
   }
 
   try {
-    renameSync(header_tmp, header);
     renameSync(pch_tmp, pch);
   } catch (error) {
-    rmSync(header_tmp, { force: true });
     rmSync(pch_tmp, { force: true });
-    // Otra compilación concurrente puede haber publicado la pareja primero.
     if (existsSync(header) && existsSync(pch)) {
       return {
         ok: true,
