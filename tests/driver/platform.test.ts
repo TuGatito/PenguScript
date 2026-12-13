@@ -7,6 +7,7 @@ import {
   DEFAULT_ANDROID_API,
   DEFAULT_PLATFORM,
   parse_android_abi,
+  parse_android_abis,
   parse_android_api,
   parse_platform,
 } from "../../src/driver/platform.ts";
@@ -40,6 +41,17 @@ describe("plataforma del backend C++", () => {
     expect(parse_android_abi(undefined)).toEqual({ ok: true, value: "arm64-v8a" });
     expect(parse_android_abi("ARM64-V8A")).toEqual({ ok: true, value: "arm64-v8a" });
     expect(parse_android_abi("armv7a").ok).toBe(false);
+    expect(parse_android_abis(undefined)).toEqual({ ok: true, value: ["arm64-v8a"] });
+    expect(parse_android_abis("all")).toEqual({
+      ok: true,
+      value: ["arm64-v8a", "armeabi-v7a", "x86_64", "x86"],
+    });
+    expect(parse_android_abis("ARM64-V8A, armeabi-v7a,arm64-v8a")).toEqual({
+      ok: true,
+      value: ["arm64-v8a", "armeabi-v7a"],
+    });
+    expect(parse_android_abis("armv7a").ok).toBe(false);
+    expect(parse_android_abis(",").ok).toBe(false);
     expect(parse_android_api(undefined)).toEqual({ ok: true, value: 24 });
     expect(parse_android_api("21")).toEqual({ ok: true, value: 21 });
     expect(parse_android_api("20").ok).toBe(false);

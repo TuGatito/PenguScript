@@ -56,10 +56,39 @@ export function parse_android_abi(value: string | undefined): PlatformResult<And
     return {
       ok: false,
       kind: "invalid",
-      message: `ABI de Android desconocida «${value}»; usa ${ANDROID_ABIS.map((item) => `«${item}»`).join(", ")}`,
+      message: `ABI de Android desconocida «${value}»; usa ${ANDROID_ABIS.map((item) => `«${item}»`).join(", ")} o «all»`,
     };
   }
   return { ok: true, value: normalized };
+}
+
+export function parse_android_abis(value: string | undefined): PlatformResult<readonly AndroidAbi[]> {
+  if (value === undefined || value.trim() === "") return { ok: true, value: [DEFAULT_ANDROID_ABI] };
+  const normalized = value.trim().toLowerCase();
+  if (normalized === "all") return { ok: true, value: [...ANDROID_ABIS] };
+  const parts = normalized
+    .split(",")
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0);
+  if (parts.length === 0) {
+    return {
+      ok: false,
+      kind: "invalid",
+      message: `ABI de Android inválida «${value}»; usa ${ANDROID_ABIS.map((item) => `«${item}»`).join(", ")}, una lista separada por comas o «all»`,
+    };
+  }
+  const selected: AndroidAbi[] = [];
+  for (const part of parts) {
+    if (!is_android_abi(part)) {
+      return {
+        ok: false,
+        kind: "invalid",
+        message: `ABI de Android desconocida «${part}»; usa ${ANDROID_ABIS.map((item) => `«${item}»`).join(", ")} o «all»`,
+      };
+    }
+    if (!selected.includes(part)) selected.push(part);
+  }
+  return { ok: true, value: selected };
 }
 
 export function parse_android_api(value: string | number | undefined): PlatformResult<number> {

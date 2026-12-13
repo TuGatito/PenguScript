@@ -13,6 +13,7 @@ import { parse_target } from "../driver/target.ts";
 import { parse_int64_mode } from "../codegen/js_types.ts";
 import { read_platform_options } from "./platform_options.ts";
 import type { BuildPlatform } from "../driver/platform.ts";
+import { is_directory } from "../driver/platform.ts";
 
 export interface CommandResult {
   readonly exit_code: number;
@@ -99,6 +100,55 @@ export function run_build(args: ParsedArgs): CommandResult {
   if (!platform.ok) return { exit_code: 1, output: `error: ${platform.message}` };
   const em_out = platform.value.platform === "emscripten" && out !== undefined ? emscripten_out(resolve(out)) : undefined;
   if (em_out !== undefined && "error" in em_out) return { exit_code: 1, output: `error: ${em_out.error}` };
+
+  if (platform.value.platform === "android" && platform.value.android_abis.length > 1) {
+    const out_dir = out === undefined ? undefined : resolve(out);
+    if (out_dir !== undefined) {
+      if (existsSync(out_dir) && !is_directory(out_dir)) {
+        return {
+          exit_code: 1,
+          output: `error: --out debe ser un directorio para compilar varias ABIs; «${out}» es un archivo`,
+        };
+      }
+      try {
+        mkdirSync(out_dir, { recursive: true });
+      } catch (error) {
+        return { exit_code: 1, output: `error: no se pudo crear el directorio «${out}» (${String(error)})` };
+      }
+    }
+    const stem = basename(file).replace(/\.pengu$/, "");
+    const lines: string[] = [];
+    let first: ReturnType<typeof compile_file> | undefined;
+    for (const abi of platform.value.android_abis) {
+      const built = compile_file(file, {
+        compiler,
+        cc: flag_string(args, "cc"),
+        link: link === undefined ? [] : link.split(",").map((item) => item.trim()).filter((item) => item.length > 0),
+        target: choice.target,
+        out: undefined,
+        release: flag_bool(args, "release"),
+        int64: int64.mode,
+        jsdoc: flag_bool(args, "jsdoc"),
+        platform: platform.value.platform,
+        android_abi: abi,
+        android_api: platform.value.android_api,
+        ndk: platform.value.ndk,
+        emsdk: platform.value.emsdk,
+        threads: platform.value.threads,
+      });
+      if (!built.ok) return { exit_code: 1, output: explain_failure(built, file) };
+      first ??= built;
+      if (out_dir !== undefined && built.binary_path !== undefined) {
+        const destination = join(out_dir, `${stem}-${abi}`);
+        copyFileSync(built.binary_path, destination);
+        lines.push(`✓ ${abi}: ${destination}`);
+      } else {
+        lines.push(`✓ ${abi}: ${built.binary_path ?? "sin artefacto"}`);
+      }
+    }
+    const extra = first === undefined ? undefined : emit_cpp_notice(args, file, first);
+    return { exit_code: 0, output: [...lines, extra].filter((line) => line !== undefined).join("\n") };
+  }
 
   const result = compile_file(file, {
     compiler,

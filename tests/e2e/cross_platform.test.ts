@@ -156,6 +156,31 @@ describe("plataformas cruzadas", () => {
     expect(readFileSync(result.binary_path!).subarray(0, 4).toString("latin1")).toBe("\u007fELF");
   });
 
+  test.skipIf(!android.ok)("Android compila varias ABIs en un directorio --out", () => {
+    if (!android.ok) return;
+    const dir = mkdtempSync(join(tmpdir(), "pengu_cross_multi_"));
+    const built = run_build(
+      parse_args([
+        "build",
+        temp_source(),
+        "--platform",
+        "android",
+        "--android-abi",
+        "arm64-v8a,armeabi-v7a",
+        "--android-api",
+        "24",
+        "--out",
+        dir,
+      ]),
+    );
+    expect(built.exit_code).toBe(0);
+    const arm64 = join(dir, "main-arm64-v8a");
+    const armv7 = join(dir, "main-armeabi-v7a");
+    expect(readFileSync(arm64).subarray(0, 4).toString("latin1")).toBe("\u007fELF");
+    const armv7_header = readFileSync(armv7).subarray(0, 5);
+    expect(armv7_header[4]).toBe(1);
+  });
+
   test.skipIf(!emscripten.ok || node === undefined)("Emscripten compila [native.emscripten] y ejecuta con Node", () => {
     if (!emscripten.ok) return;
     const file = native_project('[native.emscripten]\nc_sources = ["native/target.c"]\n');

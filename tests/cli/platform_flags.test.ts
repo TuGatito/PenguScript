@@ -23,7 +23,22 @@ describe("opciones de plataforma del CLI", () => {
     if (!result.ok) return;
     expect(result.value.platform).toBe("android");
     expect(result.value.android_abi).toBe("armeabi-v7a");
+    expect(result.value.android_abis).toEqual(["armeabi-v7a"]);
     expect(result.value.android_api).toBe(21);
+  });
+
+  test("varias ABIs solo se admiten en build", () => {
+    const build = options(["--platform", "android", "--android-abi", "all"]);
+    expect(build.ok).toBe(true);
+    if (!build.ok) return;
+    expect(build.value.android_abis).toHaveLength(4);
+    expect(build.value.android_abi).toBe("arm64-v8a");
+    const run = options(["--platform", "android", "--android-abi", "all"], "cpp", "run");
+    expect(run.ok).toBe(false);
+    if (!run.ok) expect(run.message).toContain("pengu build");
+    const list = options(["--platform", "android", "--android-abi", "x86_64,x86"], "cpp", "build");
+    expect(list.ok).toBe(true);
+    if (list.ok) expect(list.value.android_abis).toEqual(["x86_64", "x86"]);
   });
 
   test("acepta Emscripten con --threads", () => {

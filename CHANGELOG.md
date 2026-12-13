@@ -4,6 +4,22 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 12.E — builds Android multi-ABI
+
+- **CLI:** `--android-abi` acepta una ABI, una lista separada por comas o
+  `all`. `build` compila cada ABI con su propio caché y compilador del NDK;
+  `run` exige una sola ABI.
+- **Artefactos:** con varias ABIs, `--out` es un directorio y cada ELF se
+  escribe como `<stem>-<abi>`. Sin `--out`, se listan las rutas de la caché.
+- **Validación:** un `--out` que sea un archivo se rechaza con un mensaje que
+  pide un directorio; `--android-abi all` en `run` se rechaza sin intentar
+  elegir un dispositivo por el usuario.
+- **Cobertura:** unitarias de parseo (`all`, listas, duplicados) y e2e que
+  compila `arm64-v8a` y `armeabi-v7a` en un directorio y comprueba que los dos
+  ELF tienen la clase correcta.
+- **Límites:** no se genera APK ni un artefacto “fat”; cada ABI es un archivo
+  independiente.
+
 ## Fase 12.D — `[native]` en builds cruzados
 
 - **Manifiesto:** `[native.android]` y `[native.emscripten]` son capas válidas;

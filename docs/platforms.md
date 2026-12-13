@@ -41,8 +41,14 @@ con una nota accionable.
 
 ```sh
 pengu build app.pengu --platform android --android-abi arm64-v8a --android-api 24 --out build/app-arm64
+pengu build app.pengu --platform android --android-abi all --out build/android
 pengu run app.pengu --platform android --device R5CY341C1XL
 ```
+
+`--android-abi` acepta una ABI, una lista separada por comas o `all`. En
+`build`, varias ABIs se compilan en un directorio `--out` con nombres
+`<stem>-<abi>`; si no indicas `--out`, se muestran las rutas de la caché.
+`run` exige una sola ABI porque un dispositivo concreto solo ejecuta una.
 
 ABIs:
 
@@ -185,7 +191,8 @@ Gradle o el glue de emsdk.
 - E2E Emscripten: compila y ejecuta con Node y comprueba los tres artefactos
   del modo HTML; se salta con motivo visible si falta `em++` o Node.
 - E2E Android: compila `arm64-v8a`, `armeabi-v7a` y `x86_64`; la ejecución en
-  dispositivo solo ocurre con `PENGU_ANDROID_RUN=1`.
+  dispositivo solo ocurre con `PENGU_ANDROID_RUN=1`. El build multi-ABI se
+  prueba con una lista de dos ABIs y un directorio de salida.
 - `pengu doctor` muestra el NDK, emsdk, `adb`, dispositivos y versiones.
 
 ## Límites explícitos
@@ -195,5 +202,7 @@ Gradle o el glue de emsdk.
   navegador real.
 - Sin bindings nativos cross-compilados.
 - Sin emulador automático ni descarga de SDKs.
+- En multi-ABI, `--out` es un directorio; no se genera un APK ni un artefacto
+  “fat” con las cuatro ABIs.
 - El filesystem de Emscripten no persiste por defecto.
 - Los procesos y el filesystem de Android dependen del sandbox de la app.

@@ -6,12 +6,13 @@
 import type { ParsedArgs } from "./args.ts";
 import { flag_bool, flag_string } from "./args.ts";
 import type { AndroidAbi, BuildPlatform } from "../driver/platform.ts";
-import { parse_android_abi, parse_android_api, parse_platform } from "../driver/platform.ts";
+import { parse_android_abis, parse_android_api, parse_platform } from "../driver/platform.ts";
 import type { Target } from "../driver/target.ts";
 
 export interface PlatformCliOptions {
   readonly platform: BuildPlatform;
   readonly android_abi: AndroidAbi;
+  readonly android_abis: readonly AndroidAbi[];
   readonly android_api: number;
   readonly ndk?: string;
   readonly emsdk?: string;
@@ -39,8 +40,16 @@ export function read_platform_options(
   if (target === "js" && platform.value !== "host") {
     return { ok: false, message: `--platform ${platform.value} no se aplica a --target js` };
   }
-  const abi = parse_android_abi(flag_string(args, "android-abi"));
+  const abi = parse_android_abis(flag_string(args, "android-abi"));
   if (!abi.ok) return { ok: false, message: abi.message };
+  if (command === "run" && abi.value.length !== 1) {
+    return {
+      ok: false,
+      message: "--android-abi all o una lista solo se aplica a `pengu build`; elige una ABI para `pengu run`",
+    };
+  }
+  const first_abi = abi.value[0];
+  if (first_abi === undefined) return { ok: false, message: "no se seleccionó ninguna ABI de Android" };
   const api = parse_android_api(flag_string(args, "android-api"));
   if (!api.ok) return { ok: false, message: api.message };
 
@@ -73,7 +82,8 @@ export function read_platform_options(
     ok: true,
     value: {
       platform: platform.value,
-      android_abi: abi.value,
+      android_abi: first_abi,
+      android_abis: abi.value,
       android_api: api.value,
       ndk: flag_string(args, "ndk"),
       emsdk: flag_string(args, "emsdk"),
