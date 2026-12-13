@@ -686,3 +686,38 @@ license = "MIT"
     expect(messages(text).join("\n")).toContain("ya está definida");
   });
 });
+
+describe("arca", () => {
+  test("sin [arca] no hay recursos embebidos", () => {
+    expect(ok(MINIMAL).arca).toBeUndefined();
+  });
+
+  test("los valores por defecto son resources y sin exclusiones", () => {
+    const manifest = ok(`${MINIMAL}\n[arca]\n`);
+    expect(manifest.arca?.dir).toBe("resources");
+    expect(manifest.arca?.exclude).toEqual([]);
+  });
+
+  test("acepta dir y exclude", () => {
+    const manifest = ok(`${MINIMAL}
+[arca]
+dir = "assets/ui"
+exclude = ["**/*.psd", "**/.DS_Store"]
+`);
+    expect(manifest.arca?.dir).toBe("assets/ui");
+    expect(manifest.arca?.exclude).toEqual(["**/*.psd", "**/.DS_Store"]);
+  });
+
+  test("una clave desconocida se rechaza", () => {
+    expect(codes(`${MINIMAL}\n[arca]\nembed = false\n`)).toContain(CODES.manifest_invalid);
+  });
+
+  test("dir debe ser una ruta relativa segura", () => {
+    for (const dir of ["../fuera", "/etc", "C:/assets", ".", "a//b"]) {
+      const result = parse_manifest("pengu.toml", `${MINIMAL}\n[arca]\ndir = "${dir}"\n`);
+      expect(result.ok).toBe(false);
+      if (result.ok) continue;
+      expect(result.diagnostics.map((item) => item.code)).toContain(CODES.arca_invalid);
+    }
+  });
+});

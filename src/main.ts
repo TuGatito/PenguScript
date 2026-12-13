@@ -17,6 +17,7 @@ import { run_update } from "./cli/update_command.ts";
 import { run_publish } from "./cli/publish_command.ts";
 import { run_yank } from "./cli/yank_command.ts";
 import { run_clean } from "./cli/clean_command.ts";
+import { run_arca } from "./cli/arca_command.ts";
 import { run_fmt } from "./cli/fmt_command.ts";
 import { run_lsp } from "./cli/lsp_command.ts";
 import { run_bindgen } from "./cli/bindgen_command.ts";
@@ -188,6 +189,12 @@ function main(argv: readonly string[]): number {
     }
     case "clean": {
       const result = run_clean(args);
+      if (result.exit_code === 0) print(result.output);
+      else print_error(result.output);
+      return result.exit_code;
+    }
+    case "arca": {
+      const result = run_arca(args, process.cwd());
       if (result.exit_code === 0) print(result.output);
       else print_error(result.output);
       return result.exit_code;

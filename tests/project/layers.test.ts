@@ -138,3 +138,20 @@ describe("capas por target", () => {
     expect(run(root, "cpp").codes).toContain(CODES.package_layer);
   });
 });
+
+describe("arca en dependencias", () => {
+  test("[arca] solo se admite en el proyecto raíz", () => {
+    const base = mkdtempSync(join(tmpdir(), "pengu_layers_"));
+    repo(
+      base,
+      "mi-lib",
+      '[package]\nname = "mi-lib"\nversion = "0.1.0"\ntype = "lib"\nkind = "pengu"\nentry = "src/lib.pengu"\n\n[arca]\ndir = "resources"\n',
+      {
+        "src/lib.pengu": "realm mi_lib\nvalor = (x: int) -> int\n  x\n",
+        "resources/logo.txt": "x",
+      },
+    );
+    const root = project(base, 'invoke "mi-lib"\nmain = -> int\n  mi_lib::valor(1)\n');
+    expect(run(root, "cpp").codes).toContain(CODES.arca_invalid);
+  });
+});

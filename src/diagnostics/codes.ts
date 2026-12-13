@@ -117,6 +117,10 @@ export const CODES = {
   js_intrinsic_missing: "E0808",
   js_emit_failed: "E0809",
   platform_unsupported: "E0813",
+  arca_invalid: "E0814",
+  arca_asset_invalid: "E0815",
+  arca_embed_failed: "E0816",
+  arca_unsupported_target: "E0817",
 
   lsp_protocol: "E0901",
   bindgen_failed: "E0902",

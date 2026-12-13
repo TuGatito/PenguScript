@@ -23,6 +23,7 @@ export const COMMANDS = [
   "yank",
   "doctor",
   "clean",
+  "arca",
 ] as const;
 
 export type CommandName = (typeof COMMANDS)[number];
@@ -60,6 +61,7 @@ export function main_help(): string {
     "  yank      Marca una versión del registro como no instalable.",
     "  doctor    Muestra el toolchain y la stdlib que usa el compilador.",
     "  clean     Borra la caché de compilación.",
+    "  arca      Lista o valida los recursos embebidos de [arca].",
     "",
     "Opciones globales:",
     "  --version  Muestra la versión.",
@@ -275,6 +277,16 @@ const COMMAND_HELP: Readonly<Record<CommandName, string>> = {
     `Uso: ${TOOL_NAME} clean`,
     "",
     "  Elimina .pengu-cache en el directorio actual.",
+  ].join("\n"),
+  arca: [
+    `Uso: ${TOOL_NAME} arca [list|check] [--json]`,
+    "",
+    "  `list` muestra nombre, tamaño y SHA-256 de cada recurso de [arca].",
+    "  `check` valida la configuración, las rutas y las colisiones.",
+    "  `--json` solo se admite con `list`.",
+    "",
+    "  Los recursos se integran en el binario al compilar; este comando no",
+    "  genera archivos intermedios.",
   ].join("\n"),
 };
 

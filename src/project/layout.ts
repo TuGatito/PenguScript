@@ -183,6 +183,17 @@ export function load_layout(manifest_path: string, options: LayoutOptions = {}):
       diagnostics.push(...package_parsed.diagnostics);
       continue;
     }
+    if (package_parsed.manifest.arca !== undefined) {
+      diagnostics.push(
+        make_error(
+          CODES.arca_invalid,
+          "[arca] solo se admite en el proyecto raíz",
+          package_parsed.manifest.arca.span,
+          "los recursos embebidos pertenecen al ejecutable que compila, no a una dependencia",
+        ),
+      );
+      continue;
+    }
     records.set(pkg.id, {
       id: pkg.id,
       name: package_parsed.manifest.package.name,

@@ -32,6 +32,16 @@ export interface TargetInfo {
   readonly span: Span;
 }
 
+/**
+ * Recursos embebidos del proyecto raíz. `dir` es relativo al `pengu.toml` y
+ * `exclude` usa globs lógicos con `/`; no existe modo disco.
+ */
+export interface ArcaInfo {
+  readonly dir: string;
+  readonly exclude: readonly string[];
+  readonly span: Span;
+}
+
 export interface NativePaths {
   readonly include_dirs: readonly string[];
   readonly lib_dirs: readonly string[];
@@ -110,6 +120,7 @@ export interface Manifest {
   readonly package: PackageInfo;
   readonly targets: ReadonlyMap<ManifestTarget, TargetInfo>;
   readonly native: NativeInfo;
+  readonly arca: ArcaInfo | undefined;
   readonly registry: RegistryInfo | undefined;
   readonly binding: BindingInfo | undefined;
   readonly dependencies: ReadonlyMap<string, DependencyInfo>;
@@ -120,9 +131,10 @@ export type ManifestParse =
   | { readonly ok: true; readonly manifest: Manifest; readonly source: Source }
   | { readonly ok: false; readonly source: Source; readonly diagnostics: readonly Diagnostic[] };
 
-const TOP_LEVEL = new Set(["package", "targets", "native", "registry", "binding", "dependencies", "dev-dependencies"]);
+const TOP_LEVEL = new Set(["package", "targets", "native", "arca", "registry", "binding", "dependencies", "dev-dependencies"]);
 const PACKAGE_KEYS = new Set(["name", "version", "type", "kind", "entry", "description", "license"]);
 const TARGET_KEYS = new Set(["entry"]);
+const ARCA_KEYS = new Set(["dir", "exclude"]);
 const DEPENDENCY_KEYS = new Set(["git", "ref", "version", "subpath"]);
 const REGISTRY_KEYS = new Set(["url"]);
 const BINDING_KEYS = new Set([
@@ -261,6 +273,26 @@ function safe_relative(value: string): boolean {
 
 function safe_subpath(value: string): boolean {
   return value === "." || safe_relative(value);
+}
+
+function parse_arca(state: ManifestState, root: TomlTable): ArcaInfo | undefined {
+  const table = read_table(state, root, "arca", false, "la raíz");
+  if (table === undefined) return undefined;
+  check_unknown(state, table, ARCA_KEYS, "[arca]");
+  const dir_node = read_string(state, table, "dir", false, "[arca]");
+  const dir = dir_node?.value ?? "resources";
+  if (!safe_relative(dir)) {
+    state.diagnostics.push(
+      make_error(
+        CODES.arca_invalid,
+        "«dir» de [arca] debe ser una ruta relativa segura",
+        dir_node?.span ?? table.span,
+        "usa una carpeta dentro del proyecto, sin «..», rutas absolutas ni barras invertidas",
+      ),
+    );
+  }
+  const exclude = read_string_array(state, table, "exclude");
+  return { dir, exclude, span: table.span };
 }
 
 function parse_package(state: ManifestState, table: TomlTable): PackageInfo | undefined {
@@ -882,6 +914,7 @@ export function parse_manifest(file: string, text: string): ManifestParse {
   const targets =
     targets_table === undefined ? new Map<ManifestTarget, TargetInfo>() : parse_targets(state, targets_table);
   const native = parse_native(state, root, pkg.kind);
+  const arca = parse_arca(state, root);
   const registry = parse_registry(state, root);
   const binding = parse_binding(state, root, pkg.kind);
   const dependencies = parse_dependencies(state, root, "dependencies");
@@ -900,6 +933,7 @@ export function parse_manifest(file: string, text: string): ManifestParse {
       package: pkg,
       targets,
       native,
+      arca,
       registry,
       binding,
       dependencies,

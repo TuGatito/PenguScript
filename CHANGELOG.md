@@ -4,6 +4,23 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 12.F — Arca: configuración y catálogo
+
+- **Manifiesto:** nueva tabla `[arca]` con `dir` (por defecto `resources`) y
+  `exclude`. Solo se admite en el proyecto raíz; una dependencia que la declare
+  recibe `E0814`.
+- **Catálogo:** escaneo recursivo determinista, sin seguir symlinks, con
+  normalización NFC, orden por bytes UTF-8, detección de colisiones de
+  mayúsculas y digest SHA-256 del conjunto.
+- **CLI:** `pengu arca list` muestra nombre, tamaño y SHA-256;
+  `pengu arca list --json` es la salida para máquinas; `pengu arca check`
+  valida la configuración y el catálogo. No se genera ningún archivo
+  intermedio.
+- **Diagnósticos:** `E0814` configuración inválida, `E0815` recurso inválido,
+  `E0816` fallo de embedding y `E0817` target JS sin Arca.
+- **Cobertura:** tests de manifiesto, scanner (orden, exclusiones, symlinks,
+  colisiones, NFC, vacío, binario/NUL) y CLI humano/JSON/errores.
+
 ## Documentación — README en inglés
 
 - **README:** reescrito en inglés y ampliado con estado del proyecto,
