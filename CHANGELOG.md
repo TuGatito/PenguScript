@@ -4,6 +4,23 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 14.B — claves de mapa y shorthand
+
+- **Parser:** los literales de mapa distinguen claves desnudas de claves
+  calculadas. Un identificador o palabra clave antes de `:` se convierte en
+  cadena (`{host: "localhost"}`); `[expr]` usa el valor de la expresión como
+  clave; `{nombre}` expande a `{"nombre": nombre}` y puede mezclarse con
+  entradas explícitas.
+- **Comprehensions:** la clave de una comprehension de mapa sigue siendo una
+  expresión (`{x: x * x for x in xs}`), no azúcar de cadena.
+- **Ejemplo y documentación:** se añade `examples/215_map_shorthand` con
+  claves de cadena, calculadas y shorthand; se actualizan el índice de
+  ejemplos, la paridad C++/JS y la sección de literales de mapa de la
+  cheatsheet.
+- **Tests:** se añade `tests/checker/map_shorthand.test.ts` para claves
+  desnudas, palabras clave, claves calculadas, shorthand, variables
+  inexistentes y comprehensions.
+
 ## Fase 14.A — valores por defecto completos
 
 - **Checker:** los parámetros con valor por defecto exigen que todos los

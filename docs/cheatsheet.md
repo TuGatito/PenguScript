@@ -1714,6 +1714,13 @@ scores: map<string, double> = {"alice": 9.5}  -- forced value type
 config = {host: "localhost"}   -- key is the string "host"
 ```
 
+The same applies to keywords used as keys (`port`, `host`, …). **Shorthand** uses the variable name as both string key and value; it can be combined with explicit entries:
+
+```coffee
+nombre = "Ada"
+usuario = {nombre, nivel: "alto"}   -- {"nombre": nombre, "nivel": "alto"}
+```
+
 If the same key appears more than once, the **last value wins** (the same rule as map comprehensions). A map has **one value type**. Mixing values is a type error:
 
 ```coffee

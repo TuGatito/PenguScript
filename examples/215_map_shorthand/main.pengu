@@ -1,0 +1,25 @@
+-- Claves de mapa: texto implícito, claves calculadas y shorthand.
+--
+-- Una clave desnuda (`host:`) es siempre una cadena, nunca una variable.
+-- Para usar el valor de una variable como clave se escribe entre corchetes.
+-- `{nombre}` es azúcar para `{"nombre": nombre}`.
+
+invoke "std/io"
+
+main = ->
+  config = { host: "localhost", puerto: "8080"}
+  io::println("host: #{config.get("host")}")
+  io::println("puerto: #{config.get("puerto")}")
+
+  nombre = "Ada"
+  nivel = "alto"
+  usuario = {nombre, nivel}
+  io::println("usuario: #{usuario.get("nombre")} #{usuario.get("nivel")}")
+
+  clave = "dinámica"
+  dinamico = {[clave]: 42}
+  io::println("dinámico: #{dinamico.get("dinámica")}")
+
+  xs = [1, 2, 3]
+  cuadrados = {x: x * x for x in xs}
+  io::println("cuadrado: #{cuadrados.get(3)}")

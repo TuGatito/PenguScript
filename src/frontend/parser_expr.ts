@@ -998,6 +998,50 @@ function parse_vector_literal(c: Cursor): ExprNode {
   return { kind: "vector_lit", items, span: merge_span(open.span, close?.span ?? last.span) };
 }
 
+function map_string_key(token: { readonly text: string; readonly span: Span }): ExprNode {
+  return {
+    kind: "string_lit",
+    parts: [{ kind: "text_part", text: token.text, span: token.span }],
+    span: token.span,
+  };
+}
+
+type MapKeyParse =
+  | { readonly kind: "bare"; readonly token: { readonly text: string; readonly span: Span } }
+  | { readonly kind: "expression"; readonly key: ExprNode };
+
+function parse_map_key(c: Cursor): MapKeyParse {
+  const token = peek(c);
+  if (token.kind === "[") {
+    advance(c);
+    const key = parse_expression(c);
+    expect(c, "]", "en la clave calculada del mapa");
+    return { kind: "expression", key };
+  }
+  if ((token.kind === "ident" || is_keyword(token.kind)) && peek(c, 1).kind === ":") {
+    advance(c);
+    return { kind: "bare", token };
+  }
+  return { kind: "expression", key: parse_expression(c) };
+}
+
+function parse_map_entry(c: Cursor): MapEntryNode {
+  const token = peek(c);
+  const next = peek(c, 1);
+  if (token.kind === "ident" && (next.kind === "," || next.kind === "}")) {
+    advance(c);
+    const key = map_string_key(token);
+    const value: ExprNode = { kind: "ident", name: token.text, span: token.span };
+    return { key, value, span: token.span };
+  }
+
+  const parsed = parse_map_key(c);
+  expect(c, ":", "entre clave y valor del mapa");
+  const value = parse_expression(c);
+  const key = parsed.kind === "bare" ? map_string_key(parsed.token) : parsed.key;
+  return { key, value, span: merge_span(key.span, value.span) };
+}
+
 function parse_map_literal(c: Cursor): ExprNode {
   const open = advance(c);
   if (at(c, "}")) {
@@ -1005,13 +1049,34 @@ function parse_map_literal(c: Cursor): ExprNode {
     return { kind: "map_lit", entries: [], span: merge_span(open.span, close.span) };
   }
 
-  const key = parse_expression(c);
+  const first_token = peek(c);
+  const after_first = peek(c, 1);
+  if (first_token.kind === "ident" && (after_first.kind === "," || after_first.kind === "}")) {
+    const entries: MapEntryNode[] = [parse_map_entry(c)];
+    while (eat(c, ",")) {
+      if (at(c, "}")) break;
+      entries.push(parse_map_entry(c));
+    }
+    const close = expect(c, "}", "en el literal de mapa");
+    const last = entries[entries.length - 1];
+    return {
+      kind: "map_lit",
+      entries,
+      span: merge_span(open.span, close?.span ?? last?.span ?? open.span),
+    };
+  }
+
+  const first = parse_map_key(c);
   expect(c, ":", "entre clave y valor del mapa");
   const value = parse_expression(c);
 
   if (at(c, "for")) {
     const clauses = parse_comprehension_clauses(c);
     const close = expect(c, "}", "en la comprensión de mapa");
+    const key: ExprNode =
+      first.kind === "bare"
+        ? { kind: "ident", name: first.token.text, span: first.token.span }
+        : first.key;
     return {
       kind: "comprehension",
       container: "map",
@@ -1022,13 +1087,11 @@ function parse_map_literal(c: Cursor): ExprNode {
     };
   }
 
+  const key = first.kind === "bare" ? map_string_key(first.token) : first.key;
   const entries: MapEntryNode[] = [{ key, value, span: merge_span(key.span, value.span) }];
   while (eat(c, ",")) {
     if (at(c, "}")) break;
-    const next_key = parse_expression(c);
-    expect(c, ":", "entre clave y valor del mapa");
-    const next_value = parse_expression(c);
-    entries.push({ key: next_key, value: next_value, span: merge_span(next_key.span, next_value.span) });
+    entries.push(parse_map_entry(c));
   }
 
   const close = expect(c, "}", "en el literal de mapa");

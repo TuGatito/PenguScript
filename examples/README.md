@@ -73,6 +73,7 @@ Reglas para añadir un ejemplo:
 | 190 | `190_inheritance` | Herencia | `heir`, `parent`, despacho estático, operadores | C++ + JS |
 | 200 | `200_stdlib` | Biblioteca estándar | vectores, mapas, conjuntos, opcionales, `math` | C++ + JS |
 | 210 | `210_collections` | Colecciones | `string`, `vector`, `map`, `set`, `optional`, números | C++ + JS |
+| 215 | `215_map_shorthand` | Claves de mapa y shorthand | claves de cadena, claves calculadas y `{nombre}` | C++ + JS |
 | 220 | `220_enchanting` | Enchanting integrado | métodos de `std/` sobre tipos incorporados | C++ + JS |
 | 230 | `230_geometry` | Geometría | `Vec2`, `Rect`, `Transform2D` | C++ + JS |
 | 240 | `240_game` | Bucle de juego | física, easing, color, `format` | C++ + JS |

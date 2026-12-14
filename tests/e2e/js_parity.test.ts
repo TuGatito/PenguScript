@@ -36,6 +36,7 @@ const PARITY_EXAMPLES = [
   "190_inheritance",
   "200_stdlib",
   "210_collections",
+  "215_map_shorthand",
   "220_enchanting",
   "230_geometry",
   "240_game",
