@@ -20,6 +20,22 @@ pengu run
 verificar la caché sin descargar ni reescribir nada. `pengu run` sin argumentos
 usa el `entry` de `[package]`.
 
+## Paquetes locales
+
+Los directorios inmediatos de `packages/` con un `pengu.toml` válido son
+paquetes de primera clase del proyecto. No se copian ni se embeben: se importan
+bajo el espacio `std/`:
+
+```pengu
+invoke "std/bruma"       -- packages/bruma, entry de su manifiesto
+invoke "std/tinta/cpp"   -- capa C++ de un paquete híbrido
+```
+
+Un paquete local debe declarar `type = "lib"`. Si su manifiesto es inválido, el
+import concreto falla con E0315; no rompe los demás imports. Los paquetes
+locales conservan su identidad para `[native]`: un híbrido solo aporta su capa
+nativa cuando se importa `std/<pkg>/cpp`.
+
 ## Manifiesto
 
 Un `pengu.toml` mínimo de aplicación:
@@ -408,8 +424,10 @@ c_sources = ["native/src/demo.c"]
 
 `entry` es el núcleo portable. No puede importar `std/js/*`, declarar
 `extern "C"`, usar `link` ni declarar `meld`; esos usos se reportan con E0812
-antes de generar código. `invoke "mi-hybrid"` usa el núcleo; `mi-hybrid/cpp` y
-`mi-hybrid/js` piden una capa concreta y solo se aceptan con su target.
+antes de generar código. `invoke "std/mi-hybrid"` usa el núcleo;
+`std/mi-hybrid/cpp` y `std/mi-hybrid/js` piden una capa concreta y solo se
+aceptan con su target. Para una dependencia instalada también vale el alias
+(`invoke "mi-hybrid"`).
 
 ## `pengu.lock`
 
@@ -499,14 +517,29 @@ Dos proyectos que piden el mismo commit reutilizan el mismo checkout.
 
 ## Resolución
 
-- `invoke "pkg"` usa el `entry` del paquete. En un híbrido usa el núcleo.
-- `invoke "pkg/src/archivo"` entra en una ruta interna del paquete.
-- `invoke "pkg/cpp"` e `invoke "pkg/js"` eligen capa y target.
-- `std/` siempre gana sobre un alias de dependencia.
+`std/` es el espacio de nombres de módulos del proyecto: primero se busca la
+stdlib real y, si no existe, un paquete local del workspace o una dependencia
+instalada.
+
+- `invoke "std/pkg"` usa el `entry` del paquete. En un híbrido usa el núcleo.
+- `invoke "std/pkg/src/archivo"` entra en una ruta interna del paquete.
+- `invoke "std/pkg/cpp"` e `invoke "std/pkg/js"` eligen capa y target.
+- Los paquetes locales son los directorios inmediatos de `packages/` con un
+  `pengu.toml` válido y `type = "lib"`. Se pueden importar por el nombre del
+  directorio o, si es único, por `[package] name`.
+- Las dependencias instaladas siguen funcionando con `invoke "alias"` y también
+  con `invoke "std/alias"`. Si el nombre del manifiesto es único, se acepta
+  `invoke "std/nombre-instalado"`.
+- La stdlib real siempre gana. Un paquete llamado `io` queda sombreado por
+  `std/io`; `std/js/...` está reservado para la superficie JavaScript.
+- Un nombre de paquete local duplicado, o un manifiesto local inválido, no se
+  elige al azar: el import falla con E0315 (manifiesto) o E0313 (ambigüedad).
 - Un paquete `cpp` en target `js`, o uno `js` en `cpp`, es E0812 antes del
   codegen.
 - Un ciclo, el mismo source con commits distintos o dos fuentes para el mismo
   alias en un paquete son E0313.
+- El comportamiento anterior de `invoke "pkg"` se conserva para dependencias
+  instaladas; `invoke "pkg"` **no** busca paquetes locales del workspace.
 
 ## Seguridad
 

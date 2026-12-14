@@ -265,6 +265,14 @@ function collect_order(layout: ProjectLayout, used: ReadonlySet<string> | undefi
     order.push(pkg);
   };
   visit(layout.root, true);
+  // Un paquete del workspace no aparece en `root.requires`, así que se visita
+  // explícitamente cuando el programa lo usa. Sus dependencias nativas siguen
+  // la misma regla transitiva que las de un paquete instalado.
+  if (used !== undefined) {
+    for (const pkg of layout.workspace) {
+      if (used.has(pkg.id)) visit(pkg, true);
+    }
+  }
   return order;
 }
 

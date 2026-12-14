@@ -227,6 +227,23 @@ function resolution_error(failure: ResolveFailure, span: Span): Diagnostic {
         : "usa un paquete con la capa adecuada o cambia --target",
     );
   }
+  if (failure.kind === "package_manifest") {
+    return make_error(
+      CODES.dependency_manifest,
+      "el paquete local «" + failure.name + "» no se puede importar",
+      span,
+      ...(failure.details.length === 0 ? ["revisa packages/" + failure.name + "/pengu.toml"] : failure.details.slice(0, 3)),
+    );
+  }
+  if (failure.kind === "ambiguous") {
+    return make_error(
+      CODES.dependency_conflict,
+      "el nombre de paquete «" + failure.name + "» es ambiguo",
+      span,
+      "candidatos: " + failure.candidates.slice(0, 4).join(", "),
+      "usa un alias explícito en [dependencies] o renombra el paquete local",
+    );
+  }
   return make_error(
     CODES.module_not_found,
     "no se encuentra el módulo",

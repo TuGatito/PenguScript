@@ -311,12 +311,22 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
   }
   // Los módulos pueden declarar sus bibliotecas con `link "..."`; se
   // suman a las de la línea de órdenes.
+  // Los artefactos nativos de un paquete se aplican según su identidad y la
+  // capa realmente cargada. El núcleo de un híbrido es portable: importar
+  // `std/tinta` no debe arrastrar su `[native]`; solo `std/tinta/cpp` lo hace.
   const used_packages = new Set<string>();
   if (analysis.graph.layout !== undefined) {
     used_packages.add(analysis.graph.layout.root.id);
+    const loaded = new Set(units.map((unit) => resolve(unit.module.file)));
     for (const unit of units) {
       const pkg = package_of(analysis.graph.layout, unit.module.file);
-      if (pkg !== undefined) used_packages.add(pkg.id);
+      if (pkg === undefined || used_packages.has(pkg.id)) continue;
+      if (pkg.manifest.package.kind === "cpp") {
+        used_packages.add(pkg.id);
+      } else if (pkg.manifest.package.kind === "hybrid") {
+        const cpp_entry = pkg.manifest.targets.get("cpp")?.entry;
+        if (cpp_entry !== undefined && loaded.has(resolve(pkg.root, cpp_entry))) used_packages.add(pkg.id);
+      }
     }
   }
   const platform = parse_platform(options.platform ?? DEFAULT_PLATFORM);

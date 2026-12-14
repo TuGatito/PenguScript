@@ -226,7 +226,7 @@ function handle_request(state: ServerState, message: JsonRpcMessage): void {
         capabilities: {
           textDocumentSync: { openClose: true, change: 1, save: true },
           hoverProvider: true,
-          completionProvider: { triggerCharacters: [".", ":", "@", "#"], resolveProvider: false },
+          completionProvider: { triggerCharacters: [".", ":", "@", "#", "\""], resolveProvider: false },
           signatureHelpProvider: { triggerCharacters: ["(", ","] },
           definitionProvider: true,
           referencesProvider: true,
@@ -270,7 +270,19 @@ function handle_request(state: ServerState, message: JsonRpcMessage): void {
         detail: item.detail,
         documentation: item.documentation,
         insertText: item.insertText,
+        filterText: item.filterText,
         sortText: item.sortText,
+        ...(item.textEdit === undefined
+          ? {}
+          : {
+              textEdit: {
+                range: to_lsp_range(
+                  file.source,
+                  span_of(file.source, item.textEdit.start, item.textEdit.end - item.textEdit.start),
+                ),
+                newText: item.textEdit.new_text,
+              },
+            }),
       }));
       respond(state, id, items);
       return;

@@ -58,7 +58,11 @@ export interface LspCompletionItem {
   readonly label: string;
   readonly kind?: number;
   readonly detail?: string;
+  readonly documentation?: string;
   readonly insertText?: string;
+  readonly filterText?: string;
+  readonly sortText?: string;
+  readonly textEdit?: LspTextEdit;
 }
 
 export interface LspHover {

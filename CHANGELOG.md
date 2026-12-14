@@ -4,6 +4,32 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 13.C — paquetes locales bajo `std/`
+
+- **Imports unificados:** `invoke "std/bruma"` resuelve primero la stdlib real y
+  después un paquete local de `packages/` o una dependencia instalada. La
+  stdlib siempre gana una colisión; `std/js/...` sigue reservado.
+- **Paquetes de primera clase:** `load_layout` descubre los directorios
+  inmediatos de `packages/*/pengu.toml` con `type = "lib"` aunque no haya lock.
+  Se importan por directorio o por `[package] name` único, con subrutas y capas
+  `cpp`/`js` iguales a las de una dependencia.
+- **Identidad nativa:** un paquete `kind = "cpp"` conserva su `[native]`; un
+  híbrido solo lo aporta cuando se carga su capa `cpp`. Importar el núcleo de
+  `tinta` no arrastra OpenSSL ni sus fuentes C.
+- **Errores deterministas:** manifiestos locales inválidos, nombres duplicados y
+  ambigüedades fallan con E0315/E0313 en el import concreto, sin romper el resto
+  del proyecto.
+- **LSP:** autocompletado dentro de `invoke "..."` para `std/…`, con stdlib,
+  paquetes locales y dependencias instaladas; `textEdit` reemplaza el prefijo y
+  no se ofrece el espacio `packages/`. `documentLink` y la navegación usan la
+  ruta resuelta.
+- **Bug corregido:** el codegen JavaScript duplicaba métodos de omens cruzados
+  entre reinos (`Source__name`) al generar desde caché limpia. Ahora resuelve el
+  omen en el reino que lo declara y no emite una segunda función libre. Hay test
+  de `node --check` sobre `vela.mjs` en f10.
+- **Ejemplos y docs:** f10/f11 usan `std/<paquete>`; README, cheatsheet,
+  `docs/packages.md` y `docs/lsp.md` documentan la resolución y sus límites.
+
 ## Fase 13.B.4 — benchmarks, cross y cierre de compresión
 
 - **Benchmark:** `scripts/bench_build.ts` compara `arca-none`, `arca-auto` y

@@ -12,6 +12,13 @@ import { visible_at } from "../semantic/symbols.ts";
 import type { FileAnalysis, ProjectState } from "./project.ts";
 import { receiver_before, signature_of, type_before, visible_symbols } from "./features.ts";
 import { COMPLETION_KIND } from "./protocol.ts";
+import { STD_SOURCES } from "../project/std_bundle.ts";
+
+export interface CompletionTextEdit {
+  readonly start: number;
+  readonly end: number;
+  readonly new_text: string;
+}
 
 export interface CompletionItem {
   readonly label: string;
@@ -19,10 +26,20 @@ export interface CompletionItem {
   readonly detail?: string;
   readonly documentation?: string;
   readonly insertText?: string;
+  readonly filterText?: string;
   readonly sortText?: string;
+  readonly textEdit?: CompletionTextEdit;
+}
+
+interface ModuleSpecContext {
+  readonly start: number;
+  readonly end: number;
+  readonly prefix: string;
 }
 
 export function completions_at(project: ProjectState, file: FileAnalysis, offset: number): CompletionItem[] {
+  const spec = module_spec_context(file.source.text, offset);
+  if (spec !== undefined) return module_spec_completions(project, spec);
   const receiver = receiver_before(file.source.text, offset);
   if (receiver !== undefined) {
     if (receiver.separator === ".") {
@@ -36,6 +53,78 @@ export function completions_at(project: ProjectState, file: FileAnalysis, offset
   if (type_context(file.source.text, offset)) return type_completions(project, file);
 
   return scope_completions(project, file, offset);
+}
+
+// El cursor dentro del string de un `invoke` pide un módulo, no un símbolo
+// del ámbito. También cubre `invoke {a, b} from "..."`.
+function module_spec_context(text: string, offset: number): ModuleSpecContext | undefined {
+  const before = text.slice(0, offset);
+  const quote = before.lastIndexOf('"');
+  if (quote < 0) return undefined;
+  let backslashes = 0;
+  for (let index = quote - 1; index >= 0 && before[index] === "\\"; index -= 1) backslashes += 1;
+  if (backslashes % 2 === 1) return undefined;
+  const line_start = before.lastIndexOf("\n") + 1;
+  const line = before.slice(line_start, quote);
+  if (!/(^|\s)invoke\s*$/.test(line) && !/(^|\s)invoke\b[^\n]*\bfrom\s*$/.test(line)) return undefined;
+  return { start: quote + 1, end: offset, prefix: before.slice(quote + 1) };
+}
+
+function module_spec_completions(project: ProjectState, context: ModuleSpecContext): CompletionItem[] {
+  const items: CompletionItem[] = [];
+  const seen = new Set<string>();
+  const push = (full: string, detail: string, documentation: string | undefined): void => {
+    if (seen.has(full)) return;
+    const short = full.startsWith("std/") ? full.slice("std/".length) : full;
+    if (
+      context.prefix !== "" &&
+      !full.startsWith(context.prefix) &&
+      !short.startsWith(context.prefix)
+    ) {
+      return;
+    }
+    seen.add(full);
+    items.push({
+      label: full,
+      kind: COMPLETION_KIND.module,
+      detail,
+      documentation,
+      filterText: context.prefix.startsWith("std/") ? full : short,
+      sortText: `0${full}`,
+      textEdit: { start: context.start, end: context.end, new_text: full },
+    });
+  };
+
+  const std_names = new Set<string>();
+  for (const key of Object.keys(STD_SOURCES)) {
+    const match = /^std\/(.+)\.pengu$/.exec(key);
+    if (match === null) continue;
+    const name = match[1] ?? "";
+    if (name === "" || name.endsWith(".d")) continue;
+    std_names.add(name);
+    if (name === "js" || name.startsWith("js/")) std_names.add("js");
+    push(`std/${name}`, name.startsWith("js/") ? "stdlib (solo JS)" : "stdlib", undefined);
+  }
+
+  const layout = project.layout;
+  if (layout !== undefined) {
+    for (const pkg of layout.workspace) {
+      if (pkg.name === "js" || std_names.has(pkg.name)) continue;
+      push(`std/${pkg.name}`, "paquete local", pkg.manifest.package.description);
+    }
+    const added = new Set<string>();
+    for (const [alias, pkg] of layout.root.requires) {
+      if (pkg.origin !== "lock" || alias === "js" || std_names.has(alias)) continue;
+      added.add(pkg.id);
+      push(`std/${alias}`, "dependencia instalada", pkg.manifest.package.description);
+    }
+    for (const pkg of layout.packages) {
+      if (pkg.origin !== "lock" || pkg.name === "js" || added.has(pkg.id) || std_names.has(pkg.name)) continue;
+      push(`std/${pkg.name}`, "dependencia instalada", pkg.manifest.package.description);
+    }
+  }
+
+  return items;
 }
 
 // `x: `, `-> `, `ref<`, `optional<`… piden un tipo, no un valor.

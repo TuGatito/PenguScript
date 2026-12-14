@@ -73,6 +73,34 @@ describe("integración F10.7", () => {
     expect(js.stdout).toBe(cpp.stdout);
   }, 300000);
 
+  test("genera JavaScript limpio desde caché vacía (sin duplicar métodos de omen)", () => {
+    const cache = mkdtempSync(join(tmpdir(), "pengu_f10_js_cache_"));
+    const out = mkdtempSync(join(tmpdir(), "pengu_f10_js_out_"));
+    try {
+      const js = run(
+        ["build", "--target", "js", "--out", out, "examples/f10_integration/main.pengu"],
+        root,
+        cache,
+      );
+      expect(js.stderr).toBe("");
+      expect(js.status).toBe(0);
+      const vela = join(out, "vela.mjs");
+      const syntax = spawnSync(process.execPath, ["--check", vela], { encoding: "utf8" });
+      expect(syntax.status).toBe(0);
+      expect(syntax.stderr).toBe("");
+      const executed = spawnSync(process.execPath, [join(out, "index.mjs")], {
+        cwd: out,
+        encoding: "utf8",
+      });
+      expect(executed.status).toBe(0);
+      expect(executed.stderr).toBe("");
+      expect(executed.stdout).toContain("puerto=6000 nivel=warn origen=args");
+    } finally {
+      rmSync(cache, { recursive: true, force: true });
+      rmSync(out, { recursive: true, force: true });
+    }
+  }, 300000);
+
   test("bruma-yaml -> bruma::Value -> vela + eco + sello (solo C++)", () => {
     const package_root = join(root, "packages", "bruma-yaml");
     const cache = join(package_root, ".pengu-cache");

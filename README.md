@@ -361,6 +361,21 @@ cache lives in `PENGU_CACHE_DIR` or
 `${XDG_CACHE_HOME:-~/.cache}/pengu`; `pengu clean` only removes the project
 cache.
 
+Local packages are first-class. Any immediate `packages/<name>/` directory with
+a valid `pengu.toml` and `type = "lib"` is importable under `std/`, alongside
+the real standard library and installed dependencies:
+
+```pengu
+invoke "std/bruma"
+invoke "std/tinta/cpp"
+```
+
+The real stdlib always wins a name collision. Local packages keep their own
+`[native]` identity; a hybrid only contributes native code when its `cpp` layer
+is imported. The LSP completes `std/…` inside `invoke "..."` and edits the full
+path for you. See [docs/packages.md](docs/packages.md#paquetes-locales) for the
+resolution order.
+
 ### Tools for native and TypeScript interop
 
 | Command | Purpose |

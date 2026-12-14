@@ -14,7 +14,14 @@ reactor no bloqueante completo, DNS asíncrono con c-ares, multiplexación/pool/
 0-RTT/migración/push/prioridades/mTLS de HTTP/3, streaming de respuesta y de
 petición HTTP/3, WebSocket sobre HTTP/2/HTTP/3, compresión incremental de
 respuestas y un servidor HTTP en JavaScript. Nada de eso se presenta como
-implementado. F8 fijó la constitución
+implementado.
+
+Las familias oficiales de este repositorio se importan con su nombre bajo `std/`
+(`invoke "std/bruma"`, `invoke "std/tinta/cpp"`). No se copian a `std/`: el
+compilador resuelve el paquete local de `packages/` y conserva su identidad
+nativa. La stdlib real siempre gana si hay colisión de nombres.
+
+F8 fijó la constitución
 del ecosistema: qué es una librería pura, un binding y una capa híbrida. F10.0
 clasifica las familias oficiales de la fase 10, su inclusión condicional y el
 contrato de API. `bruma` existe como paquete `kind = "pengu"` en

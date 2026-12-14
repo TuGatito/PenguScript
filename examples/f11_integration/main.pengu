@@ -2,9 +2,9 @@ invoke "std/int"
 invoke "std/io"
 invoke "std/string"
 invoke "std/vector"
-invoke "../../packages/tinta/src/tinta"
-invoke "../../packages/umbral/src/umbral"
-invoke "../../packages/faro/src/faro"
+invoke "std/tinta"
+invoke "std/umbral"
+invoke "std/faro"
 
 item = (c: ref<umbral::Context>) -> tinta::Response
   identificador = c.param("id").value_or("")

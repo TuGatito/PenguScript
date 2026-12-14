@@ -417,6 +417,15 @@ If more than one exists, the first one wins.
 
 Imports under `std/` are special: if the project has its own `std/` (for example, the PenguScript repository), that copy wins over the one bundled in the compiler. That is why a project with its own `std/` needs a `pengu.toml` at its root — without it the compiler cannot tell that `std/` belongs to the project.
 
+`std/` is also the import namespace for packages. After the real stdlib, the compiler looks for a local package in `packages/<name>/pengu.toml` and then for an installed dependency whose alias or manifest name matches. Packages are never moved into `std/` or embedded in the compiler:
+
+```coffee
+invoke "std/bruma"       -- packages/bruma/src/bruma.pengu
+invoke "std/tinta/cpp"   -- C++ layer of the hybrid package
+```
+
+The real standard library always wins a name collision. A local package only participates when it has a valid `pengu.toml` with `type = "lib"`; duplicate package names are an error (E0315/E0313), not an arbitrary choice.
+
 **Relative imports** are available for local siblings. They start with `./` or `../` and resolve from the current file's directory:
 
 ```coffee

@@ -4,8 +4,8 @@
 // para el LSP se puede construir un layout parcial y dejar que el grafo
 // reporte el error al resolver el invoke.
 
-import { existsSync, readFileSync } from "node:fs";
-import { dirname, join, resolve, sep } from "node:path";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import type { Diagnostic } from "../diagnostics/diagnostic.ts";
 import { error as make_error } from "../diagnostics/diagnostic.ts";
 import { CODES } from "../diagnostics/codes.ts";
@@ -16,6 +16,8 @@ import { parse_lock } from "../packages/lock.ts";
 import { cache_root, checkout_path } from "../packages/cache.ts";
 import { make_source, span_from } from "../util/span.ts";
 
+export type PackageOrigin = "root" | "workspace" | "lock";
+
 export interface PackageRecord {
   readonly id: string;
   readonly name: string;
@@ -23,12 +25,15 @@ export interface PackageRecord {
   readonly manifest: Manifest;
   readonly requires: ReadonlyMap<string, PackageRecord>;
   readonly dev: boolean;
+  readonly origin: PackageOrigin;
 }
 
 export interface ProjectLayout {
   readonly root: PackageRecord;
   readonly packages: readonly PackageRecord[];
+  readonly workspace: readonly PackageRecord[];
   readonly by_root: ReadonlyMap<string, PackageRecord>;
+  readonly workspace_issues: ReadonlyMap<string, readonly Diagnostic[]>;
 }
 
 export type LayoutResult =
@@ -85,7 +90,96 @@ export function package_of(layout: ProjectLayout, file: string): PackageRecord |
 
 export function is_cache_file(layout: ProjectLayout, file: string): boolean {
   const pkg = package_of(layout, file);
-  return pkg !== undefined && pkg.id !== layout.root.id;
+  return pkg !== undefined && pkg.origin === "lock";
+}
+
+interface WorkspaceDiscovery {
+  readonly packages: readonly PackageRecord[];
+  readonly issues: ReadonlyMap<string, readonly Diagnostic[]>;
+}
+
+function workspace_manifest_error(file: string, text: string, code: string, message: string, ...notes: string[]): Diagnostic {
+  return make_error(code, message, span_from(make_source(file, text), 0, 0), ...notes);
+}
+
+// Los paquetes del workspace no son dependencias del lock: son fuente local
+// que el usuario puede importar con `std/<nombre>`. Un manifiesto roto no debe
+// romper el proyecto entero; se registra para que el import concreto falle con
+// un diagnóstico accionable.
+function discover_workspace(root: string): WorkspaceDiscovery {
+  const packages_dir = join(root, "packages");
+  if (!existsSync(packages_dir)) return { packages: [], issues: new Map() };
+  let entries;
+  try {
+    entries = readdirSync(packages_dir, { withFileTypes: true });
+  } catch {
+    return { packages: [], issues: new Map() };
+  }
+  const packages: PackageRecord[] = [];
+  const issues = new Map<string, Diagnostic[]>();
+  const names = new Map<string, string>();
+  for (const entry of [...entries].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+    if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
+    const package_root = join(packages_dir, entry.name);
+    const manifest_file = join(package_root, "pengu.toml");
+    if (!existsSync(manifest_file)) continue;
+    let text: string;
+    try {
+      text = readFileSync(manifest_file, "utf8");
+    } catch {
+      issues.set(entry.name, [
+        make_error(CODES.dependency_manifest, "no se puede leer el manifiesto del paquete local", {
+          file: manifest_file,
+          start: { line: 1, column: 1, offset: 0 },
+          end: { line: 1, column: 1, offset: 0 },
+        }),
+      ]);
+      continue;
+    }
+    const parsed = parse_manifest(manifest_file, text);
+    if (!parsed.ok) {
+      issues.set(entry.name, [...parsed.diagnostics]);
+      continue;
+    }
+    const manifest = parsed.manifest;
+    if (manifest.package.type !== "lib") continue;
+    if (manifest.arca !== undefined) {
+      issues.set(entry.name, [
+        workspace_manifest_error(
+          manifest_file,
+          text,
+          CODES.arca_invalid,
+          "[arca] solo se admite en el proyecto raíz",
+          "los recursos embebidos pertenecen al ejecutable que compila, no a un paquete local",
+        ),
+      ]);
+      continue;
+    }
+    const previous = names.get(manifest.package.name);
+    if (previous !== undefined) {
+      const diagnostic = workspace_manifest_error(
+        manifest_file,
+        text,
+        CODES.dependency_manifest,
+        "el paquete local «" + manifest.package.name + "» está duplicado",
+        "ya existe en packages/" + basename(previous) + "; usa nombres de paquete únicos",
+      );
+      issues.set(entry.name, [diagnostic]);
+      issues.set(manifest.package.name, [diagnostic]);
+      continue;
+    }
+    names.set(manifest.package.name, package_root);
+    packages.push({
+      id: "workspace:" + entry.name,
+      name: manifest.package.name,
+      root: package_root,
+      manifest,
+      requires: new Map(),
+      dev: false,
+      origin: "workspace",
+    });
+  }
+  return { packages, issues };
 }
 
 export function load_layout(manifest_path: string, options: LayoutOptions = {}): LayoutResult {
@@ -126,6 +220,8 @@ export function load_layout(manifest_path: string, options: LayoutOptions = {}):
     return { ok: false, diagnostics: [missing_installed(manifest, first)] };
   }
 
+  const workspace_result = discover_workspace(root);
+  const workspace = workspace_result.packages;
   const root_requires = new Map<string, PackageRecord>();
   const root_record: PackageRecord = {
     id: "root",
@@ -134,11 +230,17 @@ export function load_layout(manifest_path: string, options: LayoutOptions = {}):
     manifest,
     requires: root_requires,
     dev: false,
+    origin: "root",
   };
 
   if (lock === undefined) {
-    const by_root = new Map([[root, root_record]]);
-    return { ok: true, layout: { root: root_record, packages: [root_record], by_root } };
+    const packages = [root_record, ...workspace];
+    const sorted = [...packages].sort((a, b) => b.root.length - a.root.length);
+    const by_root = new Map(sorted.map((pkg) => [pkg.root, pkg]));
+    return {
+      ok: true,
+      layout: { root: root_record, packages, workspace, by_root, workspace_issues: workspace_result.issues },
+    };
   }
 
   const diagnostics: Diagnostic[] = [];
@@ -201,6 +303,7 @@ export function load_layout(manifest_path: string, options: LayoutOptions = {}):
       manifest: package_parsed.manifest,
       requires: new Map(),
       dev: false,
+      origin: "lock",
     });
   }
 
@@ -250,12 +353,28 @@ export function load_layout(manifest_path: string, options: LayoutOptions = {}):
       }
     }
   }
+  // Un paquete local no está en el lock, pero puede declarar dependencias
+  // instaladas. Se enlazan por alias del proyecto o por nombre de manifiesto
+  // cuando la correspondencia es inequívoca; si falta, el import concreto
+  // reportará E0317.
+  const installed = [...records.values()];
+  for (const pkg of workspace) {
+    const mutable = pkg.requires as Map<string, PackageRecord>;
+    for (const alias of pkg.manifest.dependencies.keys()) {
+      const matches = installed.filter((candidate) => candidate.name === alias);
+      const record = root_requires.get(alias) ?? (matches.length === 1 ? matches[0] : undefined);
+      if (record !== undefined) mutable.set(alias, record);
+    }
+  }
 
   if (diagnostics.length > 0) return { ok: false, diagnostics };
-  const packages = [root_record, ...records.values()];
+  const packages = [root_record, ...workspace, ...records.values()];
   const sorted = [...packages].sort((a, b) => b.root.length - a.root.length);
   const by_root = new Map(sorted.map((pkg) => [pkg.root, pkg]));
-  return { ok: true, layout: { root: root_record, packages, by_root } };
+  return {
+    ok: true,
+    layout: { root: root_record, packages, workspace, by_root, workspace_issues: workspace_result.issues },
+  };
 }
 
 export function layout_for_root(root: string, target: ManifestTarget = "cpp", require_installed = true): LayoutResult {

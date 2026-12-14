@@ -1,7 +1,7 @@
 // Rutas de proyecto y resolución de módulos.
 
 import { existsSync, statSync } from "node:fs";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { STD_SOURCES } from "./std_bundle.ts";
 import type { ManifestTarget } from "./manifest.ts";
@@ -59,7 +59,9 @@ export interface ResolveContext {
 export type ResolveFailure =
   | { readonly kind: "not_found"; readonly tried: readonly string[] }
   | { readonly kind: "not_installed"; readonly alias: string; readonly tried: readonly string[] }
-  | { readonly kind: "layer"; readonly alias: string; readonly layer: string; readonly target: ManifestTarget };
+  | { readonly kind: "layer"; readonly alias: string; readonly layer: string; readonly target: ManifestTarget }
+  | { readonly kind: "package_manifest"; readonly name: string; readonly details: readonly string[] }
+  | { readonly kind: "ambiguous"; readonly name: string; readonly candidates: readonly string[] };
 
 export type ResolveResult =
   | { readonly ok: true; readonly file: string }
@@ -82,6 +84,91 @@ function tried_for(bases: readonly string[]): readonly string[] {
   return bases.flatMap((base) => candidates(base));
 }
 
+interface StdSpec {
+  readonly name: string;
+  readonly rest: readonly string[];
+}
+
+function parse_std_spec(spec: string): StdSpec | undefined {
+  if (!spec.startsWith("std/")) return undefined;
+  const parts = spec.slice("std/".length).split("/");
+  if (parts.length === 0) return undefined;
+  if (parts.some((part) => part === "" || part === "." || part === ".." || part.includes("\\"))) return undefined;
+  const name = parts[0];
+  if (name === undefined || name === "" || name === "js") return undefined;
+  return { name, rest: parts.slice(1) };
+}
+
+interface PackageCandidate {
+  readonly package?: PackageRecord;
+  readonly problem?: ResolveFailure;
+}
+
+function find_import_package(layout: ProjectLayout, owner: PackageRecord, name: string): PackageCandidate {
+  const issue = layout.workspace_issues.get(name);
+  if (issue !== undefined && issue.length > 0) {
+    return { problem: { kind: "package_manifest", name, details: issue.map((item) => item.message) } };
+  }
+
+  const local = layout.workspace.filter((pkg) => basename(pkg.root) === name || pkg.name === name);
+  if (local.length === 1) return { package: local[0] };
+  if (local.length > 1) {
+    return { problem: { kind: "ambiguous", name, candidates: local.map((pkg) => pkg.root) } };
+  }
+
+  const dependency = owner.requires.get(name);
+  if (dependency !== undefined) return { package: dependency };
+
+  const installed = layout.packages.filter((pkg) => pkg.origin === "lock" && pkg.name === name);
+  if (installed.length === 1) return { package: installed[0] };
+  if (installed.length > 1) {
+    return { problem: { kind: "ambiguous", name, candidates: installed.map((pkg) => pkg.root) } };
+  }
+  return {};
+}
+
+function resolve_package_spec(pkg: PackageRecord, rest: readonly string[], target: ManifestTarget): ResolveResult {
+  const alias = pkg.name;
+  if (rest.length === 0) {
+    const entry = entry_for(pkg.manifest, target);
+    if (entry === undefined) {
+      return { ok: false, failure: { kind: "layer", alias, layer: target, target } };
+    }
+    const base = join(pkg.root, entry);
+    const file = first_file([base]);
+    return file === undefined
+      ? { ok: false, failure: { kind: "not_found", tried: tried_for([base]) } }
+      : { ok: true, file };
+  }
+
+  const layer = rest[0] ?? "";
+  const layer_entry = pkg.manifest.targets.get(layer as ManifestTarget)?.entry;
+  if ((layer === "cpp" || layer === "js") && layer_entry !== undefined) {
+    if (layer !== target) {
+      return { ok: false, failure: { kind: "layer", alias, layer, target } };
+    }
+    const tail = rest.slice(1).join("/");
+    if (tail === "") {
+      const base = join(pkg.root, layer_entry);
+      const file = first_file([base]);
+      return file === undefined
+        ? { ok: false, failure: { kind: "not_found", tried: tried_for([base]) } }
+        : { ok: true, file };
+    }
+    const bases = [join(pkg.root, layer_entry, tail), join(pkg.root, dirname(layer_entry), tail)];
+    const file = first_file(bases);
+    return file === undefined
+      ? { ok: false, failure: { kind: "not_found", tried: tried_for(bases) } }
+      : { ok: true, file };
+  }
+
+  const base = join(pkg.root, rest.join("/"));
+  const file = first_file([base]);
+  return file === undefined
+    ? { ok: false, failure: { kind: "not_found", tried: tried_for([base]) } }
+    : { ok: true, file };
+}
+
 export function resolve_module_spec(context: ResolveContext): ResolveResult {
   const { from_file, spec, package: owner, layout, target } = context;
 
@@ -92,12 +179,30 @@ export function resolve_module_spec(context: ResolveContext): ResolveResult {
     return file === undefined ? { ok: false, failure: { kind: "not_found", tried: tried_for([base]) } } : { ok: true, file };
   }
 
-  // 2. std/ es intocable y manda sobre cualquier alias de dependencia.
+  // 2. std/ es intocable: primero la stdlib real; después un paquete local o
+  // una dependencia instalada. Esto permite `invoke "std/bruma"` sin mover
+  // archivos ni convertirlos en parte del bundle de la stdlib.
   if (spec.startsWith("std/")) {
     const file = resolve_module_file(from_file, spec, layout.root.root);
     if (file !== undefined) return { ok: true, file };
+    const parsed = parse_std_spec(spec);
+    if (parsed !== undefined) {
+      const candidate = find_import_package(layout, owner, parsed.name);
+      if (candidate.problem !== undefined) return { ok: false, failure: candidate.problem };
+      if (candidate.package !== undefined) return resolve_package_spec(candidate.package, parsed.rest, target);
+    }
     const base = join(layout.root.root, spec);
-    return { ok: false, failure: { kind: "not_found", tried: tried_for([base, join(BUNDLED_STD, spec.slice(4))]) } };
+    return {
+      ok: false,
+      failure: {
+        kind: "not_found",
+        tried: tried_for([
+          base,
+          join(layout.root.root, "packages", parsed?.name ?? ""),
+          join(BUNDLED_STD, spec.slice(4)),
+        ]),
+      },
+    };
   }
 
   // 3. Dentro del paquete que contiene el archivo actual.
@@ -121,47 +226,7 @@ export function resolve_module_spec(context: ResolveContext): ResolveResult {
     };
   }
 
-  const rest = parts.slice(1);
-  if (rest.length === 0) {
-    const entry = entry_for(dependency.manifest, target);
-    if (entry === undefined) {
-      return { ok: false, failure: { kind: "layer", alias, layer: target, target } };
-    }
-    const base = join(dependency.root, entry);
-    const file = first_file([base]);
-    return file === undefined
-      ? { ok: false, failure: { kind: "not_found", tried: tried_for([base]) } }
-      : { ok: true, file };
-  }
-
-  const layer = rest[0] ?? "";
-  const layer_entry = dependency.manifest.targets.get(layer as ManifestTarget)?.entry;
-  if ((layer === "cpp" || layer === "js") && layer_entry !== undefined) {
-    // Una capa concreta solo se puede compilar con su backend. El núcleo de
-    // un híbrido sigue siendo `invoke "pkg"` y sirve para ambos.
-    if (layer !== target) {
-      return { ok: false, failure: { kind: "layer", alias, layer, target } };
-    }
-    const tail = rest.slice(1).join("/");
-    if (tail === "") {
-      const base = join(dependency.root, layer_entry);
-      const file = first_file([base]);
-      return file === undefined
-        ? { ok: false, failure: { kind: "not_found", tried: tried_for([base]) } }
-        : { ok: true, file };
-    }
-    const bases = [join(dependency.root, layer_entry, tail), join(dependency.root, dirname(layer_entry), tail)];
-    const file = first_file(bases);
-    return file === undefined
-      ? { ok: false, failure: { kind: "not_found", tried: tried_for(bases) } }
-      : { ok: true, file };
-  }
-
-  const base = join(dependency.root, rest.join("/"));
-  const file = first_file([base]);
-  return file === undefined
-    ? { ok: false, failure: { kind: "not_found", tried: tried_for([base]) } }
-    : { ok: true, file };
+  return resolve_package_spec(dependency, parts.slice(1), target);
 }
 
 export function resolve_module_file(from_file: string, spec: string, root: string): string | undefined {

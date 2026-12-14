@@ -3,10 +3,10 @@ invoke "std/int"
 invoke "std/io"
 invoke "std/string"
 invoke "std/vector"
-invoke "../../packages/bruma/src/bruma"
-invoke "../../packages/sello/src/sello"
-invoke "../../packages/eco/src/eco"
-invoke "../../packages/vela/src/vela"
+invoke "std/bruma"
+invoke "std/sello"
+invoke "std/eco"
+invoke "std/vela"
 
 -- Integración pura de F10.7: configuración por capas con `vela` y documentos
 -- `bruma`, secreto derivado y huella con `sello`, y un registro estructurado

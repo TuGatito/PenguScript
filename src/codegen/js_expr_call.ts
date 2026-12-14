@@ -668,7 +668,12 @@ function emit_member_call(
   // Método de un bloque `enchanting`: el checker anotó el realm que lo declara
   // y aquí se resuelve a la función libre correspondiente (§4.1).
   const enchanting_target = current_unit(g).member_targets?.get(member);
-  if (enchanting_target !== undefined) {
+  const target_named = unwrap_borrow(object_type);
+  const target_realm = target_named.kind === "named" ? realm_of_type(g, target_named.name) : undefined;
+  const target_unit = target_realm === undefined ? current_unit(g) : g.units.get(target_realm);
+  const target_is_decl = target_named.kind === "named" && target_unit !== undefined &&
+    (target_unit.module.env.omens.has(target_named.name) || target_unit.module.env.aliases.has(target_named.name));
+  if (enchanting_target !== undefined && !target_is_decl) {
     const args = emit_args(g, enchanting_target.params, enchanting_target.variadic, node.args);
     const call = emit_enchanting_call(
       g,
@@ -684,7 +689,7 @@ function emit_member_call(
   const named_type = unwrap_borrow(object_type);
   if (named_type.kind === "named") {
     const unit = current_unit(g);
-    const flags = unit.module.env.omens.get(named_type.name);
+    const flags = target_unit?.module.env.omens.get(named_type.name);
     if (flags !== undefined && flags.is_flags && member.name === "has") {
       runtime_name(g);
       return `((${object} & ${emit_args(g, [flags.underlying ?? object_type], false, node.args)}) !== 0)`;
@@ -706,13 +711,13 @@ function emit_member_call(
     }
     // `omen`, `seal` y `echo` no tienen prototipo donde colgar métodos: son
     // funciones libres con el receptor primero (§4.1).
-    const omen = unit.module.env.omens.get(named_type.name);
+    const omen = target_unit?.module.env.omens.get(named_type.name);
     const omen_method = omen === undefined ? undefined : omen_methods_of(omen)?.get(member.name);
-    const alias = unit.module.env.aliases.get(named_type.name);
+    const alias = target_unit?.module.env.aliases.get(named_type.name);
     const alias_method = alias?.methods.get(member.name);
     const method = omen_method ?? alias_method;
     if (method !== undefined) {
-      const realm = realm_of_type(g, named_type.name) ?? unit.module.realm;
+      const realm = target_realm ?? unit.module.realm;
       if (ensure_type(g, realm, named_type.name)) {
         const target = cross_reference(g, realm, free_method_export(named_type.name, member.name));
         const args = emit_args(g, method.params, method.variadic, node.args);

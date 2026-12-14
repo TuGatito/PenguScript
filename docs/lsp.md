@@ -18,12 +18,12 @@ marcaría errores que el CLI no ve.
 | Capacidad | Estado | Qué hace |
 | --- | --- | --- |
 | `textDocumentSync` | ✅ | Sincronización incremental por cambios completos; diagnósticos por archivo al abrir, cambiar y guardar. |
-| `completion` | ✅ | Ámbito con sombreado, miembros de runes/omens/sellos/ecos, incorporados, métodos enhechizados y tipos tras `:`/`->`. |
+| `completion` | ✅ | Ámbito con sombreado, miembros de runes/omens/sellos/ecos, incorporados, métodos enhechizados, tipos tras `:`/`->` y módulos dentro de `invoke "..."` (`std/…`). |
 | `hover` | ✅ | Firma, documentación (`--`), contenedor, tipo inferido, tamaño y desplazamiento de campos. |
 | `signatureHelp` | ✅ | Parámetro activo, variádicas y funciones de módulos importados. |
-| `definition` | ✅ | Locales, parámetros, campos, métodos, funciones, tipos y símbolos de `std/`. |
+| `definition` | ✅ | Locales, parámetros, campos, métodos, funciones, tipos y símbolos de `std/` y de los paquetes locales. |
 | `references` | ✅ | Ocurrencias por proyecto, ignorando cadenas y comentarios. |
-| `rename` / `prepareRename` | ✅ | Renombrado por proyecto con sombreado; `std/` se rechaza con mensaje. |
+| `rename` / `prepareRename` | ✅ | Renombrado por proyecto con sombreado; la stdlib y los checkouts instalados se rechazan, los paquetes locales son editables. |
 | `documentSymbol` | ✅ | Jerárquico: rune→campos, omen→variantes, enchanting→métodos. |
 | `workspace/symbol` | ✅ | Búsqueda por nombre en todos los archivos del proyecto. |
 | `formatting` | ✅ | Documento completo con el mismo formateador del CLI. |
@@ -38,6 +38,14 @@ marcaría errores que el CLI no ve.
 
 No se anuncian `completionItem/resolve`, `codeAction/resolve`, `documentLink/resolve`
 ni `codeLens/resolve`: los ítems ya viajan completos desde el servidor.
+
+Dentro del string de un `invoke`, el autocompletado ofrece módulos bajo `std/`:
+la stdlib real, los paquetes locales de `packages/` y las dependencias
+instaladas. Los paquetes locales aparecen como `paquete local` y las
+dependencias como `dependencia instalada`; la stdlib gana si hay colisión. El
+ítem reemplaza el prefijo escrito con la ruta completa mediante `textEdit`, así
+que no hace falta borrar el string a mano. No se ofrece el prefijo `packages/`:
+esa carpeta es la ubicación física, no un espacio de nombres de importación.
 
 ## Tamaños en bytes
 

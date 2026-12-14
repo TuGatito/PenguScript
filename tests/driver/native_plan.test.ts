@@ -35,11 +35,17 @@ function package_record(
   write_file(join(root, "src", "lib.pengu"), "realm " + name + "\n");
   const parsed = parse_manifest(join(root, "pengu.toml"), manifest_text);
   if (!parsed.ok) throw new Error(parsed.diagnostics.map((item) => item.message).join("\n"));
-  return { id: "pkg:" + name, name, root, manifest: parsed.manifest, requires, dev: false };
+  return { id: "pkg:" + name, name, root, manifest: parsed.manifest, requires, dev: false, origin: "lock" };
 }
 
 function layout_of(root: PackageRecord, packages: readonly PackageRecord[]): ProjectLayout {
-  return { root, packages, by_root: new Map(packages.map((pkg) => [pkg.root, pkg])) };
+  return {
+    root,
+    packages,
+    workspace: [],
+    by_root: new Map(packages.map((pkg) => [pkg.root, pkg])),
+    workspace_issues: new Map(),
+  };
 }
 
 describe("plan_native", () => {
