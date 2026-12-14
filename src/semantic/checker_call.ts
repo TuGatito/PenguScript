@@ -392,10 +392,6 @@ export function check_mut_receiver(
   ctx: CheckContext,
   callee: Extract<ExprNode, { kind: "member" }>,
 ): void {
-  const root = root_ident(callee.object);
-  if (root === undefined) return;
-  const variable = lookup(ctx.scope, root.name);
-  if (variable === undefined) return;
   const receiver = infer_expr(ctx, callee.object);
   // `atomic` y los mutex tienen mutabilidad interior: no exigen `mut`.
   if (receiver.kind === "named" && INTERIOR_MUTABLE.has(receiver.name)) return;
@@ -403,12 +399,27 @@ export function check_mut_receiver(
   // (`url.search_params.set(...)`) no depende de que la variable sea `mut`.
   if (receiver.kind === "named" && is_host_name(receiver.name)) return;
   const mutating =
-    (receiver.kind === "named" && is_mutating_method(ctx, receiver, callee.name)) ||
-    (receiver.kind === "named" && MUTATING_MEMBERS.has(callee.name)) ||
-    (receiver.kind === "ref" || receiver.kind === "unique" || receiver.kind === "shared"
-      ? MUTATING_MEMBERS.has(callee.name)
-      : false);
+    (receiver.kind === "named" ||
+      receiver.kind === "ref" ||
+      receiver.kind === "unique" ||
+      receiver.kind === "shared") &&
+    (is_mutating_method(ctx, receiver, callee.name) || MUTATING_MEMBERS.has(callee.name));
+  if (receiver.kind === "ref" && mutating && !receiver.mutable) {
+    ctx.sink.add(
+      make_error(
+        CODES.invalid_mut_receiver,
+        `«${callee.name}» modifica el receptor, pero «${type_display(receiver)}» es inmutable`,
+        callee.span,
+        "usa «mut ref<T>» o una variable «mut» para llamar a métodos mutables",
+      ),
+    );
+    return;
+  }
   if (!mutating) return;
+  const root = root_ident(callee.object);
+  if (root === undefined) return;
+  const variable = lookup(ctx.scope, root.name);
+  if (variable === undefined) return;
   // Una copia capturada por valor no puede mutarse: C++ la trata como
   // `const` dentro de la lambda. `shared`/`raw` sí pueden modificar su
   // destino porque la copia es un handle; `ref`/`unique` ya son E0607 al
@@ -420,8 +431,19 @@ export function check_mut_receiver(
   ensure_not_borrowed(ctx, root.name, callee.span, "modificar");
   ensure_not_iterating(ctx, root.name, callee.span, "modificar");
   if (variable.mutable) return;
+  if (variable.type.kind === "ref") {
+    if (variable.type.mutable) return;
+    ctx.sink.add(
+      make_error(
+        CODES.invalid_mut_receiver,
+        `«${root.name}» es una referencia inmutable; «${callee.name}» requiere un receptor mutable`,
+        callee.span,
+        "usa «mut ref<T>» o una variable «mut» para llamar a métodos mutables",
+      ),
+    );
+    return;
+  }
   if (
-    variable.type.kind === "ref" ||
     variable.type.kind === "shared" ||
     variable.type.kind === "unique" ||
     variable.type.kind === "raw"
@@ -437,6 +459,9 @@ export function check_mut_receiver(
 }
 
 export function is_mutating_method(ctx: CheckContext, receiver: PenguType, name: string): boolean {
+  if (receiver.kind === "ref" || receiver.kind === "unique" || receiver.kind === "shared") {
+    return is_mutating_method(ctx, receiver.inner, name);
+  }
   if (receiver.kind !== "named") return false;
   return rune_method_of(ctx, receiver.name, name)?.mutable === true;
 }

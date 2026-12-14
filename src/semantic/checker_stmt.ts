@@ -477,9 +477,44 @@ function check_return(
     report_error(ctx, CODES.type_mismatch, "una función «void» no devuelve valor", valueNode.span);
     return VOID;
   }
+  if (check_self_reference_return(ctx, ctx.current_return, valueNode)) return VOID;
   check_initialization(ctx, ctx.current_return, value, valueNode.span, "como valor de retorno", valueNode);
   if (ctx.current_return.kind === "ref") check_ref_return(ctx, valueNode);
   return VOID;
+}
+
+// `return @` con un retorno `ref<T>` es la forma explícita de devolver el
+// receptor sin copiarlo. Solo puede escapar desde una runa con identidad y,
+// si la referencia es mutable, desde un método `mut`.
+export function check_self_reference_return(
+  ctx: CheckContext,
+  expected: PenguType,
+  node: ExprNode | undefined,
+): boolean {
+  if (node === undefined || node.kind !== "self" || expected.kind !== "ref") return false;
+  if (expected.mutable && !ctx.self_mutable) {
+    ctx.sink.add(
+      make_error(
+        CODES.mutable_required,
+        "un método inmutable no puede devolver «mut ref» al receptor",
+        node.span,
+        "declara el método con «mut» para devolver una referencia mutable a «@»",
+      ),
+    );
+    return true;
+  }
+  if (ctx.self_type !== undefined) {
+    check_initialization(
+      ctx,
+      expected.inner,
+      ctx.self_type,
+      node.span,
+      "como referencia al receptor",
+      node,
+    );
+  }
+  check_ref_return(ctx, node);
+  return true;
 }
 
 export function check_block(ctx: CheckContext, block: Block): PenguType {

@@ -26,6 +26,7 @@ import { eval_const, make_const_scope } from "./const_eval.ts";
 import type { ModuleInfo } from "./module_info.ts";
 import { declare } from "./scopes.ts";
 import { infer_block, param_binding_type } from "./checker_expr.ts";
+import { check_self_reference_return } from "./checker_stmt.ts";
 import type { MethodTarget, RuneInfo } from "./type_env.ts";
 import {
   find_rune_field,
@@ -553,6 +554,7 @@ function check_method(
   if (method.is_async) ctx.async_depth += 1;
 
   try {
+    let self_ref = false;
     const body = with_fresh_scope(ctx, () => {
       check_params(ctx, method.params, method.body.span);
       ctx.return_origins = ctx.current_return?.kind === "ref" && !method.is_unsafe
@@ -563,8 +565,10 @@ function check_method(
         )
         : undefined;
       const inferred = infer_block(ctx, method.body);
-      if (ctx.current_return?.kind === "ref") {
-        check_ref_return(ctx, last_expression(method.body));
+      const last = last_expression(method.body);
+      self_ref = check_self_reference_return(ctx, ctx.current_return ?? UNKNOWN, last);
+      if (ctx.current_return?.kind === "ref" && !self_ref) {
+        check_ref_return(ctx, last);
       }
       return inferred;
     });
@@ -572,6 +576,8 @@ function check_method(
       annotate_literal(ctx, ctx.current_return, last_expression(method.body));
     }
     if (
+      !self_ref &&
+      !method.body.statements.some((statement) => statement.kind === "return") &&
       ctx.current_return !== undefined &&
       ctx.current_return.kind !== "void" &&
       !is_any(body) &&

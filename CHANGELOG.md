@@ -4,6 +4,29 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 13.E — retornos por referencia y `return @`
+
+- **Tres modos explícitos:** `-> T` conserva el retorno por valor; `-> ref<T>`
+  devuelve una referencia de solo lectura; `-> mut ref<T>` devuelve una
+  referencia mutable. `return @` se acepta como azúcar contextual para los dos
+  últimos y sigue siendo un valor normal para `-> T`.
+- **Seguridad:** `mut ref<T>` solo puede salir de un método `mut`; lo contrario
+  da `E0406`. Un `ref<T>` inmutable ya no puede llamar a métodos `mut` de
+  usuario: da `E0710`. Devolver una referencia al receptor desde un sello/eco
+  sigue siendo `E0605`.
+- **Checker:** se corrige el retorno explícito en métodos (`return @valor` y
+  `return @`) para que el cuerpo no se compare contra el tipo de retorno como si
+  fuera un valor implícito. La comprobación de origen de la referencia se hace
+  sobre el nodo `@`.
+- **C++:** el receptor mutable se emite como `self&` y el retorno `mut ref<T>`
+  como `T&`; `return @` enlaza sin copia. **JS:** la cadena equivalente se
+  ejecuta con el runtime de `ref` existente.
+- **Tests:** C++ y JS ejecutan una cadena que muta el receptor; se cubren
+  `mut ref` desde método inmutable (`E0406`), método `mut` sobre `ref`
+  inmutable (`E0710`) y retorno `ref` válido.
+- **Documentación:** cheatsheet, `docs/errors.md` y CHANGELOG describen los tres
+  modos, la obligación de `mut` y el origen permitido.
+
 ## Fase 13.D — encadenamiento de métodos en varias líneas
 
 - **Parser:** `parse_postfix` reconoce una continuación cuando aparece

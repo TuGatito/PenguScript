@@ -2722,6 +2722,41 @@ Rules:
 - The chain works in assignments, `return`, arguments and other expressions because it is part of the postfix expression.
 - The formatter preserves the chain and keeps it idempotent.
 
+### Reference returns and `return @`
+
+Inside a method, `@` is the receiver. The declared return type decides whether `return @` copies it or returns a reference:
+
+```coffee
+rune Counter
+  value: int
+
+enchanting Counter
+  mut add = (n: int) -> mut ref<Counter>
+    @value += n
+    return @
+
+  get = -> int
+    @value
+
+  peek = -> ref<Counter>
+    return @
+```
+
+| Return type | `return @` | Effect |
+|---|---|---|
+| `Counter` | copies/moves the receiver | Normal value chain |
+| `ref<Counter>` | `const Counter&` | Read-only, no copy |
+| `mut ref<Counter>` | `Counter&` | Mutable, no copy |
+
+`return @` is contextual sugar only for `ref`/`mut ref`; with a value return type it keeps its ordinary meaning. `mut ref<T>` is only valid in a `mut` method. A read-only `ref<T>` cannot call a `mut` method of the rune: use `mut ref<T>` or a mutable binding.
+
+```coffee
+mut c = Counter(0)
+c.add(1).add(2)  -- in-place; both calls operate on c
+```
+
+The reference returned by a rune method must come from the receiver or from a `ref`/`mut` parameter. Returning a reference to a local, or from a seal/echo receiver, is still `E0605`.
+
 ### Inheritance — `heir`
 
 A rune may inherit from **one** other rune. This is C-style inheritance: the derived rune has all the parent's fields (and the parent's methods via enchanting), plus its own. It compiles to a C++ `struct Derived : Parent`.

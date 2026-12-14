@@ -80,7 +80,7 @@ Formato: `archivo:línea:columna: severidad[código]: mensaje`.
 | E0403 | `unknown_identifier` | Identificador que no existe; sugiere el más parecido. |
 | E0404 | `unknown_realm` | Realm no importado. |
 | E0405 | `private_symbol` | Símbolo no visible desde este módulo. |
-| E0406 | `mutable_required` | Se muta algo inmutable: falta `mut` en el binding, en el argumento o en el parámetro. |
+| E0406 | `mutable_required` | Se muta algo inmutable: falta `mut` en el binding, en el argumento o en el parámetro. También cubre un `mut ref<T>` devuelto desde un método que no es `mut` y el primer argumento `mut` de un `pipe`, que el azúcar no puede aportar. |
 | E0407 | `missing_entry` | El realm de entrada no define `main`: el backend JavaScript no sabe por dónde empezar. |
 
 ## Tipos (E05xx)
@@ -115,7 +115,7 @@ Formato: `archivo:línea:columna: severidad[código]: mensaje`.
 | E0602 | `exclusive_borrow` | Mutación mientras hay un préstamo activo o mientras se recorre un contenedor. |
 | E0603 | `unsafe_required` | Operación `unsafe` fuera de un bloque `unsafe`. |
 | E0604 | `mutation_during_iteration` | Mutación estructural durante la iteración. |
-| E0605 | `dangling_reference` | Referencia que sobreviviría a su valor: retorno de un origen local, o `ref<T>` almacenado en un campo/contenedor. Es un análisis local de origen, no un sistema de lifetimes. |
+| E0605 | `dangling_reference` | Referencia que sobreviviría a su valor: retorno de un origen local, `return @` desde un sello/eco sin identidad, o `ref<T>` almacenado en un campo/contenedor. Es un análisis local de origen, no un sistema de lifetimes. |
 | E0606 | `borrow_across_await` | Un `ref<T>` local seguiría vivo después de un `await`. |
 | E0607 | `invalid_closure_capture` | Una closure intenta capturar `ref<T>`, `@`, un valor no copiable como `unique<T>` o una rune con destructor propio. La captura es por copia. |
 | E0608 | `captured_mutation` | Una closure intenta asignar a una variable capturada, tomar una referencia a ella, pasarla como argumento `mut`, recorrerla con `mut` o mutar su copia mediante un método mutante. La copia no puede mutar el original; los handles `shared`/`raw` sí pueden actualizar su destino. |
@@ -134,7 +134,7 @@ Formato: `archivo:línea:columna: severidad[código]: mensaje`.
 | E0707 | `enchant_duplicate` | La misma firma está enhechizada dos veces en un realm. |
 | E0708 | `ambiguous_method` | Varias sobrecargas compatibles o dos imports con la misma firma. |
 | E0709 | `unknown_enchant_target` | `enchanting` apunta a un tipo que no existe ni admite métodos. |
-| E0710 | `invalid_mut_receiver` | Método `mut` sobre un tipo por valor (`int`, `double`, omens…). |
+| E0710 | `invalid_mut_receiver` | Método `mut` sobre un tipo por valor (`int`, `double`, omens…) o a través de un `ref<T>` inmutable; usa un binding `mut` o `mut ref<T>`. |
 | E0711 | `enchant_arity` | El patrón declara un número de sigilos que el tipo no admite. |
 | E0712 | `bitfield_width` | Un campo con `bits` no tiene tipo entero o su ancho no cabe en el tipo. |
 | E0713 | `meld_field_invalid` | Un campo de `meld` no es trivial, tiene valor por defecto o usa `bits`. |
