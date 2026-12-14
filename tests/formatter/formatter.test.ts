@@ -103,4 +103,12 @@ describe("formateador", () => {
     const source = "main = ->\r\n  pass   \r\n\r\n";
     expect(formatted(source)).toBe("main = ->\n  pass\n");
   });
+
+  test("mantiene las cadenas de métodos multilínea y es idempotente", () => {
+    const source = "main = ->\n  x = foo()\n    .bar()\n    .baz()\n";
+    const once = formatted(source);
+    expect(once).toContain("    .bar()");
+    expect(once).toContain("    .baz()");
+    expect(formatted(once)).toBe(once);
+  });
 });

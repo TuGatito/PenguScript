@@ -171,8 +171,51 @@ function parse_unary(c: Cursor): ExprNode {
 
 function parse_postfix(c: Cursor): ExprNode {
   let expr = parse_primary(c);
+  // Una cadena puede continuar en líneas indentadas que empiezan por «.».
+  // El lexer emite newline/indent/dedent; solo consumimos esa continuación
+  // cuando el primer token de la línea es un punto, para no confundirla con
+  // el cuerpo de un bloque.
+  let chained = false;
 
   for (;;) {
+    if (chained && at(c, "newline")) {
+      const next = peek(c, 1);
+      if (next.kind === ".") {
+        advance(c);
+        continue;
+      }
+      if (next.kind === "dedent") {
+        advance(c);
+        advance(c);
+        chained = false;
+        continue;
+      }
+      if (next.kind === "eof") {
+        advance(c);
+        chained = false;
+        break;
+      }
+      advance(c);
+      push_error(
+        c,
+        CODES.unexpected_token,
+        "cada línea de una cadena debe empezar por «.»",
+        next.span,
+        "indenta la continuación y escribe «.método(...)»; no mezcles cadenas con otras expresiones",
+      );
+      while (!at(c, "dedent") && !at(c, "eof")) advance(c);
+      if (at(c, "dedent")) advance(c);
+      chained = false;
+      break;
+    }
+
+    if (!chained && at(c, "newline") && peek(c, 1).kind === "indent" && peek(c, 2).kind === ".") {
+      advance(c);
+      advance(c);
+      chained = true;
+      continue;
+    }
+
     if (at(c, ".")) {
       advance(c);
       const name = expect_name(c, "tras «.»");

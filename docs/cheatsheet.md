@@ -2693,6 +2693,35 @@ m.translate(1.0, 1.0)       -- ✓
 
 Same rule as `mut` on parameters. Constructors and destructors are the only methods implicitly `mut`; everything else follows the `mut` rules.
 
+### Method chaining
+
+A call can chain directly from the value returned by the previous method. The next method is resolved against that return type; if it does not have the member, the chain fails like any other member access.
+
+```coffee
+enchanting Point
+  shifted = (dx: double, dy: double) -> Point
+    Point(@x + dx, @y + dy)
+
+mut p = Point(3.0, 4.0)
+d = p.shifted(1.0, 0.0).shifted(0.0, 1.0).len()
+```
+
+The same chain may be split over indented lines. Every continuation line must start with `.`; the indentation belongs to the chain, not to a new block:
+
+```coffee
+resultado = p
+  .shifted(1.0, 0.0)
+  .shifted(0.0, 1.0)
+  .len()
+```
+
+Rules:
+
+- A continuation is recognized only as `newline + indent + "."`.
+- Do not mix `.method()` lines with `pipe` lines in the same continuation block.
+- The chain works in assignments, `return`, arguments and other expressions because it is part of the postfix expression.
+- The formatter preserves the chain and keeps it idempotent.
+
 ### Inheritance — `heir`
 
 A rune may inherit from **one** other rune. This is C-style inheritance: the derived rune has all the parent's fields (and the parent's methods via enchanting), plus its own. It compiles to a C++ `struct Derived : Parent`.

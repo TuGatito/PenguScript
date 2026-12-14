@@ -4,6 +4,22 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 13.D — encadenamiento de métodos en varias líneas
+
+- **Parser:** `parse_postfix` reconoce una continuación cuando aparece
+  `newline + indent + "."`. Cada línea de la cadena debe empezar por punto; un
+  cuerpo de bloque normal nunca empieza por `.`, así que no hay ambigüedad.
+- **Cierre de cadena:** se consume un `dedent` exacto y la sentencia siguiente
+  continúa con su indentación original. Una línea sin punto produce `E0203` con
+  una nota accionable.
+- **Sin nodos nuevos:** la cadena sigue siendo una secuencia normal de
+  `MemberNode`/`CallNode`; checker, C++ y JS no necesitan semántica nueva.
+- **Tests:** parser para asignación, `return`, `if`, `dedent` y errores; e2e que
+  ejecuta una runa encadenada en C++; formatter idempotente.
+- **Documentación:** `docs/cheatsheet.md` documenta la forma de una línea y la
+  multilínea, la obligación del punto inicial y la prohibición de mezclarla con
+  `pipe`.
+
 ## Fase 13.C — paquetes locales bajo `std/`
 
 - **Imports unificados:** `invoke "std/bruma"` resuelve primero la stdlib real y
