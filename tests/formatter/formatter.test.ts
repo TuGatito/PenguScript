@@ -111,4 +111,12 @@ describe("formateador", () => {
     expect(once).toContain("    .baz()");
     expect(formatted(once)).toBe(once);
   });
+
+  test("mantiene los pipes multilínea y es idempotente", () => {
+    const source = "main = ->\n  x = 1\n    pipe double()\n    pipe add(3)\n";
+    const once = formatted(source);
+    expect(once).toContain("    pipe double()");
+    expect(once).toContain("    pipe add(3)");
+    expect(formatted(once)).toBe(once);
+  });
 });

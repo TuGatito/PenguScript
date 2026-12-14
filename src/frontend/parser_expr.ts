@@ -171,48 +171,83 @@ function parse_unary(c: Cursor): ExprNode {
 
 function parse_postfix(c: Cursor): ExprNode {
   let expr = parse_primary(c);
-  // Una cadena puede continuar en líneas indentadas que empiezan por «.».
-  // El lexer emite newline/indent/dedent; solo consumimos esa continuación
-  // cuando el primer token de la línea es un punto, para no confundirla con
-  // el cuerpo de un bloque.
-  let chained = false;
+  // Una expresión puede continuar en líneas indentadas que empiezan por «.»
+  // (cadena de métodos) o por «pipe» (tubería de funciones). El lexer emite
+  // newline/indent/dedent; solo consumimos esa continuación cuando el primer
+  // token de la línea es uno de esos dos inicios, para no confundirla con el
+  // cuerpo de un bloque.
+  let chain: "dot" | "pipe" | undefined;
 
   for (;;) {
-    if (chained && at(c, "newline")) {
+    if (chain !== undefined && at(c, "newline")) {
       const next = peek(c, 1);
-      if (next.kind === ".") {
-        advance(c);
-        continue;
-      }
       if (next.kind === "dedent") {
         advance(c);
         advance(c);
-        chained = false;
+        chain = undefined;
         continue;
       }
       if (next.kind === "eof") {
         advance(c);
-        chained = false;
+        chain = undefined;
         break;
       }
-      advance(c);
+      const same = chain === "dot" ? next.kind === "." : is_pipe_start(c, 1);
+      if (same) {
+        advance(c);
+        continue;
+      }
+      const mixed = chain === "dot" ? is_pipe_start(c, 1) : next.kind === ".";
       push_error(
         c,
         CODES.unexpected_token,
-        "cada línea de una cadena debe empezar por «.»",
+        mixed
+          ? "no mezcles encadenamiento con puntos y pipes en el mismo bloque"
+          : chain === "dot"
+            ? "cada línea de una cadena debe empezar por «.»"
+            : "cada línea de un pipe debe empezar por «pipe»",
         next.span,
-        "indenta la continuación y escribe «.método(...)»; no mezcles cadenas con otras expresiones",
+        chain === "dot"
+          ? "indenta la continuación y escribe «.método(...)»"
+          : "indenta la continuación y escribe «pipe funcion(...)»",
       );
       while (!at(c, "dedent") && !at(c, "eof")) advance(c);
       if (at(c, "dedent")) advance(c);
-      chained = false;
+      chain = undefined;
       break;
     }
 
-    if (!chained && at(c, "newline") && peek(c, 1).kind === "indent" && peek(c, 2).kind === ".") {
-      advance(c);
-      advance(c);
-      chained = true;
+    if (chain === undefined && at(c, "newline") && peek(c, 1).kind === "indent") {
+      if (peek(c, 2).kind === ".") {
+        advance(c);
+        advance(c);
+        chain = "dot";
+        continue;
+      }
+      if (is_pipe_start(c, 2)) {
+        advance(c);
+        advance(c);
+        chain = "pipe";
+        continue;
+      }
+    }
+
+    if (chain === "pipe") {
+      if (!is_pipe_start(c, 0)) {
+        if (at(c, ".")) {
+          push_error(
+            c,
+            CODES.unexpected_token,
+            "no mezcles encadenamiento con puntos y pipes en el mismo bloque",
+            peek(c).span,
+            "usa solo «pipe funcion(...)» en este bloque",
+          );
+          break;
+        }
+        break;
+      }
+      const pipe = parse_pipe_call(c, expr);
+      if (pipe !== undefined) expr = pipe;
       continue;
     }
 
@@ -364,6 +399,59 @@ function parse_postfix(c: Cursor): ExprNode {
   }
 
   return expr;
+}
+
+function is_pipe_start(c: Cursor, offset: number): boolean {
+  const token = peek(c, offset);
+  return token.kind === "ident" && token.text === "pipe" && peek(c, offset + 1).kind === "ident";
+}
+
+// `pipe funcion(args)` se convierte en `funcion(subject, args)`: el sujeto
+// entra como primer argumento y el resto se conserva en orden. No hay nodo
+// AST ni runtime nuevos; el checker y los backends ven una llamada normal.
+function parse_pipe_call(c: Cursor, subject: ExprNode): ExprNode | undefined {
+  advance(c);
+  const first = expect_ident(c, "tras «pipe»");
+  if (!first) return undefined;
+  let callee: ExprNode = { kind: "ident", name: first.text, span: first.span };
+  while (at(c, "::")) {
+    advance(c);
+    const raw = peek(c);
+    const segment = is_keyword(raw.text) ? advance(c) : expect_ident(c, "tras «::»");
+    if (!segment) return undefined;
+    callee = {
+      kind: "path",
+      segments: callee.kind === "ident" ? [callee.name, segment.text] : [...callee.segments, segment.text],
+      span: merge_span(callee.span, segment.span),
+    };
+  }
+  if (at(c, ".")) {
+    push_error(
+      c,
+      CODES.unexpected_token,
+      "«pipe» solo acepta funciones libres o de realm, no métodos",
+      peek(c).span,
+      "escribe «pipe funcion(...)» o «pipe realm::funcion(...)»",
+    );
+    return undefined;
+  }
+  let type_args: readonly TypeNode[] = [];
+  if (at(c, "<") && looks_like_sigil_call(c)) type_args = parse_type_arguments(c);
+  const parsed = parse_args(c);
+  const argument: ArgNode = {
+    kind: "arg",
+    expr: subject,
+    mutable: false,
+    spread: false,
+    span: subject.span,
+  };
+  return {
+    kind: "call",
+    callee,
+    type_args,
+    args: [argument, ...parsed.args],
+    span: merge_span(subject.span, parsed.end),
+  };
 }
 
 

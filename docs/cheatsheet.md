@@ -2757,6 +2757,39 @@ c.add(1).add(2)  -- in-place; both calls operate on c
 
 The reference returned by a rune method must come from the receiver or from a `ref`/`mut` parameter. Returning a reference to a local, or from a seal/echo receiver, is still `E0605`.
 
+### Pipes
+
+A pipe feeds the previous expression as the first argument of a free function. The rest of the arguments keep their order:
+
+```coffee
+double = (x: int) -> int
+  x * 2
+
+add = (x: int, y: int) -> int
+  x + y
+
+main = ->
+  result = 1
+    pipe double()
+    pipe add(3)
+  io::println("#{result}") -- 5
+```
+
+`x pipe f(a, b)` is exactly `f(x, a, b)`. Pipes can also target realm functions:
+
+```coffee
+value = "{\"a\": 1}"
+  pipe json::parse()
+```
+
+Rules:
+
+- `pipe` is contextual: it is only a continuation keyword at the start of an indented line.
+- Only free functions and realm functions are valid; `pipe obj.method()` is an error.
+- Do not mix `pipe` and `.method()` in the same continuation block.
+- The inserted value is not `mut` and is not wrapped in `ref`. If the first parameter is `mut`, use the explicit call; if it is `ref<T>`, write `ref(value) pipe f()` or call `f` directly.
+- Type and arity errors are the normal `E0501`/`E0504` diagnostics.
+
 ### Inheritance — `heir`
 
 A rune may inherit from **one** other rune. This is C-style inheritance: the derived rune has all the parent's fields (and the parent's methods via enchanting), plus its own. It compiles to a C++ `struct Derived : Parent`.

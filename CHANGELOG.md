@@ -4,6 +4,23 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 13.F — pipes de funciones
+
+- **Sintaxis:** una expresión puede continuar en líneas indentadas que empiezan
+  por `pipe funcion(...)`; `pipe` es contextual y no reserva el identificador a
+  nivel global. Solo se aceptan funciones libres o de realm.
+- **Desugaring:** `x pipe f(a, b)` se convierte en `f(x, a, b)`. El valor anterior
+  entra como primer argumento y el resto conserva su orden. No hay AST ni
+  runtime nuevos; el checker y ambos backends ven una llamada normal.
+- **Seguridad:** no se inserta `mut` ni `ref()` automáticamente. Un primer
+  parámetro `mut` falla con `E0406`; los desajustes de tipo y aridad usan
+  `E0501`/`E0504`. `pipe obj.metodo()` y la mezcla con `.metodo()` se rechazan.
+- **Tests:** parser para una y varias líneas, funciones de realm, `return`,
+  llamada normal a una función llamada `pipe`, métodos y mezcla; e2e C++ y JS
+  con encadenamiento de dos funciones y comprobaciones de error.
+- **Documentación:** cheatsheet con la equivalencia, límites y la regla de no
+  insertar `mut`/`ref`; `docs/errors.md` ya describe `E0406` para este caso.
+
 ## Fase 13.E — retornos por referencia y `return @`
 
 - **Tres modos explícitos:** `-> T` conserva el retorno por valor; `-> ref<T>`
