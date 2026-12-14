@@ -4,6 +4,21 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 13.G — LSP para cadenas y referencias
+
+- **Completion multilínea:** cuando el cursor está en una línea indentada que
+  empieza por `.`, el servidor resuelve el tipo de la última expresión de la
+  línea anterior y ofrece sus miembros, en lugar de buscar un receptor vacío en
+  la misma línea.
+- **`ref` y `mut ref`:** un `ref<T>` inmutable filtra los métodos `mut` de
+  usuario; los valores mutables y los `mut ref<T>` los conservan. Los métodos
+  enhechizados también respetan el filtro.
+- **Hover/documentación:** `docs/lsp.md` documenta el completion multilínea y el
+  filtrado; las firmas siguen mostrando `ref<T>`/`mut ref<T>` mediante
+  `type_display`.
+- **Tests:** tres casos LSP para cadena normal, `ref` inmutable y `mut ref`, más
+  los tests existentes de miembros, paquetes y navegación.
+
 ## Fase 13.F — pipes de funciones
 
 - **Sintaxis:** una expresión puede continuar en líneas indentadas que empiezan

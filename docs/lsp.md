@@ -18,7 +18,7 @@ marcaría errores que el CLI no ve.
 | Capacidad | Estado | Qué hace |
 | --- | --- | --- |
 | `textDocumentSync` | ✅ | Sincronización incremental por cambios completos; diagnósticos por archivo al abrir, cambiar y guardar. |
-| `completion` | ✅ | Ámbito con sombreado, miembros de runes/omens/sellos/ecos, incorporados, métodos enhechizados, tipos tras `:`/`->` y módulos dentro de `invoke "..."` (`std/…`). |
+| `completion` | ✅ | Ámbito con sombreado, miembros de runes/omens/sellos/ecos, incorporados, métodos enhechizados, tipos tras `:`/`->`, módulos dentro de `invoke "..."` (`std/…`) y miembros tras `.` en cadenas multilínea. |
 | `hover` | ✅ | Firma, documentación (`--`), contenedor, tipo inferido, tamaño y desplazamiento de campos. |
 | `signatureHelp` | ✅ | Parámetro activo, variádicas y funciones de módulos importados. |
 | `definition` | ✅ | Locales, parámetros, campos, métodos, funciones, tipos y símbolos de `std/` y de los paquetes locales. |
@@ -46,6 +46,12 @@ dependencias como `dependencia instalada`; la stdlib gana si hay colisión. El
 ítem reemplaza el prefijo escrito con la ruta completa mediante `textEdit`, así
 que no hace falta borrar el string a mano. No se ofrece el prefijo `packages/`:
 esa carpeta es la ubicación física, no un espacio de nombres de importación.
+
+En una cadena multilínea, el autocompletado mira la última línea con contenido
+para resolver el receptor. Después de `ref<T>` inmutable solo ofrece métodos de
+lectura; los métodos `mut` aparecen cuando el receptor es un valor mutable o un
+`mut ref<T>`. El hover y la firma muestran `ref<T>`/`mut ref<T>`, y `return @`
+se documenta según el tipo de retorno declarado.
 
 ## Tamaños en bytes
 

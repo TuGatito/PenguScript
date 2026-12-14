@@ -50,9 +50,30 @@ export function completions_at(project: ProjectState, file: FileAnalysis, offset
       if (paths.length > 0) return paths;
     }
   }
+  const chain_type = multiline_chain_type(file, offset);
+  if (chain_type !== undefined) {
+    const members = member_completions_for_type(file, chain_type);
+    if (members.length > 0) return members;
+  }
   if (type_context(file.source.text, offset)) return type_completions(project, file);
 
   return scope_completions(project, file, offset);
+}
+
+// En una continuación `.metodo()` el receptor no está en la misma línea.
+// Mira la última línea con contenido y usa el tipo del nodo que termina allí.
+function multiline_chain_type(file: FileAnalysis, offset: number): PenguType | undefined {
+  const text = file.source.text;
+  const before = text.slice(0, offset);
+  const line_start = before.lastIndexOf("\n") + 1;
+  const line = before.slice(line_start);
+  if (!/^\s*\.[A-Za-z0-9_]*$/.test(line)) return undefined;
+  let end = line_start - 1;
+  while (end > 0 && (text[end - 1] === "\n" || text[end - 1] === "\r")) end -= 1;
+  if (end <= 0) return undefined;
+  while (end > 0 && /\s/.test(text[end - 1] ?? "")) end -= 1;
+  if (end <= 0) return undefined;
+  return type_before(file, end - 1);
 }
 
 // El cursor dentro del string de un `invoke` pide un módulo, no un símbolo
@@ -204,7 +225,13 @@ function completion_kind(symbol: Symbol): number {
 function member_completions(file: FileAnalysis, receiver_offset: number): CompletionItem[] {
   const type = type_before(file, receiver_offset);
   if (type === undefined) return [];
+  return member_completions_for_type(file, type);
+}
+
+function member_completions_for_type(file: FileAnalysis, type: PenguType): CompletionItem[] {
   const items: CompletionItem[] = [];
+  const allow_mut = type.kind !== "ref" || type.mutable;
+  const base = type.kind === "ref" ? type.inner : type;
   const push = (label: string, detail: string | undefined, documentation: string | undefined): void => {
     if (items.some((item) => item.label === label)) return;
     items.push({ label, kind: COMPLETION_KIND.method, detail, documentation, sortText: `0${label}` });
@@ -212,7 +239,7 @@ function member_completions(file: FileAnalysis, receiver_offset: number): Comple
 
   // Primero lo que aporta el propio código (enhechizamientos y runes),
   // después los miembros incorporados del tipo.
-  const shape = receiver_shape(type);
+  const shape = receiver_shape(base);
   const key = shape === undefined ? undefined : `${shape.base}/${shape.arity}`;
   const enchanted_sets = key === undefined
     ? []
@@ -222,18 +249,19 @@ function member_completions(file: FileAnalysis, receiver_offset: number): Comple
     for (const [name, methods] of enchanted.methods) {
       const method = methods[0];
       if (method === undefined) continue;
+      if (!allow_mut && method.info.mutable) continue;
       const params = method.info.params.map((param) => type_display(param)).join(", ");
       push(name, `(${params}) -> ${type_display(method.info.result)}`, `realm ${method.realm}`);
     }
   }
 
-  if (type.kind === "named") {
-    const rune = file.module.env.runes.get(type.name);
-    if (rune !== undefined) add_rune_members(file, rune.name, push);
+  if (base.kind === "named") {
+    const rune = file.module.env.runes.get(base.name);
+    if (rune !== undefined) add_rune_members(file, rune.name, push, allow_mut);
   }
 
-  for (const name of builtin_member_names(type)) {
-    const member = member_of_builtin(type, name);
+  for (const name of builtin_member_names(base)) {
+    const member = member_of_builtin(base, name);
     push(name, member === undefined ? undefined : type_display(member), undefined);
   }
 
@@ -244,16 +272,18 @@ function add_rune_members(
   file: FileAnalysis,
   rune_name: string,
   push: (label: string, detail: string | undefined, documentation: string | undefined) => void,
+  allow_mut: boolean,
 ): void {
   const rune = file.module.env.runes.get(rune_name);
   if (rune === undefined) return;
   for (const [name, field] of rune.fields) push(name, type_display(field.type), undefined);
   for (const [name, method] of rune.methods) {
+    if (!allow_mut && method.mutable) continue;
     const params = method.params.map((param) => type_display(param)).join(", ");
     push(method.operator ?? name, `(${params}) -> ${type_display(method.result)}`, method.mutable ? "mut" : undefined);
   }
   const parent = rune.parent;
-  if (parent !== undefined) add_rune_members(file, parent, push);
+  if (parent !== undefined) add_rune_members(file, parent, push, allow_mut);
 }
 
 function path_completions(project: ProjectState, file: FileAnalysis, name: string): CompletionItem[] {
