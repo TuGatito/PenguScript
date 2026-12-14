@@ -1,0 +1,73 @@
+invoke "std/io"
+invoke "std/math"
+invoke "std/string"
+
+rune Account
+  owner: string
+  balance: int
+
+enchanting Account
+  mut deposit = (amount: int) -> mut ref<Account>
+    @balance += amount
+    return @
+
+  mut withdraw = (amount: int) -> mut ref<Account>
+    if amount > @balance
+      return @
+    @balance -= amount
+    return @
+
+  snapshot = -> ref<Account>
+    return @
+
+  summary = -> string
+    "#{@owner}: #{@balance}"
+
+normalize = (text: string) -> string
+  text.trim().to_lower()
+
+tag = (text: string, label: string) -> string
+  "#{label}=#{text}"
+
+exclaim = (text: string) -> string
+  "#{text}!"
+
+show_account = (account: ref<Account>, label: string) -> string
+  "#{label} #{account.summary()}"
+
+main = ->
+  mut account = Account("Ada", 100)
+
+  -- Cadena de métodos en una línea: cada retorno es `mut ref<Account>`.
+  account.deposit(25).withdraw(10)
+
+  -- Cadena multilínea: el receptor se resuelve por el tipo devuelto.
+  final = account
+    .deposit(5)
+    .withdraw(15)
+    .summary()
+
+  io::println("single=#{account.summary()}")
+  io::println("multi=#{final}")
+
+  -- `snapshot` devuelve un `ref<Account>` inmutable: solo métodos de lectura.
+  snapshot = account.snapshot()
+  io::println("snapshot=#{snapshot.summary()}")
+  io::println("read=#{show_account(snapshot, "read")}")
+
+  -- Pipes de funciones libres y de realm; el sujeto entra como primer argumento.
+  label = "  PIPE  "
+    pipe normalize()
+    pipe tag("kind")
+    pipe exclaim()
+  io::println(label)
+
+  magnitude = -12.5
+    pipe math::abs()
+  io::println("abs=#{magnitude}")
+
+  -- Un pipe también puede alimentar una función con argumentos extra.
+  total = account
+    .snapshot()
+    .summary()
+  io::println("total=#{total}")

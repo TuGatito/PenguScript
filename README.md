@@ -137,6 +137,38 @@ The core ideas:
 | `realm` | A module boundary. |
 | `sigil` | A generic type parameter, monomorphized at compile time. |
 
+### Method chains, references, and pipes
+
+Methods can chain on their return type, on one line or across indented lines:
+
+```pengu
+enchanting Counter
+  mut add = (n: int) -> mut ref<Counter>
+    @value += n
+    return @
+
+  snapshot = -> ref<Counter>
+    return @
+```
+
+`return @` with `ref<T>` borrows the receiver without copying; with
+`mut ref<T>` it returns a mutable reference and the chain edits the original
+in place. A `ref<T>` only exposes read-only methods, and `mut ref<T>` is only
+valid in a `mut` method.
+
+Pipes feed an expression into the first argument of a free or realm function:
+
+```pengu
+result = 1
+  pipe double()
+  pipe add(3)
+```
+
+That is exactly `add(double(1), 3)`. Pipes are not methods, do not insert `mut`
+or `ref()`, and cannot be mixed with `.method()` in the same indented block.
+The complete runnable tour is
+[`examples/pipes_showcase/main.pengu`](examples/pipes_showcase/main.pengu).
+
 ## Targets and platforms
 
 `--target` chooses the code generator. `--platform` chooses the operating

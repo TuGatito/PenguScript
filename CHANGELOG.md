@@ -4,6 +4,20 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 13.H — ejemplo completo de pipes y referencias
+
+- **Ejemplo:** `examples/pipes_showcase/main.pengu` reúne una runa con métodos
+  `mut` que devuelven `mut ref<Account>` y usan `return @`, un método de lectura
+  que devuelve `ref<Account>`, cadenas en una y varias líneas, y pipes de
+  funciones libres y de realm (`math::abs`).
+- **Paridad:** el ejemplo compila y se ejecuta en C++ y JavaScript; el test e2e
+  comprueba las mismas líneas de salida en ambos backends.
+- **Documentación:** README y cheatsheet enlazan el ejemplo y explican la
+  diferencia entre valor, `ref` y `mut ref`, además de las reglas de `pipe`.
+- **Regresión de precedencia:** un pipe se aplica a la expresión completa, no
+  solo al operando de un unario o de una suma. `-12.5 pipe math::abs()` da
+  `12.5`; hay tests de parser para ambos casos.
+
 ## Fase 13.G — LSP para cadenas y referencias
 
 - **Completion multilínea:** cuando el cursor está en una línea indentada que
