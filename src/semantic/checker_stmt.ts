@@ -4,7 +4,7 @@
 // bloque; por eso `check_statement` devuelve el tipo de la expresión
 // cuando la sentencia lo es.
 
-import type { AssignStmtNode, Block, StmtNode } from "../frontend/ast.ts";
+import type { AssignStmtNode, Block, DeferStmtNode, StmtNode } from "../frontend/ast.ts";
 import type { ExprNode } from "../frontend/ast_expr.ts";
 import { CODES } from "../diagnostics/codes.ts";
 import { error as make_error } from "../diagnostics/diagnostic.ts";
@@ -14,7 +14,7 @@ import { host_index_value_type, host_member_of, host_property_type_of, host_type
 import { ensure_not_borrowed } from "./checker_context.ts";
 import { can_assign, check_initialization, record_local, report_type_mismatch, with_block_span } from "./checker_context.ts";
 import { declare, lookup } from "./scopes.ts";
-import { infer_expr, mark_moved, root_ident } from "./checker_expr.ts";
+import { infer_block, infer_expr, mark_moved, root_ident } from "./checker_expr.ts";
 import { check_ref_return, check_ref_storage, origin_of, set_variable_origins } from "./ref_origins.ts";
 import { reject_captured_write } from "./closure_captures.ts";
 import { find_rune_field, find_rune_method } from "./type_env.ts";
@@ -64,8 +64,18 @@ export function check_statement(ctx: CheckContext, statement: StmtNode): PenguTy
     }
     case "return":
       return check_return(ctx, statement.value, statement.span);
+    case "defer":
+      return check_defer(ctx, statement);
     case "break": {
-      if (ctx.loop_depth === 0) {
+      if (ctx.defer_depth > 0 && ctx.defer_loop_base !== undefined && ctx.loop_depth <= ctx.defer_loop_base) {
+        report_error(
+          ctx,
+          CODES.invalid_defer,
+          "«break» no puede salir de un «defer»",
+          statement.span,
+          ["el bucle debe declararse dentro del propio bloque «defer»"],
+        );
+      } else if (ctx.loop_depth === 0) {
         ctx.sink.add(
           make_error(CODES.invalid_assignment, "«break» solo puede usarse dentro de un bucle", statement.span),
         );
@@ -78,7 +88,15 @@ export function check_statement(ctx: CheckContext, statement: StmtNode): PenguTy
       return VOID;
     }
     case "continue":
-      if (ctx.loop_depth === 0) {
+      if (ctx.defer_depth > 0 && ctx.defer_loop_base !== undefined && ctx.loop_depth <= ctx.defer_loop_base) {
+        report_error(
+          ctx,
+          CODES.invalid_defer,
+          "«continue» no puede salir de un «defer»",
+          statement.span,
+          ["el bucle debe declararse dentro del propio bloque «defer»"],
+        );
+      } else if (ctx.loop_depth === 0) {
         ctx.sink.add(
           make_error(CODES.invalid_assignment, "«continue» solo puede usarse dentro de un bucle", statement.span),
         );
@@ -89,13 +107,65 @@ export function check_statement(ctx: CheckContext, statement: StmtNode): PenguTy
   }
 }
 
+function collect_ident_names(node: unknown, names: Set<string>, seen: Set<unknown>): void {
+  if (typeof node !== "object" || node === null || seen.has(node)) return;
+  seen.add(node);
+  if (Array.isArray(node)) {
+    for (const item of node) collect_ident_names(item, names, seen);
+    return;
+  }
+  const record = node as Record<string, unknown>;
+  if (record.kind === "ident" && typeof record.name === "string") names.add(record.name);
+  for (const [key, value] of Object.entries(record)) {
+    if (key === "span" || key === "kind") continue;
+    collect_ident_names(value, names, seen);
+  }
+}
+
+function check_defer(ctx: CheckContext, statement: DeferStmtNode): PenguType {
+  if (ctx.defer_depth > 0) {
+    report_error(
+      ctx,
+      CODES.invalid_defer,
+      "no se puede anidar un «defer» dentro de otro «defer»",
+      statement.span,
+      ["registra las acciones como sentencias «defer» separadas en el mismo ámbito"],
+    );
+    return VOID;
+  }
+
+  const referenced = new Set<string>();
+  collect_ident_names(statement.body, referenced, new Set());
+  const used = new Set<string>();
+  for (const name of referenced) {
+    if (lookup(ctx.scope, name) !== undefined) used.add(name);
+  }
+  const frame = { depth: ctx.scope_depth, names: used, span: statement.span };
+  ctx.deferred_use_frames.push(frame);
+  ctx.defer_depth += 1;
+  const previous_loop_base = ctx.defer_loop_base;
+  ctx.defer_loop_base = ctx.loop_depth;
+  ctx.defer_outer_scopes.push(ctx.scope);
+  try {
+    with_block_span(ctx, statement.body.span, () => {
+      infer_block(ctx, statement.body);
+    });
+  } finally {
+    ctx.defer_outer_scopes.pop();
+    ctx.defer_loop_base = previous_loop_base;
+    ctx.defer_depth -= 1;
+  }
+  return VOID;
+}
+
 function report_error(
   ctx: CheckContext,
   code: string,
   message: string,
   span: Span,
+  notes: readonly string[] = [],
 ): void {
-  ctx.sink.add(make_error(code, message, span));
+  ctx.sink.add(make_error(code, message, span, ...notes));
 }
 
 function check_assign(ctx: CheckContext, node: AssignStmtNode): PenguType {
@@ -455,6 +525,16 @@ function check_return(
   valueNode: ExprNode | undefined,
   span: Span,
 ): PenguType {
+  if (ctx.defer_depth > 0) {
+    report_error(
+      ctx,
+      CODES.invalid_defer,
+      "«return» no puede usarse dentro de un «defer»",
+      span,
+      ["un «defer» se ejecuta al salir del ámbito; no puede devolver de la función"],
+    );
+    return VOID;
+  }
   if (ctx.current_return === undefined) {
     report_error(ctx, CODES.missing_return, "«return» fuera de una función", span);
     return VOID;
@@ -479,6 +559,7 @@ function check_return(
   }
   if (check_self_reference_return(ctx, ctx.current_return, valueNode)) return VOID;
   check_initialization(ctx, ctx.current_return, value, valueNode.span, "como valor de retorno", valueNode);
+  if (value.kind === "unique") mark_moved(ctx, valueNode, value);
   if (ctx.current_return.kind === "ref") check_ref_return(ctx, valueNode);
   return VOID;
 }

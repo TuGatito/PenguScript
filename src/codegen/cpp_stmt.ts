@@ -9,7 +9,7 @@ import type { ExprNode } from "../frontend/ast_expr.ts";
 import { emit_expr } from "./cpp_expr.ts";
 import { cpp_type_node, cpp_identifier } from "./cpp_types.ts";
 import type { GenContext } from "./cpp_context.ts";
-import { declare_local, gc_error, line, pop_scope, push_scope, type_of } from "./cpp_context.ts";
+import { declare_local, fresh_name, gc_error, line, pop_scope, push_scope, type_of } from "./cpp_context.ts";
 import { emit_as_statement } from "./cpp_expr.ts";
 
 export function emit_block(g: GenContext, block: Block): void {
@@ -111,6 +111,175 @@ export function emit_statement(g: GenContext, statement: StmtNode, need_value: b
     case "pass":
       line(g, ";");
       return;
+    case "defer": {
+      const collected = { captures: new Set<string>(), self: false };
+      collect_defer_expr(g, statement.body, new Set(), collected);
+      const captureList = [...collected.captures].map((name) => `&${cpp_identifier(name)}`);
+      if (collected.self) {
+        captureList.push(is_local_declared(g, "self") ? "&self" : "this");
+      }
+      const guard = fresh_name(g, "defer");
+      line(g, `auto ${guard} = ::pengu::make_defer([${captureList.join(", ")}]() {`);
+      g.indent += 1;
+      emit_block(g, statement.body);
+      g.indent -= 1;
+      line(g, "});");
+      return;
+    }
+  }
+}
+
+interface DeferCaptureState {
+  readonly captures: Set<string>;
+  self: boolean;
+}
+
+// Recoge los locales exteriores que usa el cuerpo del defer. Las variables
+// declaradas dentro del propio defer no se capturan (sombran al exterior).
+function collect_defer_expr(
+  g: GenContext,
+  node: unknown,
+  locals: ReadonlySet<string>,
+  state: DeferCaptureState,
+): void {
+  if (node === null || typeof node !== "object") return;
+  if (Array.isArray(node)) {
+    for (const item of node) collect_defer_expr(g, item, locals, state);
+    return;
+  }
+  const record = node as Record<string, unknown>;
+  switch (record.kind) {
+    case "ident": {
+      const name = record.name;
+      if (typeof name === "string" && !locals.has(name) && is_local_declared(g, name)) {
+        state.captures.add(name);
+      }
+      return;
+    }
+    case "self":
+      state.self = true;
+      return;
+    case "block":
+      collect_defer_stmt_list(g, record.statements, locals, state);
+      return;
+    case "const_stmt": {
+      collect_defer_expr(g, record.value, locals, state);
+      const next = new Set(locals);
+      if (typeof record.name === "string") next.add(record.name);
+      return;
+    }
+    case "assign": {
+      collect_defer_expr(g, record.value, locals, state);
+      const targets = Array.isArray(record.targets) ? record.targets : [];
+      const mutable = record.mutable === true;
+      const hasDeclared = record.declared_type !== undefined && record.declared_type !== null;
+      const single = targets.length === 1 ? targets[0] as Record<string, unknown> | undefined : undefined;
+      const isLocal = single?.kind === "ident" && typeof single.name === "string" && locals.has(single.name);
+      const declares = hasDeclared && single?.kind === "ident" && typeof single.name === "string" && !isLocal;
+      if (declares) return;
+      const declaresInferred =
+        mutable && single?.kind === "ident" && typeof single.name === "string" &&
+        !isLocal && !is_local_declared(g, single.name);
+      if (declaresInferred) return;
+      for (const target of targets) collect_defer_expr(g, target, locals, state);
+      return;
+    }
+    case "lambda": {
+      const next = new Set(locals);
+      const params = Array.isArray(record.params) ? record.params : [];
+      for (const param of params) {
+        const p = param as Record<string, unknown>;
+        if (typeof p.name === "string") next.add(p.name);
+      }
+      collect_defer_expr(g, record.body, next, state);
+      return;
+    }
+    case "for_numeric": {
+      collect_defer_expr(g, record.start, locals, state);
+      collect_defer_expr(g, record.end, locals, state);
+      const next = new Set(locals);
+      if (typeof record.variable === "string") next.add(record.variable);
+      collect_defer_expr(g, record.body, next, state);
+      return;
+    }
+    case "for_iter": {
+      collect_defer_expr(g, record.iterable, locals, state);
+      const next = new Set(locals);
+      const variables = Array.isArray(record.variables) ? record.variables : [];
+      for (const variable of variables) if (typeof variable === "string") next.add(variable);
+      collect_defer_expr(g, record.body, next, state);
+      return;
+    }
+    case "comprehension": {
+      const clauses = Array.isArray(record.clauses) ? record.clauses : [];
+      let next = new Set(locals);
+      for (const clause of clauses) {
+        const c = clause as Record<string, unknown>;
+        collect_defer_expr(g, c.iterable, next, state);
+        collect_defer_expr(g, c.condition, next, state);
+        const variables = Array.isArray(c.variables) ? c.variables : [];
+        for (const variable of variables) if (typeof variable === "string") next.add(variable);
+      }
+      collect_defer_expr(g, record.key, next, state);
+      collect_defer_expr(g, record.body, next, state);
+      return;
+    }
+    case "match": {
+      collect_defer_expr(g, record.subject, locals, state);
+      const arms = Array.isArray(record.arms) ? record.arms : [];
+      for (const arm of arms) {
+        const a = arm as Record<string, unknown>;
+        collect_defer_expr(g, a.guard, locals, state);
+        const next = new Set(locals);
+        collect_pattern_locals(a.pattern, next);
+        collect_defer_expr(g, a.body, next, state);
+      }
+      if (record.else_block !== undefined) collect_defer_expr(g, record.else_block, locals, state);
+      return;
+    }
+  }
+  for (const [key, value] of Object.entries(record)) {
+    if (key === "span" || key === "kind" || key === "declared_type" || key === "result" || key === "type") continue;
+    collect_defer_expr(g, value, locals, state);
+  }
+}
+
+function collect_defer_stmt_list(
+  g: GenContext,
+  statements: unknown,
+  outerLocals: ReadonlySet<string>,
+  state: DeferCaptureState,
+): void {
+  if (!Array.isArray(statements)) return;
+  const locals = new Set(outerLocals);
+  for (const statement of statements) {
+    if (statement === null || typeof statement !== "object") continue;
+    const record = statement as Record<string, unknown>;
+    collect_defer_expr(g, statement, locals, state);
+    if (record.kind === "const_stmt" && typeof record.name === "string") {
+      locals.add(record.name);
+    } else if (record.kind === "assign") {
+      const targets = Array.isArray(record.targets) ? record.targets : [];
+      const single = targets.length === 1 ? targets[0] as Record<string, unknown> | undefined : undefined;
+      if (single?.kind === "ident" && typeof single.name === "string") {
+        const hasDeclared = record.declared_type !== undefined && record.declared_type !== null;
+        const mutable = record.mutable === true;
+        if (hasDeclared || (mutable && !locals.has(single.name) && !is_local_declared(g, single.name))) {
+          locals.add(single.name);
+        }
+      }
+    }
+  }
+}
+
+function collect_pattern_locals(pattern: unknown, locals: Set<string>): void {
+  if (pattern === null || typeof pattern !== "object") return;
+  const record = pattern as Record<string, unknown>;
+  if (record.kind === "binding_pattern" && typeof record.name === "string") locals.add(record.name);
+  for (const [key, value] of Object.entries(record)) {
+    if (key === "span" || key === "kind") continue;
+    if (Array.isArray(value)) for (const item of value) collect_pattern_locals(item, locals);
+    else collect_pattern_locals(value, locals);
   }
 }
 

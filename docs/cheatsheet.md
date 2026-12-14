@@ -2195,6 +2195,43 @@ Rules:
 - A `do` block with no value (for example, ending in an assignment) has type `void`; using it as a value is an error.
 - At top level, `do` is a statement; `return` inside it is an error.
 
+### `defer` — cleanup on scope exit
+
+`defer` registers an action that runs when the current lexical scope exits.
+The action can be a single expression or an indented block:
+
+```coffee
+f = -> int
+  recurso = open()
+  defer recurso.close()
+  defer
+    log("guardando")
+    guardar()
+  procesar(recurso)
+```
+
+Rules:
+
+- Deferred actions run in reverse registration order (LIFO).
+- Destructors of locals declared in the same scope share the same stack and
+  run in source order relative to `defer`: a defer registered after a local
+  runs before that local's destructor; a defer registered before it runs after.
+- A `defer` runs on normal exit, implicit/explicit `return`, and when an
+  exception/panic unwinds the scope. It is not a cancellation mechanism.
+- The body is checked in a child scope. It may read and mutate variables
+  already visible where the defer is registered, and can declare its own
+  locals.
+- `return` inside `defer` is `E0209`. `break` and `continue` may only target a
+  loop declared inside the defer; targeting an outer loop is `E0209`.
+- Nested `defer` is `E0209`.
+- Inside `defer` you cannot move a value declared outside it (`E0209`).
+  Moving a value that an active defer still uses before the defer runs is
+  `E0601`.
+- In the JavaScript backend, a deferred action may use `await` if the
+  enclosing function is `async`; cleanup awaits it before finishing.
+- C++ emits a scoped RAII guard with explicit captures; JavaScript uses a
+  per-scope cleanup stack in `try/finally`.
+
 ### `while` and `until`
 
 ```coffee
@@ -2536,6 +2573,7 @@ Rules:
 | `continue` | statement | — | `continue;` |
 | `break value` | statement | `Never` (sets the loop result) | `return value;` in IIFE |
 | `return expr` | statement | `Never` | `return expr;` |
+| `defer` | statement | — | RAII guard / cleanup stack |
 | `return` | statement | `Never` | `return;` |
 | `[expr for ...]` | expression | `vector<T>` | IIFE + `push_back` |
 | `{k: v for ...}` | expression | `map<K,V>` | IIFE + `insert` |

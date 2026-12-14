@@ -893,7 +893,42 @@ export function mark_moved(ctx: CheckContext, expr: ExprNode, target: PenguType)
   const root = root_ident(expr);
   if (root === undefined) return;
   const variable = lookup(ctx.scope, root.name);
-  if (variable !== undefined) variable.moved = true;
+  if (variable === undefined) return;
+
+  // Un `defer` no puede consumir valores declarados fuera de él.
+  for (let index = ctx.defer_outer_scopes.length - 1; index >= 0; index -= 1) {
+    const outer = ctx.defer_outer_scopes[index];
+    if (outer !== undefined && lookup(outer, root.name) === variable) {
+      ctx.sink.add(
+        make_error(
+          CODES.invalid_defer,
+          `un «defer» no puede mover «${root.name}», declarado fuera de él`,
+          root.span,
+          "lee el valor o usa un método que tome un préstamo; los valores externos siguen viviendo hasta que el defer termina",
+        ),
+      );
+      return;
+    }
+  }
+
+  // Si un defer activo usa la variable, moverla antes del cierre deja el
+  // defer con un valor movido.
+  for (let index = ctx.deferred_use_frames.length - 1; index >= 0; index -= 1) {
+    const frame = ctx.deferred_use_frames[index];
+    if (frame !== undefined && frame.names.has(root.name)) {
+      ctx.sink.add(
+        make_error(
+          CODES.use_after_move,
+          `«${root.name}» se mueve antes de que se ejecute el «defer» que la usa`,
+          root.span,
+          `el «defer» se registró en la línea ${frame.span.start.line}`,
+          "mueve el valor después del bloque o quita el defer",
+        ),
+      );
+      break;
+    }
+  }
+  variable.moved = true;
 }
 
 // Identificador raíz de una expresión de acceso (`p.x`, `xs[0]`, `p`).

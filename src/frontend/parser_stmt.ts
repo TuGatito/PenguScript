@@ -149,6 +149,19 @@ export function parse_statement(c: Cursor): StmtNode {
     case "pass":
       advance(c);
       return { kind: "pass", span: token.span };
+    case "defer": {
+      advance(c);
+      if (at(c, "newline") || at(c, "indent")) {
+        const body = parse_block(c, "del defer");
+        return { kind: "defer", body, span: merge_span(token.span, body.span) };
+      }
+      const expr = parse_expression(c);
+      return {
+        kind: "defer",
+        body: block_of_expr(expr),
+        span: merge_span(token.span, expr.span),
+      };
+    }
     case "const":
       return parse_const_statement(c);
     case "mut":

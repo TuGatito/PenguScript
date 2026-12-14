@@ -29,7 +29,8 @@ import {
 } from "./js_context.ts";
 import { js_identifier } from "./js_names.ts";
 import { needs_clone } from "./js_types.ts";
-import { coerce, emit_as_statement, emit_expr, emit_store_target, is_control_expr } from "./js_expr.ts";
+import { emit_block_statements } from "./js_expr.ts";
+import { coerce, emit_as_statement, emit_expr, emit_store_target, is_control_expr, register_cleanup_destructor } from "./js_expr.ts";
 import { ensure_type } from "./js_module.ts";
 import {
   free_method_export,
@@ -97,11 +98,13 @@ export function emit_statement(g: JsContext, statement: StmtNode): void {
         return;
       }
       declare_local(g, statement.name);
-      declare_local_type(g, statement.name, expected ?? expression_type(g, statement.value));
+      const declared_type = expected ?? expression_type(g, statement.value);
+      declare_local_type(g, statement.name, declared_type);
       line(
         g,
         `const ${js_identifier(statement.name)} = ${emit_expr(g, statement.value, expected)};`,
       );
+      register_cleanup_destructor(g, statement.name, declared_type);
       return;
     }
     case "return": {
@@ -131,6 +134,20 @@ export function emit_statement(g: JsContext, statement: StmtNode): void {
       return;
     }
     case "pass": {
+      return;
+    }
+    case "defer": {
+      const stack = g.cleanup_stacks[g.cleanup_stacks.length - 1];
+      if (stack === undefined) {
+        js_error(g, "«defer» fuera de un bloque con limpieza", statement.span);
+        return;
+      }
+      const async = contains_await(statement.body);
+      line(g, `${stack}.push(${async ? "async " : ""}() => {`);
+      g.indent += 1;
+      emit_block_statements(g, statement.body);
+      g.indent -= 1;
+      line(g, "});");
       return;
     }
     default: {
@@ -210,9 +227,11 @@ export function emit_assign(
     const name = js_identifier(single.name);
     if (!is_local_declared(g, single.name)) {
       declare_local(g, single.name);
-      declare_local_type(g, single.name, declared_named(g, statement, expected));
+      const declared_type = declared_named(g, statement, expected);
+      declare_local_type(g, single.name, declared_type);
       const keyword = statement.mutable ? "let" : "const";
       line(g, `${keyword} ${name} = ${value};`);
+      if (statement.op === "=") register_cleanup_destructor(g, single.name, declared_type);
       return;
     }
     if (statement.op !== "=") {
@@ -251,4 +270,19 @@ function declared_hint(
 ): PenguType | undefined {
   if (declared === undefined) return type_of(g, value);
   return quiet_type_node(g, declared);
+}
+
+function contains_await(node: unknown): boolean {
+  if (node === null || typeof node !== "object") return false;
+  if (Array.isArray(node)) return node.some(contains_await);
+  const record = node as Record<string, unknown>;
+  if (record.kind === "await") return true;
+  // Una lambda interna tiene su propio permiso de await; no vuelve async
+  // al defer que la contiene.
+  if (record.kind === "lambda") return false;
+  for (const [key, value] of Object.entries(record)) {
+    if (key === "span" || key === "type") continue;
+    if (contains_await(value)) return true;
+  }
+  return false;
 }

@@ -97,6 +97,13 @@ export interface CheckContext {
   // Lambdas activas de fuera hacia dentro. Una lectura exterior debe
   // capturarse en cada lambda que la rodea; una escritura exterior es E0608.
   lambda_stack: LambdaFrame[];
+  // Profundidad de `defer` activo y bucle exterior al `defer` actual.
+  defer_depth: number;
+  defer_loop_base: number | undefined;
+  // Ámbitos exteriores al `defer` actual, para prohibir mover valores externos.
+  defer_outer_scopes: Scope[];
+  // Variables referenciadas por defers activos: moverlas antes del cierre es E0601.
+  deferred_use_frames: { readonly depth: number; readonly names: ReadonlySet<string>; readonly span: Span }[];
 }
 
 // Registra una declaración local para el índice de símbolos.
@@ -154,6 +161,10 @@ export function make_context(
     locals: [],
     block_span: undefined,
     lambda_stack: [],
+    defer_depth: 0,
+    defer_loop_base: undefined,
+    defer_outer_scopes: [],
+    deferred_use_frames: [],
   };
 }
 
@@ -229,6 +240,11 @@ export function with_scope<T>(ctx: CheckContext, fn: (inner: CheckContext) => T)
       const last = ctx.borrows[ctx.borrows.length - 1];
       if (last === undefined || last.depth <= previous_depth) break;
       ctx.borrows.pop();
+    }
+    while (ctx.deferred_use_frames.length > 0) {
+      const last = ctx.deferred_use_frames[ctx.deferred_use_frames.length - 1];
+      if (last === undefined || last.depth <= previous_depth) break;
+      ctx.deferred_use_frames.pop();
     }
   }
 }

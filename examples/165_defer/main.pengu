@@ -1,0 +1,34 @@
+-- `defer`: limpieza léxica al salir del ámbito.
+--
+-- Las acciones diferidas se ejecutan en orden inverso al registro (LIFO),
+-- intercaladas con los destructores de los locales del mismo ámbito. Un
+-- `defer` también se ejecuta si la función sale con `return`.
+
+invoke "std/io"
+
+rune Recurso
+  nombre: string
+
+  constructor(nombre: string)
+    @nombre = nombre
+
+  destructor
+    io::println("destruir #{@nombre}")
+
+procesar = -> int
+  const recurso = Recurso("recurso")
+  defer io::println("cerrar sesión")
+  defer
+    io::println("guardar estado")
+    io::println("estado guardado")
+  io::println("trabajando con #{recurso.nombre}")
+  7
+
+main = ->
+  io::println("inicio")
+  defer io::println("defer externo")
+  const interno = Recurso("interno")
+  defer
+    io::println("bloque diferido")
+  io::println("cuerpo")
+  io::println("resultado: #{procesar()}")

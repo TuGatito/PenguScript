@@ -22,6 +22,7 @@ export type StmtNode =
   | BreakStmtNode
   | ContinueStmtNode
   | PassStmtNode
+  | DeferStmtNode
   | ConstStmtNode;
 
 export interface ExprStmtNode {
@@ -61,6 +62,12 @@ export interface ContinueStmtNode {
 
 export interface PassStmtNode {
   readonly kind: "pass";
+  readonly span: Span;
+}
+
+export interface DeferStmtNode {
+  readonly kind: "defer";
+  readonly body: Block;
   readonly span: Span;
 }
 

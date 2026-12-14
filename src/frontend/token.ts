@@ -32,6 +32,7 @@ export const KEYWORDS = [
   "continue",
   "return",
   "pass",
+  "defer",
   "mut",
   "const",
   "static",

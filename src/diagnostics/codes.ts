@@ -21,6 +21,7 @@ export const CODES = {
   invalid_match_arm: "E0206",
   duplicate_modifier: "E0207",
   invalid_declaration: "E0208",
+  invalid_defer: "E0209",
 
   module_not_found: "E0301",
   import_cycle: "E0302",

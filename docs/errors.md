@@ -39,6 +39,7 @@ Formato: `archivo:línea:columna: severidad[código]: mensaje`.
 | E0206 | `invalid_match_arm` | Brazo de `match` mal formado. |
 | E0207 | `duplicate_modifier` | Modificador repetido (`mut mut`, `unsafe unsafe`…). |
 | E0208 | `invalid_declaration` | Declaración desconocida, palabra clave mal escrita o valor por defecto no permitido (orden, `mut`, `ref`, variádicos, `extern`/callbacks). |
+| E0209 | `invalid_defer` | Uso inválido de `defer`: `return` dentro, `break`/`continue` que salen del defer, defer anidado o mover un valor declarado fuera de él. |
 
 ## Módulos y realms (E03xx)
 

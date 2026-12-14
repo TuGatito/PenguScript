@@ -4,6 +4,29 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 14.D — limpieza diferida con `defer`
+
+- **Parser y AST:** nueva sentencia `defer expr` y `defer` con bloque
+  indentado; el cuerpo se normaliza a un bloque y se registra en el ámbito
+  léxico actual.
+- **Checker:** comprueba el cuerpo en un ámbito hijo, prohíbe `return` dentro,
+  `break`/`continue` que salgan del defer y defers anidados (`E0209`); impide
+  mover valores externos dentro del defer (`E0209`) y mover una variable usada
+  por un defer activo antes de que se ejecute (`E0601`).
+- **Codegen C++:** guard RAII `::pengu::DeferGuard` con capturas explícitas de
+  los locales usados, incluido `this`/`self`; se destruye en LIFO junto a los
+  locales del ámbito.
+- **Codegen JavaScript:** pila de limpieza por ámbito con `try/finally`, donde
+  `defer` y destructores se registran en orden de declaración y se ejecutan al
+  revés; soporta `await` dentro de un defer en funciones `async`.
+- **Ejemplo y documentación:** se añade `examples/165_defer` con acciones en
+  línea, bloque, `return` y destructores intercalados; se actualizan el índice
+  de ejemplos, la paridad C++/JS, la cheatsheet y el catálogo de errores
+  (`E0209`).
+- **Tests:** se añade `tests/checker/defer.test.ts` para sintaxis, control,
+  anidamiento y movimiento de valores; el ejemplo se ejecuta en C++ y JS con
+  salida idéntica.
+
 ## Fase 14.C — comparaciones encadenadas
 
 - **Parser y AST:** las comparaciones de orden (`<`, `<=`, `>`, `>=`) se

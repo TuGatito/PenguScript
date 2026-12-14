@@ -2249,6 +2249,35 @@ inline std::string hex64_raw(std::uint64_t value) {
   return out.str();
 }
 
+// --- Limpieza diferida (defer) -----------------------------------------
+//
+// El guard ejecuta la acción en su destructor, en orden LIFO respecto a
+// otros guards y a los locales del ámbito. La lambda se construye con
+// capturas explícitas para no capturar por referencia implícita.
+
+template <class F>
+class DeferGuard {
+ public:
+  explicit DeferGuard(F fn) : fn_(std::move(fn)) {}
+  DeferGuard(const DeferGuard&) = delete;
+  DeferGuard& operator=(const DeferGuard&) = delete;
+  DeferGuard(DeferGuard&& other) noexcept : fn_(std::move(other.fn_)), active_(other.active_) {
+    other.active_ = false;
+  }
+  ~DeferGuard() noexcept(false) {
+    if (active_) fn_();
+  }
+  void cancel() noexcept { active_ = false; }
+ private:
+  F fn_;
+  bool active_ = true;
+};
+
+template <class F>
+DeferGuard<F> make_defer(F fn) {
+  return DeferGuard<F>(std::move(fn));
+}
+
 inline std::uint32_t adler32(const std::string& text) {
   std::uint32_t low = 1;
   std::uint32_t high = 0;

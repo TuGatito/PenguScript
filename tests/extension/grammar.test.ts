@@ -147,6 +147,7 @@ describe("gramática de PenguScript", () => {
       ["  return suma(1, 2)", "return", "keyword.control.pengu"],
       ["  if not vacio then", "not", "keyword.operator.word.pengu"],
       ["  match forma", "match", "keyword.control.pengu"],
+      ["  defer limpiar()", "defer", "keyword.control.pengu"],
     ];
     for (const [line, text, expected] of cases) {
       const found = scopes_of(line, text);

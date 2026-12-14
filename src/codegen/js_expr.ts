@@ -855,16 +855,30 @@ export function emit_block_statements(g: JsContext, block: Block): void {
   });
 }
 
-// Emite `emit_body` capturando sus líneas. Si el bloque declara locales con
-// `destructor`, los declara antes del `try` (con `let`, porque `finally` no
-// vería un `const` del `try`) y los destruye en orden inverso al salir.
+// Emite `emit_body` capturando sus líneas. Si el bloque contiene `defer` o
+// declara locales con `destructor`, usa una pila de limpieza dinámica para
+// ejecutar ambos en orden inverso al de registro.
 function emit_scoped(g: JsContext, block: Block, emit_body: () => void): void {
-  const destroyed = destructible_locals(g, block);
-  for (const item of destroyed) {
-    declare_local(g, item.name);
-    declare_local_type(g, item.name, item.type);
+  const needs_cleanup = block_needs_cleanup(g, block);
+  if (!needs_cleanup) {
+    const saved_lines = g.file.lines;
+    g.file.lines = [];
+    let body: string[];
+    try {
+      emit_body();
+      body = g.file.lines;
+    } finally {
+      g.file.lines = saved_lines;
+    }
+    saved_lines.push(...body);
+    return;
   }
 
+  const cleanup = fresh_name(g, "cleanup");
+  const await_cleanup = block.statements.some(
+    (statement) => statement.kind === "defer" && contains_await_node(statement.body),
+  );
+  g.cleanup_stacks.push(cleanup);
   const saved_lines = g.file.lines;
   g.file.lines = [];
   let body: string[];
@@ -873,52 +887,74 @@ function emit_scoped(g: JsContext, block: Block, emit_body: () => void): void {
     body = g.file.lines;
   } finally {
     g.file.lines = saved_lines;
+    g.cleanup_stacks.pop();
   }
 
-  if (destroyed.length === 0) {
-    saved_lines.push(...body);
-    return;
-  }
-  for (const item of destroyed) line(g, `let ${item.name};`);
+  line(g, `const ${cleanup} = [];`);
   line(g, "try {");
   g.indent += 1;
   for (const text of body) saved_lines.push(text.length === 0 ? text : `  ${text}`);
   g.indent -= 1;
   line(g, "} finally {");
   g.indent += 1;
-  for (const item of [...destroyed].reverse()) line(g, `${item.name}?._destroy();`);
+  const index = fresh_name(g, "ci");
+  line(g, `for (let ${index} = ${cleanup}.length - 1; ${index} >= 0; ${index} -= 1) {`);
+  g.indent += 1;
+  line(g, `${await_cleanup ? "await " : ""}${cleanup}[${index}]();`);
+  g.indent -= 1;
+  line(g, "}");
   g.indent -= 1;
   line(g, "}");
 }
 
-// Locales que este bloque declara y cuyo tipo tiene `destructor`.
-function destructible_locals(
+// Registra el destructor de una variable local declarada en el ámbito actual,
+// si el ámbito tiene pila de limpieza y el tipo declara `destructor`.
+export function register_cleanup_destructor(
   g: JsContext,
-  block: Block,
-): readonly { name: string; type: PenguType }[] {
-  const found: { name: string; type: PenguType }[] = [];
-  const seen = new Set<string>();
+  name: string,
+  type: PenguType,
+): void {
+  const stack = g.cleanup_stacks[g.cleanup_stacks.length - 1];
+  if (stack === undefined || !has_destructor(g, type)) return;
+  line(g, `${stack}.push(() => { ${js_identifier(name)}?._destroy(); });`);
+}
+
+function block_needs_cleanup(g: JsContext, block: Block): boolean {
   for (const statement of block.statements) {
+    if (statement.kind === "defer") return true;
     if (statement.kind === "const_stmt") {
       const type = statement.declared_type === undefined
         ? expression_type(g, statement.value)
         : quiet_type_node(g, statement.declared_type);
-      if (!has_destructor(g, type) || seen.has(statement.name)) continue;
-      seen.add(statement.name);
-      found.push({ name: js_identifier(statement.name), type });
+      if (has_destructor(g, type)) return true;
       continue;
     }
-    if (statement.kind !== "assign" || statement.mutable === false) continue;
-    if (statement.declared_type === undefined) continue;
-    const type = quiet_type_node(g, statement.declared_type);
+    if (statement.kind !== "assign") continue;
     for (const target of statement.targets) {
-      if (target.kind !== "ident" || seen.has(target.name)) continue;
-      if (!has_destructor(g, type)) continue;
-      seen.add(target.name);
-      found.push({ name: js_identifier(target.name), type });
+      if (target.kind !== "ident") continue;
+      const declares = statement.declared_type !== undefined ||
+        (statement.mutable && !is_local_declared(g, target.name));
+      if (!declares) continue;
+      const type = statement.declared_type === undefined
+        ? expression_type(g, statement.value)
+        : quiet_type_node(g, statement.declared_type);
+      if (has_destructor(g, type)) return true;
     }
   }
-  return found;
+  return false;
+}
+
+function contains_await_node(node: unknown): boolean {
+  if (node === null || typeof node !== "object") return false;
+  if (Array.isArray(node)) return node.some(contains_await_node);
+  const record = node as Record<string, unknown>;
+  if (record.kind === "await") return true;
+  if (record.kind === "lambda") return false;
+  for (const [key, value] of Object.entries(record)) {
+    if (key === "span" || key === "type") continue;
+    if (contains_await_node(value)) return true;
+  }
+  return false;
 }
 
 // ¿El tipo declara `destructor`? Un `optional` de un rune con destructor

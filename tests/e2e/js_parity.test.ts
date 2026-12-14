@@ -34,6 +34,7 @@ const PARITY_EXAMPLES = [
   "140_sigils",
   "150_modules",
   "160_ownership",
+  "165_defer",
   "190_inheritance",
   "200_stdlib",
   "210_collections",

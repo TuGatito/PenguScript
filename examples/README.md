@@ -69,6 +69,7 @@ Reglas para añadir un ejemplo:
 | 140 | `140_sigils` | Genéricos | funciones, runes, omens, echoes, `needs`, seals | C++ + JS |
 | 150 | `150_modules` | Módulos | `realm`, `invoke`, imports selectivos, varios archivos | C++ + JS |
 | 160 | `160_ownership` | Ownership | `unique<T>`, move, `E0601` | C++ + JS |
+| 165 | `165_defer` | Limpieza diferida | `defer expr`/bloque, LIFO, `return` y destructores | C++ + JS |
 | 170 | `170_shared_weak` | Propiedad compartida | `shared<T>`, `weak<T>`, `lock`, expiración | Solo C++ |
 | 180 | `180_unsafe` | Código inseguro | `raw<T>`, `static mut`, bloques `unsafe` | Solo C++ |
 | 190 | `190_inheritance` | Herencia | `heir`, `parent`, despacho estático, operadores | C++ + JS |

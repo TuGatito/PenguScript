@@ -79,6 +79,8 @@ export interface JsContext {
   return_type: PenguType | undefined;
   // Expresión que representa `@` en el cuerpo actual (`undefined` → none).
   self_expression: string | undefined;
+  // Pila de variables de limpieza de los ámbitos con `defer`/destructores.
+  readonly cleanup_stacks: string[];
   // `await` emitido hasta ahora (permite saber si una IIFE capturada debe ser
   // `async`) y profundidad de funciones `async` en emisión.
   await_seen: number;
@@ -131,6 +133,7 @@ export function make_js_context(
     in_value_body: false,
     return_type: undefined,
     self_expression: undefined,
+    cleanup_stacks: [],
     await_seen: 0,
     await_depth: 0,
     class_runes: options.class_runes ?? new Set(),
