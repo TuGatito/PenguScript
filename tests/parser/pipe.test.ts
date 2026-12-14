@@ -108,3 +108,22 @@ describe("pipes", () => {
     expect(fn.body.statements[0]?.kind).toBe("expr_stmt");
   });
 });
+
+describe("precedencia de pipes", () => {
+  test("el pipe abarca la expresión unaria completa", () => {
+    const call = as_call(last_expr(parse_ok(`main = ->
+  -12.5
+    pipe math::abs()
+`)));
+    expect(call.args).toHaveLength(1);
+    expect(call.args[0]?.expr.kind).toBe("unary");
+  });
+
+  test("el pipe abarca una suma binaria", () => {
+    const call = as_call(last_expr(parse_ok(`main = ->
+  1 + 2
+    pipe double()
+`)));
+    expect(call.args[0]?.expr.kind).toBe("binary");
+  });
+});
