@@ -544,6 +544,9 @@ export function emit_if_statement(
     emit_branch(g, node.else_block, expected, value_branches);
   }
   line(g, "}");
+  // En posición de valor, un `if` sin `else` produce `T?`; la rama que no
+  // se ejecuta es `none`, que el runtime JavaScript representa como `null`.
+  if (value_branches && node.else_block === undefined) line(g, "return null;");
 }
 
 function emit_branch(

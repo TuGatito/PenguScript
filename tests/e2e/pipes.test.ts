@@ -8,7 +8,7 @@ import { spawnSync } from "node:child_process";
 import { compile_file } from "../../src/driver/compile.ts";
 import { find_executable } from "../../src/driver/platform.ts";
 
-const source = join(process.cwd(), "examples", "pipes_showcase", "main.pengu");
+const source = join(process.cwd(), "examples", "110_pipes", "main.pengu");
 const node = find_executable("node");
 
 function expect_ok(result: ReturnType<typeof compile_file>): void {

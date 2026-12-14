@@ -1,0 +1,40 @@
+-- Bucles como expresión y `else` de bucle.
+--
+-- `break valor` convierte un bucle en una expresión opcional. El bloque
+-- `else` de un `for` se ejecuta solo si el bucle terminó sin `break`.
+
+invoke "std/io"
+invoke "std/optional"
+
+main = ->
+  const precios = [12, 45, 7, 90, 33]
+
+  const caro = for precio in precios
+    if precio > 50
+      break precio
+  io::println("caro: #{caro.or_else(0)}")
+
+  const buscado = for precio in precios
+    if precio == 7
+      break "encontrado"
+  else
+    "no está"
+  io::println("buscado: #{buscado}")
+
+  mut n = 4
+  const hallado = while n < 10
+    n += 1
+    if n == 6
+      break n
+  io::println("hallado: #{hallado.or_else(0)}")
+
+  mut cuenta = 0
+  until cuenta == 3
+    cuenta += 1
+  io::println("cuenta: #{cuenta}")
+
+  mut intentos = 0
+  repeat
+    intentos += 1
+  until intentos == 2
+  io::println("intentos: #{intentos}")

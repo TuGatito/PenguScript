@@ -167,7 +167,7 @@ result = 1
 That is exactly `add(double(1), 3)`. Pipes are not methods, do not insert `mut`
 or `ref()`, and cannot be mixed with `.method()` in the same indented block.
 The complete runnable tour is
-[`examples/pipes_showcase/main.pengu`](examples/pipes_showcase/main.pengu).
+[`examples/110_pipes/main.pengu`](examples/110_pipes/main.pengu).
 
 ## Targets and platforms
 
@@ -505,7 +505,7 @@ per-package notices are in [`packages/*/NOTICE`](packages) and
 | `std/`, `std/js/` | Native and JavaScript standard libraries. |
 | `packages/` | Official pure libraries, hybrids, and bindings. |
 | `tests/` | Unit, checker, conformance, e2e, safety, LSP, packages, release. |
-| `examples/` | Programs that must compile and run. |
+| `examples/` | Ordered, runnable programs; see [`examples/README.md`](examples/README.md). |
 
 ## Development
 
@@ -521,8 +521,8 @@ Focused examples:
 
 ```sh
 bun test tests/checker
-bun run src/main.ts check examples/01_hello/main.pengu
-bun run src/main.ts run examples/01_hello/main.pengu
+bun run src/main.ts check examples/010_hello/main.pengu
+bun run src/main.ts run examples/010_hello/main.pengu
 bun run src/main.ts test
 bun run src/main.ts doc
 bun run src/main.ts audit

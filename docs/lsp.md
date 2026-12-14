@@ -99,7 +99,7 @@ cambiarlos, la extensión reinicia el cliente.
 
 ## Rendimiento
 
-Cifras medidas sobre `examples/13_enchanting` (5 archivos, con `std/`) en el
+Cifras medidas sobre `examples/220_enchanting` (5 archivos, con `std/`) en el
 mismo equipo:
 
 | Operación | Antes | Ahora |

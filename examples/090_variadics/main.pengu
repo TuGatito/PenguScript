@@ -1,0 +1,35 @@
+-- Funciones variádicas y spread.
+--
+-- Dentro del cuerpo, `...numeros` es un `vector<int>`. El spread `...base`
+-- expande un vector en la llamada. Un variádico `any` acepta tipos
+-- heterogéneos y se consulta con `#partes`.
+
+invoke "std/io"
+
+sumar = (...numeros: int) -> int
+  mut total = 0
+  for numero in numeros
+    total += numero
+  total
+
+unir = (...partes: string) -> string
+  mut salida = ""
+  for parte in partes
+    salida += parte
+  salida
+
+contar = (...partes: any) -> size_t
+  #partes
+
+main = ->
+  io::println("sumar: #{sumar(1, 2, 3)}")
+  io::println("vacío: #{sumar()}")
+
+  const base = [4, 5]
+  io::println("spread: #{sumar(0, ...base)}")
+
+  io::println("unir: #{unir("a", "b", "c")}")
+  io::println("any: #{contar("x", 1, true)}")
+
+  const total: function<(...int) -> int> = sumar
+  io::println("tipo: #{total(1, 2)}")

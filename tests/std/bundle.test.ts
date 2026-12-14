@@ -29,6 +29,6 @@ describe("std empotrado", () => {
   });
 
   test("un archivo normal no es empotrado", () => {
-    expect(is_bundled(join(root, "examples", "01_hello", "main.pengu"))).toBe(false);
+    expect(is_bundled(join(root, "examples", "010_hello", "main.pengu"))).toBe(false);
   });
 });

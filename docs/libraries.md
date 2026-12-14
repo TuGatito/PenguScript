@@ -728,7 +728,7 @@ de C++ no emite métodos sobre una variante de omen recién construida; la
 semántica es la del contrato.
 
 Implementación F10.7: la integración no añade APIs ni paquetes oficiales.
-`examples/f10_integration/main.pengu` compone `bruma` + `vela` + `sello` +
+`examples/900_f10_integration/main.pengu` compone `bruma` + `vela` + `sello` +
 `eco` en un flujo determinista con paridad C++/JavaScript: capas de
 configuración, KDF sobre el secreto real, huella del volcado redactado y
 registro JSON con campos ordenados. `packages/bruma-yaml/examples/vela_integration.pengu`
@@ -1238,7 +1238,7 @@ La tabla describe el cierre histórico de F11.A. Desde F11.B.1.2a, `tinta` y
 `umbral` son `kind = "hybrid"`: conservan el núcleo portable descrito aquí y
 añaden capas por backend; `faro` sigue siendo `kind = "pengu"`.
 
-La integración F11.A.4 añade `examples/f11_integration/main.pengu`, que compone
+La integración F11.A.4 añade `examples/910_f11_integration/main.pengu`, que compone
 `tinta` (URL, request y response), `umbral` (router, matching y dispatch) y
 `faro` (contador, span y export JSON) en un flujo determinista sin red, con
 paridad C++/JavaScript. `scripts/bench_f11.sh` ejecuta los tres benchmarks en

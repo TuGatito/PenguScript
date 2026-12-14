@@ -5,9 +5,9 @@ emite como **módulos ES2022** (`.mjs`) que se pueden importar desde cualquier
 proyecto de Bun, Node.js o el navegador:
 
 ```bash
-pengu build --target js examples/01_hello/main.pengu
-pengu run --target js examples/01_hello/main.pengu
-pengu build --target js --out dist examples/01_hello/main.pengu
+pengu build --target js examples/010_hello/main.pengu
+pengu run --target js examples/010_hello/main.pengu
+pengu build --target js --out dist examples/010_hello/main.pengu
 ```
 
 La salida es un `.mjs` por `realm`, un `pengu_rt.mjs` con el runtime mínimo y un

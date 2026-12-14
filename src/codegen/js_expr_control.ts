@@ -28,6 +28,7 @@ import {
   symbol_name,
   type JsContext,
 } from "./js_context.ts";
+import { is_map_type } from "../semantic/builtin_members.ts";
 import { js_identifier } from "./js_names.ts";
 import { capture_iife, emit_block_statements, emit_expr, emit_value_block } from "./js_expr.ts";
 import { ensure_type } from "./js_module.ts";
@@ -310,11 +311,28 @@ function emit_clauses(
   }
   const iterable = emit_expr(g, clause.iterable);
   const names = clause.variables.map((name) => js_identifier(name));
-  const target = names.length > 1 ? `[${names.join(", ")}]` : (names[0] ?? "_");
-  line(g, `for (const ${target} of ${iterable}) {`);
+  // `for i, x in xs` sobre algo que no es un mapa significa «índice y
+  // elemento», no «clave y valor». Un `for...of` destructurante falla con
+  // arrays de primitivos, así que se emite un índice explícito como C++.
+  const indexed = names.length === 2 && !is_map_type(expression_type(g, clause.iterable));
+  let container = "";
+  let position = "";
+  if (indexed) {
+    container = fresh_name(g, "c");
+    position = fresh_name(g, "i");
+    line(g, `const ${container} = ${iterable};`);
+    line(g, `for (let ${position} = 0; ${position} < ${container}.length; ${position}++) {`);
+  } else {
+    const target = names.length > 1 ? `[${names.join(", ")}]` : (names[0] ?? "_");
+    line(g, `for (const ${target} of ${iterable}) {`);
+  }
   g.indent += 1;
   push_scope(g);
   try {
+    if (indexed) {
+      line(g, `const ${names[0]} = ${position};`);
+      line(g, `const ${names[1]} = ${container}[${position}];`);
+    }
     for (const name of clause.variables) declare_local(g, name);
     if (clause.condition === undefined) {
       emit_clauses(g, clauses, index + 1, body);

@@ -47,12 +47,7 @@ main = ->
   mut bitacora = eco::logger("f10.integration", vector<eco::Sink>[eco::memory_sink()])
   bitacora = bitacora.with_field(eco::field("servicio", eco::text_value("api")))
   bitacora = bitacora.with_field(eco::field("secreto", eco::redacted("database.password")))
-  bitacora.log_at(eco::Level::Info, fixed(), "configuracion cargada", vector<eco::Field>[
-    eco::field("puerto", eco::int_value(puerto)),
-    eco::field("nivel", eco::text_value(nivel)),
-    eco::field("huella", eco::text_value(huella)),
-    eco::field("origen", eco::text_value(origen))
-  ])
+  bitacora.log_at(eco::Level::Info, fixed(), "configuracion cargada", vector<eco::Field>[eco::field("puerto", eco::int_value(puerto)), eco::field("nivel", eco::text_value(nivel)), eco::field("huella", eco::text_value(huella)), eco::field("origen", eco::text_value(origen))])
   registros = bitacora.memory_records()
   io::println("registros=#{registros.size()}")
   for registro in registros

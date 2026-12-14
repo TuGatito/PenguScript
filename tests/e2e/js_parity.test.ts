@@ -16,22 +16,29 @@ const examples = join(import.meta.dir, "../../examples");
 
 // Ejemplos que el backend JavaScript ya cubre. Cada fase añade los suyos.
 const PARITY_EXAMPLES = [
-  "01_hello",
-  "02_variables",
-  "03_control",
-  "04_functions",
-  "05_runes",
-  "06_omens",
-  "07_seal",
-  "08_modules",
-  "09_stdlib",
-  "10_ownership",
-  "11_polimorfismo",
-  "12_colecciones",
-  "13_enchanting",
-  "14_geometria",
-  "15_juego",
-  "16_herramienta",
+  "010_hello",
+  "020_variables",
+  "030_control",
+  "040_control_expressions",
+  "050_loop_expressions",
+  "060_comprehensions",
+  "070_functions",
+  "080_closures",
+  "090_variadics",
+  "100_runes",
+  "110_pipes",
+  "120_omens",
+  "130_echo_seal",
+  "140_sigils",
+  "150_modules",
+  "160_ownership",
+  "190_inheritance",
+  "200_stdlib",
+  "210_collections",
+  "220_enchanting",
+  "230_geometry",
+  "240_game",
+  "250_cli_tool",
 ];
 
 function ejecutar(comando: string, args: readonly string[]): { stdout: string; status: number } {
@@ -122,6 +129,51 @@ main = ->
       expect(js.status).toBe(cpp.status);
       expect(js.stdout).toContain("total = 10, veces = 3");
       expect(js.stdout).toContain("hola mundo · 2 · -3");
+    },
+    60000,
+  );
+
+  test(
+    "if sin else en posición de valor produce none",
+    () => {
+      if (runtime === undefined) {
+        expect(true).toBe(true);
+        return;
+      }
+      const { cpp, js } = paridad(`invoke "std/io"
+invoke "std/optional"
+
+main = ->
+  valor: int? = if false then 7
+  io::println("none: #{valor.is_none()}")
+  const respaldo = valor.or_else(3)
+  io::println("respaldo: #{respaldo}")
+`);
+      expect(js.stdout).toBe(cpp.stdout);
+      expect(js.status).toBe(cpp.status);
+      expect(js.stdout).toContain("none: true");
+      expect(js.stdout).toContain("respaldo: 3");
+    },
+    60000,
+  );
+
+  test(
+    "comprehension con índice sobre vector",
+    () => {
+      if (runtime === undefined) {
+        expect(true).toBe(true);
+        return;
+      }
+      const { cpp, js } = paridad(`invoke "std/io"
+
+main = ->
+  const letras = ["a", "b", "c"]
+  const indexadas = ["#{i}:#{letra}" for i, letra in letras]
+  io::println("#{indexadas}")
+`);
+      expect(js.stdout).toBe(cpp.stdout);
+      expect(js.status).toBe(cpp.status);
+      expect(js.stdout).toContain("[0:a, 1:b, 2:c]");
     },
     60000,
   );

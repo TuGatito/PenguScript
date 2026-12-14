@@ -143,7 +143,7 @@ describe("CI multiplataforma", () => {
     expect(macos).toContain("runs-on: macos-latest");
     expect(macos).toContain("bun run typecheck");
     expect(macos).toContain("bun run test:docs");
-    expect(macos).toContain("src/main.ts check examples/01_hello/main.pengu");
+    expect(macos).toContain("src/main.ts check examples/010_hello/main.pengu");
     expect(macos).not.toContain("test:shard");
   });
 
@@ -153,7 +153,7 @@ describe("CI multiplataforma", () => {
     expect(windows).toContain("bun run typecheck");
     expect(windows).toContain("bun run test:docs:portable");
     expect(windows).not.toContain("bun run test:docs\n");
-    expect(windows).toContain("src/main.ts check examples/01_hello/main.pengu");
+    expect(windows).toContain("src/main.ts check examples/010_hello/main.pengu");
     expect(windows).not.toContain("test:shard");
   });
 

@@ -37,7 +37,7 @@ jobs:
       - name: CLI sin compilador nativo
         run: |
           bun run src/main.ts --version
-          bun run src/main.ts check examples/01_hello/main.pengu
+          bun run src/main.ts check examples/010_hello/main.pengu
 
   quality-windows:
     name: Typecheck y documentos portables (Windows, sin C++)
@@ -56,7 +56,7 @@ jobs:
       - name: CLI sin compilador nativo
         run: |
           bun run src/main.ts --version
-          bun run src/main.ts check examples/01_hello/main.pengu
+          bun run src/main.ts check examples/010_hello/main.pengu
 
   tests:
     name: Tests (shard ${{ matrix.shard }}/4)
@@ -90,10 +90,10 @@ jobs:
         run: bun run src/main.ts --version | tee /tmp/pengu-version.txt && grep -F "PenguScript" /tmp/pengu-version.txt
       - name: Build y ejecución C++20
         run: |
-          bun run src/main.ts build examples/01_hello/main.pengu --out /tmp/pengu-hello
+          bun run src/main.ts build examples/010_hello/main.pengu --out /tmp/pengu-hello
           /tmp/pengu-hello
       - name: Build y ejecución JavaScript
-        run: bun run src/main.ts run examples/01_hello/main.pengu --target js
+        run: bun run src/main.ts run examples/010_hello/main.pengu --target js
 
   cross:
     name: Toolchains Android y Emscripten

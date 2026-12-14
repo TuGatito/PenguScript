@@ -1,0 +1,34 @@
+-- Propiedad compartida: `shared<T>` y `weak<T>`.
+--
+-- `shared<T>` permite varios dueños. `weak<T>` observa sin mantener vivo el
+-- valor: `is_alive()` dice si sigue habiendo dueños y `lock()` devuelve un
+-- `shared<T>?` para usarlo mientras exista.
+
+invoke "std/io"
+invoke "std/memory"
+
+rune Enlace
+  nombre: string
+
+  constructor(nombre: string)
+
+efimero = -> weak<Enlace>
+  const nodo = shared<Enlace>("efímero")
+  weak(nodo)
+
+main = ->
+  mut dueno = shared<Enlace>("raíz")
+  const copia = dueno
+  const observador = weak(dueno)
+
+  io::println("vivo: #{observador.is_alive()}")
+
+  const promovido = observador.lock()
+  if promovido.is_some()
+    io::println("bloqueado: #{promovido.value().get().nombre}")
+
+  dueno.set(Enlace("renombrado"))
+  io::println("copia ve: #{copia.get().nombre}")
+
+  const vencido = efimero()
+  io::println("vencido: #{vencido.is_alive()}")

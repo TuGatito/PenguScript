@@ -1,0 +1,79 @@
+-- Genéricos (sigils): funciones, runes, omens, echoes y seals.
+--
+-- El compilador infiere los argumentos de tipo cuando aparecen en los
+-- parámetros. Si solo aparecen en el retorno, se indican de forma explícita.
+-- `needs` restringe los sigilos a tipos con las capacidades requeridas.
+
+invoke "std/io"
+invoke "std/optional"
+
+identidad = <T>(x: T) -> T
+  x
+
+pareja = <A, B>(a: A, b: B) -> tuple<A, B>
+  (a, b)
+
+rune Caja<T>
+  valor: T
+
+  constructor(valor: T)
+
+enchanting Caja<T>
+  get = -> T
+    @.valor
+
+  mut set = (nuevo: T) -> void
+    @.valor = nuevo
+
+  to_string = -> string
+    "Caja(#{@.valor})"
+
+omen Resultado<T, E>
+  Ok(T)
+  Err(E)
+
+enchanting Resultado<T, E>
+  to_string = -> string
+    match @
+      when Ok(valor) then "Ok(#{valor})"
+      when Err(error) then "Err(#{error})"
+
+echo Par<T> = tuple<T, T>
+
+seal Id<T> = int
+
+menor = <T needs Ord, Copy>(items: ref<vector<T>>) -> T?
+  mut resultado: T? = none
+  for item in items
+    if resultado.is_none() or item < resultado.value()
+      resultado = item
+  resultado
+
+vector_vacio = <T>() -> vector<T>
+  []
+
+main = ->
+  io::println("identidad: #{identidad(42)}")
+  io::println("pareja: #{pareja("a", 1)}")
+
+  mut caja = Caja(7)
+  caja.set(9)
+  io::println("caja: #{caja.to_string()}")
+
+  const ok: Resultado<int, string> = Resultado<int, string>::Ok(1)
+  const err: Resultado<int, string> = Resultado<int, string>::Err("fallo")
+  io::println("resultado: #{ok.to_string()}")
+  io::println("resultado: #{err.to_string()}")
+
+  const letras: Par<string> = ("a", "b")
+  io::println("par: #{letras}")
+
+  const id = Id<int>(7)
+  io::println("id: #{id as int}")
+
+  const numeros = [9, 3, 7]
+  const minimo = menor(ref(numeros))
+  io::println("mínimo: #{minimo.or_else(0)}")
+
+  const vacio = vector_vacio<int>()
+  io::println("vacío: #{vacio}")

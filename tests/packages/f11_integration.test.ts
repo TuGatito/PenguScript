@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
-const example = join(root, "examples", "f11_integration");
+const example = join(root, "examples", "910_f11_integration");
 const cli = join(root, "src", "main.ts");
 
 function run(args: readonly string[], cwd: string): { status: number | null; stdout: string; stderr: string } {

@@ -1255,28 +1255,35 @@ process(box)                  -- moves box; box is invalid afterwards
 
 config = shared<Config>(Config())
 worker = (c: shared<Config>) -> void
-  io::println(c.name)
+  io::println(c.get().name)
 
-root = shared<Node>(0)
-child = shared<Node>(1)
-root.child = child             -- shared → shared
-child.parent = weak(root)      -- shared → weak (breaks the cycle)
+config.set(Config("nuevo"))    -- reemplaza el valor compartido
+observador = weak(config)      -- shared → weak (rompe ciclos)
+vivo = observador.lock()
+if vivo.is_some()
+  io::println(vivo.value().get().name)
 ```
 
 ```c++
 auto box = std::make_unique<Node>(42);
 process(std::move(box));
 
-auto config = std::make_shared<Config>();
+auto config = std::make_shared<Config>(Config{});
 void worker(std::shared_ptr<Config> c) {
   io::println(c->name);
 }
 
-auto root  = std::make_shared<Node>(0);
-auto child = std::make_shared<Node>(1);
-root->child  = child;
-child->parent = root;   // weak_ptr<Node>
+*config = Config{"nuevo"};     // reemplaza el valor compartido
+std::weak_ptr<Config> observador = config;
+if (auto vivo = observador.lock()) {
+  io::println(vivo->name);
+}
 ```
+
+> **Estado en 0.1.0.** `shared<T>` no expone sus campos directamente: se leen
+> con `.get()` y se reemplaza el valor con `.set(...)`. `root.child = child`
+> no compila (E0506). Los ciclos se rompen guardando un `weak<T>`, como en el
+> ejemplo anterior.
 
 Style rules:
 
@@ -2341,7 +2348,7 @@ Rules:
 
 ### Loop `else`
 
-`for ... else` and `while ... else` run the `else` block when the loop completed **without `break`**. This is the idiomatic "no element matched" pattern, borrowed from Python and V.
+`for ... else` runs the `else` block when the loop completed **without `break`**. This is the idiomatic "no element matched" pattern, borrowed from Python and V.
 
 ```coffee
 for x in items
@@ -2368,7 +2375,9 @@ if (!_broke) {
 
 `else` runs when the loop **never broke**, not when the loop body was never executed. An empty loop still runs `else`.
 
-`while` and `repeat` accept `else` too, with the same semantics.
+> **Estado en 0.1.0.** Solo `for ... else` está implementado. `while`, `until`
+> y `repeat` todavía no aceptan un bloque `else`; el parser los rechaza. No
+> uses esta forma hasta que la sección de estado indique lo contrario.
 
 In value position, the `else` block supplies the value produced when the loop completes without a `break`:
 
@@ -2419,8 +2428,8 @@ evens   = [x for x in items if x % 2 == 0]
 both    = [x * x for x in items if x % 2 == 0]
 nums    = [i for i in 0..<10]
 
--- numeric form inside brackets
-cubes   = [i * i * i for i = 1, 10]
+-- range form (the numeric `for i = 1, 10` form is not implemented in 0.1.0)
+cubes   = [i * i * i for i in 1..10]
 
 -- multiple `for` clauses = nested loops (last clause varies fastest)
 pairs   = [[x, y] for x in xs for y in ys]
@@ -2428,8 +2437,8 @@ pairs   = [[x, y] for x in xs for y in ys]
 -- index binding
 tagged  = ["#{i}:#{x}" for i, x in items]
 
--- map comprehension: key-value pairs
-by_name = {[user.name]: user for user in users}
+-- map comprehension: key-value pairs (no brackets around the key expression)
+by_name = {user.name: user for user in users}
 
 -- set comprehension: unique values
 unique_tags = set{tag for user in users for tag in user.tags}
@@ -2471,6 +2480,7 @@ auto pairs = [&]() {
 Rules:
 
 - A list comprehension produces `vector<T>`, where `T` is the type of the value expression.
+- **Estado en 0.1.0.** Las cláusulas son `for ident[, ident] in expr [if cond]`. La forma numérica `for i = 1, 10` todavía no está implementada; usa un rango (`for i in 1..10`).
 - A map comprehension produces `map<K,V>`; `K` must support ordering (`Ord`), or hashing and equality for `unordered_map`.
 - A set comprehension produces `set<T>` (or `unordered_set<T>`); `T` must support ordering, or hashing and equality for the unordered form.
 - A map comprehension uses `{key: value for ...}`; a set comprehension uses `set{value for ...}` or `unordered_set{value for ...}`. A bare `{...}` is always a map.
@@ -2490,15 +2500,12 @@ Rules:
 | `switch expr` | statement or expression | `T` with `else`; `T?` without `else` (or `void` if all branches are `void`) | `if` chain / `switch` |
 | `match expr` | statement or expression | `T` (always exhaustive; `void` if all branches are `void`) | `std::visit` / `std::get_if` |
 | `do` | statement or expression | `T` (last expression) or `void` | block / IIFE |
-| `while cond` | statement or expression | `T?` with `break value`; `T` with `else`; `void` otherwise | `while` / IIFE |
+| `while cond` | statement or expression | `T?` with `break value`; `void` otherwise | `while` / IIFE |
 | `until cond` | statement or expression | like `while not cond` | `while (!(cond))` |
-| `repeat ... until` | statement or expression | `T?` / `T` / `void` as above | `do { } while (!(cond))` |
+| `repeat ... until` | statement or expression | `T?` with `break value`; `void` otherwise | `do { } while (!(cond))` |
 | `for i = a, b[, step]` | statement or expression | `T?` / `T` / `void` as above | numeric `for` / IIFE |
 | `for x in seq` | statement or expression | `T?` / `T` / `void` as above | range-`for` / IIFE |
 | `for ... else` | statement or expression | common type of `break` values and `else` | `for` + broke flag |
-| `while ... else` | statement or expression | common type of `break` values and `else` | `while` + broke flag |
-| `until ... else` | statement or expression | common type of `break` values and `else` | `while` + broke flag |
-| `repeat ... else` | statement or expression | common type of `break` values and `else` | `do` + broke flag |
 | `break` | statement | — | `break;` |
 | `continue` | statement | — | `continue;` |
 | `break value` | statement | `Never` (sets the loop result) | `return value;` in IIFE |
@@ -3483,22 +3490,28 @@ Echoes and seals may take sigils, just like runes:
 
 ```coffee
 echo Stack<T> = vector<T>
-seal Wrapper<T> = T
+seal Id<T> = int
 
-enchanting Wrapper<T>
-  unwrap = -> T
-    @
+enchanting Id<T>
+  doble = -> int
+    (@ as int) * 2
+
+id = Id<int>(7)               -- explicit instantiation
+n: int = id as int
 ```
 
 ```c++
 template<typename T> using Stack = std::vector<T>;
-template<typename T> struct Wrapper { T value; };
+template<typename T> struct Id { int value; };
+
+auto id = Id<int>{7};
+int n = id.value;
 ```
 
-- The sigil parameters are declared after the name: `echo Stack<T> = ...`, `seal Wrapper<T> = ...`.
+- The sigil parameters are declared after the name: `echo Stack<T> = ...`, `seal Id<T> = ...`.
 - The target may use the sigils: `echo Pair<T> = tuple<T, T>`.
-- `enchanting Wrapper<T>` must repeat the same sigils as the seal declaration.
-- Instantiation infers `T` from constructor arguments when possible; otherwise use an explicit `Wrapper<int>(x)`.
+- `enchanting Id<T>` must repeat the same sigils as the seal declaration.
+- A seal target may be a concrete type (`seal Id<T> = int`) or another generic type. **Estado en 0.1.0:** un objetivo que sea exactamente el sigil (`seal Wrapper<T> = T`) todavía no está implementado; usa un objetivo concreto e instanciación explícita.
 - A generic seal follows the same rules as a non-generic one: no fields, no inheritance, no generated `try_from`, and no implicit operator inheritance.
 
 ### Limitations (v0.2.0)
@@ -3979,10 +3992,10 @@ Sigils may also appear on `echo` and `seal`. They are transparent in use — inf
 echo Pair<T> = tuple<T, T>
 echo Map<T> = map<string, T>
 
-seal Wrapper<T> = T
+seal Id<T> = int
 
-w = Wrapper(42)       -- Wrapper<int>
-n: int = w as int
+id = Id<int>(7)       -- instanciación explícita
+n: int = id as int
 ```
 
 ```c++
@@ -3993,10 +4006,10 @@ template<typename T>
 using Map = std::map<std::string, T>;
 
 template<typename T>
-struct Wrapper { T value; };
+struct Id { int value; };
 
-auto w = Wrapper{42};
-int n = w.value;
+auto id = Id<int>{7};
+int n = id.value;
 ```
 
 ### Generic omens
@@ -4153,7 +4166,7 @@ A child may **not** inherit from an uninstantiated generic: `rune Dog heir Anima
 | Omen sigil | `omen Result<T, E>` | `template<typename T, typename E> struct Result` |
 | Enchanting sigil | `enchanting Box<T>` / `enchanting Result<T, E>` | `template<typename T>` on each member |
 | Echo sigil | `echo Pair<T> = tuple<T, T>` | `template<typename T> using Pair = …` |
-| Seal sigil | `seal Wrapper<T> = T` | `template<typename T> struct Wrapper` |
+| Seal sigil | `seal Id<T> = int` | `template<typename T> struct Id` |
 | Explicit instantiation | `make_vector<int>()` | `make_vector<int>()` |
 | Inference | `identity(42)` | `identity(42)` |
 | Constraint | `<T needs Ord>` | `template<std::totally_ordered T>` |

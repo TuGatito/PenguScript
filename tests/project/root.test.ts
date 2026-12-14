@@ -51,7 +51,7 @@ describe("raíz del proyecto", () => {
   test("el repositorio tiene su propio pengu.toml en la raíz", () => {
     const root = join(import.meta.dir, "..", "..");
     expect(existsSync(join(root, "pengu.toml"))).toBe(true);
-    expect(find_project_root(join(root, "examples", "16_herramienta"))).toBe(root);
+    expect(find_project_root(join(root, "examples", "250_cli_tool"))).toBe(root);
     expect(find_project_root(join(root, "std"))).toBe(root);
   });
 

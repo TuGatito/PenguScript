@@ -2,7 +2,7 @@
 // compilar a C++20 y ejecutarse sin errores.
 
 import { describe, expect, test } from "bun:test";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { compile_file } from "../../src/driver/compile.ts";
@@ -12,6 +12,7 @@ const examples_root = join(import.meta.dir, "..", "..", "examples");
 // en esta suite: cada binding satélite valida los suyos.
 const directories = readdirSync(examples_root)
   .filter((name) => !name.startsWith("."))
+  .filter((name) => statSync(join(examples_root, name)).isDirectory())
   .filter((name) => !existsSync(join(examples_root, name, "native.txt")))
   .sort();
 

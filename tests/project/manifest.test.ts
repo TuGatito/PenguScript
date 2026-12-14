@@ -226,7 +226,7 @@ version = ">=1.2.0 <2.0.0"
 [package]
 name = "penguscript"
 version = "0.1.0"
-entry = "examples/01_hello/main.pengu"
+entry = "examples/010_hello/main.pengu"
 `;
     const manifest = ok(text);
     expect(manifest.package.name).toBe("penguscript");

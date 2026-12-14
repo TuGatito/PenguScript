@@ -72,10 +72,10 @@ export function main_help(): string {
     `  ${TOOL_NAME} add usuario/mi-lib#v1.2.0`,
     `  ${TOOL_NAME} install --frozen`,
     `  ${TOOL_NAME} audit`,
-    `  ${TOOL_NAME} run examples/01_hello/hello.pengu`,
+    `  ${TOOL_NAME} run examples/010_hello/main.pengu`,
     `  ${TOOL_NAME} test`,
     `  ${TOOL_NAME} doc --out docs/API.md`,
-    `  ${TOOL_NAME} check examples/03_runes`,
+    `  ${TOOL_NAME} check examples/100_runes`,
     `  ${TOOL_NAME} fmt --check src/`,
   ].join("\n");
 }

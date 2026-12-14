@@ -57,8 +57,8 @@ function run_async(
 
 describe("integración F10.7", () => {
   test("bruma + vela + sello + eco comparten flujo y paridad C++/JavaScript", () => {
-    const cache = join(root, "examples", "f10_integration", ".pengu-cache");
-    const cpp = run(["run", "examples/f10_integration/main.pengu"], root, cache);
+    const cache = join(root, "examples", "900_f10_integration", ".pengu-cache");
+    const cpp = run(["run", "examples/900_f10_integration/main.pengu"], root, cache);
     expect(cpp.stderr).toBe("");
     expect(cpp.status).toBe(0);
     expect(cpp.stdout).toContain("puerto=6000 nivel=warn origen=args");
@@ -67,7 +67,7 @@ describe("integración F10.7", () => {
     expect(cpp.stdout).toContain('"secreto":"<redacted:database.password>"');
     expect(cpp.stdout).not.toContain("default-secret");
 
-    const js = run(["run", "--target", "js", "examples/f10_integration/main.pengu"], root, cache);
+    const js = run(["run", "--target", "js", "examples/900_f10_integration/main.pengu"], root, cache);
     expect(js.stderr).toBe("");
     expect(js.status).toBe(0);
     expect(js.stdout).toBe(cpp.stdout);
@@ -78,7 +78,7 @@ describe("integración F10.7", () => {
     const out = mkdtempSync(join(tmpdir(), "pengu_f10_js_out_"));
     try {
       const js = run(
-        ["build", "--target", "js", "--out", out, "examples/f10_integration/main.pengu"],
+        ["build", "--target", "js", "--out", out, "examples/900_f10_integration/main.pengu"],
         root,
         cache,
       );

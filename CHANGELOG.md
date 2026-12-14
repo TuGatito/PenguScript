@@ -4,6 +4,33 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 13.I — catálogo ordenado de ejemplos y huecos del lenguaje
+
+- **Catálogo:** los 19 ejemplos existentes se renumeran con prefijo de tres
+  dígitos en pasos de 10 (`010_hello` … `250_cli_tool`) y las integraciones de
+  fase pasan a `900_f10_integration` y `910_f11_integration`. Se añade
+  `examples/README.md` con el índice, las bandas, las reglas de nombres y el
+  checklist para agregar ejemplos.
+- **Ejemplos nuevos:** `040_control_expressions` (condicionales como valor,
+  `unless`, `switch`, `do`), `050_loop_expressions` (`break` con valor,
+  `for ... else`), `060_comprehensions` (rango, anidadas, índice, map y set),
+  `080_closures` (funciones de orden superior y captura por copia),
+  `090_variadics` (variádicos, spread y `any`), `140_sigils` (genéricos,
+  `needs` e instanciación explícita), `170_shared_weak` y `180_unsafe`.
+- **Paridad:** se corrigen dos divergencias del backend JavaScript: un `if`
+  sin `else` en posición de valor ahora produce `none`, y una comprehension
+  con índice sobre un vector recorre por posición en vez de destructuring.
+  Ambos casos tienen test de regresión; `170_shared_weak` y `180_unsafe`
+  quedan documentados como solo C++.
+- **Documentación honesta:** la cheatsheet deja de prometer `while`/`until`/
+  `repeat ... else`, la forma numérica de comprehensions y `seal Wrapper<T> = T`
+  como si estuvieran implementados en 0.1.0. También corrige el ejemplo de map
+  comprehension y el acceso a campos de `shared<T>`, que se hace con `.get()` y
+  `.set()`.
+- **Tests:** el e2e de ejemplos descubre los nuevos directorios, la lista de
+  paridad cubre 23 ejemplos y las pruebas de paquetes, proyecto, std y release
+  apuntan a las rutas renombradas.
+
 ## Fase 13.H — ejemplo completo de pipes y referencias
 
 - **Ejemplo:** `examples/pipes_showcase/main.pengu` reúne una runa con métodos

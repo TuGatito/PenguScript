@@ -1,0 +1,23 @@
+-- Código inseguro explícito: `raw<T>` y `static mut`.
+--
+-- Crear o desreferenciar un `raw<T>` exige un bloque `unsafe`. Leer o
+-- escribir un `static mut` también. El compilador no puede demostrar la
+-- seguridad de estas operaciones: la responsabilidad es del programador.
+
+invoke "std/io"
+
+static mut contador = 0
+
+main = ->
+  mut valor = 41
+
+  unsafe
+    puntero = raw<int>(ref(valor))
+    *puntero += 1
+    io::println("a través del puntero: #{*puntero}")
+
+    contador += 1
+    contador += 1
+    io::println("contador: #{contador}")
+
+  io::println("valor: #{valor}")

@@ -1,0 +1,39 @@
+-- Comprehensions para construir vectores, mapas y conjuntos.
+--
+-- Cada `for` añade una variable; el `if` filtra y las cláusulas se pueden
+-- anidar. `for i, x in xs` liga el índice y el elemento.
+
+invoke "std/io"
+
+rune Usuario
+  nombre: string
+  nivel: int
+  etiquetas: vector<string>
+
+  constructor(nombre: string, nivel: int, etiquetas: vector<string>)
+
+main = ->
+  const xs = [1, 2, 3, 4, 5]
+
+  const cuadrados = [x * x for x in xs]
+  io::println("cuadrados: #{cuadrados}")
+
+  const pares = [x for x in xs if x % 2 == 0]
+  io::println("pares: #{pares}")
+
+  const cubos = [i * i * i for i in 1..5]
+  io::println("cubos: #{cubos}")
+
+  const producto = [[x, y] for x in[1, 2] for y in[10, 20]]
+  io::println("producto: #{producto}")
+
+  const indexados = ["#{i}:#{x}" for i, x in xs]
+  io::println("indexados: #{indexados}")
+
+  const usuarios = [Usuario("Ada", 9, ["compiladores", "seguridad"]), Usuario("Grace", 10, ["compiladores"]), Usuario("Linus", 7, ["kernel"]),]
+  const por_nombre = {u.nombre: u.nivel for u in usuarios}
+  io::println("por nombre: #{por_nombre}")
+
+  const etiquetas = set{etiqueta for u in usuarios for etiqueta in u.etiquetas}
+  io::println("etiquetas: #{#etiquetas}")
+  io::println("kernel: #{etiquetas.contains("kernel")}")

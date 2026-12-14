@@ -1,0 +1,39 @@
+-- Condicionales como expresión.
+--
+-- `if`, `unless`, `switch` y `do` producen un valor. Sin `else`, el
+-- resultado es opcional (`T?`) y se consume con `or_else`.
+
+invoke "std/io"
+invoke "std/optional"
+
+main = ->
+  const vidas = 2
+
+  const estado = if vidas > 1 then "estable" else "crítico"
+  io::println("estado: #{estado}")
+
+  const aviso: string? = if vidas == 1 then "última vida"
+  io::println("aviso: #{aviso.or_else("ninguno")}")
+
+  const permiso = unless vidas == 0 then "jugar" else "esperar"
+  io::println("permiso: #{permiso}")
+
+  const nivel = switch vidas
+    when 0 then "sin vidas"
+    when 1, 2 then "pocas"
+    else "muchas"
+  io::println("nivel: #{nivel}")
+
+  const color = switch vidas
+    when 0 then "rojo"
+    when 1 then "ámbar"
+  io::println("color: #{color.or_else("verde")}")
+
+  const total = do
+    const base = 10
+    const bonus = 5
+    base + bonus
+  io::println("total: #{total}")
+
+  const sin_else = if vidas == 0 then "game over"
+  io::println("sin else: #{sin_else.or_else("seguimos")}")
