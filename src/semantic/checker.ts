@@ -17,17 +17,18 @@ import type {
 } from "../frontend/ast_decl.ts";
 import type { ParamNode } from "../frontend/ast_param.ts";
 import type { DiagnosticSink } from "../diagnostics/sink.ts";
+import { make_sink } from "../diagnostics/sink.ts";
 import { CODES } from "../diagnostics/codes.ts";
 import { error as make_error } from "../diagnostics/diagnostic.ts";
 import type { CheckContext } from "./checker_context.ts";
 import { annotate_literal, check_initialization, make_context, record_local, report_type_mismatch } from "./checker_context.ts";
-import { collect_module } from "./module_info.ts";
+import { collect_module, omen_methods_of } from "./module_info.ts";
 import { eval_const, make_const_scope } from "./const_eval.ts";
 import type { ModuleInfo } from "./module_info.ts";
-import { declare } from "./scopes.ts";
+import { declare, make_scope } from "./scopes.ts";
 import { infer_block, param_binding_type } from "./checker_expr.ts";
 import { check_self_reference_return } from "./checker_stmt.ts";
-import type { MethodTarget, RuneInfo } from "./type_env.ts";
+import type { MethodInfo, MethodTarget, RuneInfo } from "./type_env.ts";
 import {
   find_rune_field,
   find_rune_method,
@@ -45,7 +46,9 @@ import {
   named,
   primitive,
   shared_type,
+  type_display,
   type_equals,
+  is_ambiguous_type,
   unique_type,
   weak_type,
 } from "./types.ts";
@@ -83,6 +86,7 @@ export function check_program(
   options: CheckOptions = {},
 ): ModuleInfo {
   const module = collect_module(file, program, sink);
+  prepare_defaults_fixpoint(module, program, options);
   check_loaded_module(module, program, sink, options);
   return module;
 }
@@ -94,6 +98,9 @@ export function check_loaded_module(
   sink: DiagnosticSink,
   options: CheckOptions = {},
 ): void {
+  if (!module.defaults_prepared) {
+    prepare_defaults_fixpoint(module, program, options);
+  }
   const ctx = make_context(module.file, module, sink);
   ctx.types = options.types;
   ctx.member_targets = options.member_targets;
@@ -155,6 +162,7 @@ function check_decl(ctx: CheckContext, decl: DeclNode): void {
 
 function check_callback(ctx: CheckContext, decl: CallbackDecl): void {
   for (const param of decl.params) {
+    reject_param_default(ctx, param, `el parámetro «${param.name}» del callback`);
     const type = param.type === undefined
       ? any_type(`parámetro ${param.name}`)
       : resolve_type_node(param.type, ctx.module.env, ctx.sink);
@@ -171,6 +179,7 @@ function check_callback(ctx: CheckContext, decl: CallbackDecl): void {
 function check_extern(ctx: CheckContext, decl: Extract<DeclNode, { kind: "extern_decl" }>): void {
   for (const declared of decl.declares) {
     for (const param of declared.params) {
+      reject_param_default(ctx, param, `el parámetro «${param.name}» de «${declared.name}»`);
       if (param.type === undefined) continue;
       const type = resolve_type_node(param.type, ctx.module.env, ctx.sink);
       reject_opaque_by_value(ctx, type, param.span, `el parámetro «${param.name}» de «${declared.name}»`);
@@ -289,11 +298,86 @@ function check_function(ctx: CheckContext, decl: FunctionDecl): void {
   });
 }
 
+function report_param_default(ctx: CheckContext, span: Span, message: string, notes: readonly string[] = []): void {
+  ctx.sink.add(make_error(CODES.invalid_declaration, message, span, ...notes));
+}
+
+function reject_param_default(ctx: CheckContext, param: ParamNode, what: string): void {
+  if (param.default_value === undefined) return;
+  report_param_default(
+    ctx,
+    param.default_value.span,
+    `${what} no admite valor por defecto`,
+    ["los callbacks y las firmas «extern \"C\"» no pueden tener valores por defecto"],
+  );
+}
+
+
 function check_params(ctx: CheckContext, params: readonly ParamNode[], scope: Span): void {
+  let seen_default = false;
   for (const param of params) {
-    const type = param.type === undefined
-      ? any_type(`parámetro ${param.name}`)
+    const has_default = param.default_value !== undefined;
+    if (has_default) {
+      seen_default = true;
+      if (param.variadic) {
+        report_param_default(ctx, param.default_value.span, `el parámetro variádico «${param.name}» no admite valor por defecto`);
+      }
+      if (param.mutable) {
+        report_param_default(ctx, param.default_value.span, `el parámetro «mut ${param.name}» no admite valor por defecto`, [
+          "un parámetro mutable debe recibir siempre un argumento del llamante",
+        ]);
+      }
+    } else if (seen_default && !param.variadic) {
+      report_param_default(ctx, param.span, `el parámetro «${param.name}» debe tener valor por defecto`, [
+        "los parámetros con valor por defecto deben ir al final de la firma",
+      ]);
+    }
+
+    const explicit = param.type === undefined
+      ? undefined
       : resolve_type_node(param.type, ctx.module.env, ctx.sink);
+    if (has_default && explicit !== undefined) {
+      if (explicit.kind === "ref") {
+        report_param_default(ctx, param.default_value!.span, `el parámetro «${param.name}» de tipo referencia no admite valor por defecto`);
+      }
+    }
+
+    let type: PenguType;
+    if (explicit !== undefined) {
+      type = explicit;
+    } else if (!has_default) {
+      type = any_type(`parámetro ${param.name}`);
+    } else {
+      type = ctx.module.param_types.get(param) ?? any_type(`parámetro ${param.name}`);
+    }
+
+    if (has_default) {
+      const value = infer_block(ctx, {
+        kind: "block",
+        statements: [{ kind: "expr_stmt", expr: param.default_value!, span: param.default_value!.span }],
+        span: param.span,
+      });
+      if (explicit === undefined) {
+        if (is_ambiguous_type(value)) {
+          ctx.sink.add(make_error(
+            CODES.cannot_infer,
+            `no se puede inferir el tipo del parámetro «${param.name}» a partir de su valor por defecto`,
+            param.default_value!.span,
+            "anota el tipo del parámetro, por ejemplo «nombre: int = ...»",
+          ));
+          type = any_type(`parámetro ${param.name}`);
+        } else {
+          const previous = ctx.module.param_types.get(param);
+          if (previous === undefined || type_display(previous) !== type_display(value)) {
+            ctx.module.param_types.set(param, value);
+          }
+          type = value;
+        }
+      } else {
+        check_initialization(ctx, type, value, param.default_value!.span, `en el valor por defecto de «${param.name}»`, param.default_value);
+      }
+    }
+
     reject_opaque_by_value(ctx, type, param.span, `el parámetro «${param.name}»`);
     check_ref_storage(ctx, type, param.type?.span ?? param.span, `el parámetro «${param.name}»`);
     const binding = param_binding_type(param, type);
@@ -307,14 +391,6 @@ function check_params(ctx: CheckContext, params: readonly ParamNode[], scope: Sp
     });
     if (info !== undefined) mark_parameter_origin(info);
     record_local(ctx, param.name, binding, param.mutable, "parameter", param.span, scope);
-    if (param.default_value !== undefined) {
-      const value = infer_block(ctx, {
-        kind: "block",
-        statements: [{ kind: "expr_stmt", expr: param.default_value, span: param.default_value.span }],
-        span: param.span,
-      });
-      check_initialization(ctx, type, value, param.default_value.span, `en el valor por defecto de «${param.name}»`, param.default_value);
-    }
   }
 }
 
@@ -610,6 +686,175 @@ function check_omen(ctx: CheckContext, decl: OmenDecl): void {
   for (const variant of omen.variants.values()) {
     for (const payload of variant.payload) {
       check_ref_field(ctx, payload, variant.span, `el variante «${variant.name}»`);
+    }
+  }
+}
+
+
+// Prepass de valores por defecto: infiere el tipo de los parámetros sin
+// anotación antes de comprobar los cuerpos, para que las llamadas de otros
+// módulos (y del mismo realm) vean la firma resuelta.
+export function prepare_module_defaults(
+  module: ModuleInfo,
+  program: Program,
+  options: CheckOptions = {},
+): boolean {
+  const before = new Map(module.param_types);
+  const scratch = make_sink({ max: 1 });
+  const ctx = make_context(module.file, module, scratch);
+  ctx.types = new Map();
+  ctx.member_targets = new Map();
+  ctx.external = options.external;
+  ctx.locals = [];
+  if (options.external !== undefined) {
+    register_qualified_types(module.env, options.external.modules);
+  }
+
+  // Los tipos de constantes inferidas se necesitan para resolver defaults
+  // que las referencian.
+  for (const decl of program.decls) {
+    if (decl.kind !== "const_decl") continue;
+    const info = module.consts.get(decl.name);
+    if (info === undefined || info.declared_type !== undefined) continue;
+    info.type = infer_block(ctx, {
+      kind: "block",
+      statements: [{ kind: "expr_stmt", expr: decl.value, span: decl.value.span }],
+      span: decl.span,
+    });
+  }
+
+  for (const decl of program.decls) {
+    switch (decl.kind) {
+      case "function_decl":
+        with_sigils(ctx, decl.sigils, () => {
+          with_fresh_scope(ctx, () => check_params(ctx, decl.params, decl.body.span));
+        });
+        break;
+      case "rune_decl": {
+        const constructor = decl.constructor;
+        if (constructor === undefined) break;
+        const previous_self = ctx.self_type;
+        const previous_assign = ctx.self_assign;
+        ctx.self_type = named(decl.name);
+        ctx.self_assign = true;
+        with_sigils(ctx, decl.sigils, () => {
+          with_fresh_scope(ctx, () => check_params(ctx, constructor.params, constructor.body.span));
+        });
+        ctx.self_type = previous_self;
+        ctx.self_assign = previous_assign;
+        break;
+      }
+      case "enchanting_decl": {
+        const target = decl.target;
+        const alias = module.env.aliases.get(target);
+        const self_type = alias !== undefined ? alias.target : named(target);
+        const target_sigils = module.env.runes.get(target)?.sigils ?? decl.sigils;
+        const previous_self = ctx.self_type;
+        const previous_return = ctx.current_return;
+        const previous_assign = ctx.self_assign;
+        ctx.self_type = self_type;
+        ctx.self_assign = false;
+        with_sigils(ctx, target_sigils, () => {
+          for (const method of decl.methods) {
+            with_sigils(ctx, method.sigils, () => {
+              ctx.self_mutable = method.mutable;
+              ctx.current_return = undefined;
+              with_fresh_scope(ctx, () => check_params(ctx, method.params, method.body.span));
+            });
+          }
+        });
+        ctx.self_type = previous_self;
+        ctx.current_return = previous_return;
+        ctx.self_assign = previous_assign;
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  sync_defaults_metadata(module, program);
+
+  if (module.param_types.size !== before.size) return true;
+  for (const [param, type] of module.param_types) {
+    const old = before.get(param);
+    if (old === undefined || type_display(old) !== type_display(type)) return true;
+  }
+  return false;
+}
+
+function prepare_defaults_fixpoint(
+  module: ModuleInfo,
+  program: Program,
+  options: CheckOptions = {},
+): void {
+  if (module.defaults_prepared) return;
+  for (let pass = 0; pass < 8; pass += 1) {
+    if (!prepare_module_defaults(module, program, options)) break;
+  }
+  module.defaults_prepared = true;
+}
+
+function find_method_by_decl(module: ModuleInfo, method: MethodDecl): MethodInfo | undefined {
+  const env = module.env;
+  for (const rune of env.runes.values()) {
+    for (const info of rune.methods.values()) {
+      if (info.decl === method) return info;
+    }
+  }
+  for (const alias of env.aliases.values()) {
+    for (const info of alias.methods.values()) {
+      if (info.decl === method) return info;
+    }
+  }
+  for (const omen of env.omens.values()) {
+    const methods = omen_methods_of(omen);
+    if (methods === undefined) continue;
+    for (const info of methods.values()) {
+      if (info.decl === method) return info;
+    }
+  }
+  for (const entry of env.enchants.values()) {
+    for (const list of entry.methods.values()) {
+      for (const item of list) {
+        if (item.info.decl === method) return item.info;
+      }
+    }
+  }
+  return undefined;
+}
+
+function sync_defaults_metadata(module: ModuleInfo, program: Program): void {
+  for (const decl of program.decls) {
+    if (decl.kind === "function_decl") {
+      const info = module.functions.get(decl.name);
+      if (info === undefined) continue;
+      decl.params.forEach((param, index) => {
+        const inferred = module.param_types.get(param);
+        const slot = info.params[index];
+        if (inferred !== undefined && slot !== undefined) slot.type = inferred;
+      });
+    } else if (decl.kind === "rune_decl") {
+      const constructor = decl.constructor;
+      if (constructor === undefined) continue;
+      const rune = module.env.runes.get(decl.name);
+      const info = rune?.constructor;
+      if (info === undefined) continue;
+      constructor.params.forEach((param, index) => {
+        const inferred = module.param_types.get(param);
+        if (inferred !== undefined && index < info.params.length) info.params[index] = inferred;
+      });
+      info.required = constructor.params.filter((param) => param.default_value === undefined && !param.variadic).length;
+    } else if (decl.kind === "enchanting_decl") {
+      for (const method of decl.methods) {
+        const info = find_method_by_decl(module, method);
+        if (info === undefined) continue;
+        method.params.forEach((param, index) => {
+          const inferred = module.param_types.get(param);
+          if (inferred !== undefined && index < info.params.length) info.params[index] = inferred;
+        });
+        info.required = method.params.filter((param) => param.default_value === undefined && !param.variadic).length;
+      }
     }
   }
 }

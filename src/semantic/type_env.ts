@@ -11,6 +11,7 @@ import { check_key_requirements } from "./key_types.ts";
 import { error as make_error } from "../diagnostics/diagnostic.ts";
 import type { Span } from "../util/span.ts";
 import type { TypeNode } from "../frontend/ast_type.ts";
+import type { MethodDecl } from "../frontend/ast_decl.ts";
 import { is_primitive_type, STRING_TYPES } from "../frontend/ast_type.ts";
 import type { PenguType } from "./types.ts";
 import {
@@ -40,12 +41,12 @@ export interface FieldInfo {
 
 export interface MethodInfo {
   readonly name: string;
-  readonly params: readonly PenguType[];
+  params: PenguType[];
   /** `mut` de cada parámetro: contrato en la llamada. */
   readonly param_mutables: readonly boolean[];
   readonly variadic: boolean;
   /** Parámetros sin valor por defecto: mínimo exigido en la llamada. */
-  readonly required: number;
+  required: number;
   readonly result: PenguType;
   readonly mutable: boolean;
   readonly is_async: boolean;
@@ -54,10 +55,13 @@ export interface MethodInfo {
   readonly associated: boolean;
   readonly sigils: readonly string[];
   readonly span: Span;
+  /** Nodo de la declaración que originó el método, para el prepass. */
+  readonly decl?: MethodDecl;
 }
 
 export interface ConstructorInfo {
-  readonly params: readonly PenguType[];
+  params: PenguType[];
+  required: number;
   readonly span: Span;
 }
 

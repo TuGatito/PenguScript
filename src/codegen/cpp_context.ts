@@ -47,6 +47,9 @@ export interface GenContext {
   member_targets: ReadonlyMap<ExprNode, MethodTarget>;
   // Alias de `invoke` → módulo importado (para saber si una función es extern).
   external_modules: ReadonlyMap<string, ModuleInfo>;
+  // Nombres de parámetros con valor por defecto sustituidos por expresiones
+  // descodificadas mientras se emite una lista de inicialización de C++.
+  default_param_aliases: ReadonlyMap<string, string>;
 }
 
 export function make_gen_context(
@@ -77,6 +80,7 @@ export function make_gen_context(
     member_targets,
     external_modules,
     std_extra: [],
+    default_param_aliases: new Map(),
   };
 }
 

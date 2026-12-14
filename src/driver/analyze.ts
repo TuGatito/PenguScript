@@ -11,7 +11,7 @@ import type { ProjectLayout } from "../project/layout.ts";
 import type { Target } from "./target.ts";
 import { same_method_signature } from "../semantic/module_info.ts";
 import type { EnchantedType } from "../semantic/type_env.ts";
-import { check_loaded_module } from "../semantic/checker.ts";
+import { check_loaded_module, prepare_module_defaults } from "../semantic/checker.ts";
 import type { ProgramUnit } from "../codegen/cpp_module.ts";
 import type { ModuleInfo } from "../semantic/module_info.ts";
 import type { LoadedModule } from "../project/module_graph.ts";
@@ -20,6 +20,7 @@ import type { PenguType } from "../semantic/types.ts";
 import type { MethodTarget } from "../semantic/type_env.ts";
 import type { ModuleGraph } from "../project/module_graph.ts";
 import type { LocalSymbol } from "../semantic/symbols.ts";
+import type { ExternalImports } from "../semantic/external.ts";
 
 // Lo que el LSP necesita de un archivo: su programa, su módulo, los tipos
 // anotados, sus locales y sus diagnósticos, sin volver a analizar nada.
@@ -69,7 +70,22 @@ export function analyze_project(source_path: string, options: AnalyzeOptions = {
     require_installed: options.require_installed,
   });
 
-  const modules: LoadedAnalysis[] = [];
+  interface PendingModule {
+    readonly loaded: LoadedModule;
+    readonly module: ModuleInfo;
+    readonly types: Map<ExprNode, PenguType>;
+    readonly member_targets: Map<ExprNode, MethodTarget>;
+    readonly locals: LocalSymbol[];
+    readonly external_modules: Map<string, ModuleInfo>;
+    readonly external_realms: Map<string, string>;
+    readonly selective: Map<string, { module: ModuleInfo; name: string }>;
+    readonly selective_symbols: Map<string, { realm: string; name: string }>;
+    readonly external: ExternalImports;
+    readonly enchants: Map<string, EnchantedType>;
+    readonly sink: DiagnosticSink;
+  }
+
+  const pending: PendingModule[] = [];
   for (const loaded of graph.order) {
     const types = new Map<ExprNode, PenguType>();
     const member_targets = new Map<ExprNode, MethodTarget>();
@@ -101,51 +117,75 @@ export function analyze_project(source_path: string, options: AnalyzeOptions = {
       selective.set(name, { module: symbol.module.info, name: symbol.name });
     }
 
-    // Cada módulo tiene su sumidero: así el LSP publica diagnósticos por
-    // archivo y `check` los cuenta todos.
     const sink = make_sink({ max: 200 });
     for (const diagnostic of graph.by_file.get(loaded.file) ?? []) sink.add(diagnostic);
-    // Se reutiliza el módulo ya recogido: al cargar el grafo se fusionan
-    // los símbolos de los realms reabiertos en varios archivos.
     const module = loaded.info;
-    const external = { modules: external_modules, selective, enchants };
-    // Los `host` de los módulos invocados quedan visibles aquí: el programa
-    // usa `document` y `js::Document` sin declararlos (T1).
+    const external: ExternalImports = { modules: external_modules, selective, enchants };
     merge_host_types(module.env, external_modules.values());
-    check_loaded_module(module, loaded.program, sink, {
-      types,
-      member_targets,
-      locals,
-      external,
-    });
 
-    // Alias visible → realm de origen y nombre real del símbolo (puede diferir
-    // del alias: `invoke {format as fmt} from "std/format"`).
     const selective_symbols = new Map<string, { realm: string; name: string }>();
     for (const [name, symbol] of loaded.selective) {
       selective_symbols.set(name, { realm: symbol.module.info.realm, name: symbol.name });
     }
-    modules.push({
+    pending.push({
       loaded,
-      unit: {
-        program: loaded.program,
-        module,
-        types,
-        member_targets,
-        external_realms,
-        selective_symbols,
-        external_modules,
-        external,
-      },
+      module,
       types,
       member_targets,
       locals,
-      diagnostics: sink.diagnostics,
-      imports: external_modules.size === 0
-        ? new Map()
-        : new Map([...loaded.imports].map(([alias, imported]) => [alias, { module: imported.info, realm: imported.info.realm }])),
+      external_modules,
+      external_realms,
       selective,
+      selective_symbols,
+      external,
       enchants,
+      sink,
+    });
+  }
+
+  // Prepass global de valores por defecto: las firmas con parámetros sin
+  // anotación deben estar resueltas antes de comprobar cualquier cuerpo,
+  // incluso entre archivos del mismo realm.
+  for (let pass = 0; pass < 8; pass += 1) {
+    let changed = false;
+    for (const item of pending) {
+      if (prepare_module_defaults(item.module, item.loaded.program, { external: item.external })) {
+        changed = true;
+      }
+    }
+    if (!changed) break;
+  }
+
+  const modules: LoadedAnalysis[] = [];
+  for (const item of pending) {
+    item.module.defaults_prepared = true;
+    check_loaded_module(item.module, item.loaded.program, item.sink, {
+      types: item.types,
+      member_targets: item.member_targets,
+      locals: item.locals,
+      external: item.external,
+    });
+    modules.push({
+      loaded: item.loaded,
+      unit: {
+        program: item.loaded.program,
+        module: item.module,
+        types: item.types,
+        member_targets: item.member_targets,
+        external_realms: item.external_realms,
+        selective_symbols: item.selective_symbols,
+        external_modules: item.external_modules,
+        external: item.external,
+      },
+      types: item.types,
+      member_targets: item.member_targets,
+      locals: item.locals,
+      diagnostics: item.sink.diagnostics,
+      imports: item.external_modules.size === 0
+        ? new Map()
+        : new Map([...item.loaded.imports].map(([alias, imported]) => [alias, { module: imported.info, realm: imported.info.realm }])),
+      selective: item.selective,
+      enchants: item.enchants,
     });
   }
 

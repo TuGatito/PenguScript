@@ -56,6 +56,7 @@ import {
   float_rank,
   function_type,
   integer_shape,
+  is_ambiguous_type,
   is_any,
   is_float,
   is_integer,
@@ -493,24 +494,11 @@ function host_promise_inner(type: PenguType): PenguType | undefined {
 }
 
 export function infer_lambda(ctx: CheckContext, node: LambdaNode): PenguType {
-  const params = node.params.map((param) =>
-    param.type === undefined ? UNKNOWN : resolve_type_node(param.type, ctx.module.env, ctx.sink),
-  );
   const declared_result = node.result === undefined
     ? undefined
     : resolve_type_node(node.result, ctx.module.env, ctx.sink);
   if (declared_result !== undefined) {
     check_ref_storage(ctx, declared_result, node.result?.span ?? node.span, "el retorno de la lambda");
-  }
-  for (let index = 0; index < params.length; index += 1) {
-    const param = node.params[index];
-    const type = params[index];
-    if (param === undefined || type === undefined) continue;
-    check_ref_storage(ctx, type, param.span, `el parámetro «${param.name}» de la lambda`);
-    if (param.variadic) {
-      const binding = param_binding_type(param, type);
-      check_ref_storage(ctx, binding, param.span, `el parámetro variádico «${param.name}» de la lambda`);
-    }
   }
 
   const previous_return = ctx.current_return;
@@ -525,9 +513,70 @@ export function infer_lambda(ctx: CheckContext, node: LambdaNode): PenguType {
   // `await`: el contexto se reinicia.
   ctx.async_depth = node.is_async ? previous_async + 1 : 0;
   try {
+    const params: PenguType[] = [];
     const body = with_new_scope(ctx, () => {
-      node.params.forEach((param, index) => {
-        const binding = param_binding_type(param, params[index] ?? UNKNOWN);
+      let seen_default = false;
+      for (const param of node.params) {
+        const has_default = param.default_value !== undefined;
+        if (has_default) {
+          seen_default = true;
+          if (param.variadic) {
+            report_error(ctx, CODES.invalid_declaration, `el parámetro variádico «${param.name}» no admite valor por defecto`, param.default_value!.span);
+          }
+          if (param.mutable) {
+            report_error(ctx, CODES.invalid_declaration, `el parámetro «mut ${param.name}» no admite valor por defecto`, param.default_value!.span, [
+              "un parámetro mutable debe recibir siempre un argumento del llamante",
+            ]);
+          }
+        } else if (seen_default && !param.variadic) {
+          report_error(ctx, CODES.invalid_declaration, `el parámetro «${param.name}» debe tener valor por defecto`, param.span, [
+            "los parámetros con valor por defecto deben ir al final de la firma",
+          ]);
+        }
+
+        const explicit = param.type === undefined
+          ? undefined
+          : resolve_type_node(param.type, ctx.module.env, ctx.sink);
+        if (has_default && explicit !== undefined) {
+          if (explicit.kind === "ref") {
+            report_error(ctx, CODES.invalid_declaration, `el parámetro «${param.name}» de tipo referencia no admite valor por defecto`, param.default_value!.span);
+          }
+        }
+
+        let type: PenguType;
+        if (explicit !== undefined) {
+          type = explicit;
+        } else if (!has_default) {
+          type = UNKNOWN;
+        } else {
+          type = UNKNOWN;
+        }
+
+        if (has_default) {
+          const value = infer_block(ctx, {
+            kind: "block",
+            statements: [{ kind: "expr_stmt", expr: param.default_value!, span: param.default_value!.span }],
+            span: param.span,
+          });
+          if (explicit === undefined) {
+            if (is_ambiguous_type(value)) {
+              report_error(ctx, CODES.cannot_infer, `no se puede inferir el tipo del parámetro «${param.name}» a partir de su valor por defecto`, param.default_value!.span, [
+                "anota el tipo del parámetro, por ejemplo «nombre: int = ...»",
+              ]);
+              type = any_type(`parámetro ${param.name}`);
+            } else {
+              type = value;
+            }
+          } else {
+            check_initialization(ctx, type, value, param.default_value!.span, `en el valor por defecto de «${param.name}»`, param.default_value);
+          }
+        }
+
+        check_ref_storage(ctx, type, param.span, `el parámetro «${param.name}» de la lambda`);
+        const binding = param_binding_type(param, type);
+        if (param.variadic) {
+          check_ref_storage(ctx, binding, param.span, `el parámetro variádico «${param.name}» de la lambda`);
+        }
         const info = declare(ctx.scope, param.name, binding, {
           mutable: param.mutable,
           kind: "param",
@@ -535,7 +584,8 @@ export function infer_lambda(ctx: CheckContext, node: LambdaNode): PenguType {
         });
         if (info !== undefined) mark_parameter_origin(info);
         record_local(ctx, param.name, binding, param.mutable, "parameter", param.span, node.body.span);
-      });
+        params.push(type);
+      }
       ctx.return_origins = node.is_unsafe
         ? undefined
         : allowed_return_origins(ctx, node.params.map((param) => param.name), false);

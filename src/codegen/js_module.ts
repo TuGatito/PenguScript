@@ -127,6 +127,8 @@ function merge_units_by_realm(units: readonly ProgramUnit[]): Map<string, Progra
       functions,
       consts,
       links: [...links],
+      param_types: new Map(),
+      defaults_prepared: true,
     };
     merged.set(realm, {
       program: { ...first.program, decls: group.flatMap((unit) => unit.program.decls) },

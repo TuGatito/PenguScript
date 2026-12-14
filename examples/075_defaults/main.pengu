@@ -1,0 +1,44 @@
+-- Valores por defecto en parámetros.
+--
+-- Un parámetro con defecto puede omitirse al llamar. Los parámetros
+-- posteriores también deben tener defecto, y el tipo puede inferirse del
+-- valor por defecto. Los defectos se evalúan de izquierda a derecha dentro
+-- del cuerpo, así que pueden usar parámetros anteriores.
+
+invoke "std/io"
+
+saludar = (nombre: string = "mundo") -> void
+  io::println("hola, #{nombre}")
+
+precio = (base: int, impuesto = 21, total = base + base * impuesto / 100) -> int
+  total
+
+rune Caja
+  valor: int
+  doble: int
+
+  constructor(valor: int = 10, doble = valor * 2)
+
+enchanting Caja
+  total = (extra: int = 1, margen = extra + 1) -> int
+    @valor + @doble + extra + margen
+
+aplicar = (f: function<(int) -> int>, x: int) -> int
+  f(x)
+
+main = ->
+  saludar()
+  saludar("Ada")
+
+  io::println("precio: #{precio(100)}")
+  io::println("precio: #{precio(100, 10)}")
+
+  const caja = Caja()
+  io::println("caja: #{caja.valor} #{caja.doble} #{caja.total()}")
+
+  const grande = Caja(20)
+  io::println("grande: #{grande.valor} #{grande.doble} #{grande.total(2)}")
+
+  const triple = (x: int = 3) -> int
+    x * 3
+  io::println("lambda: #{aplicar(triple, 4)}")

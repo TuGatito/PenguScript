@@ -12,6 +12,7 @@
 
 import type { EnchantingDecl, MethodDecl } from "../frontend/ast_decl.ts";
 import type { Block } from "../frontend/ast_stmt.ts";
+import { emit_js_default_prologue } from "./js_defaults.ts";
 import { STRING_TYPES, is_primitive_type } from "../frontend/ast_type.ts";
 import { UNKNOWN, VOID, primitive } from "../semantic/types.ts";
 import type { PenguType } from "../semantic/types.ts";
@@ -226,8 +227,6 @@ function emit_enchanting(
     const param_name = js_identifier(param.name);
     if (param.variadic) {
       params.push(`...${param_name}`);
-    } else if (param.default_value !== undefined) {
-      params.push(`${param_name} = ${emit_expr(g, param.default_value)}`);
     } else {
       params.push(param_name);
     }
@@ -248,6 +247,7 @@ function emit_enchanting(
     });
     line(g, `export ${method.is_async ? "async " : ""}function ${exported}(${signature}) {`);
     g.indent += 1;
+    emit_js_default_prologue(g, method.params, (param) => emit_expr(g, param.default_value!));
     emit_value_block(g, method.body, result);
     g.indent -= 1;
     line(g, "}");

@@ -38,7 +38,7 @@ Formato: `archivo:línea:columna: severidad[código]: mensaje`.
 | E0205 | `invalid_block` | Bloque indentado ausente o vacío donde se exigía uno. |
 | E0206 | `invalid_match_arm` | Brazo de `match` mal formado. |
 | E0207 | `duplicate_modifier` | Modificador repetido (`mut mut`, `unsafe unsafe`…). |
-| E0208 | `invalid_declaration` | Declaración desconocida o palabra clave mal escrita. |
+| E0208 | `invalid_declaration` | Declaración desconocida, palabra clave mal escrita o valor por defecto no permitido (orden, `mut`, `ref`, variádicos, `extern`/callbacks). |
 
 ## Módulos y realms (E03xx)
 
@@ -94,7 +94,7 @@ Formato: `archivo:línea:columna: severidad[código]: mensaje`.
 | E0505 | `not_callable` | Se llama algo que no es función. |
 | E0506 | `unknown_field` | El tipo no tiene ese campo. |
 | E0507 | `unknown_method` | El tipo no tiene ese método. |
-| E0508 | `cannot_infer` | No se puede inferir el tipo. |
+| E0508 | `cannot_infer` | No se puede inferir el tipo de un parámetro a partir de su valor por defecto; anota el tipo explícitamente. |
 | E0509 | `invalid_cast` | Conversión no permitida. |
 | E0510 | `missing_return` | Falta un `return` en un camino de la función. |
 | E0511 | `unreachable_code` | Código inalcanzable. |

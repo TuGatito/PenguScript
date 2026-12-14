@@ -935,9 +935,11 @@ Arguments may declare a default value. The default is applied when the argument 
 - **Optionality** (`T?`) — the value may genuinely be absent.
 - **Defaults** (`= expr`) — the caller may skip the argument.
 
-A defaulted parameter has type `T` (not `T?`) inside the function body. Nullable-with-default (`T? = expr`) is deferred to a later version: distinguishing "omitted" from "passed `null`" requires `std::optional<std::optional<T>>` and is rarely needed in practice.
+A defaulted parameter has type `T` (not `T?`) inside the function body. An explicitly annotated optional parameter can also have a default (`int? = none`); the default value is then the optional itself.
 
-Once an argument declares a default, every following argument must also declare one.
+Once an argument declares a default, every following fixed argument must also declare one. The final variadic parameter is exempt: it cannot have a default, but it may follow defaulted fixed parameters. `mut` and `ref<T>` parameters cannot have defaults, and `extern "C"` declarations and C callbacks reject them.
+
+When a parameter with a default has no type annotation, the compiler infers its type from the default expression, using the types of earlier parameters. Explicit annotations win (for example, to distinguish `float` from `double`). An ambiguous default such as `[]`, `{}`, `set{}` or `none` requires an annotation and reports `E0508`. A parameter without a default and without a type remains `any`.
 
 Defaults are evaluated **inside the function body**, in declaration order, so a default may reference earlier arguments.
 
@@ -951,21 +953,22 @@ sum(50, 60)    -- 50 + 60
 ```
 
 ```c++
-int sum(std::optional<int> x_opt = std::nullopt,
-        std::optional<int> y_opt = std::nullopt) {
+int sum(std::optional<int> x_opt, std::optional<int> y_opt) {
   int x = x_opt ? *x_opt : 100;
   int y = y_opt ? *y_opt : (x + 1000);
   return x + y;
 }
+// `sum()` en PenguScript se baja a `sum(std::nullopt, std::nullopt)`.
 ```
 
 Codegen rules:
 
-- Every defaulted parameter is emitted as `std::optional<T> name_opt = std::nullopt`.
+- Every defaulted parameter is emitted as `std::optional<T> name_opt` (constructors may declare `= std::nullopt`; free functions and methods receive the slot explicitly). A PenguScript call that omits trailing defaults is lowered to `std::nullopt` for the missing slots.
 - At the top of the function body, in declaration order, the compiler emits `T name = name_opt ? *name_opt : default_expr;`. The ternary is **lazy** — the default expression is not evaluated when the argument is provided.
 - The rest of the body sees `name` as type `T`. The `_opt` names are not visible to the programmer.
-- Calls in PenguScript never pass `nullopt`. Omission is the only way to use a default. Passing a `T?` value to a `T` parameter is a type error.
+- Calls in PenguScript never pass `nullopt` explicitly. Omission is the only way to use a default. Passing a `T?` value to a `T` parameter is a type error.
 - Move-only types (e.g. `unique<T>`) are handled by moving out of `name_opt`: `T name = name_opt ? std::move(*name_opt) : default_expr;`.
+- Defaults apply to functions, lambdas, `enchanting` methods and rune constructors. When a function with defaults is used as a value with a `function<...>` type, the value has the full fixed arity; only a direct call may omit trailing defaults.
 
 ## Variadic Functions
 ---

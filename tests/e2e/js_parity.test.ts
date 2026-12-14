@@ -23,6 +23,7 @@ const PARITY_EXAMPLES = [
   "050_loop_expressions",
   "060_comprehensions",
   "070_functions",
+  "075_defaults",
   "080_closures",
   "090_variadics",
   "100_runes",

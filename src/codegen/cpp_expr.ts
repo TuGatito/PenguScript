@@ -116,6 +116,8 @@ export function emit_expr(g: GenContext, node: ExprNode): string {
     case "nullptr_lit":
       return "nullptr";
     case "ident": {
+      const alias = g.default_param_aliases.get(node.name);
+      if (alias !== undefined) return alias;
       const imported = g.selective_symbols.get(node.name);
       if (
         imported !== undefined &&

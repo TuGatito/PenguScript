@@ -220,11 +220,17 @@ export function emit_call(g: GenContext, node: CallNode): string {
   const params = callee_type.kind === "function" ? callee_type.params : [];
   const element = variadic ? params[params.length - 1] : undefined;
   const extern_function = extern_function_of(g, node.callee);
-  const args =
+  const fixed_count = variadic ? Math.max(0, params.length - 1) : params.length;
+  const missing =
+    extern_function === undefined && callee_type.kind === "function"
+      ? Math.max(0, fixed_count - Math.min(node.args.length, fixed_count))
+      : 0;
+  const nullopts = Array.from({ length: missing }, () => "std::nullopt");
+  let args =
     extern_function !== undefined
       ? emit_extern_args(g, node, extern_function)
       : variadic
-        ? emit_variadic_args(g, node, element, Math.max(0, params.length - 1))
+        ? emit_variadic_args(g, node, element, fixed_count)
         : node.args
             .map((arg, index) => {
               let rendered = emit_expr(g, arg.expr);
@@ -236,6 +242,29 @@ export function emit_call(g: GenContext, node: CallNode): string {
               return param?.kind === "unique" && !arg.mutable ? `std::move(${rendered})` : rendered;
             })
             .join(", ");
+  if (missing > 0) {
+    args = variadic
+      ? [...nullopts, args].filter((part) => part.length > 0).join(", ")
+      : [args, ...nullopts].filter((part) => part.length > 0).join(", ");
+  }
+  // Una rune con constructor recibe los parámetros omitidos como slots vacíos.
+  const constructor =
+    node.callee.kind === "ident"
+      ? g.module.env.runes.get(node.callee.name)?.constructor
+      : node.callee.kind === "path" && node.callee.segments.length === 2
+        ? (() => {
+            const tail = node.callee.segments[1];
+            return tail === undefined ? undefined : g.external_modules.get(node.callee.segments[0] ?? "")?.env.runes.get(tail)?.constructor;
+          })()
+        : undefined;
+  if (constructor !== undefined && !variadic) {
+    const ctor_missing = Math.max(0, constructor.params.length - node.args.length);
+    if (ctor_missing > 0) {
+      args = [args, ...Array.from({ length: ctor_missing }, () => "std::nullopt")]
+        .filter((part) => part.length > 0)
+        .join(", ");
+    }
+  }
   // Un `extern` que devuelve `string` emite `const char*`: se envuelve aquí.
   const wrap_result = (text: string): string =>
     extern_function !== undefined && is_string(extern_function.result)
@@ -264,10 +293,19 @@ export function emit_call(g: GenContext, node: CallNode): string {
   }
   if (callee.kind === "member") {
     const target = g.member_targets.get(callee);
-    const args_text =
+    let args_text =
       target !== undefined && target.params.length > 0
         ? emit_enchanting_args(g, node, target.params, target.variadic)
         : args;
+    if (target !== undefined) {
+      const target_fixed = target.variadic ? Math.max(0, target.params.length - 1) : target.params.length;
+      const target_missing = Math.max(0, target_fixed - Math.min(node.args.length, target_fixed));
+      if (target_missing > 0) {
+        args_text = [args_text, ...Array.from({ length: target_missing }, () => "std::nullopt")]
+          .filter((part) => part.length > 0)
+          .join(", ");
+      }
+    }
     return emit_member_call(g, callee.object, callee.name, args_text, callee);
   }
   return `(${emit_expr(g, callee)})(${args})`;

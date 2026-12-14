@@ -39,6 +39,7 @@ import {
   type JsContext,
 } from "./js_context.ts";
 import { free_operator_name, js_identifier, js_string_literal } from "./js_names.ts";
+import { emit_js_default_prologue } from "./js_defaults.ts";
 import { emit_call, emit_path_reference } from "./js_expr_call.ts";
 import {
   emit_comprehension,
@@ -472,8 +473,7 @@ function escape_template(text: string): string {
 function emit_lambda(g: JsContext, node: Extract<ExprNode, { kind: "lambda" }>): string {
   const params = node.params.map((param) => {
     const name = js_identifier(param.name);
-    if (param.default_value !== undefined) return `${name} = ${emit_expr(g, param.default_value)}`;
-    return name;
+    return param.variadic ? `...${name}` : name;
   });
   const result = node.result === undefined ? undefined : expression_type(g, node);
   const saved_return = g.return_type;
@@ -484,7 +484,10 @@ function emit_lambda(g: JsContext, node: Extract<ExprNode, { kind: "lambda" }>):
   g.await_depth = node.is_async ? saved_async + 1 : 0;
   const body = capture_lines(
     g,
-    () => emit_value_block(g, node.body, result),
+    () => {
+      emit_js_default_prologue(g, node.params, (param) => emit_expr(g, param.default_value!));
+      emit_value_block(g, node.body, result);
+    },
     g.indent + 1,
   );
   pop_scope(g);

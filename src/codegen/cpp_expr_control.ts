@@ -33,6 +33,7 @@ import { is_conversion_target } from "../semantic/checker_expr.ts";
 import { resolve_type_node } from "../semantic/type_env.ts";
 import { STRING_TYPES } from "../frontend/ast_type.ts";
 import type { TypeNode } from "../frontend/ast_type.ts";
+import { default_slots, emit_default_prologue, emit_param } from "./cpp_decl.ts";
 import { emit_block, emit_value_block } from "./cpp_stmt.ts";
 
 
@@ -493,8 +494,11 @@ export function emit_for_iter(
 }
 
 export function emit_lambda(g: GenContext, node: import("../frontend/ast_expr.ts").LambdaNode): string {
+  const slots = default_slots(g, node.params);
+  const by_param = new Map(slots.map((slot) => [slot.param, slot]));
   const params = node.params
     .map((param) => {
+      if (param.default_value !== undefined) return emit_param(g, param, false, by_param.get(param));
       const type = param.type ? cpp_type_node(param.type, g.module.env, g.type_realms) : "auto";
       const rendered = param.mutable && type !== "auto" ? `${type}&` : type;
       return `${rendered} ${cpp_identifier(param.name)}`;
@@ -505,6 +509,7 @@ export function emit_lambda(g: GenContext, node: import("../frontend/ast_expr.ts
   return build_lambda(g, params, result, () => {
     push_scope(g);
     for (const param of node.params) declare_local(g, param.name);
+    emit_default_prologue(g, slots);
     emit_value_block(g, node.body, result);
     pop_scope(g);
   }, `[${captures.join(", ")}]`);

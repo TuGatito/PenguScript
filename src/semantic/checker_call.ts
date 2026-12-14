@@ -308,6 +308,22 @@ function infer_call_impl(ctx: CheckContext, node: CallNode): PenguType {
       params = params.map((param) => substitute_generics(param, mapping));
       result = substitute_generics(result, mapping);
     }
+    const direct = direct_function_of(ctx, node.callee);
+    const direct_required = direct !== undefined
+      ? direct.params.filter((param) => !param.has_default && !param.variadic).length
+      : undefined;
+    // Una llamada directa a una función declarada puede omitir los valores
+    // por defecto finales. Como valor (`f = fn; f()`), la función exige
+    // todos los parámetros fijos; un método llamado como `obj.m()` sí es
+    // directo y respeta sus defaults.
+    const is_direct_named = node.callee.kind === "member" || node.callee.kind === "path";
+    const required = direct_required !== undefined
+      ? direct_required
+      : is_direct_named
+        ? callee_type.required
+        : callee_type.variadic
+          ? Math.max(params.length - 1, 0)
+          : params.length;
     check_arguments(
       ctx,
       params,
@@ -315,7 +331,7 @@ function infer_call_impl(ctx: CheckContext, node: CallNode): PenguType {
       node.span,
       describe_callee(node.callee),
       callee_type.variadic,
-      callee_type.required,
+      required,
       param_mutables_of(ctx, node.callee),
     );
     return result;
@@ -542,6 +558,26 @@ export function find_omen_variant(
   return undefined;
 }
 
+function direct_function_of(
+  ctx: CheckContext,
+  callee: CallNode["callee"],
+): FunctionInfo | undefined {
+  if (callee.kind === "ident") {
+    if (lookup(ctx.scope, callee.name) !== undefined) return undefined;
+    if (ctx.module.consts.has(callee.name)) return undefined;
+    return ctx.module.functions.get(callee.name);
+  }
+  if (callee.kind === "path" && callee.segments.length === 2) {
+    const alias = callee.segments[0];
+    const name = callee.segments[1];
+    if (alias === undefined || name === undefined) return undefined;
+    const selective = ctx.external?.selective.get(alias);
+    const module = selective !== undefined ? selective.module : ctx.external?.modules.get(alias);
+    return module?.functions.get(name);
+  }
+  return undefined;
+}
+
 // Función genérica que hay detrás de una llamada: local o importada.
 // Sirve para sustituir los sigilos con los argumentos de tipo explícitos
 // (`iter::map<int, string>(...)`) y con los argumentos reales.
@@ -608,7 +644,7 @@ export function infer_construction(
     const resolved = type_args.map((arg) => resolve_type_node(arg, ctx.module.env, ctx.sink));
     const instantiated = named(name, resolved);
     if (rune.constructor !== undefined) {
-      check_arguments(ctx, rune.constructor.params, args, span, name);
+      check_arguments(ctx, rune.constructor.params, args, span, name, false, rune.constructor.required);
     } else {
       const fields = [...rune.fields.values()];
       check_arguments(
@@ -631,6 +667,8 @@ export function infer_construction(
       args,
       span,
       name,
+      false,
+      rune.constructor.required,
     );
     return named(name);
   }

@@ -33,6 +33,7 @@ import {
 import { js_identifier } from "./js_names.ts";
 import { emit_jsdoc } from "./js_doc.ts";
 import { emit_expr, emit_value_block } from "./js_expr.ts";
+import { emit_js_default_prologue } from "./js_defaults.ts";
 import { emit_statement } from "./js_stmt.ts";
 
 // Clave global de un tipo: `realm::Nombre`.
@@ -188,8 +189,7 @@ function emit_constructor(g: JsContext, decl: RuneDecl, has_parent: boolean): vo
   if (constructor === undefined) return;
   const params = constructor.params.map((param) => {
     const param_name = js_identifier(param.name);
-    if (param.default_value === undefined) return param_name;
-    return `${param_name} = ${emit_expr(g, param.default_value)}`;
+    return param.variadic ? `...${param_name}` : param_name;
   });
   line(g, `constructor(${params.join(", ")}) {`);
   g.indent += 1;
@@ -198,6 +198,7 @@ function emit_constructor(g: JsContext, decl: RuneDecl, has_parent: boolean): vo
     declare_local(g, param.name);
     if (param.type !== undefined) declare_local_type(g, param.name, quiet_type_node(g, param.type));
   }
+  emit_js_default_prologue(g, constructor.params, (param) => emit_expr(g, param.default_value!));
 
   // `parent(...)` es la primera sentencia del constructor y en C++ es un
   // inicializador de base: en JS tiene que ser `super(...)` antes de tocar
@@ -242,13 +243,14 @@ function emit_constructor(g: JsContext, decl: RuneDecl, has_parent: boolean): vo
 }
 
 function emit_synthetic_constructor(g: JsContext, decl: RuneDecl, has_parent: boolean): void {
-  const params = decl.fields.map((field) => {
-    const param = js_identifier(field.name);
-    if (field.default_value === undefined) return param;
-    return `${param} = ${emit_expr(g, field.default_value)}`;
-  });
+  const params = decl.fields.map((field) => js_identifier(field.name));
   line(g, `constructor(${params.join(", ")}) {`);
   g.indent += 1;
+  for (const field of decl.fields) {
+    if (field.default_value === undefined) continue;
+    const local = js_identifier(field.name);
+    line(g, `if (${local} === undefined) ${local} = ${emit_expr(g, field.default_value)};`);
+  }
   // Sin `constructor` propio, las asignaciones de campo son la construcción
   // agregada que ya hace C++.
   if (has_parent) line(g, "super();");
@@ -326,9 +328,7 @@ function emit_rune_method(
   symbol_name(g, method.operator === undefined ? method.name : method.operator);
   const params = method.params.map((param) => {
     const param_name = js_identifier(param.name);
-    if (param.variadic) return `...${param_name}`;
-    if (param.default_value === undefined) return param_name;
-    return `${param_name} = ${emit_expr(g, param.default_value)}`;
+    return param.variadic ? `...${param_name}` : param_name;
   });
   const saved_lines = g.file.lines;
   const saved_indent = g.indent;
@@ -361,6 +361,7 @@ function emit_rune_method(
     const signature = params.length === 0 ? receiver : associated ? params.join(", ") : `self, ${params.join(", ")}`;
     line(g, `export ${method.is_async ? "async " : ""}function ${exported}(${signature}) {`);
     g.indent += 1;
+    emit_js_default_prologue(g, method.params, (param) => emit_expr(g, param.default_value!));
     emit_value_block(g, method.body, result);
     g.indent -= 1;
     line(g, "}");
@@ -500,9 +501,7 @@ function emit_free_method(
   const result = free_method_result(unit, type_name, method);
   const params = method.params.map((param) => {
     const param_name = js_identifier(param.name);
-    if (param.variadic) return `...${param_name}`;
-    if (param.default_value === undefined) return param_name;
-    return `${param_name} = ${emit_expr(g, param.default_value)}`;
+    return param.variadic ? `...${param_name}` : param_name;
   });
   push_scope(g);
   declare_local(g, "self");
@@ -523,6 +522,7 @@ function emit_free_method(
   });
   line(g, `export function ${exported}(self${params.length === 0 ? "" : `, ${params.join(", ")}`}) {`);
   g.indent += 1;
+  emit_js_default_prologue(g, method.params, (param) => emit_expr(g, param.default_value!));
   emit_value_block(g, method.body, result);
   g.indent -= 1;
   line(g, "}");

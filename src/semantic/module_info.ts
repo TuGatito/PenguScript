@@ -33,7 +33,7 @@ import { suggest_name } from "../util/suggest.ts";
 
 export interface ParamInfo {
   readonly name: string;
-  readonly type: PenguType;
+  type: PenguType;
   readonly has_default: boolean;
   /** El parámetro se declara `mut`: contrato en la llamada. */
   readonly mutable: boolean;
@@ -99,6 +99,9 @@ export interface ModuleInfo {
   readonly consts: Map<string, ConstInfo>;
   // Bibliotecas declaradas con `link "..."`.
   readonly links: string[];
+  // Tipos inferidos de parámetros con valor por defecto (prepass).
+  readonly param_types: Map<ParamNode, PenguType>;
+  defaults_prepared: boolean;
 }
 
 export function collect_module(
@@ -111,8 +114,9 @@ export function collect_module(
   const functions = new Map<string, FunctionInfo>();
   const consts = new Map<string, ConstInfo>();
   const links: string[] = [];
+  const param_types = new Map<ParamNode, PenguType>();
 
-  const module: ModuleInfo = { file, realm: default_realm(file), env, imports, functions, consts, links };
+  const module: ModuleInfo = { file, realm: default_realm(file), env, imports, functions, consts, links, param_types, defaults_prepared: false };
   let realm = module.realm;
 
   for (const decl of program.decls) {
@@ -276,7 +280,7 @@ function register_rune(rune: RuneDecl, env: TypeEnv, sink: DiagnosticSink, meld 
     fields,
     methods: new Map(),
     constructor: rune.constructor
-      ? { params: params.map((param) => param.type), span: rune.constructor.span }
+      ? { params: params.map((param) => param.type), required: params.filter((param) => !param.has_default && !param.variadic).length, span: rune.constructor.span }
       : undefined,
     parent: rune.parent,
     has_destructor: rune.destructor !== undefined,
@@ -521,6 +525,7 @@ export function resolve_method(method: MethodDecl, env: TypeEnv, sink: Diagnosti
     associated: params.length === 0 && !method_uses_self(method.body),
     sigils,
     span: method.name_span,
+    decl: method,
   };
 }
 

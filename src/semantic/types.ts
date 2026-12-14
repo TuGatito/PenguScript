@@ -567,3 +567,35 @@ export function type_display(type: PenguType): string {
       return "nullptr";
   }
 }
+
+// Un valor por defecto sin anotación no basta para inferir un tipo si
+// depende de un contenedor vacío, `none` o un `any`.
+export function is_ambiguous_type(type: PenguType): boolean {
+  switch (type.kind) {
+    case "any":
+    case "none":
+    case "nullptr":
+      return true;
+    case "named":
+      return type.args.some(is_ambiguous_type);
+    case "optional":
+      return is_ambiguous_type(type.inner);
+    case "ref":
+    case "raw":
+    case "unique":
+    case "shared":
+    case "weak":
+      return is_ambiguous_type(type.inner);
+    case "array":
+      return is_ambiguous_type(type.element);
+    case "tuple":
+      return type.items.some(is_ambiguous_type);
+    case "range":
+      return is_ambiguous_type(type.element);
+    case "function":
+      return type.params.some(is_ambiguous_type) || is_ambiguous_type(type.result);
+    case "primitive":
+    case "void":
+      return false;
+  }
+}

@@ -58,6 +58,7 @@ Reglas para añadir un ejemplo:
 | 050 | `050_loop_expressions` | Bucles como valor | `break valor`, `for … else`, `until`, `repeat` | C++ + JS |
 | 060 | `060_comprehensions` | Comprehensions | vectores, rangos, anidamiento, índice, map, set | C++ + JS |
 | 070 | `070_functions` | Funciones | parámetros, defaults, recursión, retorno implícito | C++ + JS |
+| 075 | `075_defaults` | Valores por defecto | defaults al final, tipo inferido, evaluación en orden, constructores y métodos | C++ + JS |
 | 080 | `080_closures` | Closures | funciones como valor, captura por copia, snapshot | C++ + JS |
 | 090 | `090_variadics` | Variádicas | `...args`, spread, `any`, tipo variádico | C++ + JS |
 | 100 | `100_runes` | Runes | campos, constructor, `enchanting`, operadores | C++ + JS |

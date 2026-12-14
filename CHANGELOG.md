@@ -4,6 +4,37 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 14.A — valores por defecto completos
+
+- **Checker:** los parámetros con valor por defecto exigen que todos los
+  parámetros fijos posteriores también lo tengan; el variádico final queda
+  exento. Se rechazan defaults en `mut`, `ref<T>`, variádicos, `extern` y
+  callbacks. Un parámetro sin anotación infiere su tipo desde el default usando
+  los parámetros anteriores; si el default es ambiguo se reporta `E0508` con
+  una nota para anotar el tipo. Los defaults se comprueban en orden y pueden
+  referirse a parámetros anteriores.
+- **Metadatos:** el checker prepara las firmas antes de comprobar los cuerpos,
+  incluso entre archivos del mismo realm. Los constructores conservan su
+  aridad mínima y los métodos/constructores con defaults participan en la
+  inferencia de tipos.
+- **Codegen C++:** cada parámetro con default se recibe como
+  `std::optional<T>` y se descodifica perezosamente en el cuerpo, en orden de
+  declaración. Las llamadas directas rellenan los huecos con `std::nullopt`;
+  los constructores con defaults siguen siendo construibles sin argumentos.
+  Funciones, métodos, constructores, enchantings y lambdas usan el mismo
+  modelo, incluidos los tipos move-only.
+- **Codegen JavaScript:** se usa `undefined` como centinela y se descodifican
+  los defaults dentro del cuerpo, después de declarar los parámetros. Así las
+  expresiones pueden referirse a parámetros anteriores y no se evalúan si el
+  argumento se proporciona.
+- **Ejemplo y documentación:** se añade `examples/075_defaults` (funciones,
+  inferencia, constructores, métodos y lambdas), se actualiza el índice y la
+  lista de paridad C++/JS, y la cheatsheet documenta las reglas reales,
+  incluidos los defaults opcionales explícitos.
+- **Tests:** se añade `tests/checker/defaults.test.ts` para orden, inferencia,
+  ambigüedad, variádicos, opcionales, callbacks y constructores; el ejemplo
+  nuevo se ejecuta en C++ y JavaScript con salida idéntica.
+
 ## Fase 13.I — catálogo ordenado de ejemplos y huecos del lenguaje
 
 - **Catálogo:** los 19 ejemplos existentes se renumeran con prefijo de tres

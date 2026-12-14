@@ -22,6 +22,7 @@ import { free_operator_name, js_identifier } from "./js_names.ts";
 import { emit_jsdoc, type DocParam } from "./js_doc.ts";
 import { future_inner } from "../semantic/types.ts";
 import { capture_lines, emit_expr, emit_value_block } from "./js_expr.ts";
+import { emit_js_default_prologue } from "./js_defaults.ts";
 
 // Parámetros documentables de una función ya analizada.
 export function doc_params(info: FunctionInfo | undefined): DocParam[] {
@@ -38,7 +39,6 @@ export function emit_function(g: JsContext, unit: ProgramUnit, decl: FunctionDec
   const params = decl.params.map((param) => {
     const param_name = js_identifier(param.name);
     if (param.variadic) return `...${param_name}`;
-    if (param.default_value !== undefined) return `${param_name} = ${emit_expr(g, param.default_value)}`;
     return param_name;
   });
 
@@ -63,6 +63,7 @@ export function emit_function(g: JsContext, unit: ProgramUnit, decl: FunctionDec
       });
       line(g, `export ${decl.is_async ? "async " : ""}function ${name}(${params.join(", ")}) {`);
       g.indent += 1;
+      emit_js_default_prologue(g, decl.params, (param) => emit_expr(g, param.default_value!));
       emit_value_block(g, decl.body, result);
       g.indent -= 1;
       line(g, "}");

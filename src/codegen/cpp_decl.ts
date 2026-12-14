@@ -16,6 +16,7 @@ import type {
   SealDecl,
 } from "../frontend/ast_decl.ts";
 import type { ParamNode } from "../frontend/ast_param.ts";
+import type { ExprNode } from "../frontend/ast_expr.ts";
 import type { TypeNode } from "../frontend/ast_type.ts";
 import type { Block } from "../frontend/ast_stmt.ts";
 import type { GenContext } from "./cpp_context.ts";
@@ -372,16 +373,16 @@ function union_of(sets: readonly ReadonlySet<string>[]): ReadonlySet<string> {
 function generic_param_overrides(
   g: GenContext,
   decl: FunctionDecl,
-  with_defaults = true,
 ): { readonly template_params: readonly string[]; readonly rendered: readonly string[] } {
   const template_params: string[] = [];
+  const slots = new Map(default_slots(g, decl.params).map((slot) => [slot.param, slot]));
   // Un sigilo ya deducible desde un parámetro anterior no hace falta
   // deducirlo otra vez: se marca como no deducido para permitir conversiones
   // (por ejemplo `or_else(optional<size_t>, 0)`). El tipo de resultado no
   // participa en la deducción, así que no cuenta aquí.
   const seen = new Set<string>();
   const rendered = decl.params.map((param, index) => {
-    if (param.type?.kind === "function_type") {
+    if (param.type?.kind === "function_type" && param.default_value === undefined) {
       const name = `F${index}`;
       template_params.push(name);
       return `const ${name}& ${cpp_identifier(param.name)}`;
@@ -389,7 +390,7 @@ function generic_param_overrides(
     const own = param.type ? sigils_in_node(param.type) : new Set<string>();
     const deducible = own.size > 0 && [...own].every((sigil) => seen.has(sigil));
     for (const sigil of own) seen.add(sigil);
-    return emit_param(g, param, deducible, with_defaults);
+    return emit_param(g, param, deducible, slots.get(param));
   });
   return { template_params, rendered };
 }
@@ -409,10 +410,11 @@ function render_function_signature(
   with_defaults: boolean,
 ): RenderedSignature {
   const generic = decl.sigils.length > 0;
-  const overrides = generic ? generic_param_overrides(g, decl, with_defaults) : undefined;
+  const overrides = generic ? generic_param_overrides(g, decl) : undefined;
+  const slots = new Map(default_slots(g, decl.params).map((slot) => [slot.param, slot]));
   const template_params = generic ? [...decl.sigils, ...(overrides?.template_params ?? [])] : [];
   const result = decl.result ? cpp_type_node(decl.result, g.module.env, g.type_realms) : "void";
-  const params = (overrides?.rendered ?? decl.params.map((param) => emit_param(g, param, false, with_defaults))).join(", ");
+  const params = (overrides?.rendered ?? decl.params.map((param) => emit_param(g, param, false, slots.get(param)))).join(", ");
   const name = decl.operator === undefined ? cpp_identifier(decl.name) : operator_name(decl.operator);
   return { template_params, result, name, params };
 }
@@ -424,10 +426,11 @@ export function emit_function_prototypes(g: GenContext, decls: readonly DeclNode
   for (const decl of decls) {
     if (decl.kind !== "function_decl" || decl.is_async) continue;
     // Un parámetro sin tipo se emite como `auto`, que no vale en un prototipo.
-    if (decl.params.some((param) => param.type === undefined)) continue;
+    // Los parámetros con valor por defecto y tipo inferido ya tienen tipo.
+    if (decl.params.some((param) => param.type === undefined && !g.module.param_types.has(param))) continue;
     // En una plantilla, C++ solo permite los valores por defecto en la
     // primera declaración: van en el prototipo y no en la definición.
-    const sig = render_function_signature(g, decl, decl.sigils.length > 0);
+    const sig = render_function_signature(g, decl, false);
     if (sig.template_params.length > 0) {
       const names = sig.template_params.map((sigil) => "typename " + sigil).join(", ");
       line(g, "template <" + names + ">");
@@ -448,7 +451,7 @@ function emit_function(g: GenContext, decl: FunctionDecl): void {
     );
     return;
   }
-  const sig = render_function_signature(g, decl, decl.sigils.length === 0);
+  const sig = render_function_signature(g, decl, false);
   if (sig.template_params.length > 0) {
     const names = sig.template_params.map((sigil) => "typename " + sigil).join(", ");
     line(g, "template <" + names + ">");
@@ -457,6 +460,7 @@ function emit_function(g: GenContext, decl: FunctionDecl): void {
   g.indent += 1;
   push_scope(g);
   for (const param of decl.params) declare_local(g, param.name);
+  emit_default_prologue(g, default_slots(g, decl.params));
   emit_value_block(g, decl.body, sig.result);
   pop_scope(g);
   g.indent -= 1;
@@ -491,12 +495,13 @@ function emit_builtin_enchanting(g: GenContext, decl: EnchantingDecl): void {
   const previous = g.self_expression;
   with_sigils(g, decl.sigils, () => {
     for (const method of decl.methods) {
+      const slots = new Map(default_slots(g, method.params).map((slot) => [slot.param, slot]));
       const overrides = decl.sigils.length > 0
         ? {
             template_params: [] as string[],
             rendered: method.params.map((param) => {
               const own = param.type ? sigils_in_node(param.type) : new Set<string>();
-              return emit_param(g, param, own.size > 0);
+              return emit_param(g, param, own.size > 0, slots.get(param));
             }),
           }
         : undefined;
@@ -508,7 +513,7 @@ function emit_builtin_enchanting(g: GenContext, decl: EnchantingDecl): void {
         line(g, `template <${names.map((sigil) => `typename ${sigil}`).join(", ")}>`);
       }
       const result = method.result ? cpp_type_node(method.result, g.module.env, g.type_realms) : "void";
-      const params = (overrides?.rendered ?? method.params.map((param) => emit_param(g, param))).join(", ");
+      const params = (overrides?.rendered ?? method.params.map((param) => emit_param(g, param, false, slots.get(param)))).join(", ");
       const separator = params.length > 0 ? ", " : "";
       // En unique/shared la escritura va por `(*self)`: el puntero en sí
       // no cambia, así que el receptor puede ser const aunque el método
@@ -522,6 +527,7 @@ function emit_builtin_enchanting(g: GenContext, decl: EnchantingDecl): void {
       push_scope(g);
       declare_local(g, "self");
       for (const param of method.params) declare_local(g, param.name);
+      emit_default_prologue(g, [...slots.values()]);
       g.self_expression =
         pointer === undefined || pointer === "std::weak_ptr" ? "self" : "(*self)";
       emit_value_block(g, method.body, result);
@@ -548,8 +554,9 @@ function emit_free_methods(
   const sigils = omen?.sigils ?? [];
   const previous = g.self_expression;
   for (const method of methods) {
+    const slots = new Map(default_slots(g, method.params).map((slot) => [slot.param, slot]));
     const result = method.result ? cpp_type_node(method.result, g.module.env, g.type_realms) : "void";
-    const params = method.params.map((param) => emit_param(g, param)).join(", ");
+    const params = method.params.map((param) => emit_param(g, param, false, slots.get(param))).join(", ");
     const separator = params.length > 0 ? ", " : "";
     const name = method.operator ? operator_name(method.operator) : cpp_identifier(method.name);
     emit_template_header(g, sigils);
@@ -558,6 +565,7 @@ function emit_free_methods(
     push_scope(g);
     declare_local(g, "self");
     for (const param of method.params) declare_local(g, param.name);
+    emit_default_prologue(g, [...slots.values()]);
     g.self_expression = "self";
     emit_value_block(g, method.body, result);
     g.self_expression = previous;
@@ -567,7 +575,75 @@ function emit_free_methods(
   }
 }
 
-function emit_param(g: GenContext, param: ParamNode, wrap = false, with_defaults = true): string {
+export interface DefaultSlot {
+  readonly param: ParamNode;
+  readonly name: string;
+  readonly base: string;
+}
+
+// Tipo C++ del parámetro. Si no lleva anotación, el checker guardó el tipo
+// inferido desde el valor por defecto en `module.param_types`.
+function default_slot_base(g: GenContext, param: ParamNode): string {
+  if (param.type !== undefined) return cpp_type_node(param.type, g.module.env, g.type_realms);
+  const inferred = g.module.param_types.get(param);
+  return inferred === undefined ? "::pengu::Value" : cpp_type(inferred, g.type_realms);
+}
+
+// Los parámetros con valor por defecto se reciben como `std::optional<T>`.
+// El nombre del slot debe ser determinista: el prototipo y la definición
+// tienen que declarar exactamente la misma firma.
+export function default_slots(g: GenContext, params: readonly ParamNode[]): readonly DefaultSlot[] {
+  const used = new Set(params.map((param) => cpp_identifier(param.name)));
+  const slots: DefaultSlot[] = [];
+  let index = 0;
+  for (const param of params) {
+    if (param.default_value === undefined) continue;
+    let name = `pengu_opt_${index}`;
+    while (used.has(name)) name += "_";
+    used.add(name);
+    slots.push({ param, name, base: default_slot_base(g, param) });
+    index += 1;
+  }
+  return slots;
+}
+
+export function emit_default_prologue(g: GenContext, slots: readonly DefaultSlot[]): void {
+  for (const slot of slots) {
+    const decode = slot.base.startsWith("std::unique_ptr")
+      ? `std::move(*${slot.name})`
+      : `*${slot.name}`;
+    line(
+      g,
+      `${slot.base} ${cpp_identifier(slot.param.name)} = ${slot.name} ? ${decode} : ${emit_expr(g, slot.param.default_value as ExprNode)};`,
+    );
+  }
+}
+
+// En una lista de inicialización no se pueden declarar locales. Para los
+// `parent(...)` que usan parámetros con valor por defecto, el identificador se
+// sustituye por una expresión que descodifica el slot en el punto de uso.
+function with_default_aliases<T>(g: GenContext, slots: readonly DefaultSlot[], body: () => T): T {
+  const previous = g.default_param_aliases;
+  const aliases = new Map(previous);
+  g.default_param_aliases = aliases;
+  try {
+    for (const slot of slots) {
+      const decoded = `${slot.name} ? *${slot.name} : ${emit_expr(g, slot.param.default_value as ExprNode)}`;
+      aliases.set(slot.param.name, `(${decoded})`);
+    }
+    return body();
+  } finally {
+    g.default_param_aliases = previous;
+  }
+}
+
+export function emit_param(
+  g: GenContext,
+  param: ParamNode,
+  wrap = false,
+  slot?: { readonly name: string; readonly base: string },
+  slot_default = false,
+): string {
   const name = cpp_identifier(param.name);
   // Un parámetro `ref<T>` ya es una referencia en C++: el `mut` del
   // contrato decide si es `T&` o `const T&`, y no hay que envolverlo en
@@ -578,6 +654,11 @@ function emit_param(g: GenContext, param: ParamNode, wrap = false, with_defaults
     return wrap
       ? `std::type_identity_t<${rendered}> ${name}`
       : `${rendered} ${name}`;
+  }
+  if (param.default_value !== undefined && slot !== undefined) {
+    const base = wrap && slot.base !== "auto" ? `std::type_identity_t<${slot.base}>` : slot.base;
+    const fallback = slot_default ? " = std::nullopt" : "";
+    return `std::optional<${base}> ${slot.name}${fallback}`;
   }
   const raw = param.type ? cpp_type_node(param.type, g.module.env, g.type_realms) : "auto";
   const base = wrap && raw !== "auto" ? `std::type_identity_t<${raw}>` : raw;
@@ -604,9 +685,7 @@ function emit_param(g: GenContext, param: ParamNode, wrap = false, with_defaults
   const is_pointer =
     base.startsWith("std::unique_ptr") || base.endsWith("*");
   const rendered = is_primitive || is_pointer ? base : `const ${base}&`;
-  return param.default_value && with_defaults
-    ? `${rendered} ${name} = ${emit_expr(g, param.default_value)}`
-    : `${rendered} ${name}`;
+  return `${rendered} ${name}`;
 }
 
 // Un tipo de un callback cruza con ABI C: `string` es `const char*` y otro
@@ -671,20 +750,34 @@ function emit_rune(
 
 
   if (decl.constructor) {
-    const params = decl.constructor.params.map((param) => emit_param(g, param)).join(", ");
+    const ctor = decl.constructor;
+    const slots = default_slots(g, ctor.params);
+    const slots_by_param = new Map(slots.map((slot) => [slot.param, slot]));
+    const defaulted = new Set(slots.map((slot) => slot.param.name));
+    const ctor_variadic = ctor.params.some((param) => param.variadic);
+    const params = ctor.params
+      .map((param) => emit_param(g, param, false, slots_by_param.get(param), !ctor_variadic))
+      .join(", ");
     const field_names = new Set(decl.fields.map((field) => field.name));
-    const initializers = decl.constructor.params
-      .filter((param) => field_names.has(param.name))
+    const initializers = ctor.params
+      .filter((param) => field_names.has(param.name) && !defaulted.has(param.name))
       .map((param) => `${cpp_identifier(param.name)}(${cpp_identifier(param.name)})`);
+    // Un campo alimentado por un parámetro con default se asigna en el
+    // cuerpo, después de descodificar el slot una sola vez.
+    const assignments = ctor.params
+      .filter((param) => field_names.has(param.name) && defaulted.has(param.name))
+      .map((param) => `this->${cpp_identifier(param.name)} = ${cpp_identifier(param.name)};`);
 
     // `parent(...)` como primera sentencia del constructor inicializa
     // la base; el resto del cuerpo sigue siendo normal.
-    const body = parent_call_body(g, decl, initializers);
+    const body = with_default_aliases(g, slots, () => parent_call_body(g, decl, initializers));
     const init = initializers.length > 0 ? ` : ${initializers.join(", ")}` : "";
     line(g, `${name}(${params})${init} {`);
     g.indent += 1;
     push_scope(g);
-    for (const param of decl.constructor.params) declare_local(g, param.name);
+    for (const param of ctor.params) declare_local(g, param.name);
+    emit_default_prologue(g, slots);
+    for (const assignment of assignments) line(g, assignment);
     emit_value_block(g, body, "void");
     pop_scope(g);
     g.indent -= 1;
@@ -852,8 +945,9 @@ function contains_self(node: unknown): boolean {
 }
 
 function emit_method(g: GenContext, method: MethodDecl): void {
+  const slots = new Map(default_slots(g, method.params).map((slot) => [slot.param, slot]));
   const result = method.result ? cpp_type_node(method.result, g.module.env, g.type_realms) : "void";
-  const params = method.params.map((param) => emit_param(g, param)).join(", ");
+  const params = method.params.map((param) => emit_param(g, param, false, slots.get(param))).join(", ");
   const name = method.operator ? operator_name(method.operator) : cpp_identifier(method.name);
   // Un método que no usa `@` es una función asociada: `Tipo::nombre(...)`.
   const associated = method.params.length === 0 && !contains_self(method.body);
@@ -864,6 +958,7 @@ function emit_method(g: GenContext, method: MethodDecl): void {
   g.indent += 1;
   push_scope(g);
   for (const param of method.params) declare_local(g, param.name);
+  emit_default_prologue(g, [...slots.values()]);
   emit_value_block(g, method.body, result);
   pop_scope(g);
   g.indent -= 1;
