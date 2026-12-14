@@ -1,0 +1,31 @@
+-- Comparaciones encadenadas.
+--
+-- `a < b < c` evalúa cada operando una sola vez, de izquierda a derecha,
+-- y corta en cuanto un par deja de cumplirse. Solo encadenan `<`, `<=`,
+-- `>` y `>=`; `a < b == true` sigue siendo `(a < b) == true`.
+
+invoke "std/io"
+
+rune Contador
+  n: int
+
+  constructor(valor: int = 0)
+    @n = valor
+
+enchanting Contador
+  mut contar = (valor: int) -> int
+    @n = @n + 1
+    valor
+
+main = ->
+  io::println("en rango: #{0 <= 3 < 10}")
+  io::println("fuera: #{0 <= 12 < 10}")
+  io::println("orden: #{5 > 3 >= 3}")
+  io::println("mezcla: #{1 < 2 == true}")
+
+  mut c = Contador()
+  const corta = 0 > c.contar(1) < c.contar(2)
+  io::println("corta: #{corta} llamadas: #{c.n}")
+
+  const una = 0 < c.contar(1) < 2
+  io::println("una: #{una} llamadas: #{c.n}")

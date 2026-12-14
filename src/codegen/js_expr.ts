@@ -131,6 +131,9 @@ export function emit_expr(g: JsContext, node: ExprNode, expected?: PenguType): s
     case "binary": {
       return emit_binary(g, node);
     }
+    case "chained_compare": {
+      return emit_chained_compare(g, node);
+    }
     case "cast": {
       return emit_cast(g, node);
     }
@@ -388,6 +391,27 @@ function emit_binary(g: JsContext, node: Extract<ExprNode, { kind: "binary" }>):
     return `(${left} >>> ${right})`;
   }
   return `(${left} ${op} ${right})`;
+}
+
+function emit_chained_compare(g: JsContext, node: Extract<ExprNode, { kind: "chained_compare" }>): string {
+  const types = node.operands.map((operand) => operand_type(g, operand));
+  const names: string[] = [];
+  const lines: string[] = [];
+  for (let index = 0; index < node.operands.length; index += 1) {
+    const name = fresh_name(g, "cmp");
+    names.push(name);
+    lines.push(`const ${name} = ${emit_expr(g, node.operands[index]!)};`);
+    if (index > 0) {
+      const op = node.operators[index - 1]!;
+      const left_type = types[index - 1]!;
+      const right_type = types[index]!;
+      const left = coerce(g, names[index - 1]!, left_type, right_type);
+      const right = coerce(g, names[index]!, right_type, left_type);
+      lines.push(`if (!(${left} ${op} ${right})) return false;`);
+    }
+  }
+  lines.push("return true;");
+  return `(() => { ${lines.join(" ")} })()`;
 }
 
 function emit_cast(g: JsContext, node: Extract<ExprNode, { kind: "cast" }>): string {

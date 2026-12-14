@@ -162,6 +162,28 @@ export function infer_unary(
   }
 }
 
+// Valida una comparación de orden entre dos tipos ya inferidos.
+export function validate_ordering_pair(
+  ctx: CheckContext,
+  operator: string,
+  left: PenguType,
+  right: PenguType,
+  span: Span,
+): void {
+  if (is_numeric(left) && is_numeric(right)) return;
+  if (is_string(left) && is_string(right)) return;
+  if (left.kind === "named") {
+    if (rune_method_of(ctx, left.name, "<=>") !== undefined) return;
+    if (rune_method_of(ctx, left.name, "operator <=>") !== undefined) return;
+  }
+  report_error(
+    ctx,
+    CODES.type_mismatch,
+    `«${operator}» no compara «${type_display(left)}» con «${type_display(right)}»`,
+    span,
+  );
+}
+
 export function infer_binary(
   ctx: CheckContext,
   operator: string,
@@ -195,13 +217,7 @@ export function infer_binary(
     case ">":
     case "<=":
     case ">=":
-      if (is_numeric(left) && is_numeric(right)) return BOOL;
-      if (is_string(left) && is_string(right)) return BOOL;
-      if (left.kind === "named") {
-        if (rune_method_of(ctx, left.name, "<=>") !== undefined) return BOOL;
-        if (rune_method_of(ctx, left.name, "operator <=>") !== undefined) return BOOL;
-      }
-      report_error(ctx, CODES.type_mismatch, `«${operator}» no compara «${type_display(left)}» con «${type_display(right)}»`, span);
+      validate_ordering_pair(ctx, operator, left, right, span);
       return BOOL;
     case "+":
       if (is_string(left) && is_string(right)) return STRING;

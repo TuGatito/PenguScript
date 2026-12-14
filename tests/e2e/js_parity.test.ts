@@ -19,6 +19,7 @@ const PARITY_EXAMPLES = [
   "010_hello",
   "020_variables",
   "030_control",
+  "035_chained_comparisons",
   "040_control_expressions",
   "050_loop_expressions",
   "060_comprehensions",

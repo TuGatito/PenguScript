@@ -40,17 +40,7 @@ import { STRING_TYPES } from "../frontend/ast_type.ts";
 import type { TypeNode } from "../frontend/ast_type.ts";
 import { emit_block, emit_value_block } from "./cpp_stmt.ts";
 import { BUILTIN_FUNCTIONS } from "./builtins_emit.ts";
-import {
-  emit_binary,
-  emit_call,
-  emit_cast,
-  emit_index,
-  emit_map_lit,
-  emit_path,
-  emit_set_lit,
-  emit_unary,
-  emit_vector_lit,
-} from "./cpp_expr_call.ts";
+import { emit_binary, emit_call, emit_cast, emit_chained_compare, emit_index, emit_map_lit, emit_path, emit_set_lit, emit_unary, emit_vector_lit } from "./cpp_expr_call.ts";
 import {
   build_lambda,
   emit_comprehension,
@@ -171,6 +161,8 @@ export function emit_expr(g: GenContext, node: ExprNode): string {
       return emit_unary(g, node);
     case "binary":
       return emit_binary(g, node);
+    case "chained_compare":
+      return emit_chained_compare(g, node);
     case "cast":
       return emit_cast(g, node);
     case "range": {

@@ -27,6 +27,7 @@ export type ExprNode =
   | CallNode
   | UnaryNode
   | BinaryNode
+  | ChainedCompareNode
   | CastNode
   | RangeNode
   | TupleNode
@@ -160,6 +161,13 @@ export interface BinaryNode {
   readonly op: string;
   readonly left: ExprNode;
   readonly right: ExprNode;
+  readonly span: Span;
+}
+
+export interface ChainedCompareNode {
+  readonly kind: "chained_compare";
+  readonly operands: readonly ExprNode[];
+  readonly operators: readonly string[];
   readonly span: Span;
 }
 

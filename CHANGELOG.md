@@ -4,6 +4,23 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 14.C — comparaciones encadenadas
+
+- **Parser y AST:** las comparaciones de orden (`<`, `<=`, `>`, `>=`) se
+  agrupan en un nodo `chained_compare` con operandos y operadores. `==`, `!=`,
+  `in` y `<=>` no se encadenan; los paréntesis siguen agrupando.
+- **Checker:** valida cada par adyacente con las mismas reglas de orden que
+  una comparación binaria y devuelve `bool`.
+- **Codegen C++ y JavaScript:** evalúan cada operando una sola vez, de
+  izquierda a derecha, manteniendo el valor medio en una temporal y
+  cortocircuitando en cuanto un par falla.
+- **Ejemplo y documentación:** se añade `examples/035_chained_comparisons` con
+  cadenas, precedencia y contador de llamadas; se actualizan el índice de
+  ejemplos, la paridad C++/JS y la cheatsheet.
+- **Tests:** se añade `tests/checker/chained_comparison.test.ts` para cadenas
+  válidas, aritmética en extremos, tipos no comparables, precedencia con `==`
+  y paréntesis.
+
 ## Fase 14.B — claves de mapa y shorthand
 
 - **Parser:** los literales de mapa distinguen claves desnudas de claves

@@ -121,6 +121,7 @@ export function origin_of(ctx: CheckContext, expr: ExprNode | undefined): Origin
       // préstamo seguro que podamos devolver.
       return expr.op === "*" ? temporary(expr.span) : new Map();
     case "binary":
+    case "chained_compare":
     case "int_lit":
     case "float_lit":
     case "bool_lit":

@@ -695,6 +695,22 @@ Integer arithmetic is checked at runtime for the built-in integer types:
 A panic is reported as `panic: ...`, flushes buffered standard output, and exits
 with code 1.
 
+### Chained comparisons
+
+Ordering comparisons can be chained:
+
+```coffee
+en_rango = 0 <= i < #items
+ordenado = a < b <= c
+```
+
+`a < b < c` means the same as `a < b and b < c`, except the middle operand is
+evaluated once. Operands are evaluated left to right and the chain stops as
+soon as a pair is false, so later operands are not evaluated. Only `<`, `<=`,
+`>` and `>=` chain; `==`, `!=`, `in` and `<=>` do not (`a < b == true` is
+`(a < b) == true`). Parentheses control grouping: `(a < b) < c` compares the
+boolean result of `a < b` with `c`.
+
 ### Character literals
 
 `char` has its own literal syntax, using single quotes and the usual C++ escapes:

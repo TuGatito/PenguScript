@@ -70,6 +70,17 @@ export function eval_const(scope: ConstScope, expr: ExprNode): PenguType | undef
       if (left === undefined || right === undefined) return undefined;
       return eval_binary(expr.op, left, right);
     }
+    case "chained_compare": {
+      const types = expr.operands.map((operand) => eval_const(scope, operand));
+      if (types.some((type) => type === undefined)) return undefined;
+      for (let index = 0; index < expr.operators.length; index += 1) {
+        const left = types[index];
+        const right = types[index + 1];
+        if (left === undefined || right === undefined) return undefined;
+        if (eval_binary(expr.operators[index]!, left, right) === undefined) return undefined;
+      }
+      return BOOL;
+    }
     case "cast": {
       const inner = eval_const(scope, expr.value);
       return inner === undefined ? undefined : inner;

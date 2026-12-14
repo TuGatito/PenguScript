@@ -17,6 +17,7 @@ import type {
 } from "../frontend/ast.ts";
 import { CODES } from "../diagnostics/codes.ts";
 import { error as make_error, warning as make_warning } from "../diagnostics/diagnostic.ts";
+import { merge_spans } from "../util/span.ts";
 import type { Span } from "../util/span.ts";
 import type { ParamNode } from "../frontend/ast_param.ts";
 import { suggest_name } from "../util/suggest.ts";
@@ -105,7 +106,7 @@ import { check_statement } from "./checker_stmt.ts";
 import { origin_of } from "./ref_origins.ts";
 import { infer_call, infer_construction, infer_declared, literal_element } from "./checker_call.ts";
 import { infer_member, infer_path, rune_operator_method } from "./checker_member.ts";
-import { infer_binary, infer_cast, infer_unary, is_display } from "./checker_ops.ts";
+import { infer_binary, infer_cast, infer_unary, is_display, validate_ordering_pair } from "./checker_ops.ts";
 import {
   infer_await,
   infer_comprehension,
@@ -342,6 +343,26 @@ function infer_expr_impl(ctx: CheckContext, node: ExprNode): PenguType {
       return infer_unary(ctx, node.op, node.operand, node.span);
     case "binary":
       return infer_binary(ctx, node.op, node.left, node.right, node.span);
+    case "chained_compare": {
+      const types = node.operands.map((operand) => infer_expr(ctx, operand));
+      for (let index = 0; index < node.operators.length; index += 1) {
+        const left = types[index];
+        const right = types[index + 1];
+        const left_node = node.operands[index];
+        const right_node = node.operands[index + 1];
+        if (left === undefined || right === undefined || left_node === undefined || right_node === undefined) continue;
+        if (is_any(left) || is_any(right)) continue;
+        if (is_generic_type(ctx, left) || is_generic_type(ctx, right)) continue;
+        validate_ordering_pair(
+          ctx,
+          node.operators[index]!,
+          left,
+          right,
+          merge_spans(left_node.span, right_node.span),
+        );
+      }
+      return BOOL;
+    }
     case "cast":
       return infer_cast(ctx, node);
     case "range": {

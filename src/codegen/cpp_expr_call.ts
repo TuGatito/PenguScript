@@ -694,6 +694,26 @@ export function emit_unary(g: GenContext, node: import("../frontend/ast_expr.ts"
   }
 }
 
+
+export function emit_chained_compare(g: GenContext, node: import("../frontend/ast_expr.ts").ChainedCompareNode): string {
+  const parts: string[] = ["([&]() -> bool {"];
+  const names: string[] = [];
+  for (let index = 0; index < node.operands.length; index += 1) {
+    const name = fresh_name(g, "cmp");
+    names.push(name);
+    parts.push(`auto&& ${name} = ${emit_expr(g, node.operands[index]!)};`);
+    if (index > 0) {
+      const op = node.operators[index - 1]!;
+      const left = names[index - 1]!;
+      const right = name;
+      parts.push(`if (!(${left} ${op} ${right})) return false;`);
+    }
+  }
+  parts.push("return true;");
+  parts.push("}())");
+  return parts.join(" ");
+}
+
 export function emit_binary(g: GenContext, node: BinaryNode): string {
   const left = emit_expr(g, node.left);
   const right = emit_expr(g, node.right);

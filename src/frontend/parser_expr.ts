@@ -24,6 +24,7 @@ import { is_keyword } from "./token.ts";
 import type {
   ArgNode,
   BinaryNode,
+  ChainedCompareNode,
   ExprNode,
   ForClauseNode,
   LambdaNode,
@@ -75,6 +76,10 @@ const BINARY_POWER: Readonly<Record<string, number>> = {
 
 const PIPE_BP = 0;
 
+function is_ordering_operator(kind: string): boolean {
+  return kind === "<" || kind === "<=" || kind === ">" || kind === ">=";
+}
+
 export function parse_expression(c: Cursor, min_bp = 0): ExprNode {
   let left = parse_unary(c);
 
@@ -103,6 +108,27 @@ export function parse_expression(c: Cursor, min_bp = 0): ExprNode {
     if (token.kind === ".." || token.kind === "..<") {
       left = { kind: "range", start: left, end: right, inclusive: token.kind === "..", span };
       continue;
+    }
+
+    if (is_ordering_operator(token.kind)) {
+      const operands: ExprNode[] = [left, right];
+      const operators: string[] = [token.kind];
+      while (is_ordering_operator(peek(c).kind)) {
+        const next = advance(c);
+        const next_right = parse_expression(c, power + 1);
+        operators.push(next.kind);
+        operands.push(next_right);
+      }
+      if (operands.length > 2) {
+        const chained: ChainedCompareNode = {
+          kind: "chained_compare",
+          operands,
+          operators,
+          span: merge_span(operands[0]!.span, operands[operands.length - 1]!.span),
+        };
+        left = chained;
+        continue;
+      }
     }
 
     const binary: BinaryNode = { kind: "binary", op: token.kind, left, right, span };
