@@ -74,6 +74,8 @@ const CONTAINERS: Readonly<Record<string, string>> = {
   tuple: "std::tuple",
   bitset: "std::bitset",
   atomic: "std::atomic",
+  Channel: "::pengu::Channel",
+  ThreadPool: "::pengu::ThreadPool",
   complex: "std::complex",
   variant: "std::variant",
   init_list: "std::initializer_list",

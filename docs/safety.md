@@ -149,6 +149,14 @@ locales ya inicializados.
   registran la capacidad manual del rune; `impl` sin `unsafe` es `E0603`.
 - `thread` solo admite una lambda directa o una función de nivel superior sin
   capturas no seguras; capturar `unique<T>` lo mueve si `T: Send`.
+- `Channel<T>` transfiere valores entre hilos (`send`, `recv`, `try_recv`,
+  `close`); es `Send`/`Sync` si `T: Send` y un cierre despierta a los lectores.
+- `ThreadPool(n)` reutiliza `n` hilos con `submit(() -> void ...)` y
+  `shutdown()`/`join()`; no es `Send`/`Sync`, así que no puede capturarse en
+  otro hilo.
+- `condition_variable.wait(guard)` libera la `MutexGuard<T>` mientras espera y
+  la vuelve a bloquear al despertar; `notify_one`/`notify_all` despiertan a
+  los hilos en espera.
 
 ## 5. Aritmética, conversiones e índices
 
@@ -259,6 +267,7 @@ Inventario inicial (Fase 0):
 | CFG y análisis de flujo | Parcial | `tests/checker/flow.test.ts`, `tests/checker/safety_fuzz.test.ts`, `tests/ir/ir_cfg.test.ts` | B | IR tipada con CFG, alcanzabilidad, dominadores, inicialización/movimientos, drops explícitos y resúmenes interprocedurales en `src/ir/`; el checker ejecuta el análisis de la IR y traduce E0610/E0611 cuando hay tipos anotados, y las unidades del driver reciben la IR. El codegen aún no emite desde la IR ni hay consumo de IR en JS; faltan resúmenes completos de préstamos/escapes. |
 | Regiones inferidas y refs almacenadas | Implementado | `tests/checker/ref_origins.test.ts`, `tests/e2e/stored_refs.test.ts`, `tests/checker/flow.test.ts` | C | Préstamos compartidos XOR mutable, regiones léxicas inferidas y propagación conservadora por llamadas; las refs en campos, contenedores y omens se permiten con comprobación de región y préstamo. Las referencias almacenadas usan `::pengu::Ref<T>` (wrapper copiable/reasignable) y el acceso a miembros/índices desenvuelve con `.get()`. Las regiones siguen siendo conservadoras: no hay lifetimes polimórficos ni préstamos que sobrevivan a su ámbito. |
 | `shared<T>` inmutable + guardas | Implementado | `tests/checker/sync_guards.test.ts`, `tests/e2e/sync_guards.test.ts`, `tests/checker/thread_safety.test.ts` | — | Incluye `Mutex<T>`/`RwLock<T>`, guardas como préstamos y `unsafe impl Send/Sync` manual auditado. |
+| `Channel<T>`, `ThreadPool` y espera con guardas | Implementado | `tests/checker/concurrency_phase_d.test.ts`, `tests/e2e/concurrency_phase_d.test.ts` | D | Canal acotado al contrato `Send` de `T`, pool de hilos no capturable entre hilos y `condition_variable.wait(MutexGuard)` con liberación/rebloqueo RAII. |
 | Enteros sin signo comprobados | Implementado | `tests/checker/arithmetic.test.ts`, `tests/e2e/arithmetic.test.ts`, `tests/e2e/js_parity.test.ts` | — | `+`, `-`, `*`, negación y desplazamientos con signo y sin signo comprueban overflow; `T::wrapping_*` es el único wrap y existe en C++ y JS. |
 | FFI solo en `unsafe` | Implementado | `tests/packages/audit.test.ts`, `tests/e2e/ffi.test.ts`, `tests/checker/callbacks.test.ts` | — | Toda llamada `extern "C"` exige `unsafe` (`E0603`); `pengu audit --unsafe` enumera usos y rechaza `unsafe`/`extern`/`raw`/`get_unchecked` en paquetes `kind = "pengu"`. |
 | Paridad JS y CI extendida | Parcial | `tests/e2e/js_parity.test.ts`, `tests/checker/safety_fuzz.test.ts`, `.github/workflows/ci.yml` | F | Aritmética entera comprobada y `T::try_from` con rango en JS; job de ASan/UBSan y fuzzing determinista en CI. CI nativa en macOS añadida; Windows mantiene cobertura portable documentada. Ver `docs/javascript.md` y `docs/testing.md`. |

@@ -4900,3 +4900,7 @@ The constraints (`Ord`, `Numeric`, etc.) are **structural**: any type that has t
 | Return type check | compiler | compiler |
 | `needs Ord` / `Numeric` satisfaction | structural | structural (C++20 concepts) |
 | User-defined concept | `concept Name<T>` + `impl Name for T` | structural/concept check |
+
+
+<!-- Fase D -->
+`Channel<T>`, `ThreadPool` y `condition_variable.wait(MutexGuard)` están disponibles en el backend C++.

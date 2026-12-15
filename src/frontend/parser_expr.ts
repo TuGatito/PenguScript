@@ -534,6 +534,8 @@ const CONTAINER_NEW_NAMES: ReadonlySet<string> = new Set([
   "variant",
   "complex",
   "atomic",
+  "Channel",
+  "ThreadPool",
   "mutex",
   "shared_mutex",
   "condition_variable",
@@ -550,6 +552,7 @@ const CONTAINER_NEW_NAMES: ReadonlySet<string> = new Set([
 
 // Constructores sin argumentos de tipo (`mutex()`, `thread(...)`).
 const DEFAULT_NEW_NAMES: ReadonlySet<string> = new Set([
+  "ThreadPool",
   "mutex",
   "shared_mutex",
   "condition_variable",

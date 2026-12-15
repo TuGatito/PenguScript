@@ -165,6 +165,13 @@ function capability_reason(
         if (inner === undefined) return undefined;
         return capability_reason(env, inner, "send", seen);
       }
+      if (type.name === "Channel") {
+        const inner = type.args[0];
+        return inner === undefined ? undefined : capability_reason(env, inner, "send", seen);
+      }
+      if (type.name === "ThreadPool") {
+        return `«ThreadPool» administra hilos y no es ${label}`;
+      }
       if (is_synchronization_type(env, type)) {
         if (type.name === "atomic" && type.args[0] !== undefined) {
           return capability_reason(env, type.args[0], "send", seen);

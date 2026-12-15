@@ -2696,6 +2696,94 @@ class Ref {
 };
 
 template <class T>
+class Channel {
+  struct State {
+    std::mutex mutex;
+    std::condition_variable cv;
+    std::deque<T> queue;
+    bool closed = false;
+  };
+  std::shared_ptr<State> state_;
+ public:
+  Channel() : state_(std::make_shared<State>()) {}
+  void send(T value) const {
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    if (state_->closed) throw std::runtime_error("canal cerrado");
+    state_->queue.push_back(std::move(value));
+    state_->cv.notify_one();
+  }
+  T recv() const {
+    std::unique_lock<std::mutex> lock(state_->mutex);
+    state_->cv.wait(lock, [&] { return !state_->queue.empty() || state_->closed; });
+    if (state_->queue.empty()) throw std::runtime_error("canal cerrado");
+    T value = std::move(state_->queue.front());
+    state_->queue.pop_front();
+    return value;
+  }
+  std::optional<T> try_recv() const {
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    if (state_->queue.empty()) return std::nullopt;
+    T value = std::move(state_->queue.front());
+    state_->queue.pop_front();
+    return value;
+  }
+  void close() const {
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    state_->closed = true;
+    state_->cv.notify_all();
+  }
+};
+
+class ThreadPool {
+  mutable std::vector<std::thread> workers_;
+  mutable std::deque<std::function<void()>> tasks_;
+  mutable std::mutex mutex_;
+  mutable std::condition_variable cv_;
+  mutable bool stopped_ = false;
+ public:
+  explicit ThreadPool(std::size_t count) {
+    if (count == 0) count = 1;
+    for (std::size_t index = 0; index < count; ++index) {
+      workers_.emplace_back([this] {
+        while (true) {
+          std::function<void()> task;
+          {
+            std::unique_lock<std::mutex> lock(mutex_);
+            cv_.wait(lock, [this] { return stopped_ || !tasks_.empty(); });
+            if (stopped_ && tasks_.empty()) return;
+            task = std::move(tasks_.front());
+            tasks_.pop_front();
+          }
+          task();
+        }
+      });
+    }
+  }
+  ThreadPool(const ThreadPool&) = delete;
+  ThreadPool& operator=(const ThreadPool&) = delete;
+  void submit(std::function<void()> task) const {
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (stopped_) throw std::runtime_error("pool detenido");
+      tasks_.push_back(std::move(task));
+    }
+    cv_.notify_one();
+  }
+  void shutdown() const {
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      stopped_ = true;
+    }
+    cv_.notify_all();
+    for (auto& worker : workers_) {
+      if (worker.joinable()) worker.join();
+    }
+    workers_.clear();
+  }
+  ~ThreadPool() { shutdown(); }
+};
+
+template <class T>
 class RwLockWriteGuard;
 
 template <class T>
@@ -2736,6 +2824,12 @@ class MutexGuard {
     return *this;
   }
   ~MutexGuard() { release(); }
+  void wait_on(std::condition_variable& cv) {
+    if (!active_) return;
+    std::unique_lock<std::mutex> lock(*mutex_, std::adopt_lock);
+    cv.wait(lock);
+    lock.release();
+  }
   ::pengu::Ref<const T> get() const { return ::pengu::Ref<const T>(*value_); }
   ::pengu::Ref<T> get_mut() { return ::pengu::Ref<T>(*value_); }
   template <class U>
@@ -2754,6 +2848,11 @@ class MutexGuard {
   T* value_;
   bool active_;
 };
+
+template <class T>
+void condvar_wait(std::condition_variable& cv, MutexGuard<T>& guard) {
+  guard.wait_on(cv);
+}
 
 template <class T>
 class RwLock {

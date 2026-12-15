@@ -113,6 +113,21 @@ export function member_of_builtin(type: PenguType, name: string): PenguType | un
     return undefined;
   }
 
+  if (type.kind === "named" && type.name === "Channel") {
+    const inner = type.args[0] ?? ANY_UNUSED;
+    if (name === "send") return function_type([inner], VOID);
+    if (name === "recv") return function_type([], inner);
+    if (name === "try_recv") return function_type([], optional(inner));
+    if (name === "close") return function_type([], VOID);
+    return undefined;
+  }
+
+  if (type.kind === "named" && type.name === "ThreadPool") {
+    if (name === "submit") return function_type([function_type([], VOID)], VOID);
+    if (name === "shutdown" || name === "join") return function_type([], VOID);
+    return undefined;
+  }
+
   if (type.kind === "named" && type.name === "atomic") {
     const inner = type.args[0] ?? ANY_UNUSED;
     if (name === "load") return function_type([], inner);
@@ -162,6 +177,12 @@ export function member_of_builtin(type: PenguType, name: string): PenguType | un
   if (type.kind === "named" && sync_names.has(type.name)) {
     if (name === "lock" || name === "unlock") return function_type([], VOID);
     if (name === "lock_shared" || name === "unlock_shared") return function_type([], VOID);
+    if (type.name === "condition_variable" && (name === "notify_one" || name === "notify_all")) {
+      return function_type([], VOID);
+    }
+    if (type.name === "condition_variable" && name === "wait") {
+      return function_type([named("MutexGuard", [any_type("guarda")])], VOID);
+    }
     return undefined;
   }
 

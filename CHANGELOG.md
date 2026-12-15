@@ -1,5 +1,21 @@
 # Changelog
 
+## Fase 15.15 — concurrencia C++ de Fase D
+
+- Nuevo tipo incorporado `Channel<T>` con `send`, `recv`, `try_recv` y
+  `close`; cola interna sincronizada, `Send`/`Sync` si `T: Send` y pánico
+  controlado al recibir sobre un canal cerrado.
+- Nuevo tipo incorporado `ThreadPool(n)` con `submit(() -> void ...)`,
+  `shutdown()` y alias `join()`; los hilos del pool se unen al destruir y el
+  pool no cruza hilos por captura.
+- `condition_variable` añade `notify_one`, `notify_all` y `wait(guard)`:
+  libera la `MutexGuard<T>` durante la espera y la rebloquea al despertar.
+- Codegen C++ del constructor `shared<condition_variable>(...)` y de
+  `condition_variable.wait` con guardas; tests checker/e2e nuevos en
+  `tests/checker/concurrency_phase_d.test.ts` y
+  `tests/e2e/concurrency_phase_d.test.ts`; documentación actualizada en
+  `docs/safety.md`.
+
 ## Fase 15.14 — refs almacenadas con wrapper de región (Fase C)
 
 - Las referencias pueden almacenarse en campos de runes, contenedores

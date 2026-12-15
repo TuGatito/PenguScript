@@ -415,6 +415,8 @@ export function check_unsafe_call(ctx: CheckContext, node: CallNode): void {
 // que el receptor sea mutable y no esté prestado.
 export const INTERIOR_MUTABLE = new Set([
   "atomic",
+  "Channel",
+  "ThreadPool",
   "mutex",
   "shared_mutex",
   "condition_variable",

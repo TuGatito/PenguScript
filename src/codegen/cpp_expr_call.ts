@@ -345,10 +345,13 @@ export function emit_ident_call(
     if (
       first !== undefined &&
       first.expr.kind === "container_new" &&
-      (first.expr.name === "atomic" || first.expr.name === "Mutex" || first.expr.name === "RwLock") &&
-      (type_args[0]?.startsWith("std::atomic<") === true ||
-        type_args[0]?.startsWith("::pengu::Mutex<") === true ||
-        type_args[0]?.startsWith("::pengu::RwLock<") === true)
+      (first.expr.name === "atomic" ||
+        first.expr.name === "condition_variable" ||
+        first.expr.name === "mutex" ||
+        first.expr.name === "shared_mutex" ||
+        first.expr.name === "Mutex" ||
+        first.expr.name === "RwLock") &&
+      type_args[0] !== undefined
     ) {
       const inner = first.expr.args.map((arg) => emit_expr(g, arg.expr)).join(", ");
       return `${maker}<${type_args[0]}>(${inner})`;
@@ -617,6 +620,15 @@ export function emit_member_call(
       case "is_nan":
         return `std::isnan(${rendered})`;
     }
+  }
+  const cond_object =
+    object_type.kind === "named"
+      ? object_type
+      : object_type.kind === "ref" && object_type.inner.kind === "named"
+        ? object_type.inner
+        : undefined;
+  if (cond_object?.kind === "named" && cond_object.name === "condition_variable" && name === "wait") {
+    return `::pengu::condvar_wait(${rendered}, ${args})`;
   }
   switch (name) {
     case "push":
