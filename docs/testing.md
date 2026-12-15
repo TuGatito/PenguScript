@@ -110,7 +110,9 @@ flujo, aritmética, hilos y guardas.
 
 `bun run test:fuzz` ejecuta un fuzzer determinista del parser/checker con 300
 programas generados por semilla: ninguna entrada debe lanzar una excepción no
-controlada ni superar el límite de diagnósticos.
+controlada ni superar el límite de diagnósticos. CI ejecuta también una pasada
+nativa en macOS (flujo, aritmética y guardas); Windows sigue cubierto por
+pruebas portables porque su runtime POSIX nativo no está verificado.
 
 ## Caché
 

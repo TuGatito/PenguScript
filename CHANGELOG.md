@@ -21,8 +21,9 @@
 - `PENGU_CXXFLAGS`/`PENGU_CFLAGS` permiten pasar flags extra a C++/C; CI añade
   un job con ASan/UBSan y `bun run test:fuzz` ejecuta un fuzzer determinista
   del parser/checker (300 programas).
-- Pendiente de fase 7: CI nativa ampliada en Windows/macOS y versión de
-  lenguaje 0.3.0.
+- CI añade un job nativo en macOS para flujo, aritmética y guardas; Windows
+  mantiene cobertura portable.
+- Pendiente de fase 7: versión de lenguaje 0.3.0.
 
 ## Fase 15.4 — `shared<T>` inmutable y guardas de sincronización
 
