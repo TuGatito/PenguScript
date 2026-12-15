@@ -39,6 +39,7 @@ export interface ProgramUnit {
 export interface GeneratedModule {
   readonly code: string;
   readonly has_main: boolean;
+  readonly c_header?: string;
 }
 
 // Reúne los tipos de usuario de todos los módulos para cualificarlos.
@@ -105,6 +106,9 @@ export interface GenerateOptions {
   readonly declarations_only?: boolean;
   // `false` genera solo declaraciones (medición de tamaños).
   readonly emit_main?: boolean;
+  // Genera envoltorios `extern "C"` y cabecera para funciones públicas
+  // exportables de la unidad de entrada (bibliotecas).
+  readonly c_exports?: boolean;
 }
 
 export function generate_program(
@@ -191,7 +195,101 @@ export function generate_program(
     body.push("");
   }
 
-  return { code: [...header, ...body].join("\n"), has_main: main !== undefined };
+  let c_header: string | undefined;
+  if (options.c_exports === true) {
+    const realm = sanitize_namespace(entry.realm);
+    const c_lines: string[] = [
+      "#ifndef PENGU_LIBRARY_H",
+      "#define PENGU_LIBRARY_H",
+      "#include <stdbool.h>",
+      "#include <stdint.h>",
+      "#include <stddef.h>",
+      "",
+      "#ifdef __cplusplus",
+      'extern "C" {',
+      "#endif",
+      "",
+    ];
+    const wrappers: string[] = [];
+    const c_name = (name: string): string => `pengu_${name}`;
+    for (const fn of entry.functions.values()) {
+      const decl = fn.decl;
+      if (
+        decl === undefined ||
+        decl.is_private === true ||
+        decl.is_async ||
+        decl.operator !== undefined ||
+        decl.sigils.length > 0 ||
+        fn.variadic ||
+        fn.is_extern ||
+        fn.name === "main"
+      ) {
+        continue;
+      }
+      const c_type = (type: PenguType): string | undefined => {
+        if (type.kind === "void") return "void";
+        if (type.kind !== "primitive") return undefined;
+        switch (type.name) {
+          case "bool": return "bool";
+          case "char": return "char";
+          case "signed char": return "signed char";
+          case "unsigned char": return "unsigned char";
+          case "short": return "short";
+          case "unsigned short": return "unsigned short";
+          case "int": return "int";
+          case "unsigned int": return "unsigned int";
+          case "long": return "long";
+          case "unsigned long": return "unsigned long";
+          case "long long": return "long long";
+          case "unsigned long long": return "unsigned long long";
+          case "float": return "float";
+          case "double": return "double";
+          case "int8_t": return "int8_t";
+          case "int16_t": return "int16_t";
+          case "int32_t": return "int32_t";
+          case "int64_t": return "int64_t";
+          case "uint8_t": return "uint8_t";
+          case "uint16_t": return "uint16_t";
+          case "uint32_t": return "uint32_t";
+          case "uint64_t": return "uint64_t";
+          case "size_t": return "size_t";
+          case "ptrdiff_t": return "ptrdiff_t";
+          case "intptr_t": return "intptr_t";
+          case "uintptr_t": return "uintptr_t";
+          default: return undefined;
+        }
+      };
+      const params: { name: string; c: string; cpp: string }[] = [];
+      let exportable = true;
+      for (const param of fn.params) {
+        const mapped = c_type(param.type);
+        if (mapped === undefined || mapped === "void") {
+          exportable = false;
+          break;
+        }
+        params.push({ name: param.name, c: mapped, cpp: cpp_type(param.type, type_realms) });
+      }
+      const result_c = c_type(fn.result);
+      if (!exportable || result_c === undefined) continue;
+      const c_params = params.length === 0 ? "void" : params.map((param) => `${param.c} ${param.name}`).join(", ");
+      c_lines.push(`${result_c} ${c_name(fn.name)}(${c_params});`);
+      const args = params.map((param) => param.name).join(", ");
+      const call = `${realm}::${decl.name}(${args})`;
+      const body_lines = result_c === "void"
+        ? [`  try {`, `    ${call};`, `  } catch (const std::exception& error) {`, `    ::pengu::abort_callback_panic(error.what());`, `  } catch (...) {`, `    ::pengu::abort_callback_panic("excepción desconocida en función C");`, `  }`]
+        : [`  try {`, `    return ${call};`, `  } catch (const std::exception& error) {`, `    ::pengu::abort_callback_panic(error.what());`, `  } catch (...) {`, `    ::pengu::abort_callback_panic("excepción desconocida en función C");`, `  }`];
+      wrappers.push(
+        `extern "C" ${result_c} ${c_name(fn.name)}(${c_params}) {`,
+        ...body_lines,
+        "}",
+        "",
+      );
+    }
+    c_lines.push("#ifdef __cplusplus", "}", "#endif", "", "#endif", "");
+    c_header = c_lines.join("\n");
+    body.push("// --- ABI C generada (Fase G) ---", ...wrappers);
+  }
+  return { code: [...header, ...body].join("\n"), has_main: main !== undefined, c_header };
 }
 
 export function main_result_type(module: ModuleInfo): PenguType | undefined {

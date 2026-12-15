@@ -53,4 +53,28 @@ multiplicar = (a: int, b: int) -> int
     expect(symbols.status).toBe(0);
     expect(symbols.stdout).toContain("demo::multiplicar");
   }, 60000);
+
+  test("la biblioteca estática expone cabecera y ABI C estable", () => {
+    const dir = mkdtempSync(join(tmpdir(), "pengu_cabi_"));
+    const source = join(dir, "lib.pengu");
+    writeFileSync(source, `realm demo\n\nsumar = (a: int, b: int) -> int\n  a + b\n`);
+    const result = compile_file(source, { library: "static" });
+    if (!result.ok || result.binary_path === undefined || result.c_header_path === undefined) {
+      throw new Error(result.diagnostics.map((d) => `${d.code}: ${d.message}`).join("\n") + "\n" + result.output);
+    }
+    expect(spawnSync("g++", ["--version"], { encoding: "utf8" }).status).toBe(0);
+    const header = join(dir, "lib.h");
+    writeFileSync(header, require("node:fs").readFileSync(result.c_header_path, "utf8"));
+    const caller = join(dir, "caller.c");
+    writeFileSync(caller, '#include "lib.h"\n#include <stdio.h>\nint main(void) { printf("%d\\n", pengu_sumar(2, 3)); return 0; }\n');
+    const obj = join(dir, "caller.o");
+    const build = spawnSync("cc", ["-c", "-I", dir, "-o", obj, caller], { encoding: "utf8" });
+    expect(build.status).toBe(0);
+    const exe = join(dir, "caller");
+    const link = spawnSync("g++", ["-o", exe, obj, result.binary_path], { encoding: "utf8" });
+    expect(link.status).toBe(0);
+    const run = spawnSync(exe, [], { encoding: "utf8" });
+    expect(run.status).toBe(0);
+    expect(run.stdout.trim()).toBe("5");
+  }, 60000);
 });

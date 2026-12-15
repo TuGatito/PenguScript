@@ -228,6 +228,10 @@ export function run_build(args: ParsedArgs): CommandResult {
       }
     } else if (out !== undefined) {
       copyFileSync(result.binary_path, out);
+      if (result.c_header_path !== undefined && existsSync(result.c_header_path)) {
+        const header_out = out.replace(/\.(a|so|dylib|lib|dll)$/i, ".h");
+        copyFileSync(result.c_header_path, header_out);
+      }
       message = result.reused === true ? `✓ ${file} sin cambios (caché)` : `✓ ${file} compilado en ${out}`;
     } else {
       message =

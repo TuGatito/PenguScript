@@ -1,5 +1,18 @@
 # Changelog
 
+## Fase 15.20 — ABI C estable para bibliotecas (Fase G)
+
+- Las bibliotecas (`--lib`/`--staticlib`/`--cdylib`) generan envoltorios
+  `extern "C"` para funciones públicas de la unidad de entrada con tipos
+  primitivos, nombres estables `pengu_<nombre>` y captura de excepciones que
+  termina con `abort_callback_panic` para no desbordar C.
+- Se emite `libprogram.h` con `stdbool.h`/`stdint.h`/`stddef.h` y
+  `--out libfoo.a` copia la cabecera como `libfoo.h`. `CompileResult` expone
+  `c_header_path`.
+- Test de enlace real desde C en `tests/e2e/library_build.test.ts`; cheatsheet
+  actualizada. Pendiente de Fase G: compilación incremental por módulos,
+  registro remoto y firmas.
+
 ## Fase 15.19 — bibliotecas C++ en `pengu build` (Fase G)
 
 - `pengu build --lib` / `--staticlib` compilan el programa sin `main` a

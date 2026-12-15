@@ -105,6 +105,7 @@ export interface CompileResult {
   readonly source_path?: string;
   readonly cpp_path?: string;
   readonly binary_path?: string;
+  readonly c_header_path?: string;
   readonly cache_dir?: string;
   readonly reused?: boolean;
   // Backend JS: directorio con los `.mjs` y punto de entrada del programa.
@@ -391,7 +392,7 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
       };
     }
   }
-  const generated = generate_program(units, entry_module, sink, { emit_main: options.library === undefined });
+  const generated = generate_program(units, entry_module, sink, { emit_main: options.library === undefined, c_exports: options.library !== undefined });
 
   if (sink.has_errors()) {
     return { ok: false, target: "cpp", diagnostics: sink.diagnostics, output: "", source_path };
@@ -694,6 +695,7 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
       source_path,
       cpp_path,
       binary_path,
+      ...(options.library !== undefined ? { c_header_path: join(cache_dir, "libprogram.h") } : {}),
       cache_dir,
       reused: true,
       native_plan: native.plan,
@@ -714,6 +716,10 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
     writeFileSync(join(cache_dir, "pengu_rt.hpp"), RUNTIME_HEADER);
   }
   writeFileSync(cpp_path, generated.code);
+  const c_header_path = generated.c_header === undefined ? undefined : join(cache_dir, "libprogram.h");
+  if (generated.c_header !== undefined && c_header_path !== undefined) {
+    writeFileSync(c_header_path, generated.c_header);
+  }
   if (arca_catalog !== undefined && arca_format !== undefined) {
     const embedded = embed_arca(cache_dir, arca_catalog, arca_format, arca_info!.compress);
     if (!embedded.ok) {
@@ -848,6 +854,7 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
     source_path,
     cpp_path,
     binary_path,
+    ...(c_header_path === undefined ? {} : { c_header_path }),
     cache_dir,
     native_plan: native.plan,
     platform: build_platform,
