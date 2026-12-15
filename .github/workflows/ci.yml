@@ -95,6 +95,22 @@ jobs:
       - name: Build y ejecución JavaScript
         run: bun run src/main.ts run examples/010_hello/main.pengu --target js
 
+  sanitizers:
+    name: ASan, UBSan y fuzzing determinista
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      PENGU_CXXFLAGS: "-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all"
+      ASAN_OPTIONS: "detect_leaks=0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - run: bun test tests/checker/safety_fuzz.test.ts --timeout 30000
+      - run: bun test tests/e2e/flow.test.ts tests/e2e/arithmetic.test.ts tests/e2e/thread_safety.test.ts tests/e2e/sync_guards.test.ts --timeout 180000
+
   cross:
     name: Toolchains Android y Emscripten
     runs-on: ubuntu-latest

@@ -10,8 +10,11 @@
   o para valores no enteros/finitos, en vez de normalizar en silencio.
 - Nuevas pruebas de paridad C++/JavaScript para overflow, wrap explícito y
   `try_from`; documentado en `docs/javascript.md` y `docs/safety.md`.
-- Pendiente de fase 7: sanitizers/fuzzing, CI ampliada en Windows/macOS y
-  versión de lenguaje 0.3.0.
+- `PENGU_CXXFLAGS`/`PENGU_CFLAGS` permiten pasar flags extra a C++/C; CI añade
+  un job con ASan/UBSan y `bun run test:fuzz` ejecuta un fuzzer determinista
+  del parser/checker (300 programas).
+- Pendiente de fase 7: CI nativa ampliada en Windows/macOS y versión de
+  lenguaje 0.3.0.
 
 ## Fase 15.4 — `shared<T>` inmutable y guardas de sincronización
 

@@ -14,6 +14,7 @@
     "test": "bun test --isolate --timeout 30000",
     "test:docs": "bun test tests/docs --timeout 60000",
     "test:docs:portable": "bun test tests/docs/version.test.ts tests/docs/packages.test.ts --timeout 60000",
+    "test:fuzz": "bun test tests/checker/safety_fuzz.test.ts --timeout 30000",
     "test:shard": "bun run scripts/test_shard.ts",
     "bench:f10": "bash scripts/bench_f10.sh",
     "bench:build": "bun run scripts/bench_build.ts",

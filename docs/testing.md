@@ -100,6 +100,18 @@ PENGU_ANDROID_RUN=1 bun test tests/e2e/cross_platform.test.ts tests/e2e/cross_ru
 
 Los límites de cada plataforma están en [platforms.md](platforms.md).
 
+## Sanitizers y fuzzing
+
+El compilador acepta flags extra de C++ mediante `PENGU_CXXFLAGS` (se aplican
+a la compilación, al enlace y a la PCH) y `PENGU_CFLAGS` para fuentes C de
+paquetes nativos. CI ejecuta una pasada con
+`-fsanitize=address,undefined -fno-sanitize-recover=all` sobre los tests de
+flujo, aritmética, hilos y guardas.
+
+`bun run test:fuzz` ejecuta un fuzzer determinista del parser/checker con 300
+programas generados por semilla: ninguna entrada debe lanzar una excepción no
+controlada ni superar el límite de diagnósticos.
+
 ## Caché
 
 Cada ejecución usa la caché normal del compilador (`.pengu-cache/` junto al

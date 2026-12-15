@@ -321,6 +321,8 @@ function compile_c_sources(
     };
   }
   const optimization = options.release === true ? "-O2" : "-O1";
+  const raw = process.env.PENGU_CFLAGS?.trim() ?? "";
+  const userFlags = raw === "" ? [] : raw.split(/\s+/);
   const includeArgs = unique(include_dirs).map((dir) => "-I" + dir);
   const pic = platform.os === "emscripten" ? [] : ["-fPIC"];
   const tag = native_platform_tag(platform);
@@ -329,13 +331,13 @@ function compile_c_sources(
     const object = object_path(layout, item.pkg, item.source, platform);
     const key_file = object + ".key";
     const content = readFileSync(item.source, "utf8");
-    const key = sha256([item.source, content, cc, optimization, tag, ...includeArgs].join("\u0000"));
+    const key = sha256([item.source, content, cc, optimization, tag, ...userFlags, ...includeArgs].join("\u0000"));
     if (existsSync(object) && existsSync(key_file) && readFileSync(key_file, "utf8") === key) {
       objects.push(object);
       continue;
     }
     mkdirSync(dirname(object), { recursive: true });
-    const result = spawnSync(cc, ["-c", optimization, ...pic, ...includeArgs, "-o", object, item.source], {
+    const result = spawnSync(cc, ["-c", optimization, ...userFlags, ...pic, ...includeArgs, "-o", object, item.source], {
       encoding: "utf8",
     });
     if (result.status !== 0) {

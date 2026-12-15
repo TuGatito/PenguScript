@@ -292,6 +292,15 @@ export function emit_cpp_file(path: string, options: EmitCppOptions): CompileRes
   };
 }
 
+// Flags extra del usuario/CI (por ejemplo sanitizers). Se aplican a la
+// compilación, al enlace y a la PCH para que ASan/UBSan cubran el runtime.
+function extra_cxx_flags(): string[] {
+  const raw = process.env.PENGU_CXXFLAGS;
+  if (raw === undefined) return [];
+  const trimmed = raw.trim();
+  return trimmed === "" ? [] : trimmed.split(/\s+/);
+}
+
 function compile_cpp_file(path: string, options: CompileOptions): CompileResult {
   const source_path = resolve(path);
   const text = readFileSync(source_path, "utf8");
@@ -556,13 +565,16 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
     build_platform === "host" &&
     process.platform !== "darwin" &&
     find_executable("ld.lld") !== undefined;
+  const user_flags = extra_cxx_flags();
   const profile_flags = [
+    ...user_flags,
     ...(optimized ? ["-DNDEBUG", "-ffunction-sections", "-fdata-sections"] : []),
     ...(debug ? ["-g"] : []),
     ...(options.lto === true ? ["-flto"] : []),
     ...(build_platform === "emscripten" ? [] : ["-pipe"]),
   ];
   const profile_link_flags = [
+    ...user_flags,
     ...(use_lld ? ["-fuse-ld=lld"] : []),
     ...(optimized && process.platform === "darwin" ? ["-Wl,-dead_strip"] : []),
     ...(optimized && process.platform !== "darwin" ? ["-Wl,--gc-sections"] : []),
@@ -623,6 +635,7 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
   if (optimized || debug || options.lto === true) {
     cache_parts.push(...profile_flags, ...profile_link_flags);
   }
+  if (user_flags.length > 0) cache_parts.push("cxxflags", ...user_flags);
   const emscripten_name = build_platform === "emscripten" ? emscripten_artifact_name(options.out) : undefined;
   const emscripten_html = emscripten_name !== undefined && /\.html$/i.test(emscripten_name);
   if (arca_catalog !== undefined && arca_format !== undefined) {
