@@ -123,8 +123,14 @@ export function member_of_builtin(type: PenguType, name: string): PenguType | un
   }
 
   if (type.kind === "named" && type.name === "ThreadPool") {
-    if (name === "submit") return function_type([function_type([], VOID)], VOID);
     if (name === "shutdown" || name === "join") return function_type([], VOID);
+    return undefined;
+  }
+
+  if (type.kind === "named" && type.name === "Task") {
+    const inner = type.args[0] ?? VOID;
+    if (name === "get") return function_type([], inner);
+    if (name === "wait") return function_type([], VOID);
     return undefined;
   }
 

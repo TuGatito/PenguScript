@@ -598,14 +598,15 @@ export function infer_await(ctx: CheckContext, node: AwaitNode): PenguType {
     return UNKNOWN;
   }
 
-  const inner = future_inner(operand) ?? host_promise_inner(operand);
+  const task_inner = operand.kind === "named" && operand.name === "Task" ? operand.args[0] : undefined;
+  const inner = future_inner(operand) ?? task_inner ?? host_promise_inner(operand);
   if (inner !== undefined) return inner;
   if (is_any(operand)) return UNKNOWN;
 
   ctx.sink.add(
     make_error(
       CODES.type_mismatch,
-      `«await» necesita un «future<T>» o un «js::Promise<T>» y recibió «${type_display(operand)}»`,
+      `«await» necesita un «future<T>», «Task<T>» o un «js::Promise<T>» y recibió «${type_display(operand)}»`,
       node.span,
       "usa «await» solo con llamadas a funciones «async»",
     ),

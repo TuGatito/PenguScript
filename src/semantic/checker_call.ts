@@ -296,6 +296,29 @@ function infer_call_impl(ctx: CheckContext, node: CallNode): PenguType {
     }
   }
 
+  if (node.callee.kind === "member" && node.callee.name === "submit") {
+    const receiver = infer_expr(ctx, node.callee.object);
+    const base_receiver = receiver.kind === "ref" ? receiver.inner : receiver;
+    if (base_receiver.kind === "named" && base_receiver.name === "ThreadPool") {
+      const arg = node.args[0];
+      if (arg === undefined || node.args.length !== 1) {
+        report_error(ctx, CODES.wrong_arity, "«ThreadPool.submit» espera exactamente una tarea sin parámetros", node.span);
+        return UNKNOWN;
+      }
+      const task_type = infer_expr(ctx, arg.expr);
+      if (task_type.kind !== "function" || task_type.params.length !== 0) {
+        report_error(
+          ctx,
+          CODES.type_mismatch,
+          `«ThreadPool.submit» espera una función sin parámetros y recibió «${type_display(task_type)}»`,
+          arg.expr.span,
+        );
+        return UNKNOWN;
+      }
+      return named("Task", [task_type.result]);
+    }
+  }
+
   const callee_type = infer_expr(ctx, node.callee);
   if (node.callee.kind === "member") {
     check_mut_receiver(ctx, node.callee);

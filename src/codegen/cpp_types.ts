@@ -137,9 +137,10 @@ export function cpp_type(type: PenguType, realms?: TypeRealms): string {
       if (type.name === "FieldDescriptor" && type.args.length === 2) {
         return `::pengu::FieldDescriptor<${cpp_type(type.args[0] as PenguType, realms)}, ${cpp_type(type.args[1] as PenguType, realms)}>`;
       }
-      // `future<T>` no tiene equivalente en C++20: el diagnóstico E0804 lo
-      // emite el emisor, aquí solo se evita generar un tipo inexistente.
-      if (type.name === "future") return "::pengu::Value";
+      if (type.name === "future" || type.name === "Task") {
+        const inner = type.args[0];
+        return inner === undefined ? "::pengu::Task<void>" : `::pengu::Task<${cpp_type(inner, realms)}>`;
+      }
       const realm = realms?.get(type.name);
       const base = CONTAINERS[type.name] ?? (realm !== undefined ? `${sanitize_namespace(realm)}::${type.name}` : type.name);
       if (type.args.length === 0) return base;

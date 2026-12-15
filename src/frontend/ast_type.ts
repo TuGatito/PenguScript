@@ -161,6 +161,7 @@ export const BUILTIN_TYPE_NAMES: ReadonlySet<string> = new Set([
   "atomic",
   "Channel",
   "ThreadPool",
+  "Task",
   "mutex",
   "shared_mutex",
   "condition_variable",

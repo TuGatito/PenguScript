@@ -1508,10 +1508,13 @@ int main() {
 
 A complete runnable example lives in `examples/189_threads`.
 
-**Deliberately not implemented in 0.1.0:** capture by reference, `unsafe impl
-Send/Sync`, user-supplied `impl Send for T`, a proof that `shared<rune>` is
-internally synchronized, `Channel<T>`, async C++, and analysis of module
-globals or foreign callbacks.
+**Implementado desde 0.3.0 (Fase D):** `Channel<T>`, `ThreadPool(n)`,
+`condition_variable.wait(MutexGuard)`, `unsafe impl Send/Sync` auditado y
+`async`/`await` en C++ con `Task<T>`. La ejecución `async` en C++ es eager
+(la tarea se completa al crearse y `await` extrae el resultado), a diferencia
+de las promesas de JavaScript. Sigue sin implementarse: captura por
+referencia en closures, `impl Send/Sync` sin `unsafe` y análisis de globals o
+callbacks nativos.
 
 ### Choosing a type — quick reference
 
@@ -3898,7 +3901,7 @@ async main = -> int
 | `async` where it cannot apply | E0517 `async_not_allowed` (operators, fields, non-functions) |
 | `ref<T>` alive across `await` | E0606 `borrow_across_await`: a borrow cannot cross a suspension point |
 | `await` of a non-future | E0501 type mismatch naming `future<T>` |
-| `--target cpp` | E0804 `async_unsupported_target`: C++20 has no promises yet |
+| `--target cpp` | `async` devuelve `Task<T>`; `await` llama a `.get()` y la ejecución es eager |
 
 `future<T>` can be named in annotations, so a future can be stored and awaited
 later:

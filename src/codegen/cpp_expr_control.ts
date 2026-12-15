@@ -546,7 +546,10 @@ export function emit_lambda(g: GenContext, node: import("../frontend/ast_expr.ts
       return `${rendered} ${cpp_identifier(param.name)}`;
     })
     .join(", ");
-  const result = node.result ? cpp_type_node(node.result, g.module.env, g.type_realms) : "auto";
+  const base_result = node.result ? cpp_type_node(node.result, g.module.env, g.type_realms) : "void";
+  const result = node.is_async
+    ? (base_result === "void" ? "::pengu::Task<void>" : `::pengu::Task<${base_result}>`)
+    : (node.result ? cpp_type_node(node.result, g.module.env, g.type_realms) : "auto");
   const result_type = node.result === undefined
     ? undefined
     : resolve_type_node(node.result, g.module.env, g.sink);
@@ -559,10 +562,21 @@ export function emit_lambda(g: GenContext, node: import("../frontend/ast_expr.ts
   return build_lambda(g, params, result, () => {
     push_scope(g);
     for (const param of node.params) declare_local(g, param.name);
-    emit_cpp_try_boundary(g, node.body, result_type, result, () => {
-      emit_default_prologue(g, slots);
-      emit_value_block(g, node.body, result);
-    });
+    if (node.is_async) {
+      line(g, `return ::pengu::make_task([&]() -> ${base_result} {`);
+      g.indent += 1;
+      emit_cpp_try_boundary(g, node.body, result_type, base_result, () => {
+        emit_default_prologue(g, slots);
+        emit_value_block(g, node.body, base_result);
+      });
+      g.indent -= 1;
+      line(g, "});");
+    } else {
+      emit_cpp_try_boundary(g, node.body, result_type, result, () => {
+        emit_default_prologue(g, slots);
+        emit_value_block(g, node.body, result);
+      });
+    }
     pop_scope(g);
   }, `[${captures.join(", ")}]`, mutable_lambda);
 }

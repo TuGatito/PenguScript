@@ -155,7 +155,7 @@ Formato: `archivo:línea:columna: severidad[código]: mensaje`.
 | E0801 | `cpp_emit_failed` | El generador no puede traducir una construcción. |
 | E0802 | `toolchain_missing` | No hay compilador de C++ disponible, ni NDK, emsdk, `adb` o Node para la plataforma pedida. |
 | E0803 | `compile_failed` | El compilador de C++ rechazó el código generado (incluye stderr). |
-| E0804 | `async_unsupported_target` | `async`/`await` con `--target cpp`, que todavía no los soporta. |
+| E0804 | `async_unsupported_target` | Código reservado para asincronía no soportada en un backend; `async`/`await` ya funciona en C++ con `Task<T>` y en JS con `Promise`. |
 | E0806 | `target_invalid` | `--target` con un backend desconocido (`cpp` o `js`), `--platform`/ABI/API inválida o `--out` incompatible. |
 | E0807 | `js_target_unsupported` | El backend JS todavía no cubre esa construcción o ese comando. |
 | E0808 | `js_intrinsic_missing` | Un `declare` de la stdlib no tiene equivalente en el runtime JS. |

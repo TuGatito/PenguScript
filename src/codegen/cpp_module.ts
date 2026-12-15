@@ -168,14 +168,17 @@ export function generate_program(
     body.push("int main(int argc, char** argv) {");
     body.push("  ::pengu::set_args(argc, argv);");
     body.push("  try {");
-    const result = cpp_type(main.result, type_realms);
+    const is_async_main = main.result.kind === "named" && main.result.name === "future";
+    const inner = is_async_main ? main.result.args[0] : undefined;
+    const result = inner !== undefined ? cpp_type(inner, type_realms) : cpp_type(main.result, type_realms);
+    const call = is_async_main ? `${realm}::main().get()` : `${realm}::main()`;
     if (result === "void") {
-      body.push(`    ${realm}::main();`);
+      body.push(`    ${call};`);
       body.push("    return 0;");
     } else if (result === "int") {
-      body.push(`    return ${realm}::main();`);
+      body.push(`    return ${call};`);
     } else {
-      body.push(`    ${realm}::main();`);
+      body.push(`    ${call};`);
       body.push("    return 0;");
     }
     body.push("  } catch (const std::exception& error) {");

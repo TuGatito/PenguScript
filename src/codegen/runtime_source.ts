@@ -69,6 +69,7 @@ export const RUNTIME_HEADER = `// Runtime generado por pengu 0.1.0. No editar a 
 #include <sys/file.h>
 #endif
 #include <functional>
+#include <future>
 #include <numbers>
 #include <random>
 #include <thread>
@@ -2696,6 +2697,42 @@ class Ref {
 };
 
 template <class T>
+class Task {
+  std::shared_future<T> future_;
+ public:
+  explicit Task(std::shared_future<T> future) : future_(std::move(future)) {}
+  T get() const { return future_.get(); }
+  void wait() const { future_.wait(); }
+};
+
+template <>
+class Task<void> {
+  std::shared_future<void> future_;
+ public:
+  explicit Task(std::shared_future<void> future) : future_(std::move(future)) {}
+  void get() const { future_.get(); }
+  void wait() const { future_.wait(); }
+};
+
+template <class F>
+auto make_task(F&& fn) -> Task<decltype(fn())> {
+  using R = decltype(fn());
+  std::promise<R> promise;
+  std::shared_future<R> future = promise.get_future().share();
+  try {
+    if constexpr (std::is_void_v<R>) {
+      fn();
+      promise.set_value();
+    } else {
+      promise.set_value(fn());
+    }
+  } catch (...) {
+    promise.set_exception(std::current_exception());
+  }
+  return Task<R>(std::move(future));
+}
+
+template <class T>
 class Channel {
   struct State {
     std::mutex mutex;
@@ -2761,13 +2798,29 @@ class ThreadPool {
   }
   ThreadPool(const ThreadPool&) = delete;
   ThreadPool& operator=(const ThreadPool&) = delete;
-  void submit(std::function<void()> task) const {
+  template <class F>
+  auto submit(F task) const -> Task<decltype(task())> {
+    using R = decltype(task());
+    auto promise = std::make_shared<std::promise<R>>();
+    std::shared_future<R> future = promise->get_future().share();
     {
       std::lock_guard<std::mutex> lock(mutex_);
       if (stopped_) throw std::runtime_error("pool detenido");
-      tasks_.push_back(std::move(task));
+      tasks_.push_back([task = std::move(task), promise]() mutable {
+        try {
+          if constexpr (std::is_void_v<R>) {
+            task();
+            promise->set_value();
+          } else {
+            promise->set_value(task());
+          }
+        } catch (...) {
+          promise->set_exception(std::current_exception());
+        }
+      });
     }
     cv_.notify_one();
+    return Task<R>(std::move(future));
   }
   void shutdown() const {
     {

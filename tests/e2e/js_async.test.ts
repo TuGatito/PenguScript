@@ -1,5 +1,4 @@
-// `async`/`await`: el backend JavaScript ejecuta de verdad el programa y el
-// backend C++20 lo rechaza con E0804 (no hay promesas en C++20).
+// `async`/`await`: los backends JavaScript y C++ ejecutan el programa.
 
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
@@ -143,10 +142,12 @@ async main = -> int
     expect(ejecutar_js(file).stdout).toBe("total 6\n");
   }, 30_000);
 
-  test("el backend C++20 rechaza async/await con E0804", () => {
+  test("el backend C++20 también ejecuta async/await con Task<T>", () => {
     const file = fuente(
       "cpp",
-      `async esperar = () -> void
+      `invoke "std/io"
+
+async esperar = () -> void
   pass
 
 async cargar = () -> int
@@ -154,17 +155,18 @@ async cargar = () -> int
   1
 
 async main = -> int
-  await cargar()
+  valor = await cargar()
+  io::println("cpp #{valor}")
+  0
 `,
     );
     const result = compile_file(file, { target: "cpp" });
-    expect(result.ok).toBe(false);
-    const codes = result.diagnostics.map((item) => item.code);
-    expect(codes).toContain("E0804");
-    // Una por cada declaración `async`; el cuerpo de una función `async` no se
-    // emite, así que sus `await` no duplican el diagnóstico.
-    expect(codes.filter((code) => code === "E0804").length).toBeGreaterThanOrEqual(3);
-    expect(result.diagnostics.every((item) => item.severity === "error")).toBe(true);
+    if (!result.ok || result.binary_path === undefined) {
+      throw new Error(result.diagnostics.map((d) => `${d.code}: ${d.message}`).join("\n"));
+    }
+    const run = spawnSync(result.binary_path, [], { encoding: "utf8" });
+    expect(run.status).toBe(0);
+    expect(run.stdout).toBe("cpp 1\n");
   }, 30_000);
 
   test("await fuera de async y ref a través de await no llegan a emitirse", () => {

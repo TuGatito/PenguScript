@@ -1,5 +1,23 @@
 # Changelog
 
+## Fase 15.16 — tareas y async/await en C++ (Fase D completa)
+
+- Nuevo runtime `::pengu::Task<T>`/`Task<void>` respaldado por
+  `std::shared_future`: `get()`/`wait()` y propagación de excepciones.
+- `async`/`await` en C++: funciones, lambdas, métodos `enchanting` y `main`
+  asíncrono devuelven `Task<T>`; `await` se emite como `.get()`. El cuerpo se
+  evalúa eager al crear la tarea, sin suspender el hilo llamante ni capturar
+  referencias a locales que sobrevivan a la llamada.
+- `ThreadPool.submit(fn)` infiere el resultado y devuelve `Task<T>` (o
+  `Task<void>`); `await tarea` espera el resultado y `submit`/`Task` están
+  integrados en el checker.
+- `shared<condition_variable>` y `shared<mutex>` construyen el objeto
+  directamente en el puntero compartido sin copiarlo.
+- Tests nuevos `tests/e2e/cpp_async.test.ts`; `tests/e2e/js_async.test.ts`
+  verifica ahora que C++ también ejecuta `async`/`await`. Documentación
+  actualizada en `docs/safety.md`, `docs/cheatsheet.md`, `docs/javascript.md`
+  y `docs/errors.md`.
+
 ## Fase 15.15 — concurrencia C++ de Fase D
 
 - Nuevo tipo incorporado `Channel<T>` con `send`, `recv`, `try_recv` y

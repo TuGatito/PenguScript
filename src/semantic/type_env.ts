@@ -487,6 +487,7 @@ export const BUILTIN_CONTAINERS: ReadonlySet<string> = new Set([
   "atomic",
   "Channel",
   "ThreadPool",
+  "Task",
   "mutex",
   "shared_mutex",
   "condition_variable",

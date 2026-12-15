@@ -27,6 +27,7 @@ import { CODES } from "../diagnostics/codes.ts";
 import { error as diagnostic_error } from "../diagnostics/diagnostic.ts";
 import { emit_expr } from "./cpp_expr.ts";
 import { generic_type, named } from "../semantic/types.ts";
+import type { PenguType } from "../semantic/types.ts";
 import type { TypeDecl } from "./cpp_type_order.ts";
 import { is_type_decl, order_type_decls } from "./cpp_type_order.ts";
 import { enchant_target_of, type_pattern_type } from "../semantic/enchant_targets.ts";
@@ -471,6 +472,35 @@ interface RenderedSignature {
   readonly params: string;
 }
 
+function task_type(base: string): string {
+  return base === "void" ? "::pengu::Task<void>" : `::pengu::Task<${base}>`;
+}
+
+function emit_body(
+  g: GenContext,
+  block: FunctionDecl["body"],
+  result_type: PenguType | undefined,
+  base_result: string,
+  is_async: boolean,
+  prologue: () => void,
+): void {
+  if (!is_async) {
+    emit_cpp_try_boundary(g, block, result_type, base_result, () => {
+      prologue();
+      emit_value_block(g, block, base_result);
+    });
+    return;
+  }
+  line(g, `return ::pengu::make_task([&]() -> ${base_result} {`);
+  g.indent += 1;
+  emit_cpp_try_boundary(g, block, result_type, base_result, () => {
+    prologue();
+    emit_value_block(g, block, base_result);
+  });
+  g.indent -= 1;
+  line(g, "});");
+}
+
 // Firma completa de una función libre. Los prototipos omiten los valores por
 // defecto: C++ no permite repetirlos en la definición.
 function render_function_signature(
@@ -482,7 +512,8 @@ function render_function_signature(
   const overrides = generic ? generic_param_overrides(g, decl) : undefined;
   const slots = new Map(default_slots(g, decl.params).map((slot) => [slot.param, slot]));
   const template_params = generic ? [...decl.sigils, ...(overrides?.template_params ?? [])] : [];
-  const result = decl.result ? cpp_type_node(decl.result, g.module.env, g.type_realms) : "void";
+  const base_result = decl.result ? cpp_type_node(decl.result, g.module.env, g.type_realms) : "void";
+  const result = decl.is_async ? task_type(base_result) : base_result;
   const params = (overrides?.rendered ?? decl.params.map((param) => emit_param(g, param, false, slots.get(param)))).join(", ");
   const name = decl.operator === undefined ? cpp_identifier(decl.name) : operator_name(decl.operator);
   return { template_params, result, name, params };
@@ -493,7 +524,7 @@ function render_function_signature(
 // abajo, y C++ exige la declaración previa.
 export function emit_function_prototypes(g: GenContext, decls: readonly DeclNode[]): void {
   for (const decl of decls) {
-    if (decl.kind !== "function_decl" || decl.is_async) continue;
+    if (decl.kind !== "function_decl") continue;
     // Un parámetro sin tipo se emite como `auto`, que no vale en un prototipo.
     // Los parámetros con valor por defecto y tipo inferido ya tienen tipo.
     if (decl.params.some((param) => param.type === undefined && !g.module.param_types.has(param))) continue;
@@ -509,18 +540,10 @@ export function emit_function_prototypes(g: GenContext, decls: readonly DeclNode
 }
 
 function emit_function(g: GenContext, decl: FunctionDecl): void {
-  if (decl.is_async) {
-    g.sink.add(
-      diagnostic_error(
-        CODES.async_unsupported_target,
-        `«${decl.name}» es «async»: el backend C++20 no tiene asincronía`,
-        decl.name_span,
-        "compila con «--target js» o quita el «async»",
-      ),
-    );
-    return;
-  }
   const sig = render_function_signature(g, decl, false);
+  // La firma ya renderiza `Task<T>`; el cuerpo trabaja con `T` para poder
+  // devolver sus valores desde la lambda de la tarea.
+  const base_result = decl.result ? cpp_type_node(decl.result, g.module.env, g.type_realms) : "void";
   if (sig.template_params.length > 0) {
     const names = sig.template_params.map((sigil) => "typename " + sigil).join(", ");
     line(g, "template <" + names + ">");
@@ -532,9 +555,8 @@ function emit_function(g: GenContext, decl: FunctionDecl): void {
   const result_type = decl.result === undefined
     ? undefined
     : resolve_type_node(decl.result, g.module.env, g.sink);
-  emit_cpp_try_boundary(g, decl.body, result_type, sig.result, () => {
+  emit_body(g, decl.body, result_type, base_result, decl.is_async, () => {
     emit_default_prologue(g, default_slots(g, decl.params));
-    emit_value_block(g, decl.body, sig.result);
   });
   pop_scope(g);
   g.indent -= 1;
@@ -593,9 +615,10 @@ function emit_builtin_enchanting(g: GenContext, decl: EnchantingDecl): void {
       // mutabilidad interior (atomic, Mutex, RwLock) C++ exige T& aunque el
       // contrato PenguScript sea `ref<T>`. El checker ya decide qué métodos
       // mutables se permiten sobre esa referencia.
-      const result = method.result
+      const base_result = method.result
         ? cpp_type_node(method.result, g.module.env, g.type_realms)
         : "void";
+      const result = method.is_async ? task_type(base_result) : base_result;
       const params = (overrides?.rendered ?? method.params.map((param) => emit_param(g, param, false, slots.get(param)))).join(", ");
       const separator = params.length > 0 ? ", " : "";
       // En unique/shared la escritura va por `(*self)`: el puntero en sí
@@ -612,9 +635,8 @@ function emit_builtin_enchanting(g: GenContext, decl: EnchantingDecl): void {
       for (const param of method.params) declare_local(g, param.name);
       g.self_expression =
         pointer === undefined || pointer === "std::weak_ptr" ? "self" : "(*self)";
-      emit_cpp_try_boundary(g, method.body, result_type, result, () => {
+      emit_body(g, method.body, result_type, base_result, method.is_async, () => {
         emit_default_prologue(g, [...slots.values()]);
-        emit_value_block(g, method.body, result);
       });
       g.self_expression = previous;
       pop_scope(g);
@@ -640,7 +662,8 @@ function emit_free_methods(
   const previous = g.self_expression;
   for (const method of methods) {
     const slots = new Map(default_slots(g, method.params).map((slot) => [slot.param, slot]));
-    const result = method.result ? cpp_type_node(method.result, g.module.env, g.type_realms) : "void";
+    const base_result = method.result ? cpp_type_node(method.result, g.module.env, g.type_realms) : "void";
+    const result = method.is_async ? task_type(base_result) : base_result;
     const result_type = method.result === undefined
       ? undefined
       : resolve_type_node(method.result, g.module.env, g.sink);
@@ -654,9 +677,8 @@ function emit_free_methods(
     declare_local(g, "self");
     for (const param of method.params) declare_local(g, param.name);
     g.self_expression = "self";
-    emit_cpp_try_boundary(g, method.body, result_type, result, () => {
+    emit_body(g, method.body, result_type, base_result, method.is_async, () => {
       emit_default_prologue(g, [...slots.values()]);
-      emit_value_block(g, method.body, result);
     });
     g.self_expression = previous;
     pop_scope(g);
@@ -1034,7 +1056,8 @@ function contains_self(node: unknown): boolean {
 
 function emit_method(g: GenContext, method: MethodDecl): void {
   const slots = new Map(default_slots(g, method.params).map((slot) => [slot.param, slot]));
-  const result = method.result ? cpp_type_node(method.result, g.module.env, g.type_realms) : "void";
+  const base_result = method.result ? cpp_type_node(method.result, g.module.env, g.type_realms) : "void";
+  const result = method.is_async ? task_type(base_result) : base_result;
   const result_type = method.result === undefined
     ? undefined
     : resolve_type_node(method.result, g.module.env, g.sink);
@@ -1049,9 +1072,8 @@ function emit_method(g: GenContext, method: MethodDecl): void {
   g.indent += 1;
   push_scope(g);
   for (const param of method.params) declare_local(g, param.name);
-  emit_cpp_try_boundary(g, method.body, result_type, result, () => {
+  emit_body(g, method.body, result_type, base_result, method.is_async, () => {
     emit_default_prologue(g, [...slots.values()]);
-    emit_value_block(g, method.body, result);
   });
   pop_scope(g);
   g.indent -= 1;
