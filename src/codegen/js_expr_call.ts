@@ -773,6 +773,10 @@ function emit_member_call(
       }
     }
   }
+  if (target_named.kind === "named" && target_named.generic === true) {
+    const args = emit_args(g, undefined, false, node.args);
+    return `${object}.${name}${args.length === 0 ? "()" : `(${args})`}`;
+  }
   js_error(
     g,
     `la llamada al método «${member.name}» todavía no se emite a JavaScript (fase P2/P3)`,

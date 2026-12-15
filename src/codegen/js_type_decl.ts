@@ -274,7 +274,7 @@ function masked(field: RuneDecl["fields"][number], value: string): string {
 function methods_of(unit: ProgramUnit, target: string): readonly MethodDecl[] {
   const methods: MethodDecl[] = [];
   for (const decl of unit.program.decls) {
-    if (decl.kind !== "enchanting_decl" || decl.target !== target) continue;
+    if ((decl.kind !== "enchanting_decl" && decl.kind !== "impl_decl") || decl.target !== target) continue;
     for (const method of decl.methods) methods.push(method);
   }
   return methods;
@@ -287,6 +287,11 @@ function methods_of(unit: ProgramUnit, target: string): readonly MethodDecl[] {
 function emit_rune_methods(g: JsContext, unit: ProgramUnit, decl: RuneDecl): void {
   for (const method of methods_of(unit, decl.name)) {
     emit_rune_method(g, unit, decl.name, method);
+    const associated = method.params.length === 0 && !method_uses_self(method.body);
+    if (method.operator !== undefined || associated) continue;
+    const className = symbol_name(g, decl.name);
+    const free = free_method_export(decl.name, method.name);
+    line(g, `${className}.prototype.${js_identifier(method.name)} = function(...args) { return ${free}(this, ...args); };`);
   }
 }
 
@@ -379,7 +384,7 @@ function emit_rune_method(
 
 function method_info(unit: ProgramUnit, method: MethodDecl) {
   for (const decl of unit.program.decls) {
-    if (decl.kind !== "enchanting_decl") continue;
+    if (decl.kind !== "enchanting_decl" && decl.kind !== "impl_decl") continue;
     if (!decl.methods.includes(method)) continue;
     return unit.module.env.runes.get(decl.target)?.methods.get(method.name);
   }

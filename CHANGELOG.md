@@ -4,6 +4,27 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 14.G — conceptos definidos por usuario e `impl`
+
+- **Parser y AST:** nuevas declaraciones `concept Nombre<T>` con requisitos de
+  métodos y composición mediante `needs`, y `impl Concepto for Rune` con los
+  métodos que satisfacen el concepto. `needs` e `impl` aceptan conceptos
+  cualificados (`alias::Concepto`).
+- **Metadatos y checker:** los conceptos guardan requisitos, capacidades
+  `needs` e implementaciones por tipo; `impl` registra sus métodos en el rune.
+  Se comprueban requisitos faltantes, firmas incompatibles, métodos extra,
+  conceptos inexistentes y capacidades compuestas, con `E0521` y `E0513`. Los
+  cuerpos genéricos pueden llamar a los métodos exigidos por sus conceptos.
+- **Codegen:** los métodos de `impl` se emiten como métodos del rune en C++ y
+  como funciones libres más métodos de prototipo en JavaScript, lo que permite
+  la llamada dinámica desde genéricos en ambos backends.
+- **Ejemplo y documentación:** `examples/145_concepts` demuestra dos conceptos,
+  implementaciones en dos runes y funciones genéricas; se actualizan el índice
+  de ejemplos, la paridad C++/JS, la cheatsheet y el catálogo de errores.
+- **Tests:** `tests/checker/concepts.test.ts` cubre parser, impl válido,
+  ausencia de implementación, requisitos/firmas/extra, conceptos compuestos,
+  `mut` rechazado, objetivo no rune e importación entre realms.
+
 ## Fase 14.F — visibilidad privada de realm
 
 - **Parser y AST:** nuevo modificador opt-in `private` para funciones,

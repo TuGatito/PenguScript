@@ -170,6 +170,9 @@ export function emit_rest_declarations(g: GenContext, decls: readonly DeclNode[]
       case "enchanting_decl":
         if (enchant_target_of(decl.target) !== undefined) emit_builtin_enchanting(g, decl);
         break;
+      case "impl_decl":
+      case "concept_decl":
+        break;
       case "const_decl":
         break;
       case "function_decl":
@@ -226,8 +229,8 @@ function emit_extern(g: GenContext, decl: Extract<DeclNode, { kind: "extern_decl
 function collect_methods(decls: readonly DeclNode[]): Map<string, readonly MethodDecl[]> {
   const result = new Map<string, MethodDecl[]>();
   for (const decl of decls) {
-    if (decl.kind !== "enchanting_decl") continue;
-    const target = decl as EnchantingDecl;
+    if (decl.kind !== "enchanting_decl" && decl.kind !== "impl_decl") continue;
+    const target = decl as EnchantingDecl | Extract<DeclNode, { kind: "impl_decl" }>;
     const existing = result.get(target.target) ?? [];
     existing.push(...target.methods);
     result.set(target.target, existing);

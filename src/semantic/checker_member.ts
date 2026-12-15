@@ -103,6 +103,7 @@ import { infer_block, infer_expr, report_error, known_names, with_new_scope, wit
 import { resolve_enchanted_member } from "./checker_enchants.ts";
 import { infer_primitive_conversion, is_conversion_target, is_display, ORDERING_VARIANTS } from "./checker_ops.ts";
 import { check_module_symbol_private, check_private, check_rune_private } from "./visibility.ts";
+import { generic_requirement_type } from "./checker_generics.ts";
 
 
 export function infer_path(
@@ -294,6 +295,11 @@ export function infer_member(
 
   if (object.kind === "weak") {
     if (name === "lock") return function_type([], optional(shared_type(object.inner)));
+  }
+
+  if (object.kind === "named" && object.generic === true) {
+    const requirement = generic_requirement_type(ctx, object, name);
+    if (requirement !== undefined) return requirement;
   }
 
   if (object.kind === "named") {

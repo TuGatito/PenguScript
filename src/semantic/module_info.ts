@@ -14,6 +14,8 @@ import type {
   ConstDecl,
   DeclNode,
   EnchantingDecl,
+  ConceptDecl,
+  ImplDecl,
   FunctionDecl,
   MethodDecl,
   OmenDecl,
@@ -24,7 +26,8 @@ import type { ParamNode } from "../frontend/ast_param.ts";
 import type { Block } from "../frontend/ast_stmt.ts";
 import type { PenguType } from "./types.ts";
 import { UNKNOWN, VOID, any_type, function_type, future_type, generic_type, named, type_display } from "./types.ts";
-import type { AliasInfo, FieldInfo, MethodInfo, OmenInfo, RuneInfo, TypeEnv } from "./type_env.ts";
+import type { AliasInfo, ConceptInfo, FieldInfo, MethodInfo, OmenInfo, RuneInfo, TypeEnv } from "./type_env.ts";
+import { concept_target_key } from "./type_env.ts";
 import { make_type_env, resolve_type_node } from "./type_env.ts";
 import { register_host_decl } from "./host_types.ts";
 import type { EnchantedType } from "./type_env.ts";
@@ -158,9 +161,13 @@ export function collect_module(
       case "opaque_decl":
       case "callback_decl":
       case "enchanting_decl":
+      case "concept_decl":
       case "host_decl":
       case "host_global_decl":
       case "host_namespace_decl":
+        break;
+      case "impl_decl":
+        register_impl(decl, env, sink, realm);
         break;
       case "extern_decl":
         for (const declared of decl.declares) register_extern(declared, env, functions, sink);
@@ -189,6 +196,9 @@ function register_type_decl(decl: DeclNode, env: TypeEnv, sink: DiagnosticSink, 
       break;
     case "omen_decl":
       register_omen(decl, env, sink, realm);
+      break;
+    case "concept_decl":
+      register_concept(decl, env, sink);
       break;
     case "opaque_decl": {
       if (env.opaques.has(decl.name) || env.runes.has(decl.name) || env.omens.has(decl.name) || env.aliases.has(decl.name)) {
@@ -350,6 +360,83 @@ function register_omen(omen: OmenDecl, env: TypeEnv, sink: DiagnosticSink, realm
   restore_sigils(env, previous);
 }
 
+function register_concept(decl: ConceptDecl, env: TypeEnv, sink: DiagnosticSink): void {
+  if (env.concepts.has(decl.name) || env.runes.has(decl.name) || env.aliases.has(decl.name)) {
+    duplicate(sink, decl.name, decl.name_span);
+    return;
+  }
+  const previous = new Map(env.sigils);
+  env.sigils.set(decl.sigil, generic_type(decl.sigil));
+  const requirements = decl.requirements.map((req) => {
+    const params = req.params.map((param) => ({
+      name: param.name,
+      type: param.type === undefined ? UNKNOWN : resolve_type_node(param.type, env, sink),
+      has_default: param.default_value !== undefined,
+      mutable: param.mutable,
+      variadic: param.variadic,
+      span: param.span,
+    }));
+    return {
+      name: req.name,
+      mutable: req.mutable,
+      params: params.map((param) => param.type),
+      result: resolve_type_node(req.result, env, sink),
+      span: req.span,
+    };
+  });
+  restore_sigils(env, previous);
+  const info: ConceptInfo = {
+    kind: "concept",
+    name: decl.name,
+    sigil: decl.sigil,
+    needs: decl.needs,
+    requirements,
+    implementations: new Map(),
+    span: decl.name_span,
+  };
+  env.concepts.set(decl.name, info);
+}
+
+function register_impl(decl: ImplDecl, env: TypeEnv, sink: DiagnosticSink, realm: string): void {
+  const rune = env.runes.get(decl.target);
+  const omen = env.omens.get(decl.target);
+  const alias = env.aliases.get(decl.target);
+  if (!rune && !omen && !alias) return;
+  const previous = new Map(env.sigils);
+  const target_sigils = rune?.sigils ?? omen?.sigils ?? [];
+  for (const sigil of target_sigils) env.sigils.set(sigil, generic_type(sigil));
+  for (const method of decl.methods) {
+    const info = resolve_method(method, env, sink, realm);
+    const previous_method = rune?.methods.get(info.name) ?? alias?.methods.get(info.name) ?? (omen === undefined ? undefined : omen_methods_of(omen)?.get(info.name));
+    if (previous_method !== undefined) {
+      sink.add(make_error(
+        CODES.enchant_duplicate,
+        `«${decl.target}.${info.name}» ya está definido: un método no se puede sobrecargar`,
+        method.name_span,
+      ));
+      continue;
+    }
+    if (rune) rune.methods.set(info.name, info);
+    else if (alias) alias.methods.set(info.name, info);
+    else if (omen) {
+      const existing = omen_methods_of(omen);
+      const map = existing ?? new Map<string, MethodInfo>();
+      map.set(info.name, info);
+      if (existing === undefined) omen_methods_set(omen, map);
+    }
+  }
+  const concept = env.concepts.get(decl.concept);
+  if (concept !== undefined) {
+    const target = rune ? named(decl.target, rune.sigils.map((sigil) => generic_type(sigil))) : named(decl.target);
+    concept.implementations.set(concept_target_key(target), {
+      targetKey: concept_target_key(target),
+      realm,
+      span: decl.span,
+    });
+  }
+  restore_sigils(env, previous);
+}
+
 function register_enchanting(
   decl: EnchantingDecl,
   env: TypeEnv,
@@ -497,6 +584,10 @@ const omen_methods = new WeakMap<OmenInfo, Map<string, MethodInfo>>();
 
 export function omen_methods_of(omen: OmenInfo): Map<string, MethodInfo> | undefined {
   return omen_methods.get(omen);
+}
+
+export function omen_methods_set(omen: OmenInfo, methods: Map<string, MethodInfo>): void {
+  omen_methods.set(omen, methods);
 }
 
 function method_uses_self(body: Block): boolean {

@@ -22,7 +22,7 @@ import type { ParamNode } from "../frontend/ast_param.ts";
 import { suggest_name } from "../util/suggest.ts";
 import { declare, lookup } from "./scopes.ts";
 import type { CheckContext } from "./checker_context.ts";
-import { record_local, with_scope } from "./checker_context.ts";
+import { record_local, with_scope, with_concept_needs } from "./checker_context.ts";
 import { reject_captured_write } from "./closure_captures.ts";
 import {
   allowed_return_origins,
@@ -513,6 +513,7 @@ export function infer_lambda(ctx: CheckContext, node: LambdaNode): PenguType {
   // `await`: el contexto se reinicia.
   ctx.async_depth = node.is_async ? previous_async + 1 : 0;
   try {
+    return with_concept_needs(ctx, node.needs, () => {
     const params: PenguType[] = [];
     const body = with_new_scope(ctx, () => {
       let seen_default = false;
@@ -606,6 +607,7 @@ export function infer_lambda(ctx: CheckContext, node: LambdaNode): PenguType {
       check_initialization(ctx, declared_result, body, node.span, "como valor de retorno de la lambda");
     }
     return function_type(params, node.is_async ? future_type(result) : result, variadic, required);
+    });
   } finally {
     ctx.current_return = previous_return;
     ctx.return_origins = previous_origins;

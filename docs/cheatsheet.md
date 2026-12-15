@@ -139,7 +139,7 @@ This guide is the source of truth for the language. These are the decisions the 
 | Display | Interpolation `"#{expr}"` requires `Display`; runes opt in with a const `to_string = -> string`. |
 | Inheritance | Single inheritance; slicing is forbidden; a child field may not shadow an inherited field (method shadowing is allowed). |
 | Platform | Primitive widths are portable by default (intersection of LP64 and LLP64); the project may pin `lp64` or `llp64`. |
-| Not in v0.2.0 | No exceptions, no virtual dispatch (inheritance is static), no user-defined constraints, no operator overloading on omens, no borrow-checker lifetime annotations (`'a`). |
+| Not in v0.2.0 | No exceptions, no virtual dispatch (inheritance is static), no operator overloading on omens, no borrow-checker lifetime annotations (`'a`). |
 
 ## Types
 ---
@@ -4229,7 +4229,7 @@ describe = <T needs Ord, Display>(x: T) -> string
   "#{x} is comparable and printable"
 ```
 
-Constraints are checked **at instantiation**, not at declaration. A rune satisfies a constraint structurally — if it has the required operations via `enchanting`, it satisfies the constraint. There is no `impl Copy for Foo` declaration, no `impl Ord for Foo`. If the operations exist, the constraint is satisfied; if not, the compiler reports which operation is missing:
+The built-in constraints are checked **at instantiation**, not at declaration. A rune satisfies a built-in constraint structurally — if it has the required operations via `enchanting`, it satisfies the constraint. There is no `impl Copy for Foo` declaration for built-ins. If the operations exist, the constraint is satisfied; if not, the compiler reports which operation is missing:
 
 ```
 error: `Point` does not satisfy `Ord` required by `find_min`
@@ -4266,11 +4266,46 @@ A child may **not** inherit from an uninstantiated generic: `rune Dog heir Anima
 
 ### Limitations (v0.2.0)
 
-- **No user-defined constraints.** `needs` accepts only the built-in constraints listed above. Custom concepts would require a `concept` keyword and a mechanism to bind operations to concepts — deferred to a future version.
+- **Conceptos de usuario.** `needs` acepta también conceptos declarados con `concept Nombre<T>` y satisfechos mediante `impl Concepto for Rune`. En esta versión `impl` solo admite runes, los requisitos son métodos sin `mut` ni operadores, los conceptos tienen un único sigilo objetivo y no se admiten implementaciones genéricas que no sean las del propio rune genérico.
 - **No default sigils.** `<T = int>` is not supported.
 - **No variadic sigils.** `<...Ts>` is not supported.
 - **No higher-kinded sigils.** `<F<T>>` is not supported.
 - **No specialization.** Every instantiation uses the same template body.
+
+#### User-defined concepts (`concept` / `impl`)
+
+A concept names the methods a type must provide. `impl` implements those methods on a rune; `needs` then accepts the concept as a constraint. Concept methods are callable inside generic bodies whose signature requires the concept. A concept may compose other built-in capabilities or concepts with `needs`:
+
+```coffee
+concept Mostrable<T>
+  mostrar = -> string
+
+concept Ficha<T> needs Mostrable
+  etiqueta = -> string
+
+rune Punto
+  x: int
+  y: int
+
+impl Mostrable for Punto
+  mostrar = -> string
+    "(#{@.x}, #{@.y})"
+
+impl Ficha for Punto
+  etiqueta = -> string
+    "Punto " + @.mostrar()
+
+presentar = <T needs Mostrable>(x: T) -> string
+  "Mostrable: " + x.mostrar()
+```
+
+Rules:
+
+- `concept Nombre<T>` has one target sigil `T`; its indented body declares method signatures `nombre = (params) -> result`. Requirements are checked against the `impl` method names, `mut` receiver flag and parameter/result types.
+- `impl Concepto for Rune` adds the required methods to the rune. Missing or mismatched requirements, extra methods or an unknown concept are `E0521`.
+- An instantiation with a type that has no `impl` for the concept is `E0513` (with a note showing the `impl` to add). Imported concepts qualify with `alias::Concepto` in `needs` and `impl`.
+- Concept requirements cannot be `mut` or operators in this version (`E0208`); `impl` supports runes, not seals, omens or built-ins. A generic rune's `impl` uses the rune's sigils.
+- The backend emits the `impl` methods like `enchanting` methods; generic calls resolve to the concrete rune method in C++ and through the runtime method table in JavaScript.
 
 ### Summary
 
@@ -4716,3 +4751,4 @@ The constraints (`Ord`, `Numeric`, etc.) are **structural**: any type that has t
 | Arity check | compiler | compiler |
 | Return type check | compiler | compiler |
 | `needs Ord` / `Numeric` satisfaction | structural | structural (C++20 concepts) |
+| User-defined concept | `concept Name<T>` + `impl Name for T` | structural/concept check |

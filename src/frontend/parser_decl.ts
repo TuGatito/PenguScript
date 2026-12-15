@@ -26,6 +26,9 @@ import type {
   DeclNode,
   EchoDecl,
   EnchantingDecl,
+  ConceptDecl,
+  ConceptRequirementDecl,
+  ImplDecl,
   FieldDecl,
   FunctionDecl,
   InvokeItem,
@@ -157,6 +160,10 @@ export function parse_decl(c: Cursor): DeclNode | undefined {
       return parse_echo_decl(c, "seal");
     case "enchanting":
       return parse_enchanting(c);
+    case "concept":
+      return parse_concept(c);
+    case "impl":
+      return parse_impl(c);
     case "operator": {
       return parse_free_operator(c, token.span);
     }
@@ -565,7 +572,7 @@ export function parse_sigils(c: Cursor): { sigils: readonly string[]; needs: rea
     if (at(c, "needs")) {
       advance(c);
       for (;;) {
-        const constraint = expect_ident(c, "en las restricciones");
+        const constraint = expect_qualified_ident(c, "en las restricciones");
         if (constraint) {
           needs.push(constraint.text);
           if (at(c, "<")) parse_type_arguments(c);
@@ -860,6 +867,98 @@ function parse_echo_decl(c: Cursor, form: "echo" | "seal"): EchoDecl | SealDecl 
   };
   if (form === "echo") return { kind: "echo_decl", ...base };
   return { kind: "seal_decl", ...base };
+}
+
+function parse_concept(c: Cursor): ConceptDecl {
+  const start = advance(c);
+  const name = expect_ident(c, "tras concept");
+  let sigil = "T";
+  if (eat(c, "<")) {
+    const target = expect_ident(c, "en el sigilo del concepto");
+    if (target) sigil = target.text;
+    expect(c, ">", "en el sigilo del concepto");
+  }
+  const needs: string[] = [];
+  if (eat(c, "needs")) {
+    for (;;) {
+      const need = expect_qualified_ident(c, "en las restricciones del concepto");
+      if (need) needs.push(need.text);
+      if (eat(c, ",")) continue;
+      break;
+    }
+  }
+  const requirements: ConceptRequirementDecl[] = [];
+  if (at(c, "newline") && peek(c, 1).kind === "indent") {
+    open_indented(c, "del concepto");
+    while (!at(c, "dedent") && !at(c, "eof")) {
+      if (at(c, "newline")) {
+        advance(c);
+        continue;
+      }
+      const requirement = parse_concept_requirement(c);
+      requirements.push(requirement);
+      accept_line_break(c, requirement.span, "en el concepto");
+    }
+    if (at(c, "dedent")) advance(c);
+  }
+  const end = requirements[requirements.length - 1]?.span ?? name?.span ?? start.span;
+  return {
+    kind: "concept_decl",
+    name: name?.text ?? "__error__",
+    name_span: name?.span ?? start.span,
+    sigil,
+    needs,
+    requirements,
+    span: merge_span(start.span, end),
+  };
+}
+
+function parse_concept_requirement(c: Cursor): ConceptRequirementDecl {
+  const start = peek(c);
+  const mutable = eat(c, "mut") !== undefined;
+  const name = expect_ident(c, "en el requisito del concepto");
+  expect(c, "=", "en el requisito del concepto");
+  const params: readonly ParamNode[] = at(c, "->") ? [] : parse_params(c);
+  expect(c, "->", "en el requisito del concepto");
+  const result = parse_type(c);
+  const end = result?.span ?? name?.span ?? start.span;
+  return {
+    name: name?.text ?? "__error__",
+    name_span: name?.span ?? start.span,
+    mutable,
+    params,
+    result,
+    span: merge_span(start.span, end),
+  };
+}
+
+function parse_impl(c: Cursor): ImplDecl | undefined {
+  const start = advance(c);
+  const concept = expect_qualified_ident(c, "tras impl");
+  expect(c, "for", "en la implementación del concepto");
+  const target = expect_ident(c, "tras for");
+  const methods: MethodDecl[] = [];
+  if (at(c, "newline") && peek(c, 1).kind === "indent") {
+    open_indented(c, "del impl");
+    while (!at(c, "dedent") && !at(c, "eof")) {
+      if (at(c, "newline")) {
+        advance(c);
+        continue;
+      }
+      const method = parse_method(c);
+      methods.push(method);
+      accept_line_break(c, method.span, "en el impl");
+    }
+    if (at(c, "dedent")) advance(c);
+  }
+  const end = methods[methods.length - 1]?.span ?? target?.span ?? start.span;
+  return {
+    kind: "impl_decl",
+    concept: concept?.text ?? "__error__",
+    target: target?.text ?? "__error__",
+    methods,
+    span: merge_span(start.span, end),
+  };
 }
 
 function parse_enchanting(c: Cursor): EnchantingDecl {

@@ -78,6 +78,7 @@ export const CODES = {
   host_unsupported_target: "E0518",
   invalid_callback: "E0519",
   invalid_try: "E0520",
+  concept_mismatch: "E0521",
   native_build: "E0810",
   native_link: "E0811",
   package_layer: "E0812",

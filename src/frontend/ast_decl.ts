@@ -17,6 +17,8 @@ export type DeclNode =
   | FunctionDecl
   | RuneDecl
   | EnchantingDecl
+  | ConceptDecl
+  | ImplDecl
   | OmenDecl
   | EchoDecl
   | SealDecl
@@ -134,6 +136,34 @@ export interface EnchantingDecl {
   // Tipo patrón completo: `string`, `vector<T>`, `tuple<int, string>`.
   readonly target_type: TypeNode;
   readonly sigils: readonly string[];
+  readonly methods: readonly MethodDecl[];
+  readonly span: Span;
+}
+
+
+export interface ConceptRequirementDecl {
+  readonly name: string;
+  readonly name_span: Span;
+  readonly mutable: boolean;
+  readonly params: readonly ParamNode[];
+  readonly result: TypeNode;
+  readonly span: Span;
+}
+
+export interface ConceptDecl {
+  readonly kind: "concept_decl";
+  readonly name: string;
+  readonly name_span: Span;
+  readonly sigil: string;
+  readonly needs: readonly string[];
+  readonly requirements: readonly ConceptRequirementDecl[];
+  readonly span: Span;
+}
+
+export interface ImplDecl {
+  readonly kind: "impl_decl";
+  readonly concept: string;
+  readonly target: string;
   readonly methods: readonly MethodDecl[];
   readonly span: Span;
 }

@@ -68,6 +68,7 @@ Reglas para añadir un ejemplo:
 | 120 | `120_omens` | Omens | unitarios, flags, algebraicos, `match` | C++ + JS |
 | 130 | `130_echo_seal` | Echo y seal | alias nominales, `enchanting`, `as` | C++ + JS |
 | 140 | `140_sigils` | Genéricos | funciones, runes, omens, echoes, `needs`, seals | C++ + JS |
+| 145 | `145_concepts` | Conceptos | `concept`, `impl`, requisitos, `needs` de usuario | C++ + JS |
 | 150 | `150_modules` | Módulos | `realm`, `invoke`, imports selectivos, varios archivos | C++ + JS |
 | 155 | `155_visibility` | Visibilidad | `private`, ámbito de realm, API pública | C++ + JS |
 | 160 | `160_ownership` | Ownership | `unique<T>`, move, `E0601` | C++ + JS |

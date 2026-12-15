@@ -137,6 +137,30 @@ export interface AliasInfo {
   readonly methods: Map<string, MethodInfo>;
 }
 
+export interface ConceptRequirementInfo {
+  readonly name: string;
+  readonly mutable: boolean;
+  readonly params: readonly PenguType[];
+  readonly result: PenguType;
+  readonly span: Span;
+}
+
+export interface ImplInfo {
+  readonly targetKey: string;
+  readonly realm: string;
+  readonly span: Span;
+}
+
+export interface ConceptInfo {
+  readonly kind: "concept";
+  readonly name: string;
+  readonly sigil: string;
+  readonly needs: readonly string[];
+  readonly requirements: readonly ConceptRequirementInfo[];
+  readonly implementations: Map<string, ImplInfo>;
+  readonly span: Span;
+}
+
 export interface PendingType {
   readonly name: string;
   readonly span: Span;
@@ -171,6 +195,7 @@ export interface TypeEnv {
   readonly runes: Map<string, RuneInfo>;
   readonly omens: Map<string, OmenInfo>;
   readonly aliases: Map<string, AliasInfo>;
+  readonly concepts: Map<string, ConceptInfo>;
   readonly opaques: Map<string, OpaqueInfo>;
   readonly callbacks: Map<string, CallbackInfo>;
   /** Clave `base/aridad`: `string/0`, `vector/1`, `tuple/2`. */
@@ -194,6 +219,7 @@ export function make_type_env(): TypeEnv {
     runes: new Map(),
     omens: new Map(),
     aliases: new Map(),
+    concepts: new Map(),
     opaques: new Map(),
     callbacks: new Map(),
     sigils: new Map(),
@@ -517,4 +543,23 @@ export function find_echo_method(
 
 export function generic_sigil_type(name: string): PenguType {
   return any_type(name);
+}
+
+// Clave normalizada de un tipo para buscar implementaciones de conceptos.
+// Un rune genérico `Caja<T>` y su instancia `Caja<int>` comparten la clave
+// `Caja`; los tipos cualificados (`mod::Tipo`) usan su nombre base.
+export function concept_target_key(type: PenguType): string {
+  if (type.kind === "primitive") return type.name;
+  if (type.kind === "named") {
+    return type.name.includes("::") ? type.name.slice(type.name.lastIndexOf("::") + 2) : type.name;
+  }
+  if (type.kind === "optional") return "optional";
+  if (type.kind === "ref") return "ref";
+  if (type.kind === "unique") return "unique";
+  if (type.kind === "shared") return "shared";
+  if (type.kind === "weak") return "weak";
+  if (type.kind === "raw") return "raw";
+  if (type.kind === "tuple") return "tuple";
+  if (type.kind === "array") return "array";
+  return "";
 }

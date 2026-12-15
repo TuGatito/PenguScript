@@ -58,6 +58,8 @@ export interface CheckContext {
   loop_depth: number;
   // Tipos de los `break value` del bucle actual (pila por anidamiento).
   break_types: PenguType[][];
+  // Restricciones `needs` activas mientras se comprueba un cuerpo genérico.
+  concept_needs: readonly string[];
   self_type: PenguType | undefined;
   self_mutable: boolean;
   self_assign: boolean;
@@ -145,6 +147,7 @@ export function make_context(
     async_depth: 0,
     loop_depth: 0,
     break_types: [],
+    concept_needs: [],
     self_type: undefined,
     self_mutable: false,
     self_assign: false,
@@ -506,4 +509,18 @@ function compound_fits(
 // Un literal entero se ajusta al tipo declarado si su valor cabe.
 function literal_fits(ctx: CheckContext, expected: PenguType, value: ExprNode | undefined): boolean {
   return literal_fits_type(ctx, expected, value);
+}
+
+export function with_concept_needs<T>(
+  ctx: CheckContext,
+  needs: readonly string[],
+  fn: () => T,
+): T {
+  const previous = ctx.concept_needs;
+  ctx.concept_needs = needs.length === 0 ? previous : [...previous, ...needs];
+  try {
+    return fn();
+  } finally {
+    ctx.concept_needs = previous;
+  }
 }

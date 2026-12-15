@@ -9,6 +9,8 @@ import type {
   ConstDecl,
   DeclNode,
   EnchantingDecl,
+  ConceptDecl,
+  ImplDecl,
   FunctionDecl,
   MeldDecl,
   MethodDecl,
@@ -21,14 +23,16 @@ import { make_sink } from "../diagnostics/sink.ts";
 import { CODES } from "../diagnostics/codes.ts";
 import { error as make_error } from "../diagnostics/diagnostic.ts";
 import type { CheckContext } from "./checker_context.ts";
-import { annotate_literal, check_initialization, make_context, record_local, report_type_mismatch } from "./checker_context.ts";
+import { annotate_literal, check_initialization, make_context, record_local, report_type_mismatch, with_concept_needs } from "./checker_context.ts";
 import { collect_module, omen_methods_of } from "./module_info.ts";
 import { eval_const, make_const_scope } from "./const_eval.ts";
 import type { ModuleInfo } from "./module_info.ts";
 import { declare, make_scope } from "./scopes.ts";
 import { infer_block, param_binding_type } from "./checker_expr.ts";
 import { check_self_reference_return } from "./checker_stmt.ts";
-import type { MethodInfo, MethodTarget, RuneInfo } from "./type_env.ts";
+import type { ConceptInfo, MethodInfo, MethodTarget, RuneInfo } from "./type_env.ts";
+import { concept_target_key } from "./type_env.ts";
+import { check_needs_for_type, find_concept } from "./checker_generics.ts";
 import {
   find_rune_field,
   find_rune_method,
@@ -51,6 +55,7 @@ import {
   is_ambiguous_type,
   unique_type,
   weak_type,
+  substitute_generics,
 } from "./types.ts";
 import { STRING_TYPES, is_primitive_type } from "../frontend/ast_type.ts";
 import { enchant_target_of, type_pattern_type } from "./enchant_targets.ts";
@@ -111,6 +116,10 @@ export function check_loaded_module(
   }
 
   for (const decl of program.decls) {
+    if (decl.kind === "impl_decl") register_impl_concept(ctx, decl);
+  }
+
+  for (const decl of program.decls) {
     check_decl(ctx, decl);
   }
 
@@ -137,6 +146,12 @@ function check_decl(ctx: CheckContext, decl: DeclNode): void {
       break;
     case "enchanting_decl":
       check_enchanting(ctx, decl);
+      break;
+    case "concept_decl":
+      check_concept(ctx, decl);
+      break;
+    case "impl_decl":
+      check_impl(ctx, decl);
       break;
     case "omen_decl":
       check_omen(ctx, decl);
@@ -266,6 +281,7 @@ function check_function(ctx: CheckContext, decl: FunctionDecl): void {
   if (decl.is_async) ctx.async_depth += 1;
 
   with_sigils(ctx, decl.sigils, () => {
+  with_concept_needs(ctx, decl.needs, () => {
   try {
     const body = with_fresh_scope(ctx, () => {
       check_params(ctx, decl.params, decl.body.span);
@@ -295,6 +311,7 @@ function check_function(ctx: CheckContext, decl: FunctionDecl): void {
     ctx.unsafe_depth = previous_unsafe;
     ctx.async_depth = previous_async;
   }
+  });
   });
 }
 
@@ -630,6 +647,7 @@ function check_method(
   if (method.is_async) ctx.async_depth += 1;
 
   try {
+    return with_concept_needs(ctx, method.needs, () => {
     let self_ref = false;
     const body = with_fresh_scope(ctx, () => {
       check_params(ctx, method.params, method.body.span);
@@ -661,6 +679,7 @@ function check_method(
     ) {
       check_initialization(ctx, ctx.current_return, body, method.body.span, `en el retorno de «${method.name}»`, last_expression(method.body));
     }
+    });
   } finally {
     ctx.self_type = previous_self;
     ctx.self_mutable = previous_mutable;
@@ -669,6 +688,151 @@ function check_method(
     ctx.unsafe_depth = previous_unsafe;
     ctx.async_depth = previous_async;
   }
+}
+
+function register_impl_concept(ctx: CheckContext, decl: ImplDecl): void {
+  const concept = find_concept(ctx, decl.concept);
+  if (concept === undefined) return;
+  const rune = ctx.module.env.runes.get(decl.target);
+  if (rune === undefined) return;
+  const target = named(decl.target, rune.sigils.map((sigil) => generic_type(sigil)));
+  const key = concept_target_key(target);
+  concept.implementations.set(key, { targetKey: key, realm: ctx.module.realm, span: decl.span });
+}
+
+function check_concept(ctx: CheckContext, decl: ConceptDecl): void {
+  for (const need of decl.needs) {
+    if (find_concept(ctx, need) === undefined && !isBuiltinCapabilityName(need)) {
+      ctx.sink.add(make_error(
+        CODES.concept_mismatch,
+        `el concepto «${decl.name}» necesita «${need}», que no es una capacidad incorporada ni un concepto declarado`,
+        decl.span,
+        "declara el concepto antes de usarlo en «needs»",
+      ));
+    }
+  }
+  const seen = new Set<string>();
+  for (const requirement of decl.requirements) {
+    if (seen.has(requirement.name)) {
+      ctx.sink.add(make_error(
+        CODES.duplicate_symbol,
+        `el requisito «${requirement.name}» está repetido en el concepto «${decl.name}»`,
+        requirement.name_span,
+      ));
+    }
+    seen.add(requirement.name);
+    if (requirement.mutable) {
+      ctx.sink.add(make_error(
+        CODES.invalid_declaration,
+        `el requisito «${requirement.name}» no puede ser «mut» en esta versión`,
+        requirement.name_span,
+        "los conceptos de 0.1.0 exigen métodos sin mutación del receptor; devuelve el valor actualizado",
+      ));
+    }
+    for (const param of requirement.params) {
+      if (param.default_value !== undefined) {
+        ctx.sink.add(make_error(
+          CODES.invalid_declaration,
+          `el requisito «${requirement.name}» no admite valores por defecto`,
+          param.default_value.span,
+        ));
+      }
+      if (param.type === undefined) {
+        ctx.sink.add(make_error(
+          CODES.invalid_declaration,
+          `el parámetro «${param.name}» del requisito «${requirement.name}» necesita un tipo`,
+          param.span,
+          "los requisitos de un concepto son firmas: escribe el tipo de cada parámetro",
+        ));
+      }
+    }
+  }
+}
+
+function isBuiltinCapabilityName(name: string): boolean {
+  return new Set([
+    "Numeric", "Floating", "Eq", "Ord", "Hash", "Copy", "Move", "Default", "Display",
+  ]).has(name);
+}
+
+function check_impl(ctx: CheckContext, decl: ImplDecl): void {
+  const rune = ctx.module.env.runes.get(decl.target);
+  if (rune === undefined) {
+    ctx.sink.add(make_error(
+      CODES.concept_mismatch,
+      `«${decl.target}» no es un rune declarado en este módulo: «impl» solo admite runes en esta versión`,
+      decl.span,
+      "declara el rune en el mismo realm o implementa el concepto sobre un rune",
+    ));
+    return;
+  }
+  const concept = find_concept(ctx, decl.concept);
+  if (concept === undefined) {
+    ctx.sink.add(make_error(
+      CODES.concept_mismatch,
+      `no existe el concepto «${decl.concept}»`,
+      decl.span,
+      "declara el concepto con «concept Nombre<T>» o importa el módulo que lo declara",
+    ));
+  } else {
+    const target_type = named(decl.target, rune.sigils.map((sigil) => generic_type(sigil)));
+    check_needs_for_type(ctx, concept.needs, target_type, concept.name, decl.span);
+    const method_names = new Set<string>();
+    for (const requirement of concept.requirements) {
+      const method = decl.methods.find((candidate) => candidate.name === requirement.name);
+      if (method === undefined) {
+        ctx.sink.add(make_error(
+          CODES.concept_mismatch,
+          `«impl ${decl.concept} for ${decl.target}» no implementa el requisito «${requirement.name}»`,
+          decl.span,
+          `añade «${requirement.name} = (...) -> ...» al bloque impl`,
+        ));
+        continue;
+      }
+      method_names.add(requirement.name);
+      const info = rune.methods.get(method.name);
+      if (info === undefined) continue;
+      const mapping = new Map<string, PenguType>([[concept.sigil, target_type]]);
+      const expected_params = requirement.params.map((param) => substituteConceptType(param, mapping));
+      const expected_result = substituteConceptType(requirement.result, mapping);
+      const same_params = expected_params.length === info.params.length &&
+        expected_params.every((type, index) => typeDisplayEqual(type, info.params[index]!));
+      const same_result = typeDisplayEqual(expected_result, info.result);
+      if (info.mutable !== requirement.mutable || !same_params || !same_result) {
+        ctx.sink.add(make_error(
+          CODES.concept_mismatch,
+          `el método «${decl.target}.${method.name}» no coincide con el requisito «${decl.concept}.${requirement.name}»`,
+          method.name_span,
+          `el concepto exige (${requirement.params.map((param) => type_display(substituteConceptType(param, mapping))).join(", ")}) -> ${type_display(expected_result)}`,
+          `el impl declara (${info.params.map((param) => type_display(param)).join(", ")}) -> ${type_display(info.result)}`,
+        ));
+      }
+    }
+    for (const method of decl.methods) {
+      if (method_names.has(method.name) || concept.requirements.some((req) => req.name === method.name)) continue;
+      ctx.sink.add(make_error(
+        CODES.concept_mismatch,
+        `«${decl.target}.${method.name}» no forma parte del concepto «${decl.concept}»`,
+        method.name_span,
+        "un bloque impl solo puede declarar los métodos que exige el concepto",
+      ));
+    }
+  }
+  const target_sigils = rune.sigils;
+  const self_type = named(decl.target);
+  with_sigils(ctx, target_sigils, () => {
+    for (const method of decl.methods) {
+      with_concept_needs(ctx, method.needs, () => check_method(ctx, method, self_type, true));
+    }
+  });
+}
+
+function substituteConceptType(type: PenguType, mapping: ReadonlyMap<string, PenguType>): PenguType {
+  return substitute_generics(type, mapping);
+}
+
+function typeDisplayEqual(left: PenguType, right: PenguType): boolean {
+  return type_display(left) === type_display(right) || type_equals(left, right);
 }
 
 function check_omen(ctx: CheckContext, decl: OmenDecl): void {

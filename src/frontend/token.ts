@@ -10,6 +10,8 @@ export const KEYWORDS = [
   "echo",
   "seal",
   "enchanting",
+  "concept",
+  "impl",
   "heir",
   "constructor",
   "destructor",

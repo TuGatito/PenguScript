@@ -33,6 +33,7 @@ const PARITY_EXAMPLES = [
   "120_omens",
   "130_echo_seal",
   "140_sigils",
+  "145_concepts",
   "150_modules",
   "155_visibility",
   "160_ownership",

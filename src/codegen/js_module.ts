@@ -84,6 +84,7 @@ function merge_units_by_realm(units: readonly ProgramUnit[]): Map<string, Progra
       merge_map(env.runes, unit.module.env.runes);
       merge_map(env.omens, unit.module.env.omens);
       merge_map(env.aliases, unit.module.env.aliases);
+      merge_map(env.concepts, unit.module.env.concepts);
       merge_map(env.opaques, unit.module.env.opaques);
       merge_map(env.callbacks, unit.module.env.callbacks);
       merge_map(env.qualified, unit.module.env.qualified);
