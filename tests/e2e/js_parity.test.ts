@@ -452,6 +452,51 @@ main = -> int
     60000,
   );
 
+  test(
+    "la aritmética comprobada hace panic en C++ y JavaScript",
+    () => {
+      if (runtime === undefined) {
+        expect(true).toBe(true);
+        return;
+      }
+      const { cpp, js } = paridad(`invoke "std/io"
+
+main = -> void
+  a: uint32_t = 4294967295
+  uno: uint32_t = 1
+  io::println("antes")
+  io::println("#{a + uno}")
+`);
+      expect(cpp.status).toBe(1);
+      expect(js.status).not.toBe(0);
+      expect(js.stdout).toBe("antes\n");
+      expect(cpp.stdout).toBe("antes\n");
+    },
+    60000,
+  );
+
+  test(
+    "try_from comprueba rango en C++ y JavaScript",
+    () => {
+      if (runtime === undefined) {
+        expect(true).toBe(true);
+        return;
+      }
+      const { cpp, js } = paridad(`invoke "std/io"
+
+main = -> void
+  a = uint8_t::try_from(300)
+  b = uint8_t::try_from(255)
+  io::println("#{a.is_some()} #{b.value()}")
+`);
+      expect(cpp.status).toBe(0);
+      expect(js.status).toBe(0);
+      expect(js.stdout).toBe("false 255\n");
+      expect(cpp.stdout).toBe(js.stdout);
+    },
+    60000,
+  );
+
   test("el runtime existe si hay runtime de JavaScript", () => {
     if (runtime === undefined) return;
     expect(existsSync(runtime.command)).toBe(true);

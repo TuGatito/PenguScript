@@ -1,5 +1,18 @@
 # Changelog
 
+## Fase 15.7 — paridad JavaScript de aritmética y conversiones
+
+- El backend JavaScript emite `rt.checked_int` para suma, resta,
+  multiplicación, división, módulo, negación y desplazamientos enteros:
+  overflow, división por cero y desplazamientos fuera de rango hacen panic
+  igual que C++.
+- `T::try_from` en JavaScript usa `rt.try_int` y devuelve `null` fuera de rango
+  o para valores no enteros/finitos, en vez de normalizar en silencio.
+- Nuevas pruebas de paridad C++/JavaScript para overflow, wrap explícito y
+  `try_from`; documentado en `docs/javascript.md` y `docs/safety.md`.
+- Pendiente de fase 7: sanitizers/fuzzing, CI ampliada en Windows/macOS y
+  versión de lenguaje 0.3.0.
+
 ## Fase 15.4 — `shared<T>` inmutable y guardas de sincronización
 
 - `shared<T>` deja de exponer `set` y `get_mut`: solo permite lectura con

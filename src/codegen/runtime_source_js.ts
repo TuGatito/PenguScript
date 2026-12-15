@@ -241,6 +241,78 @@ export function wrap_int(op, a, b, signed, bits) {
   return big ? wrapped : Number(wrapped);
 }
 
+// Aritmética entera comprobada: emite el mismo contrato que el runtime C++.
+// Cualquier overflow, división por cero o desplazamiento fuera de rango
+// termina en un pánico controlado; el wrap solo existe en «wrap_int».
+export function checked_int(op, a, b, signed, bits) {
+  const big = typeof a === "bigint" || typeof b === "bigint";
+  const to_big = (x) => (typeof x === "bigint" ? x : BigInt(Math.trunc(Number(x))));
+  const value = to_big(a);
+  const other = b === undefined ? 0n : to_big(b);
+  const shift = Number(other);
+  const fits = (v) => {
+    const w = signed ? BigInt.asIntN(bits, v) : BigInt.asUintN(bits, v);
+    return w === v;
+  };
+  let result;
+  switch (op) {
+    case "add":
+      result = value + other;
+      break;
+    case "sub":
+      result = value - other;
+      break;
+    case "mul":
+      result = value * other;
+      break;
+    case "div":
+      if (other === 0n) panic("división por cero");
+      result = value / other;
+      break;
+    case "mod":
+      if (other === 0n) panic("módulo por cero");
+      result = value % other;
+      break;
+    case "neg":
+      result = -value;
+      break;
+    case "shl":
+      if (shift < 0 || shift >= bits) panic("desplazamiento fuera de rango");
+      result = value << BigInt(shift);
+      break;
+    case "shr":
+      if (shift < 0 || shift >= bits) panic("desplazamiento fuera de rango");
+      result = signed ? BigInt.asIntN(bits, value) >> BigInt(shift) : BigInt.asUintN(bits, value) >> BigInt(shift);
+      break;
+    default:
+      throw new Error("operación entera comprobada desconocida");
+  }
+  if (!fits(result)) {
+    if (op === "div") panic("desbordamiento en división");
+    panic("desbordamiento aritmético");
+  }
+  return big ? result : Number(result);
+}
+
+// Conversión estrecha comprobada: T::try_from(x) devuelve null si el valor
+// no es entero finito o cae fuera del rango exacto del entero destino.
+export function try_int(value, signed, bits, want_big) {
+  let v;
+  if (typeof value === "bigint") {
+    v = value;
+  } else if (typeof value === "number") {
+    if (!Number.isFinite(value) || !Number.isInteger(value)) return null;
+    v = BigInt(value);
+  } else {
+    return null;
+  }
+  const width = BigInt(bits);
+  const min = signed ? -(1n << (width - 1n)) : 0n;
+  const max = signed ? (1n << (width - 1n)) - 1n : (1n << width) - 1n;
+  if (v < min || v > max) return null;
+  return want_big ? v : Number(v);
+}
+
 export function or_panic(value, message) {
   if (value === null || value === undefined) panic(message);
   return value;

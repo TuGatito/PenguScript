@@ -259,7 +259,7 @@ Inventario inicial (Fase 0):
 | `shared<T>` inmutable + guardas | Implementado (parcial: sin `unsafe impl Send/Sync` de usuario) | Hasta entonces se aplica la matriz Send/Sync de 14.K. |
 | Enteros sin signo comprobados | Implementado | `+`, `-`, `*`, negación y desplazamientos con signo y sin signo comprueban overflow; `T::wrapping_*` es el único wrap y existe en C++ y JS. |
 | FFI solo en `unsafe` | Implementado | Toda llamada `extern "C"` exige `unsafe` (`E0603`); `pengu audit --unsafe` enumera usos y rechaza `unsafe`/`extern`/`raw`/`get_unchecked` en paquetes `kind = "pengu"`. |
-| Paridad JS y CI extendida | Objetivo de fase 7 | Ver `docs/javascript.md` y `docs/testing.md`. |
+| Paridad JS y CI extendida | Parcial | Aritmética entera comprobada y `T::try_from` con rango en JS; faltan sanitizers/fuzzing, CI ampliada y versión 0.3.0. Ver `docs/javascript.md` y `docs/testing.md`. |
 
 Una fila "Objetivo" no es una garantía disponible: el checker actual rechaza o
 documenta el comportamiento anterior. Al cerrar cada fase se actualiza esta

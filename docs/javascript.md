@@ -138,6 +138,13 @@ aritmética dinámica: el backend JavaScript prioriza legibilidad y corrección
 semántica sobre velocidad en bucles calientes. Para código intensivo en
 cómputo, `--target cpp`.
 
+La aritmética entera emitida a JavaScript también es comprobada: suma, resta,
+multiplicación, división, módulo, negación y desplazamientos llaman a
+`rt.checked_int` y terminan en panic ante overflow o rango inválido, igual que
+C++. `T::try_from` usa `rt.try_int` y devuelve `null` fuera de rango (incluidos
+enteros no finitos), sin normalizar en silencio; `T::wrapping_*` sigue siendo
+la única operación con wrap modular explícito.
+
 ## Navegador: `std/js/*`
 
 Los módulos `std/js/*` describen objetos que solo existen en un host

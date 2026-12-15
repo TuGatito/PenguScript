@@ -9,7 +9,7 @@
 import type { ExprNode, StringPartNode } from "../frontend/ast_expr.ts";
 import type { Block } from "../frontend/ast_stmt.ts";
 import type { PenguType } from "../semantic/types.ts";
-import { INT, is_char, is_float, is_integer, is_string, is_void, type_equals, type_display } from "../semantic/types.ts";
+import { INT, integer_shape, is_char, is_float, is_integer, is_string, is_void, type_equals, type_display } from "../semantic/types.ts";
 import { is_map_type, map_key_value } from "../semantic/builtin_members.ts";
 import { element_of_iterable } from "../semantic/checker_control.ts";
 import {
@@ -339,7 +339,16 @@ function emit_unary(g: JsContext, node: Extract<ExprNode, { kind: "unary" }>): s
   }
   const unary_operator = unary_rune_operator(g, node, op);
   if (unary_operator !== undefined) return unary_operator;
-  if (op === "-") return `-(${emit_expr(g, node.operand)})`;
+  if (op === "-") {
+    const operand = emit_expr(g, node.operand);
+    const type = expression_type(g, node);
+    const shape = is_integer(type) ? integer_shape(type) : undefined;
+    if (shape !== undefined) {
+      runtime_name(g);
+      return `rt.checked_int("neg", ${operand}, undefined, ${shape.signed ? "true" : "false"}, ${shape.bits})`;
+    }
+    return `-(${operand})`;
+  }
   if (op === "~") return `~(${emit_expr(g, node.operand)})`;
   if (op === "+") return `+(${emit_expr(g, node.operand)})`;
   js_error(g, `el operador unario «${op}» todavía no se emite a JavaScript (fase P3)`, node.span);
@@ -409,11 +418,15 @@ function emit_binary(g: JsContext, node: Extract<ExprNode, { kind: "binary" }>):
   }
   if (comparison) return `(${left} ${op} ${right})`;
 
-  if (op === "/" && is_integer(result) && !is_bigint_type(result, g.mode)) {
-    return `Math.trunc(${left} / ${right})`;
-  }
-  if (op === ">>" && js_integer_kind(result) === "uint32") {
-    return `(${left} >>> ${right})`;
+  const integer_ops: Record<string, string> = { "+": "add", "-": "sub", "*": "mul", "/": "div", "%": "mod", "<<": "shl", ">>": "shr" };
+  const checked_op = integer_ops[op];
+  if (checked_op !== undefined && is_integer(result)) {
+    const shape = integer_shape(result);
+    if (shape !== undefined) {
+      runtime_name(g);
+      const signed = shape.signed ? "true" : "false";
+      return `rt.checked_int("${checked_op}", ${left}, ${right}, ${signed}, ${shape.bits})`;
+    }
   }
   return `(${left} ${op} ${right})`;
 }

@@ -9,7 +9,7 @@
 import type { ArgNode, ExprNode } from "../frontend/ast_expr.ts";
 import type { PenguType } from "../semantic/types.ts";
 import type { Span } from "../util/span.ts";
-import { integer_shape, is_any, is_float, is_numeric, is_string, primitive } from "../semantic/types.ts";
+import { integer_shape, is_any, is_float, is_integer, is_numeric, is_string, primitive } from "../semantic/types.ts";
 import { is_wrapping_target, WRAPPING_OPS } from "../semantic/checker_ops.ts";
 import {
   cross_reference,
@@ -565,14 +565,17 @@ function emit_type_conversion(
   const first = node.args[0];
   if (first === undefined) return undefined;
   const code = emit_expr(g, first.expr);
-  const converted = coerce_number(g, code, target);
-  if (name === "from") return converted;
-  // `try_from` devuelve `T?`: `null` si el valor no es finito. Los destinos de
-  // 64 bits usan `BigInt`, que también es un valor numérico válido.
-  const check = is_bigint_type(target, g.mode)
-    ? `((typeof _v === "bigint") || (typeof _v === "number" && Number.isFinite(_v)))`
-    : `(typeof _v === "number" && Number.isFinite(_v))`;
-  return `((_v) => (${check} ? ${coerce_number(g, "_v", target)} : null))(${converted})`;
+  if (name === "from") return coerce_number(g, code, target);
+  if (is_integer(target)) {
+    const shape = integer_shape(target);
+    if (shape !== undefined) {
+      runtime_name(g);
+      const signed = shape.signed ? "true" : "false";
+      const want_big = is_bigint_type(target, g.mode) ? "true" : "false";
+      return `rt.try_int(${code}, ${signed}, ${shape.bits}, ${want_big})`;
+    }
+  }
+  return `((_v) => (typeof _v === "bigint" || (typeof _v === "number" && Number.isFinite(_v)) ? Number(_v) : null))(${code})`;
 }
 
 function coerce_number(g: JsContext, code: string, target: PenguType): string {
