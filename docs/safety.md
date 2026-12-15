@@ -246,8 +246,8 @@ Inventario inicial (Fase 0):
 
 | Área | Estado en 0.3.0 (objetivo) | Notas |
 |------|----------------------------|-------|
-| Sin UB en memoria/ownership básico | Implementado en fases 2–3 | Se detalla al cerrar cada fase. |
-| CFG y análisis de flujo | Implementado en fase 1 | Ver notas de la fase. |
+| Sin UB en memoria/ownership básico | Parcial | Movimientos de `unique<T>` sensibles a ramas, bucles y reasignación; quedan inicialización/drop exactos y el resto de fases 2–3. |
+| CFG y análisis de flujo | Parcial | Análisis de flujo de movimientos integrado; falta la IR tipada con CFG y resúmenes de funciones. |
 | Regiones inferidas y refs almacenadas | Objetivo de fase 3 | Hasta entonces `E0605` sigue rechazando refs almacenadas. |
 | `shared<T>` inmutable + guardas | Objetivo de fase 4 | Hasta entonces se aplica la matriz Send/Sync de 14.K. |
 | Enteros sin signo comprobados | Objetivo de fase 5 | Hasta entonces el wrap sin signo de C++ está documentado como divergencia. |

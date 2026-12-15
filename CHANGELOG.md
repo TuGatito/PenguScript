@@ -4,6 +4,21 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 15.1–15.2 — flujo de movimientos
+
+- **Análisis de flujo:** `src/semantic/flow.ts` mantiene instantáneas de
+  movimiento por camino. `if`, `switch`, `match` y bucles analizan cada rama
+  desde el estado previo y unen solo caminos alcanzables; `return`, `break` y
+  `continue` cierran el camino. Un valor queda movido tras la unión si lo está
+  en cualquier camino que llega.
+- **Reasignación:** una variable `mut` de tipo `unique<T>` puede recibir un
+  valor nuevo después de moverla; el checker limpia el estado de movimiento y
+  el backend C++ destruye el contenido anterior al asignar.
+- **Tests:** `tests/checker/flow.test.ts` cubre ramas, retornos, reasignación
+  y bucles; `tests/e2e/flow.test.ts` compila y ejecuta la reasignación de un
+  `unique<T>`. El contrato marca estas áreas como parciales hasta completar la
+  IR/CFG y las garantías restantes.
+
 ## Fase 15.0 — contrato de seguridad
 
 - **Especificación normativa:** se añade `docs/safety.md` con el contrato del

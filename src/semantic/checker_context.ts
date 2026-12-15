@@ -16,7 +16,8 @@ import { is_heir_of } from "./type_env.ts";
 import type { Scope } from "./scopes.ts";
 import { make_scope } from "./scopes.ts";
 import type { PenguType } from "./types.ts";
-import type { CallNode, ExprNode, LambdaNode } from "../frontend/ast.ts";
+import type { Block, CallNode, ExprNode, LambdaNode } from "../frontend/ast.ts";
+import type { FlowFrame } from "./flow.ts";
 import {
   type_display,
   type_equals,
@@ -109,6 +110,10 @@ export interface CheckContext {
   defer_outer_scopes: Scope[];
   // Variables referenciadas por defers activos: moverlas antes del cierre es E0601.
   deferred_use_frames: { readonly depth: number; readonly names: ReadonlySet<string>; readonly span: Span }[];
+  // Pila de caminos de control activos (para `return`/`break`/`continue`).
+  flow_frames: FlowFrame[];
+  // Un bloque marcado aquí termina siempre en todas sus rutas.
+  block_terminated: Map<Block, boolean>;
 }
 
 // Registra una declaración local para el índice de símbolos.
@@ -171,6 +176,8 @@ export function make_context(
     defer_loop_base: undefined,
     defer_outer_scopes: [],
     deferred_use_frames: [],
+    flow_frames: [],
+    block_terminated: new Map(),
   };
 }
 

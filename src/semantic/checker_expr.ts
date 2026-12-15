@@ -108,6 +108,15 @@ import {
 import { check_statement } from "./checker_stmt.ts";
 import { origin_of } from "./ref_origins.ts";
 import { infer_call, infer_construction, infer_declared, literal_element, mark_moved } from "./checker_call.ts";
+import {
+  block_terminated,
+  capture_moves,
+  join_branches,
+  pop_flow_frame,
+  push_flow_frame,
+  record_block_termination,
+  restore_moves,
+} from "./flow.ts";
 import { infer_member, infer_path, rune_operator_method } from "./checker_member.ts";
 import { infer_binary, infer_cast, infer_unary, is_display, validate_ordering_pair } from "./checker_ops.ts";
 import {
@@ -123,11 +132,17 @@ import {
 
 export function infer_block(ctx: CheckContext, block: Block): PenguType {
   return with_block_span(ctx, block.span, () => with_new_scope(ctx, () => {
-    let last: PenguType = VOID;
-    for (const statement of block.statements) {
-      last = check_statement(ctx, statement);
+    const frame = push_flow_frame(ctx);
+    try {
+      let last: PenguType = VOID;
+      for (const statement of block.statements) {
+        last = check_statement(ctx, statement);
+      }
+      record_block_termination(ctx, block, frame.terminated);
+      return last;
+    } finally {
+      pop_flow_frame(ctx, frame);
     }
-    return last;
   }));
 }
 
@@ -494,9 +509,15 @@ function infer_expr_impl(ctx: CheckContext, node: ExprNode): PenguType {
     case "while":
     case "repeat": {
       const condition = node.kind === "while" ? node.condition : node.condition;
+      const before = capture_moves(ctx);
       expect_bool(ctx, infer_expr(ctx, condition), condition.span, "la condición del bucle");
       const break_types: PenguType[] = [];
+      restore_moves(ctx, before);
       with_loop(ctx, () => infer_block(ctx, node.body), break_types);
+      join_branches(ctx, before, [{
+        state: capture_moves(ctx),
+        terminated: false,
+      }], true);
       return loop_result_type(break_types);
     }
     case "for_numeric":

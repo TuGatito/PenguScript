@@ -103,18 +103,38 @@ import { param_binding_type, root_ident } from "./checker_call.ts";
 import { is_display } from "./checker_ops.ts";
 import { check_private } from "./visibility.ts";
 import { resolve_iterator_protocol } from "./iterator_protocol.ts";
+import {
+  block_terminated,
+  capture_moves,
+  join_branches,
+  restore_moves,
+  type BranchOutcome,
+} from "./flow.ts";
 
 export function infer_if(ctx: CheckContext, node: Extract<ExprNode, { kind: "if" }>): PenguType {
   const condition = infer_expr(ctx, node.condition);
   expect_bool(ctx, condition, node.condition.span, "la condición del «if»");
+  const before = capture_moves(ctx);
+  restore_moves(ctx, before);
   const then_type = infer_block(ctx, node.then_block);
+  const outcomes: BranchOutcome[] = [{
+    state: capture_moves(ctx),
+    terminated: block_terminated(ctx, node.then_block),
+  }];
 
   if (node.else_block === undefined) {
+    join_branches(ctx, before, outcomes, true);
     if (then_type.kind === "void" || is_any(then_type)) return VOID;
     return optional(then_type);
   }
 
+  restore_moves(ctx, before);
   const else_type = infer_block(ctx, node.else_block);
+  outcomes.push({
+    state: capture_moves(ctx),
+    terminated: block_terminated(ctx, node.else_block),
+  });
+  join_branches(ctx, before, outcomes, false);
   const joined = join_types(then_type, else_type);
   if (joined === undefined) {
     report_error(
@@ -134,6 +154,8 @@ export function infer_switch(ctx: CheckContext, node: Extract<ExprNode, { kind: 
   const arms = node.arms as readonly SwitchArm[];
   const omen = subject.kind === "named" ? ctx.module.env.omens.get(subject.name) : undefined;
   const covered = new Set<string>();
+  const before = capture_moves(ctx);
+  const outcomes: BranchOutcome[] = [];
 
   for (const arm of arms) {
     for (const pattern of arm.patterns) {
@@ -150,15 +172,27 @@ export function infer_switch(ctx: CheckContext, node: Extract<ExprNode, { kind: 
         check_initialization(ctx, subject, type, pattern.span, "en un «when» del switch", pattern);
       }
     }
+    restore_moves(ctx, before);
     const body = infer_block(ctx, arm.body);
+    outcomes.push({
+      state: capture_moves(ctx),
+      terminated: block_terminated(ctx, arm.body),
+    });
     result = result === undefined ? body : join_types(result, body) ?? any_type("ramas");
   }
 
   if (node.else_block !== undefined) {
+    restore_moves(ctx, before);
     const else_type = infer_block(ctx, node.else_block);
+    outcomes.push({
+      state: capture_moves(ctx),
+      terminated: block_terminated(ctx, node.else_block),
+    });
+    join_branches(ctx, before, outcomes, false);
     result = result === undefined ? else_type : join_types(result, else_type) ?? any_type("ramas");
     return result;
   }
+  join_branches(ctx, before, outcomes, true);
 
   // Un `switch` sin `else` sobre un omen de variantes unitarias avisa
   // si deja variantes sin cubrir (un `match` sería más seguro).
@@ -192,6 +226,8 @@ export function infer_match(ctx: CheckContext, node: Extract<ExprNode, { kind: "
   let result: PenguType | undefined;
   const covered = new Set<string>();
   let catch_all = false;
+  const before = capture_moves(ctx);
+  const outcomes: BranchOutcome[] = [];
 
   for (const arm of node.arms as readonly MatchArm[]) {
     if (arm.guard === undefined) {
@@ -200,21 +236,32 @@ export function infer_match(ctx: CheckContext, node: Extract<ExprNode, { kind: "
       }
       if (arm.pattern.kind === "variant_pattern") covered.add(arm.pattern.path[arm.pattern.path.length - 1] ?? "");
     }
+    restore_moves(ctx, before);
     const body = with_pattern_scope(ctx, () => {
       bind_pattern(ctx, arm.pattern, subject, omen, match_mapping(subject, omen), arm.body.span);
       return infer_block(ctx, arm.body);
+    });
+    outcomes.push({
+      state: capture_moves(ctx),
+      terminated: block_terminated(ctx, arm.body),
     });
     result = result === undefined ? body : join_types(result, body) ?? any_type("ramas");
   }
 
   if (node.else_block !== undefined) {
     catch_all = true;
+    restore_moves(ctx, before);
     const body = infer_block(ctx, node.else_block);
+    outcomes.push({
+      state: capture_moves(ctx),
+      terminated: block_terminated(ctx, node.else_block),
+    });
     result = result === undefined ? body : join_types(result, body) ?? any_type("ramas");
   }
 
+  let missing: string[] = [];
   if (omen !== undefined && !catch_all) {
-    const missing = [...omen.variants.keys()].filter((name) => !covered.has(name));
+    missing = [...omen.variants.keys()].filter((name) => !covered.has(name));
     if (missing.length > 0) {
       ctx.sink.add(
         make_error(
@@ -225,6 +272,8 @@ export function infer_match(ctx: CheckContext, node: Extract<ExprNode, { kind: "
       );
     }
   }
+  const exhaustive = node.else_block !== undefined || catch_all || (omen !== undefined && missing.length === 0);
+  join_branches(ctx, before, outcomes, !exhaustive);
 
   return result ?? VOID;
 }
@@ -419,6 +468,7 @@ export function infer_for_numeric(
     : resolve_type_node(node.variable_type, ctx.module.env, ctx.sink);
 
   return with_new_scope(ctx, () => {
+    const before = capture_moves(ctx);
     declare(ctx.scope, node.variable, variable_type, {
       mutable: node.mutable,
       kind: "local",
@@ -426,7 +476,14 @@ export function infer_for_numeric(
     });
     record_local(ctx, node.variable, variable_type, node.mutable, "variable", node.span, node.body.span);
     const break_types: PenguType[] = [];
+    restore_moves(ctx, before);
     with_loop(ctx, () => infer_block(ctx, node.body), break_types);
+    join_branches(ctx, before, [{
+      state: capture_moves(ctx),
+      // Un `break` sale del bucle y un `continue` puede volver a entrar:
+      // el estado del cuerpo siempre puede alcanzar el punto de unión.
+      terminated: false,
+    }], true);
     if (node.else_block !== undefined) infer_block(ctx, node.else_block);
     return VOID;
   });
@@ -462,6 +519,7 @@ export function infer_for_iter(
   }
 
   return with_new_scope(ctx, () => {
+    const before = capture_moves(ctx);
     const [first, second] = node.variables;
     if (first === undefined) return VOID;
     // Mientras dure el bucle no se puede mutar el contenedor.
@@ -491,7 +549,12 @@ export function infer_for_iter(
     }
     const break_types: PenguType[] = [];
     try {
+      restore_moves(ctx, before);
       with_loop(ctx, () => infer_block(ctx, node.body), break_types);
+      join_branches(ctx, before, [{
+        state: capture_moves(ctx),
+        terminated: false,
+      }], true);
       if (node.else_block !== undefined) infer_block(ctx, node.else_block);
     } finally {
       if (root !== undefined) {

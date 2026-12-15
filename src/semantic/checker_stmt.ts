@@ -33,6 +33,7 @@ import { resolve_type_node } from "./type_env.ts";
 import { reject_opaque_by_value } from "./opaque_check.ts";
 import { builtin_index_result, member_of_builtin } from "./builtin_members.ts";
 import { check_private } from "./visibility.ts";
+import { mark_path_terminated } from "./flow.ts";
 
 export function check_statement(ctx: CheckContext, statement: StmtNode): PenguType {
   switch (statement.kind) {
@@ -63,8 +64,11 @@ export function check_statement(ctx: CheckContext, statement: StmtNode): PenguTy
       }
       return VOID;
     }
-    case "return":
-      return check_return(ctx, statement.value, statement.span);
+    case "return": {
+      const result = check_return(ctx, statement.value, statement.span);
+      mark_path_terminated(ctx);
+      return result;
+    }
     case "defer":
       return check_defer(ctx, statement);
     case "break": {
@@ -86,6 +90,7 @@ export function check_statement(ctx: CheckContext, statement: StmtNode): PenguTy
         const current = ctx.break_types[ctx.break_types.length - 1];
         if (current !== undefined) current.push(value);
       }
+      mark_path_terminated(ctx);
       return VOID;
     }
     case "continue":
@@ -102,6 +107,7 @@ export function check_statement(ctx: CheckContext, statement: StmtNode): PenguTy
           make_error(CODES.invalid_assignment, "«continue» solo puede usarse dentro de un bucle", statement.span),
         );
       }
+      mark_path_terminated(ctx);
       return VOID;
     case "pass":
       return VOID;
@@ -337,6 +343,8 @@ function assign_target(
       }
       if (!ensure_not_borrowed(ctx, target.name, target.span, "modificar")) return;
       check_initialization(ctx, variable.type, value, node.value.span, `al asignar a «${target.name}»`, node.value);
+      // Reasignar un valor move-only lo deja inicializado y utilizable de nuevo.
+      if (variable.type.kind === "unique") variable.moved = false;
       return;
     }
     case "member": {
@@ -563,6 +571,7 @@ function check_return(
   check_initialization(ctx, ctx.current_return, value, valueNode.span, "como valor de retorno", valueNode);
   if (value.kind === "unique") mark_moved(ctx, valueNode, value);
   if (ctx.current_return.kind === "ref") check_ref_return(ctx, valueNode);
+  mark_path_terminated(ctx);
   return VOID;
 }
 
