@@ -1076,7 +1076,7 @@ function sync_defaults_metadata(module: ModuleInfo, program: Program): void {
 
 export function with_fresh_scope<T>(ctx: CheckContext, fn: () => T): T {
   const previous = ctx.scope;
-  ctx.scope = { parent: previous, vars: new Map() };
+  ctx.scope = { parent: previous, depth: previous.depth + 1, vars: new Map() };
   try {
     return fn();
   } finally {

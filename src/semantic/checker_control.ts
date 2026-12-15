@@ -280,7 +280,7 @@ export function infer_match(ctx: CheckContext, node: Extract<ExprNode, { kind: "
 
 export function with_pattern_scope<T>(ctx: CheckContext, fn: () => T): T {
   const previous = ctx.scope;
-  ctx.scope = { parent: previous, vars: new Map() };
+  ctx.scope = { parent: previous, depth: previous.depth + 1, vars: new Map() };
   try {
     return fn();
   } finally {

@@ -17,7 +17,7 @@ import { declare, lookup } from "./scopes.ts";
 import { infer_block, infer_expr, mark_moved, root_ident } from "./checker_expr.ts";
 import { check_ref_return, check_ref_storage, origin_of, set_variable_origins } from "./ref_origins.ts";
 import { reject_captured_write } from "./closure_captures.ts";
-import { bind_reference_borrows, binds_borrow } from "./loans.ts";
+import { bind_reference_borrows, binds_borrow, check_ref_binding_region } from "./loans.ts";
 import { find_rune_field, find_rune_method } from "./type_env.ts";
 import { rune_field_of, rune_method_of } from "./rune_lookup.ts";
 import {
@@ -61,6 +61,7 @@ export function check_statement(ctx: CheckContext, statement: StmtNode): PenguTy
         report_error(ctx, CODES.duplicate_symbol, `«${statement.name}» ya está declarado`, statement.span);
       } else {
         if (contains_ref(type)) set_variable_origins(ctx, info, statement.value);
+        if (contains_ref(type)) check_ref_binding_region(ctx, info, statement.value, statement.value.span);
         if (binds_borrow(type)) bind_reference_borrows(ctx, statement.value);
         record_local(ctx, statement.name, type, false, "variable", statement.span, ctx.block_span ?? statement.span);
       }
@@ -203,6 +204,7 @@ function check_assign(ctx: CheckContext, node: AssignStmtNode): PenguType {
         report_error(ctx, CODES.duplicate_symbol, `«${target.name}» ya está declarado`, node.span);
       } else {
         if (contains_ref(declared)) set_variable_origins(ctx, info, node.value);
+        if (contains_ref(declared)) check_ref_binding_region(ctx, info, node.value, node.value.span);
         if (binds_borrow(declared)) bind_reference_borrows(ctx, node.value);
       }
       ctx.types?.set(target, declared);
@@ -329,6 +331,7 @@ function assign_target(
             span: target.span,
           });
           if (info !== undefined && contains_ref(value)) set_variable_origins(ctx, info, node.value);
+          if (info !== undefined && contains_ref(value)) check_ref_binding_region(ctx, info, node.value, target.span);
           if (info !== undefined && binds_borrow(value)) bind_reference_borrows(ctx, node.value);
           ctx.types?.set(target, value);
           record_local(ctx, target.name, value, node.mutable, "variable", target.span, ctx.block_span ?? node.span);
@@ -348,6 +351,7 @@ function assign_target(
         return;
       }
       if (!ensure_not_borrowed(ctx, target.name, target.span, "modificar")) return;
+      check_ref_binding_region(ctx, variable, node.value, target.span);
       check_initialization(ctx, variable.type, value, node.value.span, `al asignar a «${target.name}»`, node.value);
       // Reasignar un valor move-only lo deja inicializado y utilizable de nuevo.
       if (variable.type.kind === "unique") variable.moved = false;
@@ -617,7 +621,7 @@ export function check_self_reference_return(
 
 export function check_block(ctx: CheckContext, block: Block): PenguType {
   const previous = ctx.scope;
-  ctx.scope = { parent: previous, vars: new Map() };
+  ctx.scope = { parent: previous, depth: previous.depth + 1, vars: new Map() };
   return with_block_span(ctx, block.span, () => {
     try {
       let last: PenguType = VOID;

@@ -7,6 +7,11 @@
 
 import type { ExprNode } from "../frontend/ast.ts";
 import type { CheckContext } from "./checker_context.ts";
+import { CODES } from "../diagnostics/codes.ts";
+import { error as make_error } from "../diagnostics/diagnostic.ts";
+import type { Span } from "../util/span.ts";
+import { lookup } from "./scopes.ts";
+import type { VarInfo } from "./scopes.ts";
 import { add_borrow } from "./checker_context.ts";
 import type { PenguType } from "./types.ts";
 import { contains_ref } from "./types.ts";
@@ -154,4 +159,69 @@ function lookup_variable(ctx: CheckContext, name: string) {
     scope = scope.parent;
   }
   return undefined;
+}
+
+// Región de un lugar prestado por una expresión. Devuelve la variable raíz y
+// su profundidad léxica; `undefined` significa que la expresión no apunta a
+// una variable local conocida (temporal, parámetro externo o llamada opaca).
+function source_place(ctx: CheckContext, expr: ExprNode): VarInfo | undefined {
+  switch (expr.kind) {
+    case "ident":
+      return lookup(ctx.scope, expr.name);
+    case "member":
+    case "index":
+      return source_place(ctx, expr.object);
+    case "cast":
+    case "await":
+      return source_place(ctx, expr.value);
+    case "unary":
+      return expr.op === "&" ? source_place(ctx, expr.operand) : undefined;
+    case "call": {
+      if (expr.callee.kind === "ident" && expr.callee.name === "ref") {
+        const first = expr.args[0];
+        return first === undefined ? undefined : source_place(ctx, first.expr);
+      }
+      if (expr.callee.kind === "member") {
+        const root = root_name(expr.callee.object);
+        return root === undefined ? undefined : lookup(ctx.scope, root);
+      }
+      if (expr.callee.kind === "ident") {
+        const root = root_name(expr);
+        if (root !== undefined) return lookup(ctx.scope, root);
+      }
+      return undefined;
+    }
+    case "unsafe":
+    case "do": {
+      const last = expr.block.statements[expr.block.statements.length - 1];
+      if (last !== undefined && last.kind === "expr_stmt") return source_place(ctx, last.expr);
+      return undefined;
+    }
+    default:
+      return undefined;
+  }
+}
+
+// Comprueba que una referencia guardada en `target` no apunte a una variable
+// de una región más interna. Las regiones se infieren de los ámbitos léxicos
+// sin exponer sintaxis de lifetimes.
+export function check_ref_binding_region(
+  ctx: CheckContext,
+  target: VarInfo,
+  value: ExprNode,
+  span: Span,
+): boolean {
+  if (!contains_ref(target.type)) return true;
+  const source = source_place(ctx, value);
+  if (source === undefined || source.region <= target.region) return true;
+  ctx.sink.add(
+    make_error(
+      CODES.dangling_reference,
+      `la variable «${target.name}» no puede referenciar «${source.name}»: «${source.name}» vive en un ámbito más interno`,
+      span,
+      `«${source.name}» se declaró en la línea ${source.span.start.line}`,
+      "declara la referencia dentro del mismo ámbito que el valor prestado",
+    ),
+  );
+  return false;
 }

@@ -10,6 +10,9 @@ export type VarKind = "param" | "local" | "const" | "global";
 
 export interface VarInfo {
   readonly name: string;
+  // Profundidad del ámbito donde se declaró; las referencias solo pueden
+  // apuntar a lugares de una región igual o más externa.
+  readonly region: number;
   readonly type: PenguType;
   readonly mutable: boolean;
   readonly kind: VarKind;
@@ -27,11 +30,12 @@ export interface VarInfo {
 
 export interface Scope {
   readonly parent: Scope | undefined;
+  readonly depth: number;
   readonly vars: Map<string, VarInfo>;
 }
 
 export function make_scope(parent?: Scope): Scope {
-  return { parent, vars: new Map() };
+  return { parent, depth: parent === undefined ? 0 : parent.depth + 1, vars: new Map() };
 }
 
 export function declare(
@@ -44,6 +48,7 @@ export function declare(
   const kind = options.kind ?? "local";
   const info: VarInfo = {
     name,
+    region: scope.depth,
     type,
     mutable: options.mutable ?? false,
     kind,

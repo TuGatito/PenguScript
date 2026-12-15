@@ -1,5 +1,17 @@
 # Changelog
 
+## Fase 15.12 — regiones léxicas inferidas (Fase C, inicio)
+
+- El checker infiere una región léxica para cada variable (`Scope.depth` y
+  `VarInfo.region`) y comprueba en declaraciones, asignaciones y tuplas que una
+  referencia no apunte a una variable de un ámbito más interno (`E0605`).
+- Nueva comprobación `check_ref_binding_region` en `src/semantic/loans.ts`;
+  las referencias internas a variables externas y las reasignaciones dentro del
+  mismo ámbito siguen siendo válidas.
+- Pruebas nuevas en `tests/checker/ref_origins.test.ts`; `docs/safety.md`
+  actualiza la fila de regiones. Las refs almacenadas en runes/contenedores y
+  los resúmenes interprocedurales de regiones siguen pendientes.
+
 ## Fase 15.11 — resúmenes interprocedurales y diagnósticos IR conectados (Fase B)
 
 - Nuevo `src/ir/summary.ts`: resúmenes de funciones con parámetros consumidos,

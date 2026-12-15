@@ -365,3 +365,42 @@ main = ->
     );
   });
 });
+
+describe("regiones inferidas (Fase C)", () => {
+  test("una referencia externa no puede apuntar a una variable de un ámbito interno", () => {
+    expect_code(
+      `main = -> int
+  a = 1
+  mut r: ref<int> = ref(a)
+  if true
+    b = 2
+    r = ref(b)
+  0
+`,
+      "E0605",
+    );
+  });
+
+  test("una referencia interna puede apuntar a una variable externa", () => {
+    expect_ok(
+      `main = -> int
+  a = 1
+  if true
+    r: ref<int> = ref(a)
+  0
+`,
+    );
+  });
+
+  test("reasignar una referencia con otra del mismo ámbito es válido", () => {
+    expect_ok(
+      `main = -> int
+  mut a = 1
+  mut b = 2
+  mut r: ref<int> = ref(a)
+  r = ref(b)
+  0
+`,
+    );
+  });
+});
