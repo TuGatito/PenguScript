@@ -244,7 +244,7 @@ export function ensure_not_iterating(
   if (active === undefined) return true;
   ctx.sink.add(
     make_error(
-      CODES.exclusive_borrow,
+      CODES.mutation_during_iteration,
       `no se puede ${action} «${name}» mientras se recorre con «for»`,
       span,
       `el bucle empieza en la línea ${active.span.start.line}`,

@@ -253,17 +253,19 @@ Inventario inicial (Fase 0):
 
 ## 10. Estado de implementación
 
-| Área | Estado en 0.3.0 (objetivo) | Notas |
-|------|----------------------------|-------|
-| Sin UB en memoria/ownership básico | Parcial | Movimientos de `unique<T>` sensibles a ramas, bucles y reasignación; quedan inicialización/drop exactos y el resto de fases 2–3. |
-| CFG y análisis de flujo | Parcial | Análisis de flujo de movimientos integrado; falta la IR tipada con CFG y resúmenes de funciones. |
-| Regiones inferidas y refs almacenadas | Parcial | Préstamos compartidos XOR mutable, préstamos persistentes al ligar una referencia y préstamos temporales de argumentos; faltan regiones inferidas, refs almacenadas y resúmenes interprocedurales. Hasta entonces `E0605` sigue rechazando refs almacenadas. |
-| `shared<T>` inmutable + guardas | Implementado | Incluye `Mutex<T>`/`RwLock<T>`, guardas como préstamos y `unsafe impl Send/Sync` manual auditado. |
-| Enteros sin signo comprobados | Implementado | `+`, `-`, `*`, negación y desplazamientos con signo y sin signo comprueban overflow; `T::wrapping_*` es el único wrap y existe en C++ y JS. |
-| FFI solo en `unsafe` | Implementado | Toda llamada `extern "C"` exige `unsafe` (`E0603`); `pengu audit --unsafe` enumera usos y rechaza `unsafe`/`extern`/`raw`/`get_unchecked` en paquetes `kind = "pengu"`. |
-| Paridad JS y CI extendida | Parcial | Aritmética entera comprobada y `T::try_from` con rango en JS; job de ASan/UBSan y fuzzing determinista en CI. CI nativa en macOS añadida; Windows mantiene cobertura portable documentada. Ver `docs/javascript.md` y `docs/testing.md`. |
+| Área | Estado en 0.3.0 (objetivo) | Evidencia | Fase objetivo | Notas |
+|------|----------------------------|-----------|---------------|-------|
+| Sin UB en memoria/ownership básico | Parcial | `tests/checker/flow.test.ts`, `tests/e2e/flow.test.ts` | B | Movimientos de `unique<T>` sensibles a ramas, bucles y reasignación; quedan inicialización/drop exactos y el resto de fases 2–3. |
+| CFG y análisis de flujo | Parcial | `tests/checker/flow.test.ts`, `tests/checker/safety_fuzz.test.ts` | B | Análisis de flujo de movimientos integrado; falta la IR tipada con CFG y resúmenes de funciones. |
+| Regiones inferidas y refs almacenadas | Parcial | `tests/checker/ref_origins.test.ts`, `tests/checker/flow.test.ts` | C | Préstamos compartidos XOR mutable, préstamos persistentes al ligar una referencia y préstamos temporales de argumentos; faltan regiones inferidas, refs almacenadas y resúmenes interprocedurales. Hasta entonces `E0605` sigue rechazando refs almacenadas. |
+| `shared<T>` inmutable + guardas | Implementado | `tests/checker/sync_guards.test.ts`, `tests/e2e/sync_guards.test.ts`, `tests/checker/thread_safety.test.ts` | — | Incluye `Mutex<T>`/`RwLock<T>`, guardas como préstamos y `unsafe impl Send/Sync` manual auditado. |
+| Enteros sin signo comprobados | Implementado | `tests/checker/arithmetic.test.ts`, `tests/e2e/arithmetic.test.ts`, `tests/e2e/js_parity.test.ts` | — | `+`, `-`, `*`, negación y desplazamientos con signo y sin signo comprueban overflow; `T::wrapping_*` es el único wrap y existe en C++ y JS. |
+| FFI solo en `unsafe` | Implementado | `tests/packages/audit.test.ts`, `tests/e2e/ffi.test.ts`, `tests/checker/callbacks.test.ts` | — | Toda llamada `extern "C"` exige `unsafe` (`E0603`); `pengu audit --unsafe` enumera usos y rechaza `unsafe`/`extern`/`raw`/`get_unchecked` en paquetes `kind = "pengu"`. |
+| Paridad JS y CI extendida | Parcial | `tests/e2e/js_parity.test.ts`, `tests/checker/safety_fuzz.test.ts`, `.github/workflows/ci.yml` | F | Aritmética entera comprobada y `T::try_from` con rango en JS; job de ASan/UBSan y fuzzing determinista en CI. CI nativa en macOS añadida; Windows mantiene cobertura portable documentada. Ver `docs/javascript.md` y `docs/testing.md`. |
+| Diagnósticos E060x congelados | Implementado | `tests/checker/diagnostics_golden.test.ts`, `tests/docs/safety.test.ts` | A | Código, mensaje y disparador estable para cada E0601–E0609. E0604 (`mutation_during_iteration`) es distinto de E0602. |
 
 Una fila "Objetivo" no es una garantía disponible: el checker actual rechaza o
 documenta el comportamiento anterior. Al cerrar cada fase se actualiza esta
 tabla, `docs/cheatsheet.md`, `docs/errors.md`, `CHANGELOG.md` y los tests que
-fijen la garantía.
+fijen la garantía. La política de versiones, compatibilidad y migración de las
+fases pendientes está en [docs/safety-migration.md](safety-migration.md).

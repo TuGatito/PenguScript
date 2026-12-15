@@ -1,0 +1,44 @@
+# Migración del contrato de seguridad
+
+Este documento acompaña a [docs/safety.md](safety.md). Fija cómo se introducen
+las garantías pendientes sin romper programas válidos de forma silenciosa.
+
+## Política de versiones
+
+- El toolchain y el lenguaje se versionan por separado (`src/version.ts`).
+- Una regla nueva compatible (diagnóstico o garantía que no rechaza programas
+  antes válidos) puede entrar en una versión menor de lenguaje.
+- Una regla que rechace programas antes aceptados o cambie el significado de
+  una construcción exige subir `LANGUAGE_VERSION` y documentar la migración en
+  este archivo, `docs/cheatsheet.md`, `docs/errors.md` y `CHANGELOG.md`.
+- No se introduce un modo que desactive silenciosamente una garantía de
+  seguridad. Si existe una compatibilidad temporal, es explícita, se anuncia
+  en la CLI y tiene fecha de retiro.
+
+## Criterios de diagnóstico
+
+Todo rechazo nuevo usa un código estable del catálogo de `docs/errors.md`,
+incluye al menos una nota o sugerencia accionable y aparece en un test
+negativo. Los códigos E0601–E0609 congelados por
+`tests/checker/diagnostics_golden.test.ts` solo cambian si el contrato cambia
+de forma deliberada y documentada.
+
+## Reglas futuras y programas afectados
+
+| Fase | Regla futura | Programas que podrían verse afectados | Estrategia de migración |
+|------|--------------|----------------------------------------|-------------------------|
+| B | Inicialización definitiva y drop exacto | Código que lee una variable solo inicializada en una rama o que mueve parcialmente un campo sin reconstruirlo | Diagnóstico con la rama/campo exacto; reconstruir o inicializar antes de leer; `defer` sigue las mismas reglas |
+| B | Resúmenes interprocedurales de ownership | Funciones que devuelven o consumen valores sin firma clara | Anotar parámetros/retorno con los tipos existentes; migrar a `unique<T>`/`ref<T>` explícitos |
+| C | Regiones inferidas y referencias almacenadas | Código que usaba `raw<T>` + `unsafe` para guardar referencias en runes o contenedores | Sustituir el puntero crudo por `ref<T>` cuando la región sea válida; el rechazo histórico de almacenamiento `E0605` se abre solo con región demostrable |
+| C | Referencias en closures/hilos | Programas que capturaban referencias por copia | Capturar por valor o usar `shared<T>`/`Mutex<T>`; no se permite escapar una región |
+| D | `async`/`await` en C++ | Código que usaba `async` solo en JS | La API se vuelve portable donde el runtime lo garantice; lo no soportado mantiene diagnóstico explícito |
+| E | Auditoría de frontera `unsafe`/FFI | Paquetes híbridos y bindings con shims nativos | Mantener el `unsafe` interno aislado y documentado; APIs públicas sin `unsafe` |
+| F | Paridad JS y CI de plataforma | Programas que esperaban hilos/FFI en JS o Windows nativo | Usar la construcción soportada o aceptar el diagnóstico estable; no se simula seguridad ausente |
+| G | Build de librerías/ABI C | Proyectos que consumían una librería Rust desde C/C++ | Exportar `extern "C"` explícito y generar cabecera; el contrato de ABI queda versionado |
+
+## Evidencia
+
+Cada fase debe actualizar la tabla de estado de `docs/safety.md` con el test o
+la orden que demuestra la garantía. Los tests dorados de E060x y la suite
+`tests/docs` son la puerta mínima antes de marcar una fila como
+**Implementado**.

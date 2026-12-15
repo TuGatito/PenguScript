@@ -1,5 +1,14 @@
 # Changelog
 
+## Fase 15.9 — línea base y diagnósticos dorados (Fase A)
+
+- Añadido `tests/checker/diagnostics_golden.test.ts`: fija código, mensaje y
+  disparador estable de E0601–E0609; detecta que E0604
+  (`mutation_during_iteration`) se emitía como E0602 y lo corrige.
+- `docs/safety.md` documenta evidencia y fase objetivo por fila del estado de
+  implementación; nuevo `docs/safety-migration.md` con política de versiones,
+  compatibilidad y migración de las fases B–G.
+
 ## Fase 15.8 — lenguaje 0.3.0
 
 - La versión de lenguaje sube a **0.3.0** (`src/version.ts`): contrato de
