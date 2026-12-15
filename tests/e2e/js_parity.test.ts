@@ -425,6 +425,33 @@ main = ->
     60000,
   );
 
+  test(
+    "wrapping_* explícito coincide entre C++ y JavaScript",
+    () => {
+      if (runtime === undefined) {
+        expect(true).toBe(true);
+        return;
+      }
+      const { cpp, js } = paridad(`invoke "std/io"
+
+main = -> int
+  a: uint32_t = 4294967295
+  io::println("#{uint32_t::wrapping_add(a, 2)}")
+  io::println("#{uint32_t::wrapping_sub(a, a)}")
+  io::println("#{uint32_t::wrapping_mul(65536, 65536)}")
+  io::println("#{uint32_t::wrapping_neg(1)}")
+  io::println("#{uint32_t::wrapping_shl(1, 31)}")
+  io::println("#{uint32_t::wrapping_shr(2147483648, 31)}")
+  io::println("#{int8_t::wrapping_add(127, 1)}")
+  0
+`);
+      expect(js.status).toBe(0);
+      expect(js.stdout).toBe(cpp.stdout);
+      expect(js.stdout).toBe("1\n0\n0\n4294967295\n2147483648\n1\n-128\n");
+    },
+    60000,
+  );
+
   test("el runtime existe si hay runtime de JavaScript", () => {
     if (runtime === undefined) return;
     expect(existsSync(runtime.command)).toBe(true);

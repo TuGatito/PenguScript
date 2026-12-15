@@ -23,7 +23,7 @@ function ejecutar(source: string, name: string) {
 }
 
 describe("aritmética entera comprobada", () => {
-  test("la aritmética normal y el wrap sin signo siguen funcionando", () => {
+  test("la aritmética normal y el wrap explícito sin signo funcionan", () => {
     const run = ejecutar(
       `invoke "std/io"
 
@@ -31,12 +31,29 @@ main = -> void
   a: int32_t = 1 + 2 * 3
   b: uint32_t = 4294967295
   io::println("#{a}")
-  io::println("#{b + b}")
+  io::println("#{uint32_t::wrapping_add(b, b)}")
 `,
       "normal",
     );
     expect(run.status).toBe(0);
     expect(run.stdout.trim()).toBe("7\n4294967294");
+  });
+
+  test("el desbordamiento sin signo hace panic y el wrap explícito no", () => {
+    const run = ejecutar(
+      `invoke "std/io"
+
+main = -> void
+  a: uint32_t = 4294967295
+  uno: uint32_t = 1
+  io::println("antes")
+  io::println("#{a + uno}")
+`,
+      "unsigned",
+    );
+    expect(run.status).toBe(1);
+    expect(run.stdout).toContain("antes");
+    expect(run.stderr).toContain("desbordamiento en suma de enteros");
   });
 
   test("el desbordamiento con signo hace panic y conserva la salida previa", () => {

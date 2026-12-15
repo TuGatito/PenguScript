@@ -683,11 +683,14 @@ const std::string result = std::format("Name: {}, Age: {}", user, age);
 
 Integer arithmetic is checked at runtime for the built-in integer types:
 
-- signed `+`, `-`, `*` and unary `-` panic on overflow;
-- unsigned arithmetic wraps using C++ semantics;
+- signed and unsigned `+`, `-`, `*` and unary `-` panic on overflow;
+- explicit wrap is available as `T::wrapping_add`, `T::wrapping_sub`,
+  `T::wrapping_mul`, `T::wrapping_neg`, `T::wrapping_shl` and
+  `T::wrapping_shr` (for example `uint32_t::wrapping_add(a, b)`); shifts in
+  the wrapping operations mask the count to the type width;
 - `/` and `%` panic on a zero divisor; signed minimum `/ -1` and `% -1` panic;
 - `<<` and `>>` panic if the shift count is greater than or equal to the bit
-  width; a signed left shift that overflows panics;
+  width; a left shift that overflows panics for signed and unsigned types;
 - signed right shift is arithmetic (rounds toward negative infinity);
 - floating-point arithmetic, string concatenation and operators overloaded on
   user runes keep their C++ semantics and are not checked.

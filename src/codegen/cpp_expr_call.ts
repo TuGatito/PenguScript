@@ -38,6 +38,7 @@ import type { CallbackInfo } from "../semantic/type_env.ts";
 import type { PenguType } from "../semantic/types.ts";
 import { UNKNOWN, integer_shape, is_float, is_integer, is_numeric, is_string, named, primitive, type_equals } from "../semantic/types.ts";
 import { is_conversion_target } from "../semantic/checker_expr.ts";
+import { is_wrapping_target, WRAPPING_OPS } from "../semantic/checker_ops.ts";
 import { resolve_type_node } from "../semantic/type_env.ts";
 import { STRING_TYPES } from "../frontend/ast_type.ts";
 import type { TypeNode } from "../frontend/ast_type.ts";
@@ -276,6 +277,14 @@ export function emit_call(g: GenContext, node: CallNode): string {
     const operation = callee.segments[1];
     if (
       target_name !== undefined &&
+      operation !== undefined &&
+      is_wrapping_target(target_name) &&
+      WRAPPING_OPS.has(operation)
+    ) {
+      return emit_wrapping(g, target_name, operation, node);
+    }
+    if (
+      target_name !== undefined &&
       (operation === "try_from" || operation === "from") &&
       is_conversion_target(target_name)
     ) {
@@ -486,6 +495,25 @@ export function emit_path_call(
 export function emit_generic_variant(g: GenContext, head: string, variant: string, type_args: readonly string[], args: string): string {
   const sigils = type_args.length > 0 ? `<${type_args.join(", ")}>` : "";
   return `${head}${sigils}{${head}_${variant}${sigils}{${args}}}`;
+}
+
+// Operaciones de wrap explícitas: siempre con cast al tipo destino para que
+// la plantilla del runtime no dependa del tipo del literal.
+export function emit_wrapping(
+  g: GenContext,
+  target_name: string,
+  operation: string,
+  node: CallNode,
+): string {
+  const target = cpp_type(primitive(target_name), g.type_realms);
+  const args = node.args.map((arg, index) => {
+    const value = emit_expr(g, arg.expr);
+    if ((operation === "wrapping_shl" || operation === "wrapping_shr") && index === 1) {
+      return `static_cast<unsigned long long>(${value})`;
+    }
+    return `static_cast<${target}>(${value})`;
+  });
+  return `::pengu::${operation}<${target}>(${args.join(", ")})`;
 }
 
 // `int::try_from(x)` se traduce a una comprobación en el runtime: el

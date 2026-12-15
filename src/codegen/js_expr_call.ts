@@ -9,7 +9,8 @@
 import type { ArgNode, ExprNode } from "../frontend/ast_expr.ts";
 import type { PenguType } from "../semantic/types.ts";
 import type { Span } from "../util/span.ts";
-import { is_any, is_float, is_numeric, is_string, primitive } from "../semantic/types.ts";
+import { integer_shape, is_any, is_float, is_numeric, is_string, primitive } from "../semantic/types.ts";
+import { is_wrapping_target, WRAPPING_OPS } from "../semantic/checker_ops.ts";
 import {
   cross_reference,
   current_unit,
@@ -72,6 +73,9 @@ export function emit_call(g: JsContext, node: CallNode, expected?: PenguType): s
     const variant = emit_variant_call(g, segments, node);
     if (variant !== undefined) return variant;
     if (segments.length === 2 && realm !== undefined && name !== undefined) {
+      // `uint32::wrapping_add(a, b)`: wrap explícito.
+      const wrapped = emit_wrapping_call(g, realm, name, node);
+      if (wrapped !== undefined) return wrapped;
       // `size_t::from(x)` / `int::try_from(x)`: conversión numérica explícita.
       const converted = emit_type_conversion(g, realm, name, node);
       if (converted !== undefined) return converted;
@@ -521,6 +525,31 @@ export function emit_path_reference(g: JsContext, segments: readonly string[], s
 // Construcción de un valor de tipo: `Punto(1, 2)` (fábrica), `new Point(...)`
 // (clase), `UserId(5)` (`seal`/`echo`, que se borran) y `Shape::Circle(...)`
 // (`omen` algebraica).
+
+// `uint32::wrapping_add(a, b)` y compañía: el runtime normaliza al ancho
+// exacto del tipo destino.
+function emit_wrapping_call(
+  g: JsContext,
+  realm: string,
+  name: string,
+  node: CallNode,
+): string | undefined {
+  if (!is_wrapping_target(realm) || !WRAPPING_OPS.has(name)) return undefined;
+  const target = primitive(realm);
+  const shape = integer_shape(target);
+  if (shape === undefined) return undefined;
+  const op = name.slice("wrapping_".length);
+  const signed = shape.signed ? "true" : "false";
+  if (op === "neg") {
+    const arg = node.args[0];
+    return `rt.wrap_int("neg", ${arg === undefined ? "0" : emit_expr(g, arg.expr)}, undefined, ${signed}, ${shape.bits})`;
+  }
+  const first = node.args[0];
+  const second = node.args[1];
+  const a = first === undefined ? "0" : emit_expr(g, first.expr);
+  const b = second === undefined ? "0" : emit_expr(g, second.expr);
+  return `rt.wrap_int("${op}", ${a}, ${b}, ${signed}, ${shape.bits})`;
+}
 
 // `T::from(x)` y `T::try_from(x)`: en JS la conversión es `Number`/`BigInt`
 // (o un `null` si `try_from` no puede representar el valor).

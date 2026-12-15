@@ -539,6 +539,49 @@ export function infer_primitive_conversion(
   return result;
 }
 
+// Operaciones explícitas de wrap sobre enteros primitivos.
+export const WRAPPING_OPS: ReadonlySet<string> = new Set([
+  "wrapping_add",
+  "wrapping_sub",
+  "wrapping_mul",
+  "wrapping_neg",
+  "wrapping_shl",
+  "wrapping_shr",
+]);
+
+export function is_wrapping_target(name: string): boolean {
+  return is_primitive_type(name) && integer_shape(primitive(name)) !== undefined;
+}
+
+export function infer_wrapping(
+  ctx: CheckContext,
+  target_name: string,
+  operation: string,
+  args: readonly ArgNode[],
+  span: Span,
+): PenguType {
+  const target = primitive(target_name);
+  const context = `${target_name}::${operation}`;
+  const unary = operation === "wrapping_neg";
+  const expected = unary ? 1 : 2;
+  if (args.length !== expected) {
+    report_error(
+      ctx,
+      CODES.wrong_arity,
+      `«${context}» espera ${expected} argumento${expected === 1 ? "" : "s"}, recibió ${args.length}`,
+      span,
+    );
+    return target;
+  }
+  for (const arg of args) {
+    const source = infer_expr(ctx, arg.expr);
+    if (!is_any(source) && !is_integer(source)) {
+      report_type_mismatch(ctx, target, source, span, `«${context}» requiere un entero`);
+    }
+  }
+  return target;
+}
+
 // Omen declarado en un módulo importado (para `Display` y miembros).
 function external_omen(
   ctx: CheckContext,

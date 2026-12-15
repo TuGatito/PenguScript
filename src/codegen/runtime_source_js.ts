@@ -204,6 +204,43 @@ export function assert_fail(message) {
   panic(message);
 }
 
+// Operaciones explícitas de wrap de enteros. Los valores de 64 bits pueden
+// ser BigInt o number según el modo; se normalizan siempre al ancho exacto.
+export function wrap_int(op, a, b, signed, bits) {
+  const big = typeof a === "bigint";
+  const value = big ? a : BigInt(Math.trunc(Number(a)));
+  const count = b === undefined ? 0 : Number(b);
+  let result;
+  switch (op) {
+    case "add":
+      result = value + (big ? b : BigInt(Math.trunc(Number(b))));
+      break;
+    case "sub":
+      result = value - (big ? b : BigInt(Math.trunc(Number(b))));
+      break;
+    case "mul":
+      result = value * (big ? b : BigInt(Math.trunc(Number(b))));
+      break;
+    case "neg":
+      result = -value;
+      break;
+    case "shl":
+      result = value << BigInt(count & (bits - 1));
+      break;
+    case "shr":
+      if (signed) {
+        result = BigInt.asIntN(bits, value) >> BigInt(count & (bits - 1));
+      } else {
+        result = BigInt.asUintN(bits, value) >> BigInt(count & (bits - 1));
+      }
+      break;
+    default:
+      throw new Error("operación de wrap desconocida");
+  }
+  const wrapped = signed ? BigInt.asIntN(bits, result) : BigInt.asUintN(bits, result);
+  return big ? wrapped : Number(wrapped);
+}
+
 export function or_panic(value, message) {
   if (value === null || value === undefined) panic(message);
   return value;

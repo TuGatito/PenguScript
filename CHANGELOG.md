@@ -1,5 +1,22 @@
 # Changelog
 
+## Fase 15.5 — aritmética unsigned comprobada y wrap explícito
+
+- **Overflow sin signo:** `checked_add`, `checked_sub`, `checked_mul`,
+  `checked_neg` y `checked_shl` del runtime C++ comprueban también los tipos
+  sin signo; negar un unsigned distinto de cero y desplazar bits fuera del
+  ancho hacen `panic` en vez de envolver silenciosamente. La división y el
+  resto mantienen sus comprobaciones de cero y de mínimo/-1.
+- **Wrap explícito:** nuevas operaciones estáticas
+  `T::wrapping_add`, `T::wrapping_sub`, `T::wrapping_mul`, `T::wrapping_neg`,
+  `T::wrapping_shl` y `T::wrapping_shr` para cualquier entero primitivo, con
+  comprobación de tipos, codegen C++ (`::pengu::wrapping_*`) y codegen JS
+  (`rt.wrap_int` con `BigInt.asIntN`/`asUintN` y normalización exacta).
+- **Tests y documentación:** `tests/e2e/arithmetic.test.ts` cubre el pánico de
+  overflow unsigned y el wrap explícito; la paridad C++/JS de las seis
+  operaciones se prueba en `tests/e2e/js_parity.test.ts`. Se actualizan
+  `docs/cheatsheet.md`, `docs/safety.md` y la tabla de estado.
+
 Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).

@@ -101,7 +101,15 @@ import { infer_member } from "./checker_member.ts";
 import { check_capabilities, check_generic_instantiation, unify_sigils } from "./checker_generics.ts";
 import { record_call_origins } from "./ref_origins.ts";
 import { infer_block, infer_expr, report_error, known_names, with_new_scope, with_loop, loop_result_type } from "./checker_expr.ts";
-import { infer_primitive_conversion, is_conversion_target, is_display, ORDERING_VARIANTS } from "./checker_ops.ts";
+import {
+  infer_primitive_conversion,
+  infer_wrapping,
+  is_conversion_target,
+  is_display,
+  is_wrapping_target,
+  WRAPPING_OPS,
+  ORDERING_VARIANTS,
+} from "./checker_ops.ts";
 import { check_private, check_rune_private } from "./visibility.ts";
 
 
@@ -266,10 +274,19 @@ function infer_call_impl(ctx: CheckContext, node: CallNode): PenguType {
     }
   }
 
-  // Conversión explícita de un primitivo: `int::try_from(x)`.
+  // Conversión explícita de un primitivo: `int::try_from(x)` y operaciones
+  // de wrap explícitas: `uint32::wrapping_add(a, b)`.
   if (node.callee.kind === "path" && node.callee.segments.length === 2) {
     const target_name = node.callee.segments[0];
     const operation = node.callee.segments[1];
+    if (
+      target_name !== undefined &&
+      operation !== undefined &&
+      is_wrapping_target(target_name) &&
+      WRAPPING_OPS.has(operation)
+    ) {
+      return infer_wrapping(ctx, target_name, operation, node.args, node.span);
+    }
     if (
       target_name !== undefined &&
       (operation === "try_from" || operation === "from") &&

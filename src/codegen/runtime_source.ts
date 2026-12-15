@@ -1878,46 +1878,34 @@ template <class E>
 // --- Aritmética entera comprobada -----------------------------------------
 //
 // El código seguro no puede depender del UB de C++ para +, -, *, /, %,
-// negación ni desplazamientos. Los tipos con signo desbordan con un panic;
-// los tipos sin signo conservan el wrap definido de C++.
+// negación ni desplazamientos. Los tipos con y sin signo desbordan con un
+// panic; el wrap solo existe en las operaciones explícitas wrapping_*.
 
 template <class T>
 constexpr T checked_add(T a, T b) {
-  if constexpr (std::is_signed_v<T>) {
-    T result{};
-    if (__builtin_add_overflow(a, b, &result)) {
-      ::pengu::panic("desbordamiento en suma de enteros");
-    }
-    return result;
-  } else {
-    return static_cast<T>(a + b);
+  T result{};
+  if (__builtin_add_overflow(a, b, &result)) {
+    ::pengu::panic("desbordamiento en suma de enteros");
   }
+  return result;
 }
 
 template <class T>
 constexpr T checked_sub(T a, T b) {
-  if constexpr (std::is_signed_v<T>) {
-    T result{};
-    if (__builtin_sub_overflow(a, b, &result)) {
-      ::pengu::panic("desbordamiento en resta de enteros");
-    }
-    return result;
-  } else {
-    return static_cast<T>(a - b);
+  T result{};
+  if (__builtin_sub_overflow(a, b, &result)) {
+    ::pengu::panic("desbordamiento en resta de enteros");
   }
+  return result;
 }
 
 template <class T>
 constexpr T checked_mul(T a, T b) {
-  if constexpr (std::is_signed_v<T>) {
-    T result{};
-    if (__builtin_mul_overflow(a, b, &result)) {
-      ::pengu::panic("desbordamiento en multiplicación de enteros");
-    }
-    return result;
-  } else {
-    return static_cast<T>(a * b);
+  T result{};
+  if (__builtin_mul_overflow(a, b, &result)) {
+    ::pengu::panic("desbordamiento en multiplicación de enteros");
   }
+  return result;
 }
 
 template <class T>
@@ -1954,7 +1942,10 @@ constexpr T checked_neg(T a) {
     }
     return static_cast<T>(-a);
   } else {
-    return static_cast<T>(0 - a);
+    if (a != 0) {
+      ::pengu::panic("desbordamiento en negación de enteros");
+    }
+    return static_cast<T>(0);
   }
 }
 
@@ -1992,8 +1983,13 @@ constexpr T checked_shl(T a, unsigned long long count) {
     return static_cast<T>(static_cast<U>(raw << count));
 #endif
   } else {
-    using U = std::make_unsigned_t<T>;
-    return static_cast<T>(static_cast<U>(a) << count);
+    if (count > 0) {
+      constexpr auto bits = sizeof(T) * 8;
+      if ((static_cast<T>(a) >> (bits - count)) != 0) {
+        ::pengu::panic("desbordamiento en desplazamiento a la izquierda");
+      }
+    }
+    return static_cast<T>(a << count);
   }
 }
 
@@ -2013,6 +2009,56 @@ constexpr T checked_shr(T a, unsigned long long count) {
     return static_cast<T>(-static_cast<T>(shifted));
   } else {
     return static_cast<T>(a >> count);
+  }
+}
+
+// Operaciones de wrap explícitas. Se implementan con aritmética sin signo
+// para no depender del UB de la aritmética con signo de C++.
+template <class T>
+constexpr T wrapping_add(T a, T b) {
+  using U = std::make_unsigned_t<T>;
+  return static_cast<T>(static_cast<U>(a) + static_cast<U>(b));
+}
+
+template <class T>
+constexpr T wrapping_sub(T a, T b) {
+  using U = std::make_unsigned_t<T>;
+  return static_cast<T>(static_cast<U>(a) - static_cast<U>(b));
+}
+
+template <class T>
+constexpr T wrapping_mul(T a, T b) {
+  using U = std::make_unsigned_t<T>;
+  return static_cast<T>(static_cast<U>(a) * static_cast<U>(b));
+}
+
+template <class T>
+constexpr T wrapping_neg(T a) {
+  using U = std::make_unsigned_t<T>;
+  return static_cast<T>(static_cast<U>(0) - static_cast<U>(a));
+}
+
+template <class T>
+constexpr T wrapping_shl(T a, unsigned long long count) {
+  using U = std::make_unsigned_t<T>;
+  constexpr auto bits = sizeof(T) * 8;
+  const auto shift = static_cast<unsigned>(count % bits);
+  return static_cast<T>(static_cast<U>(static_cast<U>(a) << shift));
+}
+
+template <class T>
+constexpr T wrapping_shr(T a, unsigned long long count) {
+  using U = std::make_unsigned_t<T>;
+  constexpr auto bits = sizeof(T) * 8;
+  const auto shift = static_cast<unsigned>(count % bits);
+  if constexpr (std::is_signed_v<T>) {
+    if (shift == 0) return static_cast<T>(a);
+    const U raw = static_cast<U>(a);
+    if (a >= 0) return static_cast<T>(raw >> shift);
+    const U result = (raw >> shift) | (~static_cast<U>(0) << (bits - shift));
+    return static_cast<T>(result);
+  } else {
+    return static_cast<T>(static_cast<U>(a) >> shift);
   }
 }
 
