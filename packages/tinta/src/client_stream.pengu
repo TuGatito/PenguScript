@@ -147,7 +147,7 @@ rune ResponseStream
   _headers: Headers
   _stream: HttpStream
   _handle: int64_t
-  _pool: shared<ClientPool>
+  _pool: shared<Mutex<ClientPool>>
   _pooled: bool
   _pool_key: string
   _mode: string
@@ -170,7 +170,7 @@ rune ResponseStream
   _h2_pool_key: string
   _trailers: Headers
 
-  constructor(status: int, headers: Headers, stream: HttpStream, handle: int64_t, pool: shared<ClientPool>, pooled: bool, pool_key: string, mode: string, remaining: int, chunk_remaining: int, chunk_state: int, chunks: int, trailer_bytes: int, buffer: vector<uint8_t>, total: size_t, max_body: size_t, max_header: size_t, timeout_ms: int, body_complete: bool, reusable: bool, finalized: bool, error: HttpError?, closed: bool, h2_handle: int64_t = 0, h2_pool_key: string = "", trailers: Headers = headers_new())
+  constructor(status: int, headers: Headers, stream: HttpStream, handle: int64_t, pool: shared<Mutex<ClientPool>>, pooled: bool, pool_key: string, mode: string, remaining: int, chunk_remaining: int, chunk_state: int, chunks: int, trailer_bytes: int, buffer: vector<uint8_t>, total: size_t, max_body: size_t, max_header: size_t, timeout_ms: int, body_complete: bool, reusable: bool, finalized: bool, error: HttpError?, closed: bool, h2_handle: int64_t = 0, h2_pool_key: string = "", trailers: Headers = headers_new())
     @_status = status
     @_headers = headers
     @_stream = stream
@@ -543,7 +543,7 @@ stream_open_error = (kind: HttpErrorKind, message: string, detail: string) -> St
 -- sesión para que la liberación al EOF sea visible en `idle_connections`. Un
 -- proxy HTTP cambia la conexión y el request-target, no el `Host` del destino;
 -- `https://` usa `CONNECT` y el mismo túnel TLS que la petición bufferizada.
-client_open_stream_pooled = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, pool: shared<ClientPool>, usar_pool: bool, proxy: Proxy) -> StreamOpenResult
+client_open_stream_pooled = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, pool: shared<Mutex<ClientPool>>, usar_pool: bool, proxy: Proxy) -> StreamOpenResult
   if url.scheme() != "http" and url.scheme() != "https"
     return stream_open_error(HttpErrorKind::UnsupportedScheme, "el cliente solo habla HTTP/1.1 sobre http o https", url.scheme())
   -- El streaming no decodifica gzip/deflate de forma incremental: se negocia
@@ -647,7 +647,7 @@ client_open_stream_pooled = (metodo: Method, url: Url, base: Headers, extra: Hea
 -- bytes entregados, de modo que el flow control frena al servidor si el
 -- llamador no lee. La sesión vuelve al pool al EOF si sigue usable; un cierre
 -- anticipado o un error reinician el stream y descartan la sesión.
-client_open_stream_h2 = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, pool: shared<ClientPool>, usar_pool: bool, proxy: Proxy, opciones: Http2Options) -> StreamOpenResult
+client_open_stream_h2 = (metodo: Method, url: Url, base: Headers, extra: Headers, cuerpo: Body, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, pool: shared<Mutex<ClientPool>>, usar_pool: bool, proxy: Proxy, opciones: Http2Options) -> StreamOpenResult
   if proxy_mode(proxy, url) != "direct"
     return stream_open_error(HttpErrorKind::Http2Unsupported, "el streaming HTTP/2 no admite proxy", "usa una conexión directa o HTTP/1.1")
   if url.scheme() == "https"

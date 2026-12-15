@@ -343,8 +343,10 @@ export function emit_ident_call(
     if (
       first !== undefined &&
       first.expr.kind === "container_new" &&
-      first.expr.name === "atomic" &&
-      type_args[0]?.startsWith("std::atomic<") === true
+      (first.expr.name === "atomic" || first.expr.name === "Mutex" || first.expr.name === "RwLock") &&
+      (type_args[0]?.startsWith("std::atomic<") === true ||
+        type_args[0]?.startsWith("::pengu::Mutex<") === true ||
+        type_args[0]?.startsWith("::pengu::RwLock<") === true)
     ) {
       const inner = first.expr.args.map((arg) => emit_expr(g, arg.expr)).join(", ");
       return `${maker}<${type_args[0]}>(${inner})`;

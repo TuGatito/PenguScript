@@ -256,7 +256,7 @@ Inventario inicial (Fase 0):
 | Sin UB en memoria/ownership básico | Parcial | Movimientos de `unique<T>` sensibles a ramas, bucles y reasignación; quedan inicialización/drop exactos y el resto de fases 2–3. |
 | CFG y análisis de flujo | Parcial | Análisis de flujo de movimientos integrado; falta la IR tipada con CFG y resúmenes de funciones. |
 | Regiones inferidas y refs almacenadas | Parcial | Préstamos compartidos XOR mutable, préstamos persistentes al ligar una referencia y préstamos temporales de argumentos; faltan regiones inferidas, refs almacenadas y resúmenes interprocedurales. Hasta entonces `E0605` sigue rechazando refs almacenadas. |
-| `shared<T>` inmutable + guardas | Objetivo de fase 4 | Hasta entonces se aplica la matriz Send/Sync de 14.K. |
+| `shared<T>` inmutable + guardas | Implementado (parcial: sin `unsafe impl Send/Sync` de usuario) | Hasta entonces se aplica la matriz Send/Sync de 14.K. |
 | Enteros sin signo comprobados | Implementado | `+`, `-`, `*`, negación y desplazamientos con signo y sin signo comprueban overflow; `T::wrapping_*` es el único wrap y existe en C++ y JS. |
 | FFI solo en `unsafe` | Implementado | Toda llamada `extern "C"` exige `unsafe` (`E0603`); `pengu audit --unsafe` enumera usos y rechaza `unsafe`/`extern`/`raw`/`get_unchecked` en paquetes `kind = "pengu"`. |
 | Paridad JS y CI extendida | Objetivo de fase 7 | Ver `docs/javascript.md` y `docs/testing.md`. |

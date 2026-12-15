@@ -329,15 +329,24 @@ function emit_const(g: GenContext, decl: ConstDecl): void {
   line(g, `const ${type} ${name} = ${value};`);
 }
 
-function is_interior_mutable_type(type: { readonly kind: string; readonly name?: string }): boolean {
+export function is_interior_mutable_type(type: { readonly kind: string; readonly name?: string }): boolean {
   return type.kind === "named" && type.name !== undefined && INTERIOR_MUTABLE_NAMES.has(type.name);
 }
 
-const INTERIOR_MUTABLE_NAMES = new Set(["atomic", "mutex", "shared_mutex", "condition_variable"]);
+const INTERIOR_MUTABLE_NAMES = new Set([
+  "atomic",
+  "mutex",
+  "shared_mutex",
+  "condition_variable",
+  "Mutex",
+  "RwLock",
+]);
 
 function is_interior_mutable(type: string): boolean {
   return (
     type.startsWith("std::atomic") ||
+    type.startsWith("::pengu::Mutex") ||
+    type.startsWith("::pengu::RwLock") ||
     type === "std::mutex" ||
     type === "std::shared_mutex" ||
     type === "std::condition_variable"
@@ -577,10 +586,23 @@ function emit_builtin_enchanting(g: GenContext, decl: EnchantingDecl): void {
         const names = [...decl.sigils, ...extra];
         line(g, `template <${names.map((sigil) => `typename ${sigil}`).join(", ")}>`);
       }
-      const result = method.result ? cpp_type_node(method.result, g.module.env, g.type_realms) : "void";
       const result_type = method.result === undefined
         ? undefined
         : resolve_type_node(method.result, g.module.env, g.sink);
+      // `shared<T>.get()` devuelve una referencia compartida; para T con
+      // mutabilidad interior (atomic, Mutex, RwLock) C++ exige T& aunque el
+      // contrato PenguScript sea `ref<T>`. El checker ya decide qué métodos
+      // mutables se permiten sobre esa referencia.
+      const shared_get =
+        decl.target === "shared" &&
+        method.name === "get" &&
+        result_type?.kind === "ref" &&
+        !result_type.mutable;
+      const result = shared_get
+        ? `${cpp_type(result_type.inner, g.type_realms)}&`
+        : method.result
+          ? cpp_type_node(method.result, g.module.env, g.type_realms)
+          : "void";
       const params = (overrides?.rendered ?? method.params.map((param) => emit_param(g, param, false, slots.get(param)))).join(", ");
       const separator = params.length > 0 ? ", " : "";
       // En unique/shared la escritura va por `(*self)`: el puntero en sí

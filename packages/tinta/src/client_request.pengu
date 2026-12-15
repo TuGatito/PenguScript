@@ -95,7 +95,7 @@ validate_body_framing = (framing: BodyFraming) -> HttpError?
 rune RequestWriter
   _stream: HttpStream
   _handle: int64_t
-  _pool: shared<ClientPool>
+  _pool: shared<Mutex<ClientPool>>
   _pooled: bool
   _pool_key: string
   _tls: bool
@@ -121,7 +121,7 @@ rune RequestWriter
   _h2_handle: int64_t
   _h2_pool_key: string
 
-  constructor(stream: HttpStream, handle: int64_t, pool: shared<ClientPool>, pooled: bool, pool_key: string, tls: bool, chunked: bool, declared: int, timeout_ms: int, max_body: size_t, max_header: size_t, compression: CompressionOptions, metodo: Method, url: Url, request_close: bool, jar: CookieJar, use_jar: bool, h2: bool = false, h2_session: int64_t = 0, h2_handle: int64_t = 0, h2_pool_key: string = "")
+  constructor(stream: HttpStream, handle: int64_t, pool: shared<Mutex<ClientPool>>, pooled: bool, pool_key: string, tls: bool, chunked: bool, declared: int, timeout_ms: int, max_body: size_t, max_header: size_t, compression: CompressionOptions, metodo: Method, url: Url, request_close: bool, jar: CookieJar, use_jar: bool, h2: bool = false, h2_session: int64_t = 0, h2_handle: int64_t = 0, h2_pool_key: string = "")
     @_stream = stream
     @_handle = handle
     @_pool = pool
@@ -451,7 +451,7 @@ request_stream_headers = (base: Headers, extra: Headers, url: Url, compression: 
 -- `usar_pool`; si no, se conecta. Un proxy HTTP cambia el request-target y la
 -- conexión, no el `Host` del destino; `https://` sobre `Http(proxy)` usa el
 -- túnel `CONNECT` existente. La sesión HTTP/2 no entra aquí.
-client_open_request_pooled = (metodo: Method, url: Url, base: Headers, extra: Headers, framing: BodyFraming, compression: CompressionOptions, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, pool: shared<ClientPool>, usar_pool: bool, proxy: Proxy, use_jar: bool, jar: CookieJar) -> RequestOpenResult
+client_open_request_pooled = (metodo: Method, url: Url, base: Headers, extra: Headers, framing: BodyFraming, compression: CompressionOptions, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, pool: shared<Mutex<ClientPool>>, usar_pool: bool, proxy: Proxy, use_jar: bool, jar: CookieJar) -> RequestOpenResult
   fallo_marco = validate_body_framing(framing)
   if fallo_marco.is_some()
     return RequestOpenResult( none, fallo_marco.value())
@@ -526,7 +526,7 @@ client_open_request_pooled = (metodo: Method, url: Url, base: Headers, extra: He
 -- `RequestWriter.write`/`finish`. No se admite proxy: en vez de degradar el
 -- protocolo en silencio devuelve `http2_unsupported`. La sesión vuelve al
 -- pool solo cuando el cuerpo y la respuesta están completamente enmarcados.
-client_open_request_h2 = (metodo: Method, url: Url, base: Headers, extra: Headers, framing: BodyFraming, compression: CompressionOptions, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, pool: shared<ClientPool>, usar_pool: bool, proxy: Proxy, opciones: Http2Options, use_jar: bool, jar: CookieJar) -> RequestOpenResult
+client_open_request_h2 = (metodo: Method, url: Url, base: Headers, extra: Headers, framing: BodyFraming, compression: CompressionOptions, timeout_ms: int, max_body: size_t, max_header: size_t, tls: TlsOptions, pool: shared<Mutex<ClientPool>>, usar_pool: bool, proxy: Proxy, opciones: Http2Options, use_jar: bool, jar: CookieJar) -> RequestOpenResult
   fallo_marco = validate_body_framing(framing)
   if fallo_marco.is_some()
     return RequestOpenResult( none, fallo_marco.value())

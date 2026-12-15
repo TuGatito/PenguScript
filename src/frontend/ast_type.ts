@@ -163,6 +163,11 @@ export const BUILTIN_TYPE_NAMES: ReadonlySet<string> = new Set([
   "shared_mutex",
   "condition_variable",
   "thread",
+  "Mutex",
+  "RwLock",
+  "MutexGuard",
+  "RwLockReadGuard",
+  "RwLockWriteGuard",
 ]);
 
 const MULTI_WORD_PRIMITIVES: readonly string[] = [

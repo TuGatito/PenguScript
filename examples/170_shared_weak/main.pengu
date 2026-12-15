@@ -17,7 +17,7 @@ efimero = -> weak<Enlace>
   weak(nodo)
 
 main = ->
-  mut dueno = shared<Enlace>("raíz")
+  dueno = shared<Enlace>("raíz")
   const copia = dueno
   const observador = weak(dueno)
 
@@ -27,7 +27,6 @@ main = ->
   if promovido.is_some()
     io::println("bloqueado: #{promovido.value().get().nombre}")
 
-  dueno.set(Enlace("renombrado"))
   io::println("copia ve: #{copia.get().nombre}")
 
   const vencido = efimero()

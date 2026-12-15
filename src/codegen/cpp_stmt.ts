@@ -11,6 +11,7 @@ import { cpp_type_node, cpp_identifier } from "./cpp_types.ts";
 import type { GenContext } from "./cpp_context.ts";
 import { declare_local, fresh_name, gc_error, line, pop_scope, push_scope, type_of } from "./cpp_context.ts";
 import { emit_as_statement } from "./cpp_expr.ts";
+import { is_interior_mutable_type } from "./cpp_decl.ts";
 
 export function emit_block(g: GenContext, block: Block): void {
   push_scope(g);
@@ -308,7 +309,7 @@ function emit_assign(g: GenContext, statement: AssignLike): void {
     if (statement.declared_type) {
       const type = cpp_type_node(statement.declared_type, g.module.env, g.type_realms);
       line(g, `${type} ${name} = ${value};`);
-    } else if (statement.mutable) {
+    } else if (statement.mutable || is_interior_mutable_type(type_of(g, statement.value))) {
       line(g, `auto ${name} = ${value};`);
     } else if (type_of(g, statement.value).kind === "unique") {
       // `unique<T>` no se puede copiar: sin `const` para poder moverlo.

@@ -2670,5 +2670,171 @@ inline std::uint32_t adler32(const std::string& text) {
   return (high << 16) | low;
 }
 
+// --- Mutex<T>, RwLock<T> y guardas RAII --------------------------------
+
+template <class T>
+class MutexGuard;
+
+template <class T>
+class RwLockReadGuard;
+
+template <class T>
+class RwLockWriteGuard;
+
+template <class T>
+class Mutex {
+ public:
+  template <class... Args>
+  explicit Mutex(Args&&... args) : value_(std::forward<Args>(args)...) {}
+  Mutex(const Mutex&) = delete;
+  Mutex& operator=(const Mutex&) = delete;
+  MutexGuard<T> lock() {
+    mutex_.lock();
+    return MutexGuard<T>(mutex_, value_);
+  }
+
+ private:
+  std::mutex mutex_;
+  T value_;
+};
+
+template <class T>
+class MutexGuard {
+ public:
+  MutexGuard(std::mutex& mutex, T& value) : mutex_(&mutex), value_(&value), active_(true) {}
+  MutexGuard(const MutexGuard&) = delete;
+  MutexGuard& operator=(const MutexGuard&) = delete;
+  MutexGuard(MutexGuard&& other) noexcept
+      : mutex_(other.mutex_), value_(other.value_), active_(other.active_) {
+    other.active_ = false;
+  }
+  MutexGuard& operator=(MutexGuard&& other) noexcept {
+    if (this != &other) {
+      release();
+      mutex_ = other.mutex_;
+      value_ = other.value_;
+      active_ = other.active_;
+      other.active_ = false;
+    }
+    return *this;
+  }
+  ~MutexGuard() { release(); }
+  const T& get() const { return *value_; }
+  T& get_mut() { return *value_; }
+  template <class U>
+  void set(U&& value) {
+    *value_ = std::forward<U>(value);
+  }
+
+ private:
+  void release() noexcept {
+    if (active_ && mutex_ != nullptr) {
+      active_ = false;
+      mutex_->unlock();
+    }
+  }
+  std::mutex* mutex_;
+  T* value_;
+  bool active_;
+};
+
+template <class T>
+class RwLock {
+ public:
+  template <class... Args>
+  explicit RwLock(Args&&... args) : value_(std::forward<Args>(args)...) {}
+  RwLock(const RwLock&) = delete;
+  RwLock& operator=(const RwLock&) = delete;
+  RwLockReadGuard<T> read() {
+    mutex_.lock_shared();
+    return RwLockReadGuard<T>(mutex_, value_);
+  }
+  RwLockWriteGuard<T> write() {
+    mutex_.lock();
+    return RwLockWriteGuard<T>(mutex_, value_);
+  }
+
+ private:
+  std::shared_mutex mutex_;
+  T value_;
+};
+
+template <class T>
+class RwLockReadGuard {
+ public:
+  RwLockReadGuard(std::shared_mutex& mutex, const T& value)
+      : mutex_(&mutex), value_(&value), active_(true) {}
+  RwLockReadGuard(const RwLockReadGuard&) = delete;
+  RwLockReadGuard& operator=(const RwLockReadGuard&) = delete;
+  RwLockReadGuard(RwLockReadGuard&& other) noexcept
+      : mutex_(other.mutex_), value_(other.value_), active_(other.active_) {
+    other.active_ = false;
+  }
+  RwLockReadGuard& operator=(RwLockReadGuard&& other) noexcept {
+    if (this != &other) {
+      release();
+      mutex_ = other.mutex_;
+      value_ = other.value_;
+      active_ = other.active_;
+      other.active_ = false;
+    }
+    return *this;
+  }
+  ~RwLockReadGuard() { release(); }
+  const T& get() const { return *value_; }
+
+ private:
+  void release() noexcept {
+    if (active_ && mutex_ != nullptr) {
+      active_ = false;
+      mutex_->unlock_shared();
+    }
+  }
+  std::shared_mutex* mutex_;
+  const T* value_;
+  bool active_;
+};
+
+template <class T>
+class RwLockWriteGuard {
+ public:
+  RwLockWriteGuard(std::shared_mutex& mutex, T& value)
+      : mutex_(&mutex), value_(&value), active_(true) {}
+  RwLockWriteGuard(const RwLockWriteGuard&) = delete;
+  RwLockWriteGuard& operator=(const RwLockWriteGuard&) = delete;
+  RwLockWriteGuard(RwLockWriteGuard&& other) noexcept
+      : mutex_(other.mutex_), value_(other.value_), active_(other.active_) {
+    other.active_ = false;
+  }
+  RwLockWriteGuard& operator=(RwLockWriteGuard&& other) noexcept {
+    if (this != &other) {
+      release();
+      mutex_ = other.mutex_;
+      value_ = other.value_;
+      active_ = other.active_;
+      other.active_ = false;
+    }
+    return *this;
+  }
+  ~RwLockWriteGuard() { release(); }
+  const T& get() const { return *value_; }
+  T& get_mut() { return *value_; }
+  template <class U>
+  void set(U&& value) {
+    *value_ = std::forward<U>(value);
+  }
+
+ private:
+  void release() noexcept {
+    if (active_ && mutex_ != nullptr) {
+      active_ = false;
+      mutex_->unlock();
+    }
+  }
+  std::shared_mutex* mutex_;
+  T* value_;
+  bool active_;
+};
+
 }  // namespace pengu
 `;

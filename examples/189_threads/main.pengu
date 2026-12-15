@@ -19,7 +19,7 @@ enchanting Tarea
 
 main = -> void
   const contador = shared<atomic<int>> (atomic<int>(0))
-  mut hilo = thread(() -> int contador.get_mut().fetch_add(1))
+  mut hilo = thread(() -> int contador.get().fetch_add(1))
   hilo.join()
   io::println("contador: #{contador.get().load()}")
 

@@ -126,6 +126,34 @@ export function member_of_builtin(type: PenguType, name: string): PenguType | un
     return undefined;
   }
 
+  if (type.kind === "named" && (type.name === "Mutex" || type.name === "RwLock")) {
+    const inner = type.args[0] ?? ANY_UNUSED;
+    if (type.name === "Mutex" && name === "lock") {
+      return function_type([], named("MutexGuard", [inner]));
+    }
+    if (type.name === "RwLock" && name === "read") {
+      return function_type([], named("RwLockReadGuard", [inner]));
+    }
+    if (type.name === "RwLock" && name === "write") {
+      return function_type([], named("RwLockWriteGuard", [inner]));
+    }
+    return undefined;
+  }
+
+  if (type.kind === "named" && (type.name === "MutexGuard" || type.name === "RwLockWriteGuard")) {
+    const inner = type.args[0] ?? ANY_UNUSED;
+    if (name === "get") return function_type([], ref_to(inner, false));
+    if (name === "get_mut") return function_type([], ref_to(inner, true));
+    if (name === "set") return function_type([inner], VOID);
+    return undefined;
+  }
+
+  if (type.kind === "named" && type.name === "RwLockReadGuard") {
+    const inner = type.args[0] ?? ANY_UNUSED;
+    if (name === "get") return function_type([], ref_to(inner, false));
+    return undefined;
+  }
+
   if (type.kind === "named" && type.name === "thread") {
     if (name === "join" || name === "detach") return function_type([], VOID);
     return undefined;

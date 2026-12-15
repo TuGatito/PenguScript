@@ -538,6 +538,8 @@ const CONTAINER_NEW_NAMES: ReadonlySet<string> = new Set([
   "shared_mutex",
   "condition_variable",
   "thread",
+  "Mutex",
+  "RwLock",
   "string",
   "wstring",
   "u8string",

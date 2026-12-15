@@ -413,7 +413,14 @@ export function check_unsafe_call(ctx: CheckContext, node: CallNode): void {
 
 // Llamar a un método `mut` (o a un método de contenedor que muta) exige
 // que el receptor sea mutable y no esté prestado.
-export const INTERIOR_MUTABLE = new Set(["atomic", "mutex", "shared_mutex", "condition_variable"]);
+export const INTERIOR_MUTABLE = new Set([
+  "atomic",
+  "mutex",
+  "shared_mutex",
+  "condition_variable",
+  "Mutex",
+  "RwLock",
+]);
 
 export const MUTATING_MEMBERS = new Set([
   "push",
@@ -430,6 +437,7 @@ export const MUTATING_MEMBERS = new Set([
   "store",
   "fetch_add",
   "set",
+  "get_mut",
   "reset",
   "flip",
   "shuffle",
@@ -447,12 +455,22 @@ export function check_mut_receiver(
   if (receiver.kind === "named" && receiver.name === "FieldDescriptor") return;
   // `atomic` y los mutex tienen mutabilidad interior: no exigen `mut`, aunque
   // se accedan a través de una referencia devuelta por `shared<T>.get()`.
-  if (receiver.kind === "named" && INTERIOR_MUTABLE.has(receiver.name)) return;
-  if (
-    receiver.kind === "ref" &&
-    receiver.inner.kind === "named" &&
-    INTERIOR_MUTABLE.has(receiver.inner.name)
-  ) {
+  const interior =
+    receiver.kind === "named"
+      ? receiver
+      : receiver.kind === "ref" && receiver.inner.kind === "named"
+        ? receiver.inner
+        : undefined;
+  if (interior !== undefined && INTERIOR_MUTABLE.has(interior.name)) {
+    if (
+      (interior.name === "Mutex" || interior.name === "RwLock") &&
+      (callee.name === "lock" || callee.name === "read" || callee.name === "write")
+    ) {
+      const root = root_ident(callee.object);
+      if (root !== undefined) {
+        ensure_can_borrow(ctx, root.name, callee.span, callee.name !== "read");
+      }
+    }
     return;
   }
   // Un objeto del host es una referencia del navegador: modificar sus campos

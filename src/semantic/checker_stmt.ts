@@ -17,7 +17,7 @@ import { declare, lookup } from "./scopes.ts";
 import { infer_block, infer_expr, mark_moved, root_ident } from "./checker_expr.ts";
 import { check_ref_return, check_ref_storage, origin_of, set_variable_origins } from "./ref_origins.ts";
 import { reject_captured_write } from "./closure_captures.ts";
-import { bind_reference_borrows } from "./loans.ts";
+import { bind_reference_borrows, binds_borrow } from "./loans.ts";
 import { find_rune_field, find_rune_method } from "./type_env.ts";
 import { rune_field_of, rune_method_of } from "./rune_lookup.ts";
 import {
@@ -60,10 +60,8 @@ export function check_statement(ctx: CheckContext, statement: StmtNode): PenguTy
       if (info === undefined) {
         report_error(ctx, CODES.duplicate_symbol, `«${statement.name}» ya está declarado`, statement.span);
       } else {
-        if (contains_ref(type)) {
-          set_variable_origins(ctx, info, statement.value);
-          bind_reference_borrows(ctx, statement.value);
-        }
+        if (contains_ref(type)) set_variable_origins(ctx, info, statement.value);
+        if (binds_borrow(type)) bind_reference_borrows(ctx, statement.value);
         record_local(ctx, statement.name, type, false, "variable", statement.span, ctx.block_span ?? statement.span);
       }
       return VOID;
@@ -203,9 +201,9 @@ function check_assign(ctx: CheckContext, node: AssignStmtNode): PenguType {
       });
       if (info === undefined) {
         report_error(ctx, CODES.duplicate_symbol, `«${target.name}» ya está declarado`, node.span);
-      } else if (contains_ref(declared)) {
-        set_variable_origins(ctx, info, node.value);
-        bind_reference_borrows(ctx, node.value);
+      } else {
+        if (contains_ref(declared)) set_variable_origins(ctx, info, node.value);
+        if (binds_borrow(declared)) bind_reference_borrows(ctx, node.value);
       }
       ctx.types?.set(target, declared);
       record_local(ctx, target.name, declared, node.mutable, "variable", target.span, ctx.block_span ?? node.span);
@@ -230,7 +228,7 @@ function check_assign(ctx: CheckContext, node: AssignStmtNode): PenguType {
       const itemExpr = node.value.kind === "tuple" ? node.value.items[index] : undefined;
       if (itemExpr !== undefined) {
         set_target_origins(ctx, target, itemExpr);
-        if (contains_ref(item)) bind_reference_borrows(ctx, itemExpr);
+        if (binds_borrow(item)) bind_reference_borrows(ctx, itemExpr);
       }
     });
     return VOID;
@@ -242,7 +240,7 @@ function check_assign(ctx: CheckContext, node: AssignStmtNode): PenguType {
   if (node.op === "=") {
     assign_target(ctx, target, value, node, true);
     set_target_origins(ctx, target, node.value);
-    if (contains_ref(expected)) bind_reference_borrows(ctx, node.value);
+    if (binds_borrow(expected)) bind_reference_borrows(ctx, node.value);
     return VOID;
   }
 
@@ -330,10 +328,8 @@ function assign_target(
             kind: "local",
             span: target.span,
           });
-          if (info !== undefined && contains_ref(value)) {
-            set_variable_origins(ctx, info, node.value);
-            bind_reference_borrows(ctx, node.value);
-          }
+          if (info !== undefined && contains_ref(value)) set_variable_origins(ctx, info, node.value);
+          if (info !== undefined && binds_borrow(value)) bind_reference_borrows(ctx, node.value);
           ctx.types?.set(target, value);
           record_local(ctx, target.name, value, node.mutable, "variable", target.span, ctx.block_span ?? node.span);
           return;

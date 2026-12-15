@@ -16,6 +16,10 @@ const SYNCHRONIZATION_TYPES = new Set([
   "condition_variable",
 ]);
 
+const GENERIC_SYNC_TYPES = new Set(["Mutex", "RwLock"]);
+
+const GUARD_TYPES = new Set(["MutexGuard", "RwLockReadGuard", "RwLockWriteGuard"]);
+
 // Contenedores de valor: copiar el contenedor copia sus elementos.
 const PURE_CONTAINERS = new Set([
   "vector",
@@ -79,6 +83,21 @@ function safe_fields(
   return undefined;
 }
 
+// Un contenedor compartido solo puede cruzar hilos si su interior es una
+// primitiva de sincronización o `Mutex<T>`/`RwLock<T>` con `T: Send`.
+function synchronization_shared_reason(
+  env: TypeEnv,
+  inner: PenguType,
+  seen: Set<string>,
+): string | undefined {
+  if (inner.kind === "named" && GENERIC_SYNC_TYPES.has(inner.name)) {
+    const value = inner.args[0];
+    return value === undefined ? undefined : capability_reason(env, value, "send", seen);
+  }
+  if (is_synchronization_type(env, inner)) return undefined;
+  return "atomic, mutex, shared_mutex, condition_variable, Mutex<T> o RwLock<T>";
+}
+
 function capability_reason(
   env: TypeEnv,
   type: PenguType,
@@ -112,9 +131,11 @@ function capability_reason(
     case "unique":
       if (mode === "sync") return "unique<T> es de un solo dueño y no es Sync";
       return capability_reason(env, type.inner, "send", seen);
-    case "weak":
-      if (is_synchronization_type(env, type.inner)) return undefined;
-      return `weak<T> solo es ${label} cuando T es atomic, mutex, shared_mutex o condition_variable`;
+    case "weak": {
+      const reason = synchronization_shared_reason(env, type.inner, seen);
+      if (reason === undefined) return undefined;
+      return `weak<T> solo es ${label} cuando T es ${reason}`;
+    }
     case "function":
       return "contiene una function<...>; sus capturas no son verificables";
     case "any":
@@ -124,12 +145,21 @@ function capability_reason(
     case "nullptr":
       return undefined;
     case "shared": {
-      if (is_synchronization_type(env, type.inner)) return undefined;
-      return `shared<T> solo es ${label} cuando T es atomic, mutex, shared_mutex o condition_variable`;
+      const reason = synchronization_shared_reason(env, type.inner, seen);
+      if (reason === undefined) return undefined;
+      return `shared<T> solo es ${label} cuando T es ${reason}`;
     }
     case "named": {
       if (THREAD_UNSAFE_STD_RUNES.has(type.name)) {
         return `«${type.name}» envuelve un recurso del sistema y no es ${label}`;
+      }
+      if (GUARD_TYPES.has(type.name)) {
+        return `«${type.name}» es una guarda de sincronización y no es ${label}`;
+      }
+      if (GENERIC_SYNC_TYPES.has(type.name)) {
+        const inner = type.args[0];
+        if (inner === undefined) return undefined;
+        return capability_reason(env, inner, "send", seen);
       }
       if (is_synchronization_type(env, type)) {
         if (type.name === "atomic" && type.args[0] !== undefined) {

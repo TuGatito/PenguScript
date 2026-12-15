@@ -90,7 +90,7 @@ main = ->
     expect(out).toContain("insert: true false");
   });
 
-  test("shared admite métodos mut y pop panica en vacío", () => {
+  test("shared es inmutable y pop panica en vacío", () => {
     const ok = run_source(
       "shared",
       `invoke "std/io"
@@ -98,11 +98,10 @@ invoke "std/memory"
 
 main = ->
   p = shared<int>(41)
-  p.set(42)
   io::println("shared: #{p.get()}")
 `,
     );
-    expect(ok).toContain("shared: 42");
+    expect(ok).toContain("shared: 41");
 
     const empty = compile_source(
       "pop_vacio",

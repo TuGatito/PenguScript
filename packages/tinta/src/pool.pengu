@@ -299,50 +299,56 @@ pool_new = (options: PoolOptions) -> ClientPool
   ClientPool(options, vector<PoolEntry>[], false)
 
 -- Estado de pool compartido entre una `ClientSession` y los `ResponseStream`
--- abiertos por ella. Ambas partes conservan el mismo `shared<ClientPool>`:
+-- abiertos por ella. Ambas partes conservan el mismo `shared<Mutex<ClientPool>>`:
 -- liberar una conexión al terminar el cuerpo es visible para la sesión, y
 -- cerrar la sesión mientras un stream sigue activo hace que la liberación
 -- posterior cierre el handle en lugar de devolverlo a un pool cerrado.
-shared_pool_new = (options: PoolOptions) -> shared<ClientPool>
-  shared<ClientPool>(options, vector<PoolEntry>[], false)
+shared_pool_new = (options: PoolOptions) -> shared<Mutex<ClientPool>>
+  shared<Mutex<ClientPool>>(Mutex<ClientPool>(options, vector<PoolEntry>[], false))
 
-shared_pool_options = (pool: shared<ClientPool>) -> PoolOptions
-  pool.get().options()
+shared_pool_options = (pool: shared<Mutex<ClientPool>>) -> PoolOptions
+  guard = pool.get().lock()
+  guard.get().options()
 
-shared_pool_idle = (pool: shared<ClientPool>) -> size_t
-  pool.get().idle_connections()
+shared_pool_idle = (pool: shared<Mutex<ClientPool>>) -> size_t
+  guard = pool.get().lock()
+  guard.get().idle_connections()
 
-shared_pool_clone = (pool: shared<ClientPool>) -> ClientPool
-  ClientPool(pool.get().options(), pool.get().entries(), pool.get().is_closed())
+shared_pool_clone = (pool: shared<Mutex<ClientPool>>) -> ClientPool
+  guard = pool.get().lock()
+  ClientPool(guard.get().options(), guard.get().entries(), guard.get().is_closed())
 
-shared_pool_store = (pool: shared<ClientPool>, valor: ClientPool) -> void
-  pool.set(valor)
+shared_pool_store = (pool: shared<Mutex<ClientPool>>, valor: ClientPool) -> void
+  mut guard = pool.get().lock()
+  guard.set(valor)
 
-shared_pool_acquire = (pool: shared<ClientPool>, key: string, tls: bool, ahora_ms: int64_t) -> PoolLease
+shared_pool_acquire = (pool: shared<Mutex<ClientPool>>, key: string, tls: bool, ahora_ms: int64_t) -> PoolLease
   mut copia = shared_pool_clone(pool)
   resultado = copia.acquire(key, tls, ahora_ms)
   shared_pool_store(pool, copia)
   resultado
 
-shared_pool_release = (pool: shared<ClientPool>, key: string, tls: bool, handle: int64_t, ahora_ms: int64_t) -> HttpError?
+shared_pool_release = (pool: shared<Mutex<ClientPool>>, key: string, tls: bool, handle: int64_t, ahora_ms: int64_t) -> HttpError?
   mut copia = shared_pool_clone(pool)
   fallo = copia.release(key, tls, handle, ahora_ms)
   shared_pool_store(pool, copia)
   fallo
 
-shared_pool_release_h2 = (pool: shared<ClientPool>, key: string, handle: int64_t, ahora_ms: int64_t) -> HttpError?
+shared_pool_release_h2 = (pool: shared<Mutex<ClientPool>>, key: string, handle: int64_t, ahora_ms: int64_t) -> HttpError?
   mut copia = shared_pool_clone(pool)
   fallo = copia.release_h2(key, handle, ahora_ms)
   shared_pool_store(pool, copia)
   fallo
 
-shared_pool_idle_h2 = (pool: shared<ClientPool>) -> size_t
-  pool.get().idle_h2_connections()
+shared_pool_idle_h2 = (pool: shared<Mutex<ClientPool>>) -> size_t
+  guard = pool.get().lock()
+  guard.get().idle_h2_connections()
 
-shared_pool_idle_http1 = (pool: shared<ClientPool>) -> size_t
-  pool.get().idle_http1_connections()
+shared_pool_idle_http1 = (pool: shared<Mutex<ClientPool>>) -> size_t
+  guard = pool.get().lock()
+  guard.get().idle_http1_connections()
 
-shared_pool_close = (pool: shared<ClientPool>) -> HttpError?
+shared_pool_close = (pool: shared<Mutex<ClientPool>>) -> HttpError?
   mut copia = shared_pool_clone(pool)
   fallo = copia.close()
   shared_pool_store(pool, copia)

@@ -14,12 +14,6 @@ enchanting shared<T>
   get = -> ref<T>
     ref(@)
 
-  mut get_mut = -> mut ref<T>
-    return @
-
-  mut set = (valor: T) -> void
-    @ = valor
-
 enchanting weak<T>
   is_alive = -> bool
     @.lock().is_some()

@@ -81,6 +81,11 @@ const CONTAINERS: Readonly<Record<string, string>> = {
   shared_mutex: "std::shared_mutex",
   condition_variable: "std::condition_variable",
   thread: "std::thread",
+  Mutex: "::pengu::Mutex",
+  RwLock: "::pengu::RwLock",
+  MutexGuard: "::pengu::MutexGuard",
+  RwLockReadGuard: "::pengu::RwLockReadGuard",
+  RwLockWriteGuard: "::pengu::RwLockWriteGuard",
 };
 
 // Nombre de tipo de usuario → realm que lo declara. Los tipos de otros
@@ -140,8 +145,23 @@ export function cpp_type(type: PenguType, realms?: TypeRealms): string {
     }
     case "optional":
       return `std::optional<${cpp_type(type.inner, realms)}>`;
-    case "ref":
-      return type.mutable ? `${cpp_type(type.inner, realms)}&` : `const ${cpp_type(type.inner, realms)}&`;
+    case "ref": {
+      // Los tipos con mutabilidad interior (`atomic`, `Mutex`, `RwLock`, los
+      // primitivos de sincronización) conservan métodos mutables aunque se
+      // accedan por una referencia compartida: la exclusión la da su propia
+      // sincronización, no el `const` de C++.
+      const interior =
+        type.inner.kind === "named" &&
+        (type.inner.name === "atomic" ||
+          type.inner.name === "mutex" ||
+          type.inner.name === "shared_mutex" ||
+          type.inner.name === "condition_variable" ||
+          type.inner.name === "Mutex" ||
+          type.inner.name === "RwLock");
+      return type.mutable || interior
+        ? `${cpp_type(type.inner, realms)}&`
+        : `const ${cpp_type(type.inner, realms)}&`;
+    }
     case "raw":
       return `${cpp_type(type.inner, realms)}*`;
     case "unique":

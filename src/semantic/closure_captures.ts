@@ -24,6 +24,11 @@ const NON_COPYABLE_NAMED = new Set([
   "shared_mutex",
   "condition_variable",
   "thread",
+  "Mutex",
+  "RwLock",
+  "MutexGuard",
+  "RwLockReadGuard",
+  "RwLockWriteGuard",
 ]);
 
 // ¿La variable se declaró dentro de esta lambda? Recorremos el ámbito actual

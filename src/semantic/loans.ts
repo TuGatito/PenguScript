@@ -8,6 +8,34 @@
 import type { ExprNode } from "../frontend/ast.ts";
 import type { CheckContext } from "./checker_context.ts";
 import { add_borrow } from "./checker_context.ts";
+import type { PenguType } from "./types.ts";
+import { contains_ref } from "./types.ts";
+
+const GUARD_TYPES = new Set(["MutexGuard", "RwLockReadGuard", "RwLockWriteGuard"]);
+
+/** Tipos cuyo valor ligado mantiene vivos préstamos persistentes. */
+export function binds_borrow(type: PenguType): boolean {
+  return contains_ref(type) || (type.kind === "named" && GUARD_TYPES.has(type.name));
+}
+
+function guard_root(expr: ExprNode): string | undefined {
+  if (expr.kind === "call" && expr.callee.kind === "member") {
+    if (expr.callee.name === "lock" || expr.callee.name === "read" || expr.callee.name === "write") {
+      return root_name(expr.callee.object);
+    }
+    if (expr.callee.name === "get") return guard_root(expr.callee.object);
+  }
+  return root_name(expr);
+}
+
+function guard_source(expr: ExprNode): BorrowSource | undefined {
+  if (expr.kind !== "call" || expr.callee.kind !== "member") return undefined;
+  const op = expr.callee.name;
+  if (op !== "lock" && op !== "read" && op !== "write") return undefined;
+  const name = guard_root(expr.callee.object);
+  if (name === undefined) return undefined;
+  return { name, mutable: op !== "read" };
+}
 
 interface BorrowSource {
   readonly name: string;
@@ -99,7 +127,13 @@ function collect_sources(expr: ExprNode, sources: BorrowSource[], mutable_hint =
 // Liga los préstamos de una expresión que acaba de guardarse en una variable.
 export function bind_reference_borrows(ctx: CheckContext, expr: ExprNode): void {
   const sources: BorrowSource[] = [];
-  collect_sources(expr, sources);
+  const type = ctx.types?.get(expr);
+  if (type?.kind === "named" && GUARD_TYPES.has(type.name)) {
+    const source = guard_source(expr);
+    if (source !== undefined) sources.push(source);
+  } else {
+    collect_sources(expr, sources);
+  }
   if (sources.length === 0) return;
   const seen = new Set<string>();
   for (const source of sources) {

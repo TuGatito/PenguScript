@@ -1,5 +1,19 @@
 # Changelog
 
+## Fase 15.4 — `shared<T>` inmutable y guardas de sincronización
+
+- `shared<T>` deja de exponer `set` y `get_mut`: solo permite lectura con
+  `get() -> ref<T>`. La mutación compartida se hace con `std/memory` y los
+  nuevos tipos incorporados `Mutex<T>` y `RwLock<T>`, cuyas guardas RAII
+  (`MutexGuard<T>`, `RwLockReadGuard<T>`, `RwLockWriteGuard<T>`) son préstamos
+  exclusivos o compartidos (`E0602`) y no son `Send`/`Sync`.
+- `Mutex<T>` y `RwLock<T>` se implementan como plantillas C++ auditadas en el
+  runtime; `shared<Mutex<T>>`/`shared<RwLock<T>>` son `Send`/`Sync` cuando `T`
+  es `Send`. Las guardas de solo lectura no exponen `get_mut`/`set`.
+- Se actualizan `packages/tinta` (pool compartido con `shared<Mutex<...>>`),
+  ejemplos, tests de checker/e2e (`sync_guards`), documentación y
+  `docs/stdlib_api.md`.
+
 ## Fase 15.6 — FFI y bindings solo en `unsafe`
 
 - **Llamadas `extern`:** `check_unsafe_call` exige `E0603` para cualquier

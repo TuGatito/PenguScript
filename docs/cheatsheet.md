@@ -129,7 +129,7 @@ This guide is the source of truth for the language. These are the decisions the 
 | Generics | Sigils on functions, runes, omens, echoes, and seals. Inference from arguments; explicit instantiation when a sigil appears only in the return type. |
 | Generic types | Generic `omen`, `echo`, and `seal` are supported alongside generic `rune` and functions. |
 | Memory | `ref<T>` borrows; `unique<T>` moves; `shared<T>` counts; `weak<T>` observes and must be promoted with `.lock()`; `raw<T>` is `unsafe` only. Law of Exclusivity prevents aliasing mutation and iterator invalidation at compile time. |
-| Concurrency | `thread` verifica las capturas con los auto traits `Send`/`Sync` (`E0609`) y permite mover `unique<T>` a un hilo (`E0601` si se reutiliza). `shared<T>`/`weak<T>` solo son `Send`/`Sync` para primitivas de sincronización. `join`/`detach` exigen `mut`; `static mut` requiere `unsafe`. Sin análisis global. |
+| Concurrency | `thread` verifica las capturas con los auto traits `Send`/`Sync` (`E0609`) y permite mover `unique<T>` a un hilo (`E0601` si se reutiliza). `shared<T>`/`weak<T>` son `Send`/`Sync` si `T` es una primitiva de sincronización o `Mutex`/`RwLock` con interior `Send`. `join`/`detach` exigen `mut`; `static mut` requiere `unsafe`. Sin análisis global. |
 | Unsafe casts | There is no `unsafe as` keyword. The same `as` operator is checked in safe code and unchecked inside an `unsafe` block or function. |
 | Module state | `const` is immutable and const-evaluable (or a non-reassignable synchronization primitive). `static mut` is `unsafe`-only mutable module-level state. There are no implicit globals. |
 | Characters | `char` has character literals (`'a'`, escapes). `string[i]` and `string_view[i]` return `char`. |
@@ -1279,7 +1279,8 @@ config = shared<Config>(Config())
 worker = (c: shared<Config>) -> void
   io::println(c.get().name)
 
-config.set(Config("nuevo"))    -- reemplaza el valor compartido
+-- shared es inmutable: para mutar, usa Mutex/RwLock dentro del shared
+estado = shared<Mutex<int>>(Mutex<int>(0))
 observador = weak(config)      -- shared → weak (rompe ciclos)
 vivo = observador.lock()
 if vivo.is_some()
@@ -1295,15 +1296,16 @@ void worker(std::shared_ptr<Config> c) {
   io::println(c->name);
 }
 
-*config = Config{"nuevo"};     // reemplaza el valor compartido
+auto estado = std::make_shared<::pengu::Mutex<int>>(0);
 std::weak_ptr<Config> observador = config;
 if (auto vivo = observador.lock()) {
   io::println(vivo->name);
 }
 ```
 
-> **Estado en 0.1.0.** `shared<T>` no expone sus campos directamente: se leen
-> con `.get()` y se reemplaza el valor con `.set(...)`. `root.child = child`
+> **Estado en 0.1.0.** `shared<T>` expone sus campos solo con `.get()` y es
+> inmutable: no tiene `.set(...)` ni `.get_mut()`. Para mutabilidad compartida
+> usa `shared<Mutex<T>>` o `shared<RwLock<T>>` con sus guardas; `root.child = child`
 > no compila (E0506). Los ciclos se rompen guardando un `weak<T>`, como en el
 > ejemplo anterior.
 
@@ -1432,10 +1434,12 @@ native library internals or module globals.
 - `atomic<T>` is `Send`/`Sync` when `T` is `Send`; `mutex`, `shared_mutex`
   and `condition_variable` handles are `Send`/`Sync`.
 - `shared<T>` and `weak<T>` are `Send`/`Sync` only when `T` is one of those
-  synchronization primitives. `shared<vector<int>>` and `shared<rune>` are
-  `E0609`; capture/replace immutable shared data or wrap synchronized state in
-  a primitive. Use `shared<T>.get_mut()` to obtain a `mut ref<T>` for interior
-  mutation (for example `contador.get_mut().fetch_add(1)`).
+  synchronization primitives or `Mutex<T>`/`RwLock<T>` with a `Send` value.
+  `shared<vector<int>>` and `shared<rune>` are `E0609`.
+- `shared<T>` is immutable: it exposes `get()`, not `set()` or `get_mut()`.
+  Wrap mutable state in `shared<Mutex<T>>` or `shared<RwLock<T>>` and hold a
+  guard while mutating: `mut g = estado.get().lock(); g.set(...)`.
+  Single-value atomics remain interior-mutable: `contador.get().fetch_add(1)`.
 - Rejected with `E0609`: `raw<T>`, `function<...>`, `any`, string views,
   unknown/opaque named types, and unsynchronized `shared<T>`/`weak<T>`.
   `ref<T>`, `@` and other non-copiable values are `E0607`.
@@ -1462,7 +1466,7 @@ enchanting Tarea
 main = -> void
   const contador = shared<atomic<int>>(atomic<int>(0))
   mut hilo = thread(() -> int
-    contador.get_mut().fetch_add(1)
+    contador.get().fetch_add(1)
   )
   hilo.join()
   io::println("contador: #{contador.get().load()}")
