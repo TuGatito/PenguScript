@@ -138,7 +138,8 @@ server_error_for_status = (kind: int) -> HttpError
   HttpError(server_error_kind(kind), server_error_message(kind), "")
 
 bind_server_native = (servidor: string, port: int, backlog: int) -> ServerBindResult
-  resultado = tinta_native::tinta_server_bind(servidor, #servidor, port, backlog)
+  resultado = unsafe
+    tinta_native::tinta_server_bind(servidor, #servidor, port, backlog)
   if resultado.ok == 0
     return ServerBindResult(0, 0, server_error_for_status(resultado.kind), false)
   ServerBindResult(resultado.handle, resultado.port, none, true)
@@ -148,19 +149,22 @@ bind_server_tls_native = (servidor: string, port: int, backlog: int, tls: Server
   clave = tls.private_key_pem()
   ca = tls.client_ca_pem()
   alpn = tls.alpn()
-  resultado = tinta_native::tinta_server_bind_tls(servidor, #servidor, port, backlog, certificado, #certificado, clave, #clave, ca, #ca, tls.min_version().code(), tls.max_version().code(), alpn, #alpn)
+  resultado = unsafe
+    tinta_native::tinta_server_bind_tls(servidor, #servidor, port, backlog, certificado, #certificado, clave, #clave, ca, #ca, tls.min_version().code(), tls.max_version().code(), alpn, #alpn)
   if resultado.ok == 0
     return ServerBindResult(0, 0, server_error_for_status(resultado.kind), false)
   ServerBindResult(resultado.handle, resultado.port, none, true)
 
 server_tls_handshake = (handle: int64_t, timeout_ms: int) -> ServerTlsHandshakeResult
-  resultado = tinta_native::tinta_server_tls_handshake(handle, timeout_ms)
+  resultado = unsafe
+    tinta_native::tinta_server_tls_handshake(handle, timeout_ms)
   if resultado.ok == 0
     return ServerTlsHandshakeResult(server_error_for_status(resultado.kind), 0, false)
   ServerTlsHandshakeResult( none, resultado.protocol, true)
 
 accept_server_native = (handle: int64_t, timeout_ms: int) -> ServerConnectionResult
-  resultado = tinta_native::tinta_server_accept(handle, timeout_ms)
+  resultado = unsafe
+    tinta_native::tinta_server_accept(handle, timeout_ms)
   if resultado.ok == 0
     return ServerConnectionResult(0, server_error_for_status(resultado.kind), false, false)
   if resultado.timed_out != 0
@@ -169,11 +173,13 @@ accept_server_native = (handle: int64_t, timeout_ms: int) -> ServerConnectionRes
 
 read_server_stream = (handle: int64_t, max_bytes: int, timeout_ms: int) -> TcpReadResult
   cantidad = size_t::try_from(max_bytes).value_or(0)
-  medido = tinta_native::tinta_server_read_measure(cantidad)
+  medido = unsafe
+    tinta_native::tinta_server_read_measure(cantidad)
   if medido.ok == 0
     return TcpReadResult(vector<uint8_t>[], false, server_error_for_status(medido.kind), false)
   mut buffer = ffi::cstring("", medido.needed)
-  leido = tinta_native::tinta_server_read(handle, cantidad, timeout_ms, mut ref(buffer), medido.needed)
+  leido = unsafe
+    tinta_native::tinta_server_read(handle, cantidad, timeout_ms, mut ref(buffer), medido.needed)
   if leido.ok == 0
     return TcpReadResult(vector<uint8_t>[], false, server_error_for_status(leido.kind), false)
   if leido.eof != 0
@@ -197,7 +203,8 @@ server_uint8_to_byte_vector = (datos: vector<uint8_t>) -> vector<byte>
 
 write_server_raw_stream = (handle: int64_t, data: vector<byte>, timeout_ms: int) -> TcpWriteResult
   texto = encoding::bytes_text_raw(data)
-  escrito = tinta_native::tinta_server_write(handle, texto, #texto, timeout_ms)
+  escrito = unsafe
+    tinta_native::tinta_server_write(handle, texto, #texto, timeout_ms)
   if escrito.ok == 0
     total = int::try_from(escrito.written).value_or(0)
     return TcpWriteResult(total, server_error_for_status(escrito.kind), false)
@@ -213,7 +220,8 @@ write_server_text_stream = (handle: int64_t, text: string, timeout_ms: int) -> T
   write_server_raw_stream(handle, encoding::bytes(text), timeout_ms)
 
 close_server_stream = (handle: int64_t) -> TcpCloseResult
-  cerrado = tinta_native::tinta_server_close(handle)
+  cerrado = unsafe
+    tinta_native::tinta_server_close(handle)
   if cerrado.ok == 0
     return TcpCloseResult(server_error_for_status(cerrado.kind), false)
   TcpCloseResult( none, true)
@@ -230,10 +238,12 @@ const SERVER_MESSAGE_DISCONNECTED = 4
 const SERVER_MESSAGE_EVENT = 5
 
 server_queue_new = (capacity: int) -> int64_t
-  tinta_native::tinta_server_queue_new(capacity)
+  unsafe
+    tinta_native::tinta_server_queue_new(capacity)
 
 server_queue_close = (queue: int64_t) -> HttpError?
-  cerrada = tinta_native::tinta_server_queue_close(queue)
+  cerrada = unsafe
+    tinta_native::tinta_server_queue_close(queue)
   if cerrada.ok == 0
     return server_error_for_status(cerrada.kind)
   none
@@ -241,13 +251,15 @@ server_queue_close = (queue: int64_t) -> HttpError?
 server_queue_push = (queue: int64_t, kind: int, handle: int64_t, code: int, banderas: int, data: vector<uint8_t>, timeout_ms: int) -> HttpError?
   bytes = server_uint8_to_byte_vector(data)
   texto = encoding::bytes_text_raw(bytes)
-  empujado = tinta_native::tinta_server_queue_push(queue, kind, handle, code, banderas, texto, #texto, timeout_ms)
+  empujado = unsafe
+    tinta_native::tinta_server_queue_push(queue, kind, handle, code, banderas, texto, #texto, timeout_ms)
   if empujado.ok == 0
     return server_error_for_status(empujado.kind)
   none
 
 server_queue_push_text = (queue: int64_t, kind: int, handle: int64_t, code: int, banderas: int, texto: string, timeout_ms: int) -> HttpError?
-  empujado = tinta_native::tinta_server_queue_push(queue, kind, handle, code, banderas, texto, #texto, timeout_ms)
+  empujado = unsafe
+    tinta_native::tinta_server_queue_push(queue, kind, handle, code, banderas, texto, #texto, timeout_ms)
   if empujado.ok == 0
     return server_error_for_status(empujado.kind)
   none
@@ -258,20 +270,23 @@ server_queue_push_text = (queue: int64_t, kind: int, handle: int64_t, code: int,
 server_queue_push_event = (queue: int64_t, handle: int64_t, code: int, protocolo: string) -> bool
   if queue == 0
     return false
-  empujado = tinta_native::tinta_server_queue_push_event(queue, handle, code, protocolo, #protocolo)
+  empujado = unsafe
+    tinta_native::tinta_server_queue_push_event(queue, handle, code, protocolo, #protocolo)
   empujado.ok != 0
 
 -- Descartes acumulados de la cola de eventos desde su creación.
 server_queue_dropped = (queue: int64_t) -> size_t
   if queue == 0
     return size_t::from(0)
-  tinta_native::tinta_server_queue_dropped(queue)
+  unsafe
+    tinta_native::tinta_server_queue_dropped(queue)
 
 -- Fija el protocolo de una conexión para el evento de cierre nativo.
 server_connection_observe = (connection: int64_t, protocolo: string) -> void
   if connection == 0
     return
-  sin_uso = tinta_native::tinta_server_connection_observe(connection, protocolo, #protocolo)
+  sin_uso = unsafe
+    tinta_native::tinta_server_connection_observe(connection, protocolo, #protocolo)
 
 server_queue_payload = (texto: string) -> vector<uint8_t>
   decodificado = encoding::hex_to_bytes(texto)
@@ -290,7 +305,8 @@ server_queue_pop = (queue: int64_t, timeout_ms: int) -> ServerQueueMessage
   while intento < 4
     intento += 1
     mut corto = ffi::cstring("", size_t::from(256))
-    visto = tinta_native::tinta_server_queue_pop(queue, timeout_ms, mut ref(corto), size_t::from(256))
+    visto = unsafe
+      tinta_native::tinta_server_queue_pop(queue, timeout_ms, mut ref(corto), size_t::from(256))
     if visto.ok == 0
       return ServerQueueMessage(0, 0, visto.kind, 0, vector<uint8_t>[], false, false, server_error_for_status(visto.kind))
     if visto.timed_out != 0
@@ -303,7 +319,8 @@ server_queue_pop = (queue: int64_t, timeout_ms: int) -> ServerQueueMessage
     if tamano == size_t::from(0)
       continue
     mut largo = ffi::cstring("", tamano)
-    tomado = tinta_native::tinta_server_queue_pop(queue, timeout_ms, mut ref(largo), tamano)
+    tomado = unsafe
+      tinta_native::tinta_server_queue_pop(queue, timeout_ms, mut ref(largo), tamano)
     if tomado.ok == 0
       return ServerQueueMessage(0, 0, tomado.kind, 0, vector<uint8_t>[], false, false, server_error_for_status(tomado.kind))
     if tomado.timed_out != 0
@@ -315,13 +332,15 @@ server_queue_pop = (queue: int64_t, timeout_ms: int) -> ServerQueueMessage
   ServerQueueMessage(0, 0, SERVER_BACKEND_FAILURE, 0, vector<uint8_t>[], false, false, server_error_for_status(SERVER_BACKEND_FAILURE))
 
 server_queue_worker_enter = (queue: int64_t) -> HttpError?
-  resultado = tinta_native::tinta_server_queue_worker_enter(queue)
+  resultado = unsafe
+    tinta_native::tinta_server_queue_worker_enter(queue)
   if resultado.ok == 0
     return server_error_for_status(resultado.kind)
   none
 
 server_queue_worker_exit = (queue: int64_t) -> HttpError?
-  resultado = tinta_native::tinta_server_queue_worker_exit(queue)
+  resultado = unsafe
+    tinta_native::tinta_server_queue_worker_exit(queue)
   if resultado.ok == 0
     return server_error_for_status(resultado.kind)
   none
@@ -332,38 +351,49 @@ server_loop_state_of = (resultado: tinta_native::tinta_server_loop_status) -> Se
   ServerLoopState(resultado.stopped != 0, resultado.active_connections, resultado.active_workers, none)
 
 server_queue_state = (queue: int64_t) -> ServerLoopState
-  server_loop_state_of(tinta_native::tinta_server_queue_state(queue))
+  resultado = unsafe
+    tinta_native::tinta_server_queue_state(queue)
+  server_loop_state_of(resultado)
 
 server_accept_loop_start = (listener: int64_t, queue: int64_t, event_queue: int64_t, max_connections: int) -> HttpError?
   limite = size_t::try_from(max_connections).value_or(size_t::from(0))
-  resultado = tinta_native::tinta_server_accept_loop_start(listener, queue, event_queue, limite)
+  resultado = unsafe
+    tinta_native::tinta_server_accept_loop_start(listener, queue, event_queue, limite)
   if resultado.ok == 0
     return server_error_for_status(resultado.kind)
   none
 
 server_accept_loop_stop = (listener: int64_t) -> HttpError?
-  resultado = tinta_native::tinta_server_accept_loop_stop(listener)
+  resultado = unsafe
+    tinta_native::tinta_server_accept_loop_stop(listener)
   if resultado.ok == 0
     return server_error_for_status(resultado.kind)
   none
 
 server_loop_stop = (listener: int64_t) -> HttpError?
-  resultado = tinta_native::tinta_server_loop_stop(listener)
+  resultado = unsafe
+    tinta_native::tinta_server_loop_stop(listener)
   if resultado.ok == 0
     return server_error_for_status(resultado.kind)
   none
 
 server_stop_requested = (listener: int64_t) -> bool
-  tinta_native::tinta_server_stop_requested(listener) != 0
+  unsafe
+    tinta_native::tinta_server_stop_requested(listener) != 0
 
 server_loop_state = (listener: int64_t) -> ServerLoopState
-  server_loop_state_of(tinta_native::tinta_server_loop_state(listener))
+  resultado = unsafe
+    tinta_native::tinta_server_loop_state(listener)
+  server_loop_state_of(resultado)
 
 server_close_connections = (listener: int64_t) -> ServerLoopState
-  server_loop_state_of(tinta_native::tinta_server_close_connections(listener))
+  resultado = unsafe
+    tinta_native::tinta_server_close_connections(listener)
+  server_loop_state_of(resultado)
 
 server_install_stop_signals = -> HttpError?
-  resultado = tinta_native::tinta_server_install_stop_signals()
+  resultado = unsafe
+    tinta_native::tinta_server_install_stop_signals()
   if resultado.ok == 0
     return server_error_for_status(resultado.kind)
   none

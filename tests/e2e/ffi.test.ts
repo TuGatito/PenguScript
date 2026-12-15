@@ -37,7 +37,8 @@ describe("enlaces nativos", () => {
           "  triple = (x: int) -> int",
           "",
           "main = ->",
-          '  io::println("triple(7) = #{triple(7)}")',
+          '  unsafe',
+          '    io::println("triple(7) = #{triple(7)}")',
           "",
         ].join("\n"),
       );

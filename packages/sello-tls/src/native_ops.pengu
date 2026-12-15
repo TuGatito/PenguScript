@@ -94,18 +94,22 @@ closed_error = -> TlsError
   error_for_kind(TLS_CLOSED)
 
 backend_major = -> int
-  sello_tls_native::sello_tls_backend_major()
+  unsafe
+    sello_tls_native::sello_tls_backend_major()
 
 backend_version = -> string
-  sello_tls_native::sello_tls_backend_version()
+  unsafe
+    sello_tls_native::sello_tls_backend_version()
 
 read_stream = (handle: int64_t, max_bytes: int) -> TlsReadResult
   cantidad = size_t::try_from(max_bytes).value_or(0)
-  medido = sello_tls_native::sello_tls_read_measure(cantidad)
+  medido = unsafe
+    sello_tls_native::sello_tls_read_measure(cantidad)
   if medido.ok == 0
     return TlsReadResult(vector<byte>[], false, error_for_status(medido.kind), false)
   mut buffer = ffi::cstring("", medido.needed)
-  leido = sello_tls_native::sello_tls_read(handle, cantidad, mut ref(buffer), medido.needed)
+  leido = unsafe
+    sello_tls_native::sello_tls_read(handle, cantidad, mut ref(buffer), medido.needed)
   if leido.ok == 0
     return TlsReadResult(vector<byte>[], false, error_for_status(leido.kind), false)
   if leido.eof != 0
@@ -117,7 +121,8 @@ read_stream = (handle: int64_t, max_bytes: int) -> TlsReadResult
 
 write_stream = (handle: int64_t, data: vector<byte>) -> TlsWriteResult
   texto = encoding::bytes_text_raw(data)
-  escrito = sello_tls_native::sello_tls_write(handle, texto, #texto)
+  escrito = unsafe
+    sello_tls_native::sello_tls_write(handle, texto, #texto)
   if escrito.ok == 0
     return TlsWriteResult(0, error_for_status(escrito.kind), false)
   total = int::try_from(escrito.written).value_or(-1)
@@ -126,44 +131,53 @@ write_stream = (handle: int64_t, data: vector<byte>) -> TlsWriteResult
   TlsWriteResult(total, none, true)
 
 close_stream = (handle: int64_t) -> TlsCloseResult
-  cerrado = sello_tls_native::sello_tls_close(handle)
+  cerrado = unsafe
+    sello_tls_native::sello_tls_close(handle)
   if cerrado.ok == 0
     return TlsCloseResult(error_for_status(cerrado.kind), false)
   TlsCloseResult( none, true)
 
 peer_certificate_stream = (handle: int64_t) -> CertificateResult
-  medido = sello_tls_native::sello_tls_peer_certificate_measure(handle)
+  medido = unsafe
+    sello_tls_native::sello_tls_peer_certificate_measure(handle)
   if medido.ok == 0
     return CertificateResult( none, error_for_status(medido.kind), false)
   mut buffer = ffi::cstring("", medido.needed)
-  escrito = sello_tls_native::sello_tls_peer_certificate_write(handle, mut ref(buffer), medido.needed)
+  escrito = unsafe
+    sello_tls_native::sello_tls_peer_certificate_write(handle, mut ref(buffer), medido.needed)
   if escrito.ok == 0
     return CertificateResult( none, error_for_status(escrito.kind), false)
-  huella_medida = sello_tls_native::sello_tls_peer_fingerprint_measure(handle)
+  huella_medida = unsafe
+    sello_tls_native::sello_tls_peer_fingerprint_measure(handle)
   if huella_medida.ok == 0
     return CertificateResult( none, error_for_status(huella_medida.kind), false)
   mut huella_buffer = ffi::cstring("", huella_medida.needed)
-  huella_escrita = sello_tls_native::sello_tls_peer_fingerprint_write(handle, mut ref(huella_buffer), huella_medida.needed)
+  huella_escrita = unsafe
+    sello_tls_native::sello_tls_peer_fingerprint_write(handle, mut ref(huella_buffer), huella_medida.needed)
   if huella_escrita.ok == 0
     return CertificateResult( none, error_for_status(huella_escrita.kind), false)
   CertificateResult(Certificate(buffer.text(), huella_buffer.text()), none, true)
 
 alpn_of = (handle: int64_t) -> string
-  medido = sello_tls_native::sello_tls_alpn_measure(handle)
+  medido = unsafe
+    sello_tls_native::sello_tls_alpn_measure(handle)
   if medido.ok == 0
     return ""
   mut buffer = ffi::cstring("", medido.needed)
-  escrito = sello_tls_native::sello_tls_alpn_write(handle, mut ref(buffer), medido.needed)
+  escrito = unsafe
+    sello_tls_native::sello_tls_alpn_write(handle, mut ref(buffer), medido.needed)
   if escrito.ok == 0
     return ""
   buffer.text()
 
 version_of = (handle: int64_t) -> string
-  medido = sello_tls_native::sello_tls_version_measure(handle)
+  medido = unsafe
+    sello_tls_native::sello_tls_version_measure(handle)
   if medido.ok == 0
     return ""
   mut buffer = ffi::cstring("", medido.needed)
-  escrito = sello_tls_native::sello_tls_version_write(handle, mut ref(buffer), medido.needed)
+  escrito = unsafe
+    sello_tls_native::sello_tls_version_write(handle, mut ref(buffer), medido.needed)
   if escrito.ok == 0
     return ""
   buffer.text()

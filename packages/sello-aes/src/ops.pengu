@@ -27,11 +27,13 @@ const ZERO_TAG: array<uint8_t, 16> = array<uint8_t, 16>[0, 0, 0, 0, 0, 0, 0, 0, 
 
 -- Versión mayor de la cabecera de OpenSSL con la que se compiló el shim.
 backend_major = -> int
-  sello_aes_native::sello_aes_backend_major()
+  unsafe
+    sello_aes_native::sello_aes_backend_major()
 
 -- Texto de versión de OpenSSL en tiempo de ejecución.
 backend_version = -> string
-  sello_aes_native::sello_aes_backend_version()
+  unsafe
+    sello_aes_native::sello_aes_backend_version()
 
 _error_message = (kind: int) -> string
   if kind == AES_INVALID_KEY
@@ -176,11 +178,13 @@ encrypt_with_key = (clave: AesKey, nonce: Nonce, aad: vector<byte>, plano: vecto
   nonce_texto = encoding::bytes_text_raw(_nonce_vector(nonce.bytes()))
   aad_texto = encoding::bytes_text_raw(aad)
   plano_texto = encoding::bytes_text_raw(plano)
-  medido = sello_aes_native::sello_aes_seal_measure(plano_texto, #plano_texto)
+  medido = unsafe
+    sello_aes_native::sello_aes_seal_measure(plano_texto, #plano_texto)
   if medido.ok == 0
     return _err_seal(_error_from_status(medido.kind))
   mut buffer = ffi::cstring("", medido.needed)
-  escrito = sello_aes_native::sello_aes_seal(clave_texto, #clave_texto, nonce_texto, #nonce_texto, aad_texto, #aad_texto, plano_texto, #plano_texto, mut ref(buffer), medido.needed)
+  escrito = unsafe
+    sello_aes_native::sello_aes_seal(clave_texto, #clave_texto, nonce_texto, #nonce_texto, aad_texto, #aad_texto, plano_texto, #plano_texto, mut ref(buffer), medido.needed)
   if escrito.ok == 0
     return _err_seal(_error_from_status(escrito.kind))
   decodificado = encoding::hex_to_bytes(buffer.text())
@@ -208,11 +212,13 @@ decrypt_with_key = (clave: AesKey, nonce: Nonce, aad: vector<byte>, cifrado: vec
   aad_texto = encoding::bytes_text_raw(aad)
   cifrado_texto = encoding::bytes_text_raw(cifrado)
   etiqueta_texto = encoding::bytes_text_raw(_tag_vector(etiqueta.bytes()))
-  medido = sello_aes_native::sello_aes_open_measure(cifrado_texto, #cifrado_texto, etiqueta_texto, #etiqueta_texto)
+  medido = unsafe
+    sello_aes_native::sello_aes_open_measure(cifrado_texto, #cifrado_texto, etiqueta_texto, #etiqueta_texto)
   if medido.ok == 0
     return _err_open(_error_from_status(medido.kind))
   mut buffer = ffi::cstring("", medido.needed)
-  abierto = sello_aes_native::sello_aes_open(clave_texto, #clave_texto, nonce_texto, #nonce_texto, aad_texto, #aad_texto, cifrado_texto, #cifrado_texto, etiqueta_texto, #etiqueta_texto, mut ref(buffer), medido.needed)
+  abierto = unsafe
+    sello_aes_native::sello_aes_open(clave_texto, #clave_texto, nonce_texto, #nonce_texto, aad_texto, #aad_texto, cifrado_texto, #cifrado_texto, etiqueta_texto, #etiqueta_texto, mut ref(buffer), medido.needed)
   if abierto.ok == 0
     return _err_open(_error_from_status(abierto.kind))
   decodificado = encoding::hex_to_bytes(buffer.text())

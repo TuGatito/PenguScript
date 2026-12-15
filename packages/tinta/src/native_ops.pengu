@@ -86,18 +86,21 @@ closed_error = -> HttpError
   error_for_status(TCP_CLOSED)
 
 connect_stream = (servidor: string, port: int, timeout_ms: int) -> TcpConnectResult
-  resultado = tinta_native::tinta_tcp_connect(servidor, #servidor, port, timeout_ms)
+  resultado = unsafe
+    tinta_native::tinta_tcp_connect(servidor, #servidor, port, timeout_ms)
   if resultado.ok == 0
     return TcpConnectResult(0, error_for_status(resultado.kind), false)
   TcpConnectResult(resultado.handle, none, true)
 
 read_stream = (handle: int64_t, max_bytes: int, timeout_ms: int) -> TcpReadResult
   cantidad = size_t::try_from(max_bytes).value_or(0)
-  medido = tinta_native::tinta_tcp_read_measure(cantidad)
+  medido = unsafe
+    tinta_native::tinta_tcp_read_measure(cantidad)
   if medido.ok == 0
     return TcpReadResult(vector<uint8_t>[], false, error_for_status(medido.kind), false)
   mut buffer = ffi::cstring("", medido.needed)
-  leido = tinta_native::tinta_tcp_read(handle, cantidad, timeout_ms, mut ref(buffer), medido.needed)
+  leido = unsafe
+    tinta_native::tinta_tcp_read(handle, cantidad, timeout_ms, mut ref(buffer), medido.needed)
   if leido.ok == 0
     return TcpReadResult(vector<uint8_t>[], false, error_for_status(leido.kind), false)
   if leido.eof != 0
@@ -121,7 +124,8 @@ uint8_to_byte_vector = (datos: vector<uint8_t>) -> vector<byte>
 
 write_raw_stream = (handle: int64_t, data: vector<byte>, timeout_ms: int) -> TcpWriteResult
   texto = encoding::bytes_text_raw(data)
-  escrito = tinta_native::tinta_tcp_write(handle, texto, #texto, timeout_ms)
+  escrito = unsafe
+    tinta_native::tinta_tcp_write(handle, texto, #texto, timeout_ms)
   if escrito.ok == 0
     total = int::try_from(escrito.written).value_or(0)
     return TcpWriteResult(total, error_for_status(escrito.kind), false)
@@ -137,7 +141,8 @@ write_text_stream = (handle: int64_t, text: string, timeout_ms: int) -> TcpWrite
   write_raw_stream(handle, encoding::bytes(text), timeout_ms)
 
 close_stream = (handle: int64_t) -> TcpCloseResult
-  cerrado = tinta_native::tinta_tcp_close(handle)
+  cerrado = unsafe
+    tinta_native::tinta_tcp_close(handle)
   if cerrado.ok == 0
     return TcpCloseResult(error_for_status(cerrado.kind), false)
   TcpCloseResult( none, true)

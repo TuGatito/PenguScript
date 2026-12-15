@@ -53,7 +53,8 @@ describe("opciones de enlace", () => {
           "  triple = (x: int) -> int",
           "",
           "main = -> void",
-          '  io::println("triple(7) = #{triple(7)}")',
+          "  unsafe",
+          '    io::println("triple(7) = #{triple(7)}")',
           "",
         ].join("\n"),
       );

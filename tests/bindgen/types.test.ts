@@ -128,8 +128,9 @@ describe("bindgen tipos", () => {
           "    io::println(\"entero: #{d.entero}\")",
           "  pesos = array<float, 2>[1.5, 2.5]",
           "  r = tipos::Registro(p, d, tipos::Modo::MODO_B, 1, 3, pesos)",
-          "  io::println(\"suma: #{tipos::probar(p, c, tipos::Modo::MODO_B, d, r)}\")",
-          "  io::println(\"aviso: #{tipos::avisar_si_hay(nullptr)}\")",
+          "  unsafe",
+          "    io::println(\"suma: #{tipos::probar(p, c, tipos::Modo::MODO_B, d, r)}\")",
+          "    io::println(\"aviso: #{tipos::avisar_si_hay(nullptr)}\")",
           "",
         ].join("\n"),
       );

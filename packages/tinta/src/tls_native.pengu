@@ -120,7 +120,8 @@ tls_closed_error = -> HttpError
   tls_error(TLS_CLOSED)
 
 connect_tls_stream = (servidor: string, port: int, ca_file: string, alpn: string, timeout_ms: int) -> TcpConnectResult
-  resultado = tinta_native::tinta_tls_connect(servidor, #servidor, port, ca_file, #ca_file, alpn, #alpn, timeout_ms)
+  resultado = unsafe
+    tinta_native::tinta_tls_connect(servidor, #servidor, port, ca_file, #ca_file, alpn, #alpn, timeout_ms)
   if resultado.ok == 0
     return TcpConnectResult(0, tls_error(resultado.kind), false)
   TcpConnectResult(resultado.handle, none, true)
@@ -172,7 +173,8 @@ connect_tls_negotiated = (servidor: string, port: int, ca_file: string, alpn: st
   mut permitir = 0
   if allow_no_alpn
     permitir = 1
-  resultado = tinta_native::tinta_tls_connect_negotiated(servidor, #servidor, port, ca_file, #ca_file, alpn, #alpn, accept, #accept, permitir, timeout_ms)
+  resultado = unsafe
+    tinta_native::tinta_tls_connect_negotiated(servidor, #servidor, port, ca_file, #ca_file, alpn, #alpn, accept, #accept, permitir, timeout_ms)
   if resultado.ok == 0
     return TlsNegotiatedResult(0, TLS_ALPN_NONE, tls_error(resultado.kind), false)
   TlsNegotiatedResult(resultado.handle, resultado.protocol, none, true)
@@ -182,18 +184,21 @@ connect_tls_negotiated = (servidor: string, port: int, ca_file: string, alpn: st
 -- el handshake falle: el shim TLS cierra el socket en ese caso. `servidor` se
 -- usa para SNI y para verificar el certificado; no se resuelve DNS.
 connect_tls_adopted = (handle: int64_t, servidor: string, ca_file: string, alpn: string, timeout_ms: int) -> TcpConnectResult
-  resultado = tinta_native::tinta_tls_connect_adopted(handle, servidor, #servidor, ca_file, #ca_file, alpn, #alpn, timeout_ms)
+  resultado = unsafe
+    tinta_native::tinta_tls_connect_adopted(handle, servidor, #servidor, ca_file, #ca_file, alpn, #alpn, timeout_ms)
   if resultado.ok == 0
     return TcpConnectResult(0, tls_error(resultado.kind), false)
   TcpConnectResult(resultado.handle, none, true)
 
 read_tls_stream = (handle: int64_t, max_bytes: int, timeout_ms: int) -> TcpReadResult
   cantidad = size_t::try_from(max_bytes).value_or(0)
-  medido = tinta_native::tinta_tls_read_measure(cantidad)
+  medido = unsafe
+    tinta_native::tinta_tls_read_measure(cantidad)
   if medido.ok == 0
     return TcpReadResult(vector<uint8_t>[], false, tls_error(medido.kind), false)
   mut buffer = ffi::cstring("", medido.needed)
-  leido = tinta_native::tinta_tls_read(handle, cantidad, timeout_ms, mut ref(buffer), medido.needed)
+  leido = unsafe
+    tinta_native::tinta_tls_read(handle, cantidad, timeout_ms, mut ref(buffer), medido.needed)
   if leido.ok == 0
     return TcpReadResult(vector<uint8_t>[], false, tls_error(leido.kind), false)
   if leido.eof != 0
@@ -205,7 +210,8 @@ read_tls_stream = (handle: int64_t, max_bytes: int, timeout_ms: int) -> TcpReadR
 
 write_tls_raw_stream = (handle: int64_t, data: vector<byte>, timeout_ms: int) -> TcpWriteResult
   texto = encoding::bytes_text_raw(data)
-  escrito = tinta_native::tinta_tls_write(handle, texto, #texto, timeout_ms)
+  escrito = unsafe
+    tinta_native::tinta_tls_write(handle, texto, #texto, timeout_ms)
   if escrito.ok == 0
     total = int::try_from(escrito.written).value_or(0)
     return TcpWriteResult(total, tls_error(escrito.kind), false)
@@ -221,7 +227,8 @@ write_tls_text_stream = (handle: int64_t, text: string, timeout_ms: int) -> TcpW
   write_tls_raw_stream(handle, encoding::bytes(text), timeout_ms)
 
 close_tls_stream = (handle: int64_t) -> TcpCloseResult
-  cerrado = tinta_native::tinta_tls_close(handle)
+  cerrado = unsafe
+    tinta_native::tinta_tls_close(handle)
   if cerrado.ok == 0
     return TcpCloseResult(tls_error(cerrado.kind), false)
   TcpCloseResult( none, true)

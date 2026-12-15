@@ -234,12 +234,14 @@ const COMMAND_HELP: Readonly<Record<CommandName, string>> = {
     `  Ejemplo: ${TOOL_NAME} install --frozen`,
   ].join("\n"),
   audit: [
-    `Uso: ${TOOL_NAME} audit`,
+    `Uso: ${TOOL_NAME} audit [--unsafe]`,
     "",
     "  Verifica que pengu.lock coincide con pengu.toml, que cada checkout",
     "  de la caché conserva su checksum y, si existe [binding], que el árbol",
     "  vendorizado y los .d.pengu generados coinciden. No descarga ni escribe.",
-    `  Ejemplo: ${TOOL_NAME} audit`,
+    "  --unsafe enumera cada uso de unsafe/extern/raw con archivo y línea;",
+    "  un paquete kind = \"pengu\" no puede contener esos usos en sus fuentes.",
+    `  Ejemplo: ${TOOL_NAME} audit --unsafe`,
   ].join("\n"),
   add: [
     `Uso: ${TOOL_NAME} add <spec> [--version <rango>] [--subpath <ruta>] [--dev] [--name <alias>]`,

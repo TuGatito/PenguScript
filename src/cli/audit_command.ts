@@ -8,7 +8,7 @@ export interface CommandResult {
   readonly output: string;
 }
 
-export function run_audit(_args: ParsedArgs, cwd = process.cwd()): CommandResult {
-  const outcome = audit_project(cwd);
+export function run_audit(args: ParsedArgs, cwd = process.cwd()): CommandResult {
+  const outcome = audit_project(cwd, { unsafe: args.flags.unsafe === true });
   return { exit_code: outcome.ok ? 0 : 1, output: outcome.output };
 }

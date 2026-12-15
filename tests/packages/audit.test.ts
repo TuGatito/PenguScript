@@ -127,4 +127,33 @@ entry = "main.pengu"
       cleanup(fixture);
     }
   });
+
+  test("rechaza unsafe/extern/raw en un paquete puro y los enumera", () => {
+    const fixture = setup();
+    try {
+      mkdirSync(join(fixture.root, "src"), { recursive: true });
+      writeFileSync(
+        join(fixture.root, "src", "extra.pengu"),
+        'extern "C"\n  crudo = (n: int) -> int\n\nmain = ->\n  unsafe\n    crudo(1)\n',
+      );
+      const result = audit_project(fixture.root, { cache: fixture.cache });
+      expect(result.ok).toBe(false);
+      expect(result.output).toContain("no puede usar unsafe, extern ni raw");
+      expect(result.output).toContain("src/extra.pengu:1:");
+      expect(result.output).toContain("src/extra.pengu:5:");
+    } finally {
+      cleanup(fixture);
+    }
+  });
+
+  test("--unsafe confirma la ausencia de usos en un paquete puro", () => {
+    const fixture = setup();
+    try {
+      const result = audit_project(fixture.root, { cache: fixture.cache, unsafe: true });
+      expect(result.ok).toBe(true);
+      expect(result.output).toContain("✓ unsafe: sin usos");
+    } finally {
+      cleanup(fixture);
+    }
+  });
 });

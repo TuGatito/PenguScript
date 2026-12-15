@@ -1,5 +1,22 @@
 # Changelog
 
+## Fase 15.6 — FFI y bindings solo en `unsafe`
+
+- **Llamadas `extern`:** `check_unsafe_call` exige `E0603` para cualquier
+  función `extern "C"` del módulo o importada de un binding, aunque la firma
+  no se haya declarado `unsafe`. Los shims de los paquetes `cpp`/`hybrid`
+  (`tinta`, `sello-aes`, `sello-sign`, `sello-tls`, `bruma-yaml`) envuelven sus
+  llamadas nativas en bloques `unsafe` internos; la API pública sigue sin
+  exponerlos.
+- **`pengu audit --unsafe`:** inventaría con archivo y línea cada uso de
+  `unsafe`, `extern`, `raw<T>` y `get_unchecked` sin contar comentarios. Un
+  paquete `kind = "pengu"` con cualquiera de ellos falla la auditoría;
+  `--unsafe` muestra el inventario de los paquetes nativos.
+- **Tests y documentación:** se actualizan `tests/e2e/ffi.test.ts`,
+  `tests/checker/callbacks.test.ts`, `tests/regression/f3.test.ts`, bindgen,
+  link y auditoría; `docs/ffi.md`, cheatsheet y `docs/safety.md` describen el
+  contrato.
+
 ## Fase 15.5 — aritmética unsigned comprobada y wrap explícito
 
 - **Overflow sin signo:** `checked_add`, `checked_sub`, `checked_mul`,

@@ -40,8 +40,10 @@ describe("declaraciones de .d.pengu", () => {
           "  id_de = (t: raw<Textura>) -> int",
           "",
           "main = -> void",
-          "  t = crear_textura(9)",
-          "  io::println(id_de(t))",
+          "  t = unsafe",
+          "    crear_textura(9)",
+          "  unsafe",
+          "    io::println(id_de(t))",
           "",
         ].join("\n"),
       );
@@ -105,7 +107,8 @@ describe("declaraciones de .d.pengu", () => {
           "  suma = (a: int, b: int) -> int",
           "",
           "main = -> void",
-          "  io::println(suma(CUATRO, 3))",
+          "  unsafe",
+          "    io::println(suma(CUATRO, 3))",
           "",
         ].join("\n"),
       );
@@ -135,7 +138,8 @@ describe("declaraciones de .d.pengu", () => {
           "  cos = (x: double) -> double",
           "",
           "main = -> void",
-          "  io::println(cos(0.0))",
+          "  unsafe",
+          "    io::println(cos(0.0))",
           "",
         ].join("\n"),
       );

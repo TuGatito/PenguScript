@@ -329,7 +329,8 @@ h2_read_headers = (handle: int64_t, needed: size_t) -> string
   if int::try_from(needed).value_or(0) <= 1
     return ""
   mut buffer = ffi::cstring("", needed)
-  copiado = tinta_native::tinta_h2_headers(handle, mut ref(buffer), needed)
+  copiado = unsafe
+    tinta_native::tinta_h2_headers(handle, mut ref(buffer), needed)
   if copiado.ok == 0
     return ""
   h2_decode_hex(buffer.text())
@@ -338,7 +339,8 @@ h2_read_trailers = (handle: int64_t, needed: size_t) -> string
   if int::try_from(needed).value_or(0) <= 1
     return ""
   mut buffer = ffi::cstring("", needed)
-  copiado = tinta_native::tinta_h2_trailers(handle, mut ref(buffer), needed)
+  copiado = unsafe
+    tinta_native::tinta_h2_trailers(handle, mut ref(buffer), needed)
   if copiado.ok == 0
     return ""
   h2_decode_hex(buffer.text())
@@ -347,7 +349,8 @@ h2_read_body = (handle: int64_t, needed: size_t) -> vector<uint8_t>
   if int::try_from(needed).value_or(0) <= 1
     return vector<uint8_t>[]
   mut buffer = ffi::cstring("", needed)
-  copiado = tinta_native::tinta_h2_body(handle, mut ref(buffer), needed)
+  copiado = unsafe
+    tinta_native::tinta_h2_body(handle, mut ref(buffer), needed)
   if copiado.ok == 0
     return vector<uint8_t>[]
   h2_decode_bytes(buffer.text())
@@ -358,13 +361,15 @@ h2_read_body = (handle: int64_t, needed: size_t) -> vector<uint8_t>
 -- cerrarlo incluso si esta función devuelve un error.
 h2_request = (transport: int, handle: int64_t, method: string, scheme: string, authority: string, path: string, header_block: string, body: vector<uint8_t>, max_header: size_t, max_body: size_t, timeout_ms: int, max_concurrent_streams: int, initial_window_bytes: int) -> H2Response
   texto_cuerpo = encoding::bytes_text_raw(h2_uint8_to_bytes(body))
-  resultado = tinta_native::tinta_h2_request(transport, handle, method, #method, scheme, #scheme, authority, #authority, path, #path, header_block, #header_block, texto_cuerpo, #texto_cuerpo, max_header, max_body, timeout_ms, max_concurrent_streams, initial_window_bytes)
+  resultado = unsafe
+    tinta_native::tinta_h2_request(transport, handle, method, #method, scheme, #scheme, authority, #authority, path, #path, header_block, #header_block, texto_cuerpo, #texto_cuerpo, max_header, max_body, timeout_ms, max_concurrent_streams, initial_window_bytes)
   if resultado.ok == 0
     return H2Response(0, "", "", vector<uint8_t>[], HttpError(h2_error_kind(resultado.kind), h2_error_message(resultado.kind), "#{resultado.stream_id}"), 0, false, 0, false, false)
   cabeceras = h2_read_headers(resultado.handle, resultado.headers_needed)
   trailers = h2_read_trailers(resultado.handle, resultado.trailers_needed)
   cuerpo = h2_read_body(resultado.handle, resultado.body_needed)
-  cerrado = tinta_native::tinta_h2_close(resultado.handle)
+  cerrado = unsafe
+    tinta_native::tinta_h2_close(resultado.handle)
   if cerrado.ok == 0
     return H2Response(0, "", "", vector<uint8_t>[], HttpError(HttpErrorKind::Closed, "la respuesta HTTP/2 ya estaba cerrada", ""), 0, false, 0, false, false)
   H2Response(resultado.status, cabeceras, trailers, cuerpo, none, int::try_from(resultado.stream_id).value_or(0), resultado.goaway != 0, int::try_from(resultado.goaway_last_stream_id).value_or(0), resultado.reset != 0, resultado.refused != 0)
@@ -372,14 +377,16 @@ h2_request = (transport: int, handle: int64_t, method: string, scheme: string, a
 -- Abre una sesión persistente. `transport` es 0 (TCP/h2c) o 1 (TLS/h2). La
 -- sesión adopta `handle`; si falla, el llamador debe cerrar el transporte.
 h2_session_open = (transport: int, handle: int64_t, max_header: size_t, max_concurrent_streams: int, initial_window: int, idle_timeout_ms: int) -> H2SessionResult
-  resultado = tinta_native::tinta_h2_client_new(transport, handle, max_header, max_concurrent_streams, initial_window, idle_timeout_ms)
+  resultado = unsafe
+    tinta_native::tinta_h2_client_new(transport, handle, max_header, max_concurrent_streams, initial_window, idle_timeout_ms)
   if resultado.ok == 0
     return H2SessionResult(0, 0, HttpError(h2_error_kind(resultado.kind), h2_error_message(resultado.kind), "sesión HTTP/2"))
   H2SessionResult(resultado.handle, int::try_from(resultado.remote_max_concurrent_streams).value_or(0), none)
 
 h2_session_submit = (session: int64_t, method: string, scheme: string, authority: string, path: string, header_block: string, body: vector<uint8_t>, max_header: size_t, max_body: size_t, streaming: bool) -> H2SubmitResult
   texto_cuerpo = encoding::bytes_text_raw(h2_uint8_to_bytes(body))
-  resultado = tinta_native::tinta_h2_client_submit(session, method, #method, scheme, #scheme, authority, #authority, path, #path, header_block, #header_block, texto_cuerpo, #texto_cuerpo, max_header, max_body, if streaming then 1 else 0)
+  resultado = unsafe
+    tinta_native::tinta_h2_client_submit(session, method, #method, scheme, #scheme, authority, #authority, path, #path, header_block, #header_block, texto_cuerpo, #texto_cuerpo, max_header, max_body, if streaming then 1 else 0)
   if resultado.ok == 0
     return H2SubmitResult(0, 0, HttpError(h2_error_kind(resultado.kind), h2_error_message(resultado.kind), "submit HTTP/2"))
   H2SubmitResult(resultado.handle, int::try_from(resultado.stream_id).value_or(0), none)
@@ -389,20 +396,23 @@ h2_session_submit = (session: int64_t, method: string, scheme: string, authority
 -- entrega con `h2_session_write_stream` y se cierra con `h2_session_end_stream`.
 h2_session_submit_stream = (session: int64_t, method: string, scheme: string, authority: string, path: string, header_block: string, declared_length: int, max_header: size_t, max_body: size_t) -> H2SubmitResult
   declarado = int64_t::try_from(declared_length).value_or(-1)
-  resultado = tinta_native::tinta_h2_client_submit_stream(session, method, #method, scheme, #scheme, authority, #authority, path, #path, header_block, #header_block, declarado, max_header, max_body)
+  resultado = unsafe
+    tinta_native::tinta_h2_client_submit_stream(session, method, #method, scheme, #scheme, authority, #authority, path, #path, header_block, #header_block, declarado, max_header, max_body)
   if resultado.ok == 0
     return H2SubmitResult(0, 0, HttpError(h2_error_kind(resultado.kind), h2_error_message(resultado.kind), "submit HTTP/2 con cuerpo incremental"))
   H2SubmitResult(resultado.handle, int::try_from(resultado.stream_id).value_or(0), none)
 
 h2_session_write_stream = (session: int64_t, handle: int64_t, datos: vector<uint8_t>, timeout_ms: int) -> HttpError?
   texto = encoding::bytes_text_raw(h2_uint8_to_bytes(datos))
-  resultado = tinta_native::tinta_h2_client_write_stream(session, handle, texto, #texto, timeout_ms)
+  resultado = unsafe
+    tinta_native::tinta_h2_client_write_stream(session, handle, texto, #texto, timeout_ms)
   if resultado.ok != 0
     return none
   HttpError(h2_error_kind(resultado.kind), h2_error_message(resultado.kind), "escritura HTTP/2 incremental")
 
 h2_session_end_stream = (session: int64_t, handle: int64_t, timeout_ms: int) -> HttpError?
-  resultado = tinta_native::tinta_h2_client_end_stream(session, handle, timeout_ms)
+  resultado = unsafe
+    tinta_native::tinta_h2_client_end_stream(session, handle, timeout_ms)
   if resultado.ok != 0
     return none
   HttpError(h2_error_kind(resultado.kind), h2_error_message(resultado.kind), "END_STREAM HTTP/2")
@@ -410,13 +420,15 @@ h2_session_end_stream = (session: int64_t, handle: int64_t, timeout_ms: int) -> 
 -- `response` distinto de 0 espera a las cabeceras de ese stream; 0 espera a
 -- que terminen todos los streams enviados en el lote.
 h2_session_wait = (session: int64_t, response: int64_t, timeout_ms: int) -> H2WaitResult
-  resultado = tinta_native::tinta_h2_client_wait(session, response, timeout_ms)
+  resultado = unsafe
+    tinta_native::tinta_h2_client_wait(session, response, timeout_ms)
   if resultado.ok == 0
     return H2WaitResult(int::try_from(resultado.pending).value_or(0), resultado.done != 0, resultado.headers_ready != 0, resultado.goaway != 0, resultado.reset != 0, int::try_from(resultado.stream_id).value_or(0), int::try_from(resultado.goaway_last_stream_id).value_or(0), HttpError(h2_error_kind(resultado.kind), h2_error_message(resultado.kind), "espera HTTP/2"))
   H2WaitResult(int::try_from(resultado.pending).value_or(0), resultado.done != 0, resultado.headers_ready != 0, resultado.goaway != 0, resultado.reset != 0, int::try_from(resultado.stream_id).value_or(0), int::try_from(resultado.goaway_last_stream_id).value_or(0), none)
 
 h2_session_response = (handle: int64_t) -> H2Response
-  resultado = tinta_native::tinta_h2_client_response(handle)
+  resultado = unsafe
+    tinta_native::tinta_h2_client_response(handle)
   stream_id = int::try_from(resultado.stream_id).value_or(0)
   goaway_last = int::try_from(resultado.goaway_last_stream_id).value_or(0)
   if resultado.ok == 0
@@ -435,13 +447,15 @@ h2_session_read = (session: int64_t, handle: int64_t, max_bytes: int, timeout_ms
     return H2Chunk(vector<uint8_t>[], false, HttpError(HttpErrorKind::InvalidLimit, "read admite como máximo 16 MiB por llamada", "#{max_bytes}"))
   capacidad = size_t::from(max_bytes * 2 + 1)
   mut buffer = ffi::cstring("", capacidad)
-  resultado = tinta_native::tinta_h2_client_read(session, handle, size_t::from(max_bytes), timeout_ms, mut ref(buffer), capacidad)
+  resultado = unsafe
+    tinta_native::tinta_h2_client_read(session, handle, size_t::from(max_bytes), timeout_ms, mut ref(buffer), capacidad)
   if resultado.ok == 0
     return H2Chunk(vector<uint8_t>[], false, HttpError(h2_error_kind(resultado.kind), h2_error_message(resultado.kind), "lectura HTTP/2"))
   H2Chunk(h2_decode_bytes(buffer.text()), resultado.eof != 0, none)
 
 h2_close_response = (handle: int64_t) -> HttpError?
-  resultado = tinta_native::tinta_h2_close(handle)
+  resultado = unsafe
+    tinta_native::tinta_h2_close(handle)
   if resultado.ok != 0
     return none
   if resultado.kind == H2_CLOSED
@@ -449,13 +463,15 @@ h2_close_response = (handle: int64_t) -> HttpError?
   HttpError(h2_error_kind(resultado.kind), h2_error_message(resultado.kind), "cierre de respuesta HTTP/2")
 
 h2_session_reset = (session: int64_t, handle: int64_t) -> HttpError?
-  resultado = tinta_native::tinta_h2_client_reset(session, handle, 8)
+  resultado = unsafe
+    tinta_native::tinta_h2_client_reset(session, handle, 8)
   if resultado.ok != 0
     return none
   HttpError(h2_error_kind(resultado.kind), h2_error_message(resultado.kind), "reset HTTP/2")
 
 h2_session_release = (session: int64_t, handle: int64_t) -> HttpError?
-  resultado = tinta_native::tinta_h2_client_release(session, handle)
+  resultado = unsafe
+    tinta_native::tinta_h2_client_release(session, handle)
   if resultado.ok != 0
     return none
   if resultado.kind == H2_CLOSED
@@ -463,13 +479,17 @@ h2_session_release = (session: int64_t, handle: int64_t) -> HttpError?
   HttpError(h2_error_kind(resultado.kind), h2_error_message(resultado.kind), "release HTTP/2")
 
 h2_session_usable = (session: int64_t) -> bool
-  tinta_native::tinta_h2_client_usable(session) != 0
+  unsafe
+    tinta_native::tinta_h2_client_usable(session) != 0
 
 h2_session_remote_max = (session: int64_t) -> int
-  int::try_from(tinta_native::tinta_h2_client_remote_max_streams(session)).value_or(0)
+  maximo = unsafe
+    tinta_native::tinta_h2_client_remote_max_streams(session)
+  int::try_from(maximo).value_or(0)
 
 h2_session_close = (session: int64_t) -> HttpError?
-  resultado = tinta_native::tinta_h2_client_close(session)
+  resultado = unsafe
+    tinta_native::tinta_h2_client_close(session)
   if resultado.ok != 0
     return none
   if resultado.kind == H2_CLOSED

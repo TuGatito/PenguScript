@@ -153,7 +153,8 @@ main = ->
   printf = (formato: string, ...extras: any) -> int
 
 main = ->
-  printf("hola %d\\n", 7)
+  unsafe
+    printf("hola %d\\n", 7)
   pass
 `;
     expect(run_source("extern_variadico", source)).toBe("hola 7\n");

@@ -2,9 +2,9 @@ realm sello
 
 -- Operaciones enteras explícitas de 32 y 64 bits.
 --
--- C++ envuelve la aritmética sin signo; JavaScript no lo hace para `Number` y
--- usa `BigInt` para 64 bits. Cada operación normaliza su resultado para que
--- ambos backends coincidan sin depender de conversiones implícitas.
+-- La aritmética segura comprueba overflow; estas primitivas criptográficas
+-- quieren wrap modular explícito en 32 y 64 bits. Cada operación usa
+-- `wrapping_*` y normaliza su resultado para que ambos backends coincidan.
 
 invoke "std/int"
 
@@ -16,7 +16,7 @@ norm32 = (x: uint32_t) -> uint32_t
   x >> ZERO32
 
 add32 = (a: uint32_t, b: uint32_t) -> uint32_t
-  norm32(a + b)
+  uint32_t::wrapping_add(a, b)
 
 xor32 = (a: uint32_t, b: uint32_t) -> uint32_t
   norm32(a ^ b)
@@ -31,7 +31,7 @@ not32 = (x: uint32_t) -> uint32_t
   norm32(~x)
 
 shl32 = (x: uint32_t, n: int) -> uint32_t
-  norm32(x << uint32_t::from(n))
+  uint32_t::wrapping_shl(x, n)
 
 shr32 = (x: uint32_t, n: int) -> uint32_t
   x >> uint32_t::from(n)
@@ -52,7 +52,7 @@ norm64 = (x: uint64_t) -> uint64_t
   x & MASK64
 
 add64 = (a: uint64_t, b: uint64_t) -> uint64_t
-  norm64(a + b)
+  uint64_t::wrapping_add(a, b)
 
 xor64 = (a: uint64_t, b: uint64_t) -> uint64_t
   norm64(a ^ b)
@@ -69,7 +69,7 @@ not64 = (x: uint64_t) -> uint64_t
 shl64 = (x: uint64_t, n: int) -> uint64_t
   if n == 0
     return norm64(x)
-  norm64(x << uint64_t::from(n))
+  uint64_t::wrapping_shl(x, n)
 
 shr64 = (x: uint64_t, n: int) -> uint64_t
   if n == 0

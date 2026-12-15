@@ -50,7 +50,8 @@ enchanting ConnectResult
 connect = (config: TlsConfig, servidor: string, port: int) -> ConnectResult
   ca = config.ca_file()
   alpn = config.alpn()
-  resultado = sello_tls_native::sello_tls_connect(servidor, #servidor, port, ca, #ca, alpn, #alpn)
+  resultado = unsafe
+    sello_tls_native::sello_tls_connect(servidor, #servidor, port, ca, #ca, alpn, #alpn)
   if resultado.ok == 0
     return ConnectResult( none, error_for_status(resultado.kind), false)
   ConnectResult(TlsStream(resultado.handle, false), none, true)

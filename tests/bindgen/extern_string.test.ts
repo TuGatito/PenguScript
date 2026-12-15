@@ -45,8 +45,9 @@ describe("extern con retorno string", () => {
           "  nombre_nulo = () -> string",
           "",
           "main = -> void",
-          '  io::println(saluda("mundo"))',
-          '  io::println("nulo:[#{nombre_nulo()}]")',
+          '  unsafe',
+          '    io::println(saluda("mundo"))',
+          '    io::println("nulo:[#{nombre_nulo()}]")',
           "",
         ].join("\n"),
       );

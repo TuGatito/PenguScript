@@ -198,7 +198,8 @@ enchanting ServerH2Next
 -- Adjunta una sesión nghttp2 a una conexión ya aceptada. Es idempotente por
 -- conexión; el llamador debe estar en el worker que la tiene en exclusiva.
 server_h2_attach = (connection: int64_t, max_header_bytes: size_t, max_body_bytes: size_t, max_requests: int) -> ServerH2Session
-  resultado = tinta_native::tinta_h2_server_attach(connection, max_header_bytes, max_body_bytes, SERVER_H2_MAX_CONCURRENT_STREAMS, SERVER_H2_INITIAL_WINDOW, max_requests)
+  resultado = unsafe
+    tinta_native::tinta_h2_server_attach(connection, max_header_bytes, max_body_bytes, SERVER_H2_MAX_CONCURRENT_STREAMS, SERVER_H2_INITIAL_WINDOW, max_requests)
   if resultado.ok == 0
     return ServerH2Session(0, server_h2_error(resultado.kind), false)
   ServerH2Session(resultado.handle, none, true)
@@ -207,7 +208,8 @@ server_h2_empty_next = (stream_id: int32_t, timed_out: bool, closed: bool, goawa
   ServerH2Next(stream_id, timed_out, closed, goaway, error, size_t::from(0), size_t::from(0), size_t::from(0), size_t::from(0), size_t::from(0), size_t::from(0), size_t::from(0))
 
 server_h2_next = (session: int64_t, timeout_ms: int) -> ServerH2Next
-  resultado = tinta_native::tinta_h2_server_next(session, timeout_ms)
+  resultado = unsafe
+    tinta_native::tinta_h2_server_next(session, timeout_ms)
   if resultado.ok == 0
     return server_h2_empty_next(0, false, false, false, server_h2_error(resultado.kind))
   if resultado.timed_out != 0
@@ -234,7 +236,8 @@ server_h2_field_text = (session: int64_t, stream_id: int32_t, field: int, needed
   if int::try_from(needed).value_or(0) <= 1
     return ""
   mut buffer = ffi::cstring("", needed)
-  copiado = tinta_native::tinta_h2_server_field(session, stream_id, field, mut ref(buffer), needed)
+  copiado = unsafe
+    tinta_native::tinta_h2_server_field(session, stream_id, field, mut ref(buffer), needed)
   if copiado.ok == 0
     return none
   server_h2_decode_text(buffer.text())
@@ -243,7 +246,8 @@ server_h2_field_bytes = (session: int64_t, stream_id: int32_t, needed: size_t) -
   if int::try_from(needed).value_or(0) <= 1
     return vector<uint8_t>[]
   mut buffer = ffi::cstring("", needed)
-  copiado = tinta_native::tinta_h2_server_field(session, stream_id, SERVER_H2_FIELD_BODY, mut ref(buffer), needed)
+  copiado = unsafe
+    tinta_native::tinta_h2_server_field(session, stream_id, SERVER_H2_FIELD_BODY, mut ref(buffer), needed)
   if copiado.ok == 0
     return none
   server_h2_decode_bytes(buffer.text())
@@ -446,13 +450,15 @@ server_h2_respond = (session: int64_t, stream_id: int32_t, metodo: Method, reque
   mut bandera_goaway = 0
   if goaway
     bandera_goaway = 1
-  resultado = tinta_native::tinta_h2_server_respond(session, stream_id, servida.status(), cabeceras, #cabeceras, texto, #texto, bandera_cuerpo, trailers, #trailers, bandera_goaway, timeout_ms)
+  resultado = unsafe
+    tinta_native::tinta_h2_server_respond(session, stream_id, servida.status(), cabeceras, #cabeceras, texto, #texto, bandera_cuerpo, trailers, #trailers, bandera_goaway, timeout_ms)
   if resultado.ok == 0
     return server_h2_error(resultado.kind)
   none
 
 server_h2_goaway = (session: int64_t, timeout_ms: int) -> HttpError?
-  resultado = tinta_native::tinta_h2_server_goaway(session, timeout_ms)
+  resultado = unsafe
+    tinta_native::tinta_h2_server_goaway(session, timeout_ms)
   if resultado.ok == 0
     return server_h2_error(resultado.kind)
   none
@@ -467,20 +473,23 @@ server_h2_begin = (session: int64_t, stream_id: int32_t, status: int, cabeceras:
   mut bandera = 0
   if send_body
     bandera = 1
-  resultado = tinta_native::tinta_h2_server_begin(session, stream_id, status, bloque, #bloque, declarado, bandera, timeout_ms)
+  resultado = unsafe
+    tinta_native::tinta_h2_server_begin(session, stream_id, status, bloque, #bloque, declarado, bandera, timeout_ms)
   if resultado.ok == 0
     return server_h2_error(resultado.kind)
   none
 
 server_h2_write = (session: int64_t, stream_id: int32_t, datos: vector<uint8_t>, timeout_ms: int) -> HttpError?
   texto = encoding::bytes_text_raw(server_uint8_to_byte_vector(datos))
-  resultado = tinta_native::tinta_h2_server_write(session, stream_id, texto, #texto, timeout_ms)
+  resultado = unsafe
+    tinta_native::tinta_h2_server_write(session, stream_id, texto, #texto, timeout_ms)
   if resultado.ok == 0
     return server_h2_error(resultado.kind)
   none
 
 server_h2_end = (session: int64_t, stream_id: int32_t, trailers: string, timeout_ms: int) -> HttpError?
-  resultado = tinta_native::tinta_h2_server_end(session, stream_id, trailers, #trailers, timeout_ms)
+  resultado = unsafe
+    tinta_native::tinta_h2_server_end(session, stream_id, trailers, #trailers, timeout_ms)
   if resultado.ok == 0
     return server_h2_error(resultado.kind)
   none

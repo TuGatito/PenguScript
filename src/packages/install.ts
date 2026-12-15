@@ -1,6 +1,6 @@
 // Orquestación de §pengu install§: lock, checkouts y verificación.
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { find_project_root } from "../project/paths.ts";
 import { parse_manifest } from "../project/manifest.ts";
@@ -108,6 +108,88 @@ function verify_lock(lock: PackageLock, cache: string, frozen: boolean, force: b
 
 export interface AuditOptions {
   readonly cache?: string;
+  /** Enumera cada uso de unsafe/extern/raw en las fuentes del paquete. */
+  readonly unsafe?: boolean;
+}
+
+interface UnsafeUse {
+  readonly file: string;
+  readonly line: number;
+  readonly text: string;
+}
+
+function collect_unsafe_uses(root: string): UnsafeUse[] {
+  const uses: UnsafeUse[] = [];
+  const skip = new Set([".git", ".pengu-cache", "node_modules", "target", "vendor", "native"]);
+  const visit = (dir: string, relative: string): void => {
+    let entries: string[];
+    try {
+      entries = readdirSync(dir);
+    } catch {
+      return;
+    }
+    for (const entry of entries.sort()) {
+      if (entry.startsWith(".") && entry !== ".") {
+        if (skip.has(entry)) continue;
+      }
+      if (skip.has(entry)) continue;
+      const full = join(dir, entry);
+      const rel = relative.length === 0 ? entry : `${relative}/${entry}`;
+      let stats;
+      try {
+        stats = statSync(full);
+      } catch {
+        continue;
+      }
+      if (stats.isDirectory()) {
+        visit(full, rel);
+        continue;
+      }
+      if (!entry.endsWith(".pengu")) continue;
+      let text: string;
+      try {
+        text = readFileSync(full, "utf8");
+      } catch {
+        continue;
+      }
+      const lines = text.split("\n");
+      lines.forEach((raw, index) => {
+        const comment = raw.indexOf("--");
+        const code = comment >= 0 ? raw.slice(0, comment) : raw;
+        if (/\bunsafe\b|\bextern\b|\braw\s*<|\bget_unchecked\b/.test(code)) {
+          uses.push({ file: rel, line: index + 1, text: raw.trim() });
+        }
+      });
+    }
+  };
+  visit(root, "");
+  return uses;
+}
+
+function audit_package_unsafe(root: string, kind: string, requested: boolean): { ok: boolean; lines: string[] } {
+  const uses = collect_unsafe_uses(root);
+  if (kind === "pengu" && uses.length > 0) {
+    const first = uses.slice(0, 8).map((use) => `${use.file}:${use.line}: ${use.text}`);
+    const extra = uses.length > first.length ? [`… y ${uses.length - first.length} uso(s) más`] : [];
+    return {
+      ok: false,
+      lines: [
+        `error: un paquete «pengu» no puede usar unsafe, extern ni raw en sus fuentes (${uses.length} uso(s))`,
+        ...first.map((line) => `  ${line}`),
+        ...extra,
+        "  mueve la parte nativa a un paquete cpp/hybrid o justifica el uso con pengu audit --unsafe",
+      ],
+    };
+  }
+  if (!requested) return { ok: true, lines: [] };
+  if (uses.length === 0) return { ok: true, lines: ["✓ unsafe: sin usos de unsafe/extern/raw"] };
+  return {
+    ok: true,
+    lines: [
+      `✓ unsafe: ${uses.length} uso(s) inventariado(s)`,
+      ...uses.map((use) => `  ${use.file}:${use.line}: ${use.text}`),
+    ],
+  };
 }
 
 export function audit_project(cwd: string, options: AuditOptions = {}): InstallOutcome {
@@ -187,8 +269,14 @@ export function audit_project(cwd: string, options: AuditOptions = {}): InstallO
     binding_summary = binding.summary;
   }
 
+  const unsafe_audit = audit_package_unsafe(root, parsed.manifest.package.kind, options.unsafe === true);
+  if (!unsafe_audit.ok) {
+    return { ok: false, output: unsafe_audit.lines.join("\n") };
+  }
+
   const lines = ["✓ lock íntegro (" + parsed_lock.lock.packages.size + " paquete(s))"];
   if (binding_summary !== undefined) lines.push("✓ " + binding_summary);
+  lines.push(...unsafe_audit.lines);
   return {
     ok: true,
     output: lines.join("\n"),

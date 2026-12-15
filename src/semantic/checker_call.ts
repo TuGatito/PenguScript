@@ -383,19 +383,30 @@ function infer_call_impl(ctx: CheckContext, node: CallNode): PenguType {
 export function check_unsafe_call(ctx: CheckContext, node: CallNode): void {
   if (ctx.unsafe_depth > 0) return;
   let unsafe_function = false;
+  let callee_name = "?";
   if (node.callee.kind === "ident") {
-    unsafe_function = ctx.module.functions.get(node.callee.name)?.is_unsafe === true;
+    const fn = ctx.module.functions.get(node.callee.name);
+    unsafe_function = fn?.is_unsafe === true || fn?.is_extern === true;
+    callee_name = node.callee.name;
   } else if (node.callee.kind === "path" && node.callee.segments.length >= 2) {
     const imported = ctx.external?.modules.get(node.callee.segments[0] ?? "");
-    unsafe_function = imported?.functions.get(node.callee.segments[1] ?? "")?.is_unsafe === true;
+    const fn = imported?.functions.get(node.callee.segments[1] ?? "");
+    unsafe_function = fn?.is_unsafe === true || fn?.is_extern === true;
+    callee_name = node.callee.segments.join("::");
   }
   if (!unsafe_function) return;
   const callee = node.callee;
-  const name = callee.kind === "ident" ? callee.name : callee.kind === "path" ? callee.segments.join("::") : "?";
+  const name = callee.kind === "ident" ? callee.name : callee.kind === "path" ? callee.segments.join("::") : callee_name;
+  const is_extern_call =
+    (callee.kind === "ident" && ctx.module.functions.get(callee.name)?.is_extern === true) ||
+    (callee.kind === "path" &&
+      ctx.external?.modules.get(callee.segments[0] ?? "")?.functions.get(callee.segments[1] ?? "")?.is_extern === true);
   report_error(
     ctx,
     CODES.unsafe_required,
-    `«${name}» es «unsafe»: llámala dentro de un bloque «unsafe»`,
+    is_extern_call
+      ? `«${name}» es «extern»: llámala dentro de un bloque «unsafe»`
+      : `«${name}» es «unsafe»: llámala dentro de un bloque «unsafe»`,
     node.span,
   );
 }

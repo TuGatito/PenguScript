@@ -1383,7 +1383,7 @@ Rules:
 - **`raw<T>` operations require `unsafe`.** The type may appear in a signature, but creating, reading, writing, or doing arithmetic on a raw pointer outside `unsafe` is a compile error.
 - **`static mut` access requires `unsafe`.** Reading or writing a `static mut` variable in safe code is a compile error.
 - **A `Send` transfer is required for `thread` captures.** A direct lambda or top-level function may be passed to `thread`; every copied capture must be copiable and `Send`. Unsafe captures such as `raw<T>`, `function<...>`, `any`, string views or `shared<vector<T>>` produce `E0609`, even inside `unsafe`. `ref<T>` and `@` remain `E0607`. A directly captured `unique<T>` is moved into the lambda (it must be `Send`, and reusing the original binding is `E0601`). See **Concurrency, `Send` and `Sync`**.
-- **An unsafe function is unsafe to call.** Calling it from safe code requires wrapping the call in `unsafe` (or being inside another unsafe function).
+- **An unsafe function and any `extern "C"` function are unsafe to call.** Calling either from safe code requires wrapping the call in `unsafe` (or being inside another unsafe function). This includes calls to bindings imported from another module.
 - **Keep `unsafe` blocks as small as possible.** The larger the block, the more code loses compiler guarantees.
 - **Justify every `unsafe` with a comment.** Inside an unsafe block, the compiler trusts the programmer — say why that trust is warranted.
 - **A safe function may return `ref<T>` only if the referent comes from its receiver or from a `ref<T>` or `mut` parameter.** In 0.1.0 the checker follows the origin: a local variable, a value parameter, or a local container gives `E0605`. The receiver counts for a `rune`, `unique<T>` and `shared<T>`; a value receiver such as `int` is a copy and does not count. This is a local origin check, not a lifetime proof: `unsafe` functions and `extern` declarations remain explicit escape hatches. If a borrow must outlive the arguments, return `raw<T>` under `unsafe` or return a value.
@@ -1396,7 +1396,8 @@ Rules:
 - **Contrato `mut`**: si la función declara `mut n`, la llamada debe escribir `incrementar(mut n)`; pasa una variable `mut`, no una expresión. Escribir `mut` sobre un parámetro que no lo declara también es error (`E0406`).
 - **Campos y métodos**: `p.x = …` y `p.metodo_mut()` exigen que `p` se declare `mut` (o que sea `ref`/`shared`/`unique`/`raw`). Se exime a `atomic`, `mutex`, `shared_mutex` y `condition_variable`, que tienen mutabilidad interior.
 - **Movimiento**: pasar un `unique<T>` a un parámetro por valor lo mueve, también a través de `campo` e `índice`; usar la raíz después da `E0601`.
-- **`unsafe`**: obligatorio para `*p` sobre `raw<T>`, para crear `raw<T>(ref(x))`, para leer o escribir `static mut`, para `get_unchecked` y para llamar a una función `unsafe`. Las conversiones estrechas dentro de `unsafe` siguen el mismo camino que `as`.
+- **`unsafe`**: obligatorio para `*p` sobre `raw<T>`, para crear `raw<T>(ref(x))`, para leer o escribir `static mut`, para `get_unchecked`, para llamar a una función `unsafe` y para llamar a cualquier función `extern "C"` (incluidas las importadas de bindings). Las conversiones estrechas dentro de `unsafe` siguen el mismo camino que `as`.
+- **Auditoría `unsafe`**: `pengu audit --unsafe` enumera cada uso de `unsafe`, `extern`, `raw<T>` y `get_unchecked` con archivo y línea. Un paquete `kind = "pengu"` no puede contener ninguno en sus fuentes; los bindings/híbridos pueden usar `unsafe` interno para sus shims sin exponerlo como API pública.
 
 ### Concurrency, `Send` and `Sync`
 

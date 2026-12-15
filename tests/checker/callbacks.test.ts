@@ -30,7 +30,8 @@ describe("callbacks", () => {
       "  x * 2",
       "",
       "main = -> void",
-      "  aplicar(doble, 3)",
+      "  unsafe",
+      "    aplicar(doble, 3)",
     ].join("\n"));
     expect(codes).toEqual([]);
   });
@@ -47,7 +48,8 @@ describe("callbacks", () => {
       "",
       "main = -> void",
       "  cb: Length = longitud",
-      '  medir(cb, "pengu")',
+      "  unsafe",
+      '    medir(cb, "pengu")',
     ].join("\n"));
     expect(codes).toEqual([]);
   });
@@ -58,7 +60,8 @@ describe("callbacks", () => {
       "main = -> void",
       "  doble = (x: int) -> int",
       "    x * 2",
-      "  aplicar(doble, 3)",
+      "  unsafe",
+      "    aplicar(doble, 3)",
     ].join("\n"));
     expect(codes).toContain("E0501");
   });
@@ -67,9 +70,10 @@ describe("callbacks", () => {
     const codes = check([
       EXTERN,
       "main = -> void",
-      "  aplicar((x: int) -> int",
-      "    x + 1",
-      "  , 3)",
+      "  unsafe",
+      "    aplicar((x: int) -> int",
+      "      x + 1",
+      "    , 3)",
     ].join("\n"));
     expect(codes).toEqual([]);
   });
@@ -79,9 +83,10 @@ describe("callbacks", () => {
       EXTERN,
       "main = -> void",
       "  base = 10",
-      "  aplicar((x: int) -> int",
-      "    x + base",
-      "  , 3)",
+      "  unsafe",
+      "    aplicar((x: int) -> int",
+      "      x + base",
+      "    , 3)",
     ].join("\n"));
     expect(codes).toContain("E0519");
   });
@@ -93,7 +98,8 @@ describe("callbacks", () => {
       "  x + y",
       "",
       "main = -> void",
-      "  aplicar(doble, 3)",
+      "  unsafe",
+      "    aplicar(doble, 3)",
     ].join("\n"));
     expect(codes).toContain("E0501");
   });

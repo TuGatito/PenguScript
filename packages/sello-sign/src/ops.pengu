@@ -28,11 +28,13 @@ const ZERO_SIGNATURE: array<uint8_t, 64> = array<uint8_t, 64>[0, 0, 0, 0, 0, 0, 
 
 -- Versión mayor de la cabecera de OpenSSL con la que se compiló el shim.
 backend_major = -> int
-  sello_sign_native::sello_sign_backend_major()
+  unsafe
+    sello_sign_native::sello_sign_backend_major()
 
 -- Texto de versión de OpenSSL en tiempo de ejecución.
 backend_version = -> string
-  sello_sign_native::sello_sign_backend_version()
+  unsafe
+    sello_sign_native::sello_sign_backend_version()
 
 _error_message = (kind: int) -> string
   if kind == SIGN_INVALID_SEED
@@ -166,7 +168,8 @@ _err_keypair = (error: SignError) -> KeypairResult
 _keypair_from_seed_array = (semilla: array<uint8_t, 32>) -> KeypairResult
   semilla_texto = encoding::bytes_text_raw(_vector32(semilla))
   mut buffer = ffi::cstring("", PUBLIC_HEX_BYTES)
-  estado = sello_sign_native::sello_sign_public_from_seed(semilla_texto, #semilla_texto, mut ref(buffer), PUBLIC_HEX_BYTES)
+  estado = unsafe
+    sello_sign_native::sello_sign_public_from_seed(semilla_texto, #semilla_texto, mut ref(buffer), PUBLIC_HEX_BYTES)
   if estado.ok == 0
     return _err_keypair(_error_from_status(estado.kind))
   decodificado = encoding::hex_to_bytes(buffer.text())
@@ -206,7 +209,8 @@ sign_with_key = (mensaje: vector<byte>, clave: SigningKey) -> SignatureResult
   semilla_texto = encoding::bytes_text_raw(_vector32(clave.bytes()))
   mensaje_texto = encoding::bytes_text_raw(mensaje)
   mut buffer = ffi::cstring("", SIGNATURE_HEX_BYTES)
-  estado = sello_sign_native::sello_sign_create(semilla_texto, #semilla_texto, mensaje_texto, #mensaje_texto, mut ref(buffer), SIGNATURE_HEX_BYTES)
+  estado = unsafe
+    sello_sign_native::sello_sign_create(semilla_texto, #semilla_texto, mensaje_texto, #mensaje_texto, mut ref(buffer), SIGNATURE_HEX_BYTES)
   if estado.ok == 0
     return _err_signature_from_error(_error_from_status(estado.kind))
   decodificado = encoding::hex_to_bytes(buffer.text())
@@ -221,7 +225,8 @@ verify_with_key = (mensaje: vector<byte>, firma: Signature, clave: VerifyKey) ->
   public_key_texto = encoding::bytes_text_raw(_vector32(clave.bytes()))
   firma_texto = encoding::bytes_text_raw(_signature_vector(firma.bytes()))
   mensaje_texto = encoding::bytes_text_raw(mensaje)
-  estado = sello_sign_native::sello_sign_verify(public_key_texto, #public_key_texto, firma_texto, #firma_texto, mensaje_texto, #mensaje_texto)
+  estado = unsafe
+    sello_sign_native::sello_sign_verify(public_key_texto, #public_key_texto, firma_texto, #firma_texto, mensaje_texto, #mensaje_texto)
   if estado.ok == 0
     return VerifyResult( false, _error_from_status(estado.kind), false)
   if estado.kind == SIGN_VERIFICATION_FAILED

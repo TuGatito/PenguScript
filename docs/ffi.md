@@ -1,5 +1,12 @@
 # Enlaces con C (`.d.pengu` y `pengu bindgen`)
 
+Las llamadas a cualquier función declarada `extern "C"`, incluidas las de
+bindings importados, exigen un bloque o expresión `unsafe` en el punto de
+llamada: `E0603`. Los shims nativos de un paquete `cpp`/`hybrid` pueden usar
+`unsafe` internamente, pero un paquete `kind = "pengu"` no puede contener
+`unsafe`, `extern`, `raw<T>` ni `get_unchecked` en sus fuentes. `pengu audit
+--unsafe` enumera cada uso con archivo y línea para revisión.
+
 PenguScript no tiene un FFI aparte: un archivo `.d.pengu` es un módulo normal
 con las declaraciones que describen una cabecera C, y `pengu bindgen` lo
 genera a partir del AST de `clang`. El compilador traduce esas declaraciones a

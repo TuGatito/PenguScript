@@ -163,11 +163,13 @@ native_decode_head = (resultado: tinta_native::tinta_http_result, texto: string,
 native_request_head = (head: string, max_header: size_t) -> HttpNativeHead
   mut capacidad = size_t::from(#head * 2 + 512)
   mut buffer = ffi::cstring("", capacidad)
-  mut resultado = tinta_native::tinta_http_parse_request_head(head, size_t::from(#head), max_header, mut ref(buffer), capacidad)
+  mut resultado = unsafe
+    tinta_native::tinta_http_parse_request_head(head, size_t::from(#head), max_header, mut ref(buffer), capacidad)
   if resultado.ok == 0 and resultado.kind == HTTP_NATIVE_BUFFER_TOO_SMALL
     capacidad = resultado.needed
     mut reintento = ffi::cstring("", capacidad)
-    resultado = tinta_native::tinta_http_parse_request_head(head, size_t::from(#head), max_header, mut ref(reintento), capacidad)
+    resultado = unsafe
+      tinta_native::tinta_http_parse_request_head(head, size_t::from(#head), max_header, mut ref(reintento), capacidad)
     return native_decode_head(resultado, reintento.text(), true)
   native_decode_head(resultado, buffer.text(), true)
 
@@ -183,15 +185,18 @@ native_response_head = (head: string, max_header: size_t, allow_http_10: bool, s
   mut omitir = 0
   if skip_body
     omitir = 1
-  mut resultado = tinta_native::tinta_http_parse_response_head(head, size_t::from(#head), max_header, permitir, omitir, minimo, maximo, mut ref(buffer), capacidad)
+  mut resultado = unsafe
+    tinta_native::tinta_http_parse_response_head(head, size_t::from(#head), max_header, permitir, omitir, minimo, maximo, mut ref(buffer), capacidad)
   if resultado.ok == 0 and resultado.kind == HTTP_NATIVE_BUFFER_TOO_SMALL
     capacidad = resultado.needed
     mut reintento = ffi::cstring("", capacidad)
-    resultado = tinta_native::tinta_http_parse_response_head(head, size_t::from(#head), max_header, permitir, omitir, minimo, maximo, mut ref(reintento), capacidad)
+    resultado = unsafe
+      tinta_native::tinta_http_parse_response_head(head, size_t::from(#head), max_header, permitir, omitir, minimo, maximo, mut ref(reintento), capacidad)
     return native_decode_head(resultado, reintento.text(), false)
   native_decode_head(resultado, buffer.text(), false)
 
 -- Identidad del backend para pruebas internas; no forma parte de la API
 -- pública de `tinta`.
 native_backend = -> tinta_native::tinta_http_backend_info
-  tinta_native::tinta_http_backend()
+  unsafe
+    tinta_native::tinta_http_backend()

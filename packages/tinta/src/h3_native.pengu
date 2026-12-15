@@ -269,13 +269,15 @@ enchanting H3Next
 h3_bind_native = (servidor: string, port: int, opciones: ServerTlsOptions, max_header: size_t, max_body: size_t, max_streams: int, idle_timeout_ms: int, handshake_timeout_ms: int) -> H3BindResult
   certificado = opciones.certificate_pem()
   clave = opciones.private_key_pem()
-  resultado = tinta_native::tinta_h3_server_bind(servidor, #servidor, port, certificado, #certificado, clave, #clave, max_header, max_body, max_streams, idle_timeout_ms, handshake_timeout_ms)
+  resultado = unsafe
+    tinta_native::tinta_h3_server_bind(servidor, #servidor, port, certificado, #certificado, clave, #clave, max_header, max_body, max_streams, idle_timeout_ms, handshake_timeout_ms)
   if resultado.ok == 0
     return H3BindResult(0, 0, h3_error(resultado.kind), false)
   H3BindResult(resultado.handle, resultado.port, none, true)
 
 h3_next_native = (handle: int64_t, timeout_ms: int) -> H3Next
-  resultado = tinta_native::tinta_h3_server_next(handle, timeout_ms)
+  resultado = unsafe
+    tinta_native::tinta_h3_server_next(handle, timeout_ms)
   if resultado.ok == 0
     return H3Next(0, 0, size_t::from(0), size_t::from(0), size_t::from(0), size_t::from(0), size_t::from(0), size_t::from(0), false, false, h3_error(resultado.kind))
   if resultado.closed != 0
@@ -305,7 +307,8 @@ h3_field_text = (handle: int64_t, connection: int64_t, stream_id: int64_t, field
   if int::try_from(needed).value_or(0) <= 1
     return ""
   mut buffer = ffi::cstring("", needed)
-  copiado = tinta_native::tinta_h3_server_field(handle, connection, stream_id, field, mut ref(buffer), needed)
+  copiado = unsafe
+    tinta_native::tinta_h3_server_field(handle, connection, stream_id, field, mut ref(buffer), needed)
   if copiado.ok == 0
     return none
   h3_decode_text(buffer.text())
@@ -314,7 +317,8 @@ h3_field_bytes = (handle: int64_t, connection: int64_t, stream_id: int64_t, need
   if int::try_from(needed).value_or(0) <= 1
     return vector<uint8_t>[]
   mut buffer = ffi::cstring("", needed)
-  copiado = tinta_native::tinta_h3_server_field(handle, connection, stream_id, H3_FIELD_BODY, mut ref(buffer), needed)
+  copiado = unsafe
+    tinta_native::tinta_h3_server_field(handle, connection, stream_id, H3_FIELD_BODY, mut ref(buffer), needed)
   if copiado.ok == 0
     return none
   h3_decode_bytes(buffer.text())
@@ -323,19 +327,22 @@ h3_respond_native = (handle: int64_t, connection: int64_t, stream_id: int64_t, s
   mut bandera = 0
   if send_body
     bandera = 1
-  resultado = tinta_native::tinta_h3_server_respond(handle, connection, stream_id, status, cabeceras, #cabeceras, cuerpo, body_len, bandera, timeout_ms)
+  resultado = unsafe
+    tinta_native::tinta_h3_server_respond(handle, connection, stream_id, status, cabeceras, #cabeceras, cuerpo, body_len, bandera, timeout_ms)
   if resultado.ok == 0
     return h3_error(resultado.kind)
   none
 
 h3_goaway_native = (handle: int64_t, timeout_ms: int) -> HttpError?
-  resultado = tinta_native::tinta_h3_server_goaway(handle, timeout_ms)
+  resultado = unsafe
+    tinta_native::tinta_h3_server_goaway(handle, timeout_ms)
   if resultado.ok == 0
     return h3_error(resultado.kind)
   none
 
 h3_close_native = (handle: int64_t) -> HttpError?
-  resultado = tinta_native::tinta_h3_server_close(handle)
+  resultado = unsafe
+    tinta_native::tinta_h3_server_close(handle)
   if resultado.ok == 0
     return h3_error(resultado.kind)
   none
@@ -390,7 +397,8 @@ enchanting H3ClientResponse
     @_error.value()
 
 h3_client_request_native = (servidor: string, port: int, method: string, path: string, cabeceras: string, cuerpo: string, ca_file: string, timeout_ms: int, max_header: size_t, max_body: size_t, max_streams: int, idle_timeout_ms: int, handshake_timeout_ms: int) -> H3ClientResponse
-  resultado = tinta_native::tinta_h3_client_request(servidor, #servidor, port, method, #method, path, #path, cabeceras, #cabeceras, cuerpo, #cuerpo, ca_file, #ca_file, timeout_ms, max_header, max_body, max_streams, idle_timeout_ms, handshake_timeout_ms)
+  resultado = unsafe
+    tinta_native::tinta_h3_client_request(servidor, #servidor, port, method, #method, path, #path, cabeceras, #cabeceras, cuerpo, #cuerpo, ca_file, #ca_file, timeout_ms, max_header, max_body, max_streams, idle_timeout_ms, handshake_timeout_ms)
   if resultado.ok == 0
     return H3ClientResponse(0, 0, size_t::from(0), size_t::from(0), size_t::from(0), h3_client_native_error(resultado.kind), false)
   H3ClientResponse(resultado.handle, resultado.status, resultado.headers_needed, resultado.body_needed, resultado.trailers_needed, none, true)
@@ -399,7 +407,8 @@ h3_client_field_text = (handle: int64_t, field: int, needed: size_t) -> string?
   if int::try_from(needed).value_or(0) <= 1
     return ""
   mut buffer = ffi::cstring("", needed)
-  copiado = tinta_native::tinta_h3_client_field(handle, field, mut ref(buffer), needed)
+  copiado = unsafe
+    tinta_native::tinta_h3_client_field(handle, field, mut ref(buffer), needed)
   if copiado.ok == 0
     return none
   h3_decode_text(buffer.text())
@@ -408,16 +417,19 @@ h3_client_field_bytes = (handle: int64_t, needed: size_t) -> vector<uint8_t>?
   if int::try_from(needed).value_or(0) <= 1
     return vector<uint8_t>[]
   mut buffer = ffi::cstring("", needed)
-  copiado = tinta_native::tinta_h3_client_field(handle, H3_CLIENT_FIELD_BODY, mut ref(buffer), needed)
+  copiado = unsafe
+    tinta_native::tinta_h3_client_field(handle, H3_CLIENT_FIELD_BODY, mut ref(buffer), needed)
   if copiado.ok == 0
     return none
   h3_decode_bytes(buffer.text())
 
 h3_client_release_native = (handle: int64_t) -> HttpError?
-  resultado = tinta_native::tinta_h3_client_release(handle)
+  resultado = unsafe
+    tinta_native::tinta_h3_client_release(handle)
   if resultado.ok == 0
     return h3_client_native_error(resultado.kind)
   none
 
 h3_available = -> bool
-  tinta_native::tinta_h3_available() != 0
+  unsafe
+    tinta_native::tinta_h3_available() != 0

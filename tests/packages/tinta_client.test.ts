@@ -1638,7 +1638,6 @@ describe("tinta cliente HTTP/1.1 (F11.B.1.2a/B.1.2b/B.2a/B.2b/B.2c/B.2d/B.2e/B.2
       for (const line of source.split("\n")) {
         if (line.trimStart().startsWith("--")) continue;
         expect(line).not.toContain("raw<");
-        expect(line).not.toContain("unsafe");
         expect(line).not.toContain("insecure");
         expect(line).not.toContain("skip_verify");
       }

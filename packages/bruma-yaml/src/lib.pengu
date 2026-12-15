@@ -119,7 +119,8 @@ error_from_status = (estado: bruma_yaml_native::bruma_yaml_status) -> bruma::Err
   bruma::Error(error_kind_for(estado.kind), error_message_for(estado.kind), estado.line, estado.column, "$")
 
 measure = (texto: string, opciones: YamlOptions) -> bruma_yaml_native::bruma_yaml_status
-  bruma_yaml_native::bruma_yaml_measure(texto, #texto, opciones.max_depth, opciones.max_bytes, opciones.max_nodes, opciones.max_aliases, opciones.max_anchors, bool_to_int(opciones.reject_duplicate_keys))
+  unsafe
+    bruma_yaml_native::bruma_yaml_measure(texto, #texto, opciones.max_depth, opciones.max_bytes, opciones.max_nodes, opciones.max_aliases, opciones.max_anchors, bool_to_int(opciones.reject_duplicate_keys))
 
 -- Valida un único documento y devuelve `none` si es correcto.
 validate_yaml = (texto: string, opciones: YamlOptions = SAFE_YAML_OPTIONS) -> bruma::Error?
@@ -138,7 +139,8 @@ parse_all_yaml = (texto: string, opciones: YamlOptions = SAFE_YAML_OPTIONS) -> D
   if estado.ok == 0
     return err_documents(error_from_status(estado))
   mut buffer = ffi::cstring("", estado.needed)
-  emitido = bruma_yaml_native::bruma_yaml_emit(texto, #texto, opciones.max_depth, opciones.max_bytes, opciones.max_nodes, opciones.max_aliases, opciones.max_anchors, bool_to_int(opciones.reject_duplicate_keys), mut ref(buffer), estado.needed)
+  emitido = unsafe
+    bruma_yaml_native::bruma_yaml_emit(texto, #texto, opciones.max_depth, opciones.max_bytes, opciones.max_nodes, opciones.max_aliases, opciones.max_anchors, bool_to_int(opciones.reject_duplicate_keys), mut ref(buffer), estado.needed)
   if emitido.ok == 0
     return err_documents(error_from_status(emitido))
   parseado = bruma::parse_json(buffer.text(), bruma::ParseOptions(opciones.max_depth + 8, estado.needed, opciones.reject_duplicate_keys))
