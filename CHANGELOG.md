@@ -1,5 +1,17 @@
 # Changelog
 
+## Fase 15.19 — bibliotecas C++ en `pengu build` (Fase G)
+
+- `pengu build --lib` / `--staticlib` compilan el programa sin `main` a
+  un objeto PIC y lo archivan como `libprogram.a`; `--cdylib` enlaza una
+  biblioteca compartida `libprogram.so`. `--out` copia el artefacto final.
+- `CompileOptions.library` (`"static" | "shared"`) participa en la clave de
+  caché; la cabecera `pengu_rt.hpp` y el `module.cpp` siguen disponibles para
+  `--emit-cpp` y depuración.
+- Tests nuevos `tests/e2e/library_build.test.ts`; ayuda del CLI y cheatsheet
+  actualizadas. Pendiente de la Fase G completa: exportación de ABI C estable,
+  compilación incremental por módulos y bindings oficiales versionados.
+
 ## Fase 15.18 — paridad sistemática y TSan (Fase F)
 
 - `tests/e2e/js_parity_systematic.test.ts` compara C++20 y JavaScript en

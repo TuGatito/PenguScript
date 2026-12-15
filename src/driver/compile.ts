@@ -93,6 +93,8 @@ export interface CompileOptions {
   readonly lto?: boolean;
   // PCH del runtime; se desactiva con `--no-pch`.
   readonly pch?: boolean;
+  // `--lib`/`--staticlib` (`.a`) o `--cdylib` (`.so`): biblioteca sin `main`.
+  readonly library?: "static" | "shared";
 }
 
 export interface CompileResult {
@@ -389,7 +391,7 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
       };
     }
   }
-  const generated = generate_program(units, entry_module, sink);
+  const generated = generate_program(units, entry_module, sink, { emit_main: options.library === undefined });
 
   if (sink.has_errors()) {
     return { ok: false, target: "cpp", diagnostics: sink.diagnostics, output: "", source_path };
@@ -624,6 +626,7 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
   // El perfil cambia los flags; debe cambiar la caché. El perfil por
   // defecto de `build` conserva sus flags, pero la PCH también forma parte
   // de la clave.
+  if (options.library !== undefined) cache_parts.push("library", options.library);
   if (options.mode === "run") cache_parts.push("mode:run");
   if (options.release === true) cache_parts.push("profile:release");
   if (options.size === true) cache_parts.push("profile:size");
@@ -658,7 +661,14 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
   const cache_dir = options.out_dir ?? join(dirname(source_path), ".pengu-cache", content_hash(source_path, cache_key));
   mkdirSync(cache_dir, { recursive: true });
   const cpp_path = join(cache_dir, "module.cpp");
-  const binary_path = join(cache_dir, emscripten_name ?? "program");
+  const binary_path = join(
+    cache_dir,
+    options.library === "static"
+      ? "libprogram.a"
+      : options.library === "shared"
+        ? "libprogram.so"
+        : emscripten_name ?? "program",
+  );
   const js_path =
     emscripten_html && emscripten_name !== undefined
       ? join(cache_dir, emscripten_name.replace(/\.html$/i, ".js"))
@@ -746,8 +756,13 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
   // cwd cuando hay Arca; en ese caso, los argumentos de enlace relativos se
   // absolutizan para no romper `--link ./foo.a` ni `-Llib`.
   const spawn_link = arca_assets === undefined ? link : absolute_link_args(link);
+  const object_path = join(cache_dir, "module.o");
   const compile_args =
-    build_platform === "android"
+    options.library === "static"
+      ? [...common_args, "-fPIC", "-c", "-o", object_path]
+      : options.library === "shared"
+        ? [...common_args, "-fPIC", "-shared", ...profile_flags, ...profile_link_flags, "-o", binary_path, ...spawn_link]
+        : build_platform === "android"
       ? [...common_args, "-fPIE", "-pie", "-static-libstdc++", ...profile_link_flags, "-o", binary_path, ...spawn_link]
       : build_platform === "emscripten"
         ? [
@@ -773,6 +788,29 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
   // si hay PCH, se escribe después de compilar para no taparla.
   writeFileSync(join(cache_dir, "pengu_rt.hpp"), RUNTIME_HEADER);
 
+  if (compile.status === 0 && options.library === "static") {
+    const archive = spawnSync("ar", ["rcs", binary_path, object_path], { encoding: "utf8" });
+    if (archive.status !== 0) {
+      return {
+        ok: false,
+        target: "cpp",
+        output: [pch_warning, (archive.stderr ?? "").trim()].filter((line) => line !== undefined && line.length > 0).join("\n"),
+        diagnostics: [
+          make_diagnostic({
+            code: CODES.compile_failed,
+            message: "no se pudo archivar la biblioteca estática",
+            span: span_from(source, 0, 0),
+            notes: [(archive.stderr ?? "").trim().slice(-4000)],
+          }),
+        ],
+        source_path,
+        cpp_path,
+        cache_dir,
+        platform: build_platform,
+        artifacts,
+      };
+    }
+  }
   if (compile.status !== 0) {
     const stderr = (compile.stderr ?? "").trim();
     const linker = /undefined reference|undefined symbol|collect2|linker command failed|duplicate symbol|cannot find -l|ld:\s/i.test(stderr);

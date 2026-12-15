@@ -103,6 +103,15 @@ export function run_build(args: ParsedArgs): CommandResult {
   if (em_out !== undefined && "error" in em_out) return { exit_code: 1, output: `error: ${em_out.error}` };
   const profile = read_build_profile(args);
   if (!profile.ok) return { exit_code: 1, output: `error: ${profile.message}` };
+  const is_static = flag_bool(args, "lib") || flag_bool(args, "staticlib");
+  const is_shared = flag_bool(args, "cdylib");
+  if (is_static && is_shared) {
+    return { exit_code: 1, output: "error: --lib/--staticlib y --cdylib son excluyentes" };
+  }
+  const library = is_shared ? "shared" as const : is_static ? "static" as const : undefined;
+  if (library !== undefined && choice.target !== "cpp") {
+    return { exit_code: 1, output: "error: --lib/--cdylib solo aplica a --target cpp" };
+  }
 
   if (platform.value.platform === "android" && platform.value.android_abis.length > 1) {
     const out_dir = out === undefined ? undefined : resolve(out);
@@ -129,7 +138,7 @@ export function run_build(args: ParsedArgs): CommandResult {
         link: link === undefined ? [] : link.split(",").map((item) => item.trim()).filter((item) => item.length > 0),
         target: choice.target,
         out: undefined,
-        mode: "build", release: profile.value.release, size: profile.value.size, debug: profile.value.debug, lto: profile.value.lto, pch: profile.value.pch,
+        mode: "build", release: profile.value.release, size: profile.value.size, debug: profile.value.debug, lto: profile.value.lto, pch: profile.value.pch, library,
         int64: int64.mode,
         jsdoc: flag_bool(args, "jsdoc"),
         platform: platform.value.platform,
@@ -164,7 +173,7 @@ export function run_build(args: ParsedArgs): CommandResult {
         : out === undefined
           ? undefined
           : resolve(out),
-    mode: "build", release: profile.value.release, size: profile.value.size, debug: profile.value.debug, lto: profile.value.lto, pch: profile.value.pch,
+    mode: "build", release: profile.value.release, size: profile.value.size, debug: profile.value.debug, lto: profile.value.lto, pch: profile.value.pch, library,
     int64: int64.mode,
     jsdoc: flag_bool(args, "jsdoc"),
     platform: platform.value.platform,

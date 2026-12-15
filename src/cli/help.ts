@@ -92,6 +92,8 @@ const COMMAND_HELP: Readonly<Record<CommandName, string>> = {
     "  --lto              Activa LTO (requiere --release o --size).",
     "  --no-pch           No usa la cabecera precompilada del runtime.",
     "  --emit-cpp         Conserva los .hpp/.cpp generados junto al fuente.",
+    "  --lib, --staticlib Genera una biblioteca estática (.a) sin main.",
+    "  --cdylib           Genera una biblioteca compartida (.so).",
     "  --cxx <compilador> g++ (por defecto) o clang++.",
     "  --cc <compilador>  cc/gcc/clang para las fuentes C de [native].",
     "  --link <lib|obj>   Enlaza con una biblioteca (`raylib` → `-lraylib`) u objeto.",

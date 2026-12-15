@@ -4907,3 +4907,6 @@ The constraints (`Ord`, `Numeric`, etc.) are **structural**: any type that has t
 
 <!-- Fase D -->
 `Channel<T>`, `ThreadPool` y `condition_variable.wait(MutexGuard)` están disponibles en el backend C++.
+
+
+`pengu build --lib`/`--staticlib` y `--cdylib` generan bibliotecas C++ sin `main`.
