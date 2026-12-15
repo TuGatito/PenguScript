@@ -8,9 +8,12 @@ import type {
   IrDiagnostic,
   IrFunction,
   IrInstr,
+  IrModule,
   IrVar,
   IrVarId,
 } from "./ir.ts";
+import type { FunctionSummary } from "./summary.ts";
+import { prepare_module } from "./summary.ts";
 
 export type LifeStatus = "live" | "moved" | "dropped";
 export type BlockState = ReadonlyMap<IrVarId, LifeStatus>;
@@ -95,6 +98,23 @@ export function analyze_function(fn: IrFunction): IrAnalysis {
     reachable.add(id);
     for (const target of successors(block)) {
       if (!reachable.has(target)) stack.push(target);
+    }
+  }
+
+  // Orden de recorrido desde la entrada para que el punto fijo procese
+  // cabeceras de bucle antes que sus cuerpos en la primera pasada.
+  const order: number[] = [];
+  const seen_order = new Set<number>();
+  const queue = [fn.entry];
+  while (queue.length > 0) {
+    const id = queue.shift();
+    if (id === undefined || seen_order.has(id)) continue;
+    const block = byId.get(id);
+    if (block === undefined) continue;
+    seen_order.add(id);
+    order.push(id);
+    for (const target of successors(block)) {
+      if (!seen_order.has(target)) queue.push(target);
     }
   }
 
@@ -243,8 +263,9 @@ export function analyze_function(fn: IrFunction): IrAnalysis {
   let dirty = true;
   while (dirty) {
     dirty = false;
-    for (const block of fn.blocks) {
-      if (!reachable.has(block.id)) continue;
+    for (const block_id of order) {
+      const block = byId.get(block_id);
+      if (block === undefined || !reachable.has(block.id)) continue;
       let incoming: Map<IrVarId, LifeStatus>;
       if (block.id === fn.entry) {
         incoming = new Map(entryState);
@@ -271,8 +292,9 @@ export function analyze_function(fn: IrFunction): IrAnalysis {
 
   // Pasada final de diagnóstico/drops desde un punto fijo, sin duplicados.
   reporting = true;
-  for (const block of fn.blocks) {
-    if (!reachable.has(block.id)) continue;
+  for (const block_id of order) {
+    const block = byId.get(block_id);
+    if (block === undefined || !reachable.has(block.id)) continue;
     const incoming = block_in.get(block.id);
     if (incoming !== undefined) transfer_block(block, new Map(incoming));
   }
@@ -286,4 +308,28 @@ export function dominates(analysis: IrAnalysis, dominator: number, block: number
 
 export function diagnostics_for_module(functions: readonly IrFunction[]): readonly IrDiagnostic[] {
   return functions.flatMap((fn) => analyze_function(fn).diagnostics);
+}
+
+export interface IrModuleAnalysis {
+  readonly module: IrModule;
+  readonly summaries: ReadonlyMap<string, FunctionSummary>;
+  readonly analyses: ReadonlyMap<string, IrAnalysis>;
+  readonly diagnostics: readonly IrDiagnostic[];
+}
+
+export function analyze_module(module: IrModule): IrModuleAnalysis {
+  const prepared = prepare_module(module);
+  const analyses = new Map<string, IrAnalysis>();
+  const diagnostics: IrDiagnostic[] = [];
+  for (const fn of prepared.module.functions) {
+    const analysis = analyze_function(fn);
+    analyses.set(fn.name, analysis);
+    diagnostics.push(...analysis.diagnostics);
+  }
+  return {
+    module: prepared.module,
+    summaries: prepared.summaries.summaries,
+    analyses,
+    diagnostics,
+  };
 }

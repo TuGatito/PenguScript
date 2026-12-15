@@ -6,7 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { parse_text } from "../../src/frontend/parser.ts";
 import { check_program } from "../../src/semantic/checker.ts";
 import { make_sink } from "../../src/diagnostics/sink.ts";
-import { lower_program, analyze_function, dominates } from "../../src/ir/index.ts";
+import { lower_program, analyze_function, analyze_module, dominates, prepare_module } from "../../src/ir/index.ts";
 import type { IrBasicBlock, IrFunction, IrVar } from "../../src/ir/index.ts";
 import type { ExprNode } from "../../src/frontend/ast.ts";
 import type { PenguType } from "../../src/semantic/types.ts";
@@ -191,5 +191,88 @@ f = -> int
     const codes = analysis.diagnostics.map((item) => item.code);
     expect(codes).toContain("E0610");
     expect(codes).toContain("E0611");
+  });
+});
+
+describe("resúmenes interprocedurales y diagnósticos IR", () => {
+  test("propaga el consumo de parámetros a través de llamadas", () => {
+    const parsed = parse_text(
+      "ir.pengu",
+      `rune Caja
+  valor: int
+consumir = (c: unique<Caja>) -> int
+  c.valor
+reutilizar = (c: unique<Caja>) -> int
+  consumir(c)
+  c.valor
+`,
+    );
+    const types = new Map<ExprNode, PenguType>();
+    const sink = make_sink({ max: 100 });
+    check_program("ir.pengu", parsed.program, sink, { types });
+    const module = lower_program(parsed.program, { types });
+    const analysis = analyze_module(module);
+    expect(analysis.summaries.get("reutilizar")?.consumes).toEqual([0]);
+    const messages = analysis.diagnostics.map((item) => item.message);
+    expect(messages.some((message) => message.includes("«c»") && message.includes("después de moverse"))).toBe(true);
+  });
+
+  test("los resúmenes insertan moves en el llamador y son idempotentes", () => {
+    const parsed = parse_text(
+      "ir.pengu",
+      `rune Caja
+  valor: int
+consumir = (c: unique<Caja>) -> int
+  c.valor
+probar = -> int
+  caja = unique<Caja>(1)
+  consumir(caja)
+  0
+`,
+    );
+    const types = new Map<ExprNode, PenguType>();
+    const sink = make_sink({ max: 100 });
+    check_program("ir.pengu", parsed.program, sink, { types, ir_diagnostics: false });
+    const module = lower_program(parsed.program, { types });
+    const probar = module.functions.find((fn) => fn.name === "probar");
+    expect(probar).toBeDefined();
+    const moves = probar!.blocks.flatMap((item) => item.instructions).filter((item) => item.kind === "move");
+    expect(moves.length).toBe(1);
+    const again = prepare_module(module);
+    expect(again.module).toBe(module);
+    const againMoves = again.module.functions
+      .find((fn) => fn.name === "probar")!
+      .blocks.flatMap((item) => item.instructions)
+      .filter((item) => item.kind === "move");
+    expect(againMoves.length).toBe(1);
+  });
+
+  test("check_program expone la IR y traduce E0610/E0611 al sink", () => {
+    const parsed = parse_text(
+      "ir.pengu",
+      `rune Caja
+  valor: int
+consumir = (c: unique<Caja>) -> int
+  c.valor
+probar = (cond: bool) -> int
+  const caja = unique<Caja>(1)
+  if cond
+    consumir(caja)
+  consumir(caja)
+  0
+`,
+    );
+    const types = new Map<ExprNode, PenguType>();
+    const sink = make_sink({ max: 100 });
+    let seen = false;
+    check_program("ir.pengu", parsed.program, sink, {
+      types,
+      ir: () => {
+        seen = true;
+      },
+    });
+    expect(seen).toBe(true);
+    expect(sink.diagnostics.some((item) => item.code === "E0610")).toBe(true);
+    expect(sink.diagnostics.some((item) => item.code === "E0611")).toBe(false);
   });
 });

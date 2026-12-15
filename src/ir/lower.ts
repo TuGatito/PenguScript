@@ -15,11 +15,13 @@ import type {
 } from "../frontend/ast.ts";
 import { UNKNOWN, type PenguType } from "../semantic/types.ts";
 import type { Span } from "../util/span.ts";
+import { prepare_module } from "./summary.ts";
 import type {
   IrAssign,
   IrBasicBlock,
   IrBlockId,
   IrBranch,
+  IrCallEffect,
   IrDeclare,
   IrDrop,
   IrEffect,
@@ -161,17 +163,22 @@ class Lowerer {
     return [...found.values()];
   }
 
-  private effect(expr: ExprNode): void {
+  private callee_name(callee: unknown): string | undefined {
+    if (typeof callee !== "object" || callee === null) return undefined;
+    const record = callee as Record<string, unknown>;
+    if (record.kind === "ident" && typeof record.name === "string") return record.name;
+    if (record.kind === "path") {
+      const parts = record.parts;
+      if (Array.isArray(parts) && parts.every((part) => typeof part === "string")) {
+        return parts.join("::");
+      }
+    }
+    return undefined;
+  }
+
+  private call_effects(expr: ExprNode): { readonly calls: readonly IrCallEffect[]; readonly uses: readonly IrVar[] } {
+    const calls: IrCallEffect[] = [];
     const uses = this.uses_of(expr);
-    const instr: IrEffect = {
-      kind: "effect",
-      description: expr.kind,
-      uses,
-      span: expr.span,
-    };
-    this.emit(instr);
-    // Los argumentos de tipo `unique<T>` se mueven en la llamada.
-    const moves = new Map<IrVarId, IrVar>();
     const visit = (node: unknown): void => {
       if (typeof node !== "object" || node === null) return;
       if (Array.isArray(node)) {
@@ -180,12 +187,29 @@ class Lowerer {
       }
       const record = node as Record<string, unknown>;
       if (record.kind === "call") {
-        const args = Array.isArray(record.args) ? record.args : [];
-        for (const raw of args) {
-          const arg = raw as { readonly expr?: ExprNode };
-          if (arg.expr === undefined) continue;
-          if (this.type_of(arg.expr).kind !== "unique") continue;
-          for (const variable of this.uses_of(arg.expr)) moves.set(variable.id, variable);
+        const callee = this.callee_name(record.callee);
+        const raw_args = Array.isArray(record.args) ? record.args : [];
+        if (callee !== undefined) {
+          const args: { readonly var: IrVar; readonly mode: "value" | "shared" | "mutable"; readonly unique: boolean }[] = [];
+          for (const raw of raw_args) {
+            const arg = raw as { readonly expr?: ExprNode; readonly mutable?: boolean };
+            if (arg.expr === undefined) continue;
+            let mode: "value" | "shared" | "mutable" = "value";
+            let source: unknown = arg.expr;
+            const inner = arg.expr as unknown as Record<string, unknown>;
+            if (inner.kind === "unary" && inner.op === "&") {
+              mode = "shared";
+              source = inner.operand;
+            } else if (inner.kind === "call" && this.callee_name(inner.callee) === "ref") {
+              const inner_args = Array.isArray(inner.args) ? inner.args : [];
+              const first = inner_args[0] as { readonly expr?: ExprNode; readonly mutable?: boolean } | undefined;
+              mode = arg.mutable === true || first?.mutable === true ? "mutable" : "shared";
+              source = first?.expr;
+            }
+            const unique = mode === "value" && this.type_of(arg.expr).kind === "unique";
+            for (const variable of this.uses_of(source)) args.push({ var: variable, mode, unique });
+          }
+          calls.push({ callee, args });
         }
       }
       for (const [key, value] of Object.entries(record)) {
@@ -194,10 +218,19 @@ class Lowerer {
       }
     };
     visit(expr);
-    for (const variable of moves.values()) {
-      const move: IrInstr = { kind: "move", var: variable, span: variable.span };
-      this.emit(move);
-    }
+    return { calls, uses };
+  }
+
+  private effect(expr: ExprNode): void {
+    const { calls, uses } = this.call_effects(expr);
+    const instr: IrEffect = {
+      kind: "effect",
+      description: expr.kind,
+      uses,
+      span: expr.span,
+      calls,
+    };
+    this.emit(instr);
   }
 
   private emit_drops(vars: readonly IrVar[]): void {
@@ -251,10 +284,9 @@ class Lowerer {
         return;
       }
       case "const_stmt": {
-        const uses = this.uses_of(statement.value);
         this.effect(statement.value);
         const variable = this.declare(statement.name, this.type_of(statement.value), false, statement.span);
-        const declare: IrDeclare = { kind: "declare", var: variable, uses, span: statement.span };
+        const declare: IrDeclare = { kind: "declare", var: variable, uses: [], span: statement.span };
         this.emit(declare);
         return;
       }
@@ -322,7 +354,7 @@ class Lowerer {
           ? value_type
           : value_type;
         const variable = this.declare(target.name, type, statement.mutable, target.span);
-        const declare: IrDeclare = { kind: "declare", var: variable, uses, span: statement.span };
+        const declare: IrDeclare = { kind: "declare", var: variable, uses: [], span: statement.span };
         this.emit(declare);
         return;
       }
@@ -566,7 +598,7 @@ export function lower_program(program: Program, options: LowerOptions = {}): IrM
     }
   };
   for (const decl of program.decls) visit_decl(decl);
-  return { file: "", functions };
+  return prepare_module({ file: "", functions }).module;
 }
 
 export { Lowerer };

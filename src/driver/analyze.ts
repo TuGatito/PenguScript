@@ -21,6 +21,7 @@ import type { MethodTarget } from "../semantic/type_env.ts";
 import type { ModuleGraph } from "../project/module_graph.ts";
 import type { LocalSymbol } from "../semantic/symbols.ts";
 import type { ExternalImports } from "../semantic/external.ts";
+import type { IrModule } from "../ir/ir.ts";
 
 // Lo que el LSP necesita de un archivo: su programa, su módulo, los tipos
 // anotados, sus locales y sus diagnósticos, sin volver a analizar nada.
@@ -157,6 +158,7 @@ export function analyze_project(source_path: string, options: AnalyzeOptions = {
   }
 
   const modules: LoadedAnalysis[] = [];
+  const module_irs = new Map<PendingModule, IrModule>();
   for (const item of pending) {
     item.module.defaults_prepared = true;
     check_loaded_module(item.module, item.loaded.program, item.sink, {
@@ -164,6 +166,9 @@ export function analyze_project(source_path: string, options: AnalyzeOptions = {
       member_targets: item.member_targets,
       locals: item.locals,
       external: item.external,
+      ir: (module_ir) => {
+        module_irs.set(item, module_ir);
+      },
     });
     modules.push({
       loaded: item.loaded,
@@ -176,6 +181,7 @@ export function analyze_project(source_path: string, options: AnalyzeOptions = {
         selective_symbols: item.selective_symbols,
         external_modules: item.external_modules,
         external: item.external,
+        ir: module_irs.get(item),
       },
       types: item.types,
       member_targets: item.member_targets,

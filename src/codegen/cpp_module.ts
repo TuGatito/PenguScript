@@ -11,6 +11,7 @@ import type { ModuleInfo } from "../semantic/module_info.ts";
 import type { PenguType } from "../semantic/types.ts";
 import type { MethodTarget } from "../semantic/type_env.ts";
 import type { ExternalImports } from "../semantic/external.ts";
+import type { IrModule } from "../ir/ir.ts";
 import { cpp_type, sanitize_namespace } from "./cpp_types.ts";
 import type { TypeRealms } from "./cpp_types.ts";
 import { make_gen_context, line } from "./cpp_context.ts";
@@ -31,6 +32,8 @@ export interface ProgramUnit {
   // Símbolos importados con su tipo, tal como los vio el checker. El emisor
   // lo usa para resolver `realm::simbolo` sin repetir búsquedas.
   readonly external?: ExternalImports;
+  // IR tipada del módulo con resúmenes interprocedurales ya aplicados.
+  readonly ir?: IrModule;
 }
 
 export interface GeneratedModule {

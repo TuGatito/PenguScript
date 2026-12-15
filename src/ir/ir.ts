@@ -49,11 +49,25 @@ export interface IrDrop {
   readonly span: Span;
 }
 
+export type IrCallMode = "value" | "shared" | "mutable";
+
+export interface IrCallArgEffect {
+  readonly var: IrVar;
+  readonly mode: IrCallMode;
+  readonly unique?: boolean;
+}
+
+export interface IrCallEffect {
+  readonly callee: string;
+  readonly args: readonly IrCallArgEffect[];
+}
+
 export interface IrEffect {
   readonly kind: "effect";
   readonly description: string;
   readonly uses: readonly IrVar[];
   readonly span: Span;
+  readonly calls?: readonly IrCallEffect[];
 }
 
 export interface IrBorrow {
@@ -119,6 +133,7 @@ export interface IrFunction {
 export interface IrModule {
   readonly file: string;
   readonly functions: readonly IrFunction[];
+  readonly prepared?: boolean;
 }
 
 export interface IrDiagnostic {

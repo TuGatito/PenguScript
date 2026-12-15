@@ -1,5 +1,22 @@
 # Changelog
 
+## Fase 15.11 — resúmenes interprocedurales y diagnósticos IR conectados (Fase B)
+
+- Nuevo `src/ir/summary.ts`: resúmenes de funciones con parámetros consumidos,
+  préstamos compartidos/mutables propagados por punto fijo a través de llamadas
+  del módulo; `apply_summaries` inserta los movimientos interprocedurales de
+  argumentos `unique<T>` o consumidos y `prepare_module` es idempotente.
+- La IR registra las llamadas de cada efecto (`IrEffect.calls`) con el modo de
+  cada argumento; los resúmenes alimentan el análisis de inicialización,
+  movimientos y drops.
+- `check_program`/`check_loaded_module` ejecutan la IR cuando el checker tiene
+  mapa de tipos, añaden la opción `ir` para entregar la IR preparada y traducen
+  E0610/E0611 al sink sin duplicar diagnósticos E060x del checker. El driver
+  guarda la IR en `ProgramUnit.ir` para que el codegen pueda consumirla.
+- Nuevas pruebas en `tests/ir/ir_cfg.test.ts` (propagación de consumo,
+  idempotencia y conexión con el sink del checker); `docs/safety.md` actualiza
+  la fila de CFG.
+
 ## Fase 15.10 — IR tipada, CFG y análisis de drops (Fase B, núcleo)
 
 - Nuevo `src/ir/`: IR tipada (`IrFunction`, bloques básicos, instrucciones,

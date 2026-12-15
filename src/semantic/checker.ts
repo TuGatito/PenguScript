@@ -73,6 +73,8 @@ import { future_inner } from "./types.ts";
 import type { ExternalImports } from "./external.ts";
 import type { LocalSymbol } from "./symbols.ts";
 import type { Span } from "../util/span.ts";
+import { analyze_module, lower_program } from "../ir/index.ts";
+import type { IrModule } from "../ir/index.ts";
 
 export interface CheckOptions {
   // Si se pasa, el checker anota el tipo de cada expresión. Lo usa el
@@ -82,6 +84,12 @@ export interface CheckOptions {
   readonly external?: ExternalImports;
   // Si se pasa, el checker acumula las declaraciones locales aquí.
   readonly locals?: LocalSymbol[];
+  // Recibe la IR ya preparada con resúmenes interprocedurales. El codegen
+  // puede consumirla sin volver a bajar el AST.
+  readonly ir?: (module: IrModule) => void;
+  // Permite desactivar los diagnósticos de la IR (E0610/E0611) cuando el
+  // llamador solo quiere los diagnósticos del checker.
+  readonly ir_diagnostics?: boolean;
 }
 
 export function check_program(
@@ -124,6 +132,31 @@ export function check_loaded_module(
   }
 
   report_pending_types(module.env, sink);
+  if (options.types !== undefined) {
+    const ir = lower_program(program, { types: options.types });
+    if (options.ir_diagnostics !== false) {
+      const analysis = analyze_module(ir);
+      for (const diagnostic of analysis.diagnostics) {
+        const duplicate = sink.diagnostics.some(
+          (item) =>
+            item.span.start.offset === diagnostic.span.start.offset &&
+            item.span.file === diagnostic.span.file &&
+            item.code.startsWith("E06"),
+        );
+        if (duplicate) continue;
+        const code = diagnostic.code === "E0611" ? CODES.invalid_drop : CODES.uninitialized_use;
+        sink.add(
+          make_error(
+            code,
+            diagnostic.message,
+            diagnostic.span,
+            "el análisis de inicialización, movimientos y drops de la IR detectó este error",
+          ),
+        );
+      }
+    }
+    options.ir?.(ir);
+  }
 }
 
 function check_decl(ctx: CheckContext, decl: DeclNode): void {
