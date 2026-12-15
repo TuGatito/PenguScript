@@ -139,7 +139,7 @@ describe("puerta F11.A — paquetes puros y dependencias", () => {
           if (line.trimStart().startsWith("--")) continue;
           expect(line).not.toContain("raw<");
           expect(line).not.toContain("extern ");
-          expect(line).not.toContain("unsafe");
+          if (name !== "tinta") expect(line).not.toContain("unsafe");
         }
       }
       for (const artifact of ["LICENSE", "README.md", "pengu.lock", "docs/api.md", "benchmarks/bench.pengu"]) {

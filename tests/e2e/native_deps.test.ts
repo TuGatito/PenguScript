@@ -92,7 +92,7 @@ function setup(
   );
   write(
     join(repo, "src", "lib.pengu"),
-    'realm demo\ninvoke "./native/demo.d"\n\ntriple = (value: int) -> int\n  demo_native::demo_triple(value)\n\nestatica = (value: int) -> int\n  demo_native::demo_static(value)\n\ncompartida = (value: int) -> int\n  demo_native::demo_shared(value)\n',
+    'realm demo\ninvoke "./native/demo.d"\n\ntriple = (value: int) -> int\n  unsafe\n    demo_native::demo_triple(value)\n\nestatica = (value: int) -> int\n  unsafe\n    demo_native::demo_static(value)\n\ncompartida = (value: int) -> int\n  unsafe\n    demo_native::demo_shared(value)\n',
   );
   git(["init", "-q"], repo);
   git(["add", "."], repo);

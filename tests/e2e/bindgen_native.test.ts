@@ -37,10 +37,18 @@ describe("bindgen de extremo a extremo", () => {
 invoke "./demo"
 
 main = ->
-  io::println("suma: #{demo::suma(1.5, 2.5)}")
-  io::println("contar: #{demo::contar("hola")}")
-  io::println("maximo: #{demo::maximo(4, 9)}")
-  io::println("varios: #{demo::sumar_varios(3, 10, 20, 30)}")
+  suma = unsafe
+    demo::suma(1.5, 2.5)
+  contar = unsafe
+    demo::contar("hola")
+  maximo = unsafe
+    demo::maximo(4, 9)
+  varios = unsafe
+    demo::sumar_varios(3, 10, 20, 30)
+  io::println("suma: #{suma}")
+  io::println("contar: #{contar}")
+  io::println("maximo: #{maximo}")
+  io::println("varios: #{varios}")
 `,
     );
 

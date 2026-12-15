@@ -45,7 +45,8 @@ describe("emit-cpp", () => {
   demo = (x: int) -> int
 
 main = -> int
-  demo(1)
+  unsafe
+    demo(1)
 `,
       `[package]
 name = "emit-native"

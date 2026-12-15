@@ -71,7 +71,7 @@ describe("dependencias nativas transitivas", () => {
     write(join(a, "src", "native", "a.d.pengu"), 'realm a_native\n\nextern "C"\n  a_value = (value: int) -> int\n');
     write(
       join(a, "src", "lib.pengu"),
-      'realm a\ninvoke "./native/a.d"\n\nvalor = (value: int) -> int\n  a_native::a_value(value)\n',
+      'realm a\ninvoke "./native/a.d"\n\nvalor = (value: int) -> int\n  unsafe\n    a_native::a_value(value)\n',
     );
     commit(a);
 

@@ -627,7 +627,7 @@
         },
         {
           "name": "support.type.container.pengu",
-          "match": "\\b(unordered_multimap|unordered_multiset|unordered_map|unordered_set|forward_list|priority_queue|condition_variable|shared_mutex|multimap|multiset|deque|array|bitset|complex|atomic|mutex|thread|vector|list|span|pair|tuple|map|set|stack|queue|unique|shared|weak|ref|raw|optional|variant|any|function|init_list|Ordering|future)\\b"
+          "match": "\\b(unordered_multimap|unordered_multiset|unordered_map|unordered_set|forward_list|priority_queue|condition_variable|shared_mutex|multimap|multiset|deque|array|bitset|complex|atomic|mutex|thread|Mutex|RwLock|MutexGuard|RwLockReadGuard|RwLockWriteGuard|vector|list|span|pair|tuple|map|set|stack|queue|unique|shared|weak|ref|raw|optional|variant|any|function|init_list|Ordering|future)\\b"
         },
         {
           "name": "meta.cast-type.pengu",

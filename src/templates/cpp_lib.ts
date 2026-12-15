@@ -26,7 +26,8 @@ c_sources = ["native/src/demo.c"]
 invoke "native/demo"
 
 triple = (valor: int) -> int
-  demo_native::demo_triple(valor)
+  unsafe
+    demo_native::demo_triple(valor)
 `,
     },
     {
