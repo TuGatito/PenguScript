@@ -403,4 +403,20 @@ describe("regiones inferidas (Fase C)", () => {
 `,
     );
   });
+
+  test("una referencia devuelta por una función conserva la región del argumento", () => {
+    expect_code(
+      `elegir = (r: ref<int>) -> ref<int>
+  r
+main = -> int
+  mut a = 1
+  mut r: ref<int> = ref(a)
+  if true
+    b = 2
+    r = elegir(ref(b))
+  0
+`,
+      "E0605",
+    );
+  });
 });

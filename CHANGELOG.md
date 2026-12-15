@@ -1,5 +1,15 @@
 # Changelog
 
+## Fase 15.13 — resúmenes interprocedurales de regiones (Fase C)
+
+- `check_ref_binding_region` en `src/semantic/loans.ts` propaga la región a
+  través de llamadas que devuelven `ref<T>`: usa los orígenes calculados por
+  `origin_of`/`record_call_origins` para rechazar con `E0605` una referencia
+  ligada a un lugar de un ámbito más interno aunque la devuelva una función.
+- Prueba adversarial interprocedural en `tests/checker/ref_origins.test.ts`.
+- `docs/safety.md` actualiza la evidencia y mantiene documentado que las refs
+  almacenadas siguen rechazadas con `E0605`.
+
 ## Fase 15.12 — regiones léxicas inferidas (Fase C, inicio)
 
 - El checker infiere una región léxica para cada variable (`Scope.depth` y

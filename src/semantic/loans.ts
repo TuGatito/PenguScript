@@ -15,6 +15,7 @@ import type { VarInfo } from "./scopes.ts";
 import { add_borrow } from "./checker_context.ts";
 import type { PenguType } from "./types.ts";
 import { contains_ref } from "./types.ts";
+import { origin_of } from "./ref_origins.ts";
 
 const GUARD_TYPES = new Set(["MutexGuard", "RwLockReadGuard", "RwLockWriteGuard"]);
 
@@ -213,7 +214,27 @@ export function check_ref_binding_region(
 ): boolean {
   if (!contains_ref(target.type)) return true;
   const source = source_place(ctx, value);
-  if (source === undefined || source.region <= target.region) return true;
+  if (source !== undefined && source.region > target.region) {
+    return report_region(ctx, target, source, span);
+  }
+  // Resumen interprocedural: una llamada que devuelve `ref<T>` conserva los
+  // orígenes de sus parámetros `ref`/`mut` y del receptor. Si alguno es una
+  // variable de un ámbito más interno, la referencia escapararía de su región.
+  const origins = origin_of(ctx, value);
+  if (origins.size === 0) return true;
+  let scope: CheckContext["scope"] | undefined = ctx.scope;
+  while (scope !== undefined) {
+    for (const variable of scope.vars.values()) {
+      if (variable.region <= target.region) continue;
+      if (!origins.has(variable.origin) && ![...variable.origins.keys()].some((id) => origins.has(id))) continue;
+      return report_region(ctx, target, variable, span);
+    }
+    scope = scope.parent;
+  }
+  return true;
+}
+
+function report_region(ctx: CheckContext, target: VarInfo, source: VarInfo, span: Span): boolean {
   ctx.sink.add(
     make_error(
       CODES.dangling_reference,
