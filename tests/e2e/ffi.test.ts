@@ -54,4 +54,50 @@ describe("enlaces nativos", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   }, 60000);
+
+  test("un pánico dentro de un callback C aborta sin desenrollar por C", () => {
+    const cc = has_c_compiler();
+    if (cc === undefined) return;
+
+    const dir = mkdtempSync(join(tmpdir(), "pengu-ffi-panic-"));
+    try {
+      const c_file = join(dir, "demo.c");
+      const obj = join(dir, "demo.o");
+      writeFileSync(
+        c_file,
+        "int aplicar(int (*cb)(int), int x) { return cb(x); }\n",
+      );
+      const build = spawnSync(cc, ["-c", "-O1", "-o", obj, c_file], { encoding: "utf8" });
+      expect(build.status).toBe(0);
+
+      const source = join(dir, "main.pengu");
+      writeFileSync(
+        source,
+        [
+          'invoke "std/io"',
+          "",
+          "callback Fn = (x: int) -> int",
+          'extern "C"',
+          "  aplicar = (cb: Fn, x: int) -> int",
+          "",
+          "romper = (x: int) -> int",
+          "  100 / (x - 7)",
+          "",
+          "main = ->",
+          "  unsafe",
+          "    aplicar(romper, 7)",
+          "",
+        ].join("\n"),
+      );
+
+      const result = compile_file(source, { link: [obj] });
+      expect(result.ok).toBe(true);
+      if (result.binary_path === undefined) throw new Error("sin binario");
+      const run = spawnSync(result.binary_path, [], { encoding: "utf8" });
+      expect(run.status !== 0 || run.signal !== null).toBe(true);
+      expect(run.stderr).toContain("panic: división por cero");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60000);
 });

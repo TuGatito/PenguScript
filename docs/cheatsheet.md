@@ -1399,7 +1399,7 @@ Rules:
 - **Campos y métodos**: `p.x = …` y `p.metodo_mut()` exigen que `p` se declare `mut` (o que sea `ref`/`shared`/`unique`/`raw`). Se exime a `atomic`, `mutex`, `shared_mutex` y `condition_variable`, que tienen mutabilidad interior.
 - **Movimiento**: pasar un `unique<T>` a un parámetro por valor lo mueve, también a través de `campo` e `índice`; usar la raíz después da `E0601`.
 - **`unsafe`**: obligatorio para `*p` sobre `raw<T>`, para crear `raw<T>(ref(x))`, para leer o escribir `static mut`, para `get_unchecked`, para llamar a una función `unsafe` y para llamar a cualquier función `extern "C"` (incluidas las importadas de bindings). Las conversiones estrechas dentro de `unsafe` siguen el mismo camino que `as`.
-- **Auditoría `unsafe`**: `pengu audit --unsafe` enumera cada uso de `unsafe`, `extern`, `raw<T>` y `get_unchecked` con archivo y línea. Un paquete `kind = "pengu"` no puede contener ninguno en sus fuentes; los bindings/híbridos pueden usar `unsafe` interno para sus shims sin exponerlo como API pública.
+- **Auditoría `unsafe`**: `pengu audit --unsafe` enumera cada uso de `unsafe`, `extern`, `raw<T>` y `get_unchecked` con archivo y línea; `--json` emite el inventario estructurado. Un paquete `kind = "pengu"` no puede contener ninguno en sus fuentes; los bindings/híbridos pueden usar `unsafe` interno para sus shims sin exponerlo como API pública.
 
 ### Concurrency, `Send` and `Sync`
 

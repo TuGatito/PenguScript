@@ -53,7 +53,7 @@ export function main_help(): string {
     "  init      Crea un proyecto o librería con una plantilla oficial.",
     "  new       Crea un directorio nuevo con una plantilla oficial.",
     "  install   Resuelve dependencias Git y escribe o verifica pengu.lock.",
-    "  audit     Verifica pengu.lock y los checkouts sin red.",
+    "  audit     Verifica pengu.lock, checkouts y el inventario unsafe sin red.",
     "  add       Añade o reemplaza una dependencia Git en pengu.toml.",
     "  remove    Elimina una dependencia y recalcula el lock.",
     "  update    Re-resuelve todas las refs o solo una dependencia.",
@@ -234,7 +234,7 @@ const COMMAND_HELP: Readonly<Record<CommandName, string>> = {
     `  Ejemplo: ${TOOL_NAME} install --frozen`,
   ].join("\n"),
   audit: [
-    `Uso: ${TOOL_NAME} audit [--unsafe]`,
+    `Uso: ${TOOL_NAME} audit [--unsafe] [--json]`,
     "",
     "  Verifica que pengu.lock coincide con pengu.toml, que cada checkout",
     "  de la caché conserva su checksum y, si existe [binding], que el árbol",

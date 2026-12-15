@@ -156,4 +156,43 @@ entry = "main.pengu"
       cleanup(fixture);
     }
   });
+
+  test("--json emite un inventario unsafe estructurado", () => {
+    const fixture = setup();
+    try {
+      const vacio = audit_project(fixture.root, { cache: fixture.cache, unsafe: true, json: true });
+      expect(vacio.ok).toBe(true);
+      const empty = JSON.parse(vacio.output) as {
+        ok: boolean;
+        package: string;
+        lock: { packages: number; integrity: boolean };
+        unsafe: { forbidden: boolean; count: number; uses: unknown[] };
+      };
+      expect(empty.ok).toBe(true);
+      expect(empty.package).toBe("pengu");
+      expect(empty.lock).toEqual({ packages: 1, integrity: true });
+      expect(empty.unsafe).toEqual({ forbidden: true, count: 0, uses: [] });
+
+      mkdirSync(join(fixture.root, "src"), { recursive: true });
+      writeFileSync(
+        join(fixture.root, "src", "extra.pengu"),
+        'extern "C"\n  crudo = (n: int) -> int\n\nmain = ->\n  unsafe\n    crudo(1)\n',
+      );
+      const conUso = audit_project(fixture.root, { cache: fixture.cache, unsafe: true, json: true });
+      expect(conUso.ok).toBe(false);
+      const parsed = JSON.parse(conUso.output) as {
+        ok: boolean;
+        unsafe: { forbidden: boolean; count: number; uses: { file: string; line: number; text: string }[] };
+      };
+      expect(parsed.ok).toBe(false);
+      expect(parsed.unsafe.forbidden).toBe(true);
+      expect(parsed.unsafe.count).toBe(2);
+      expect(parsed.unsafe.uses.map((use) => `${use.file}:${use.line}`)).toEqual([
+        "src/extra.pengu:1",
+        "src/extra.pengu:5",
+      ]);
+    } finally {
+      cleanup(fixture);
+    }
+  });
 });

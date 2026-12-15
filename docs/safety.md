@@ -194,6 +194,15 @@ Reglas:
 
 - `extern "C"` y los callbacks C solo se llaman desde `unsafe`; un callback
   solo puede ser una función de nivel superior o `const` sin capturas.
+- Un pánico dentro de un callback PenguScript que C invoca no desenrolla a
+  través del marco C: el adaptador captura la excepción, imprime
+  «panic: …» en stderr y termina con `std::abort()`; nunca hay UB por
+  excepciones cruzando C.
+- `pengu audit --unsafe` enumera cada uso de `unsafe`, `extern`, `raw<T>` y
+  `get_unchecked` en las fuentes del paquete y rechaza cualquiera en paquetes
+  `kind = "pengu"`. `pengu audit --unsafe --json` emite el inventario
+  estructurado (`ok`, `package`, `lock`, `binding`, `unsafe` con `forbidden`,
+  `count` y `uses`) para CI y auditorías del TCB.
 - `unsafe` no silencia `E0601`, `E0602`, `E0605`, `E0607`, `E0609` ni la
   aritmética comprobada.
 - El pánico no cruza una frontera C (`noexcept` en callbacks/FFI); un error

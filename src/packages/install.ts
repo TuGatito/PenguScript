@@ -110,6 +110,8 @@ export interface AuditOptions {
   readonly cache?: string;
   /** Enumera cada uso de unsafe/extern/raw en las fuentes del paquete. */
   readonly unsafe?: boolean;
+  /** Emite el resultado estructurado en JSON. */
+  readonly json?: boolean;
 }
 
 interface UnsafeUse {
@@ -166,13 +168,23 @@ function collect_unsafe_uses(root: string): UnsafeUse[] {
   return uses;
 }
 
-function audit_package_unsafe(root: string, kind: string, requested: boolean): { ok: boolean; lines: string[] } {
+interface UnsafeAudit {
+  readonly ok: boolean;
+  readonly lines: string[];
+  readonly uses: readonly UnsafeUse[];
+  readonly forbidden: boolean;
+}
+
+function audit_package_unsafe(root: string, kind: string, requested: boolean): UnsafeAudit {
   const uses = collect_unsafe_uses(root);
-  if (kind === "pengu" && uses.length > 0) {
+  const forbidden = kind === "pengu";
+  if (forbidden && uses.length > 0) {
     const first = uses.slice(0, 8).map((use) => `${use.file}:${use.line}: ${use.text}`);
     const extra = uses.length > first.length ? [`… y ${uses.length - first.length} uso(s) más`] : [];
     return {
       ok: false,
+      uses,
+      forbidden,
       lines: [
         `error: un paquete «pengu» no puede usar unsafe, extern ni raw en sus fuentes (${uses.length} uso(s))`,
         ...first.map((line) => `  ${line}`),
@@ -181,10 +193,12 @@ function audit_package_unsafe(root: string, kind: string, requested: boolean): {
       ],
     };
   }
-  if (!requested) return { ok: true, lines: [] };
-  if (uses.length === 0) return { ok: true, lines: ["✓ unsafe: sin usos de unsafe/extern/raw"] };
+  if (!requested) return { ok: true, uses, forbidden, lines: [] };
+  if (uses.length === 0) return { ok: true, uses, forbidden, lines: ["✓ unsafe: sin usos de unsafe/extern/raw"] };
   return {
     ok: true,
+    uses,
+    forbidden,
     lines: [
       `✓ unsafe: ${uses.length} uso(s) inventariado(s)`,
       ...uses.map((use) => `  ${use.file}:${use.line}: ${use.text}`),
@@ -270,6 +284,20 @@ export function audit_project(cwd: string, options: AuditOptions = {}): InstallO
   }
 
   const unsafe_audit = audit_package_unsafe(root, parsed.manifest.package.kind, options.unsafe === true);
+  if (options.json === true) {
+    const payload = {
+      ok: unsafe_audit.ok,
+      package: parsed.manifest.package.kind,
+      lock: { packages: parsed_lock.lock.packages.size, integrity: true },
+      binding: binding_summary ?? null,
+      unsafe: {
+        forbidden: unsafe_audit.forbidden,
+        count: unsafe_audit.uses.length,
+        uses: unsafe_audit.uses,
+      },
+    };
+    return { ok: unsafe_audit.ok, output: JSON.stringify(payload, null, 2) };
+  }
   if (!unsafe_audit.ok) {
     return { ok: false, output: unsafe_audit.lines.join("\n") };
   }

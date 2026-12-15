@@ -144,11 +144,11 @@ export function emit_callback_adapter(
   const params = info.params.map((param, index) => `${callback_param_cpp(param, g)} a${index}`);
   const args = info.params.map((param, index) => callback_arg_to_pengu(param, `a${index}`));
   const call = `${target}(${args.join(", ")})`;
+  const guard = `try { ${info.result.kind === "void" ? `${call};` : `return ${is_string(info.result) ? `::pengu::c_str(${call})` : call};`} } catch (const std::exception& _pengu_error) { ::pengu::abort_callback_panic(_pengu_error.what()); } catch (...) { ::pengu::abort_callback_panic("excepción desconocida en callback"); }`;
   if (info.result.kind === "void") {
-    return `+[](${params.join(", ")}) -> void { ${call}; }`;
+    return `+[](${params.join(", ")}) -> void { ${guard} }`;
   }
-  const result = is_string(info.result) ? `::pengu::c_str(${call})` : call;
-  return `+[](${params.join(", ")}) -> ${cpp_type(info.result, g.type_realms)} { return ${result}; }`;
+  return `+[](${params.join(", ")}) -> ${cpp_type(info.result, g.type_realms)} { ${guard} }`;
 }
 
 // La función nativa llamada, si es un `extern "C"`.

@@ -1,5 +1,18 @@
 # Changelog
 
+## Fase 15.17 — TCB, auditoría JSON y pánico seguro en callbacks (Fase E)
+
+- Los adaptadores de callbacks PenguScript invocados desde C capturan
+  excepciones y llaman a `::pengu::abort_callback_panic`, que imprime
+  `panic: <mensaje>` en stderr y termina con `std::abort()`; una excepción no
+  desenrolla a través de un marco C.
+- `pengu audit --unsafe --json` emite el inventario estructurado del TCB
+  (`ok`, `package`, `lock`, `binding`, `unsafe.forbidden/count/uses` con
+  archivo, línea y texto) y mantiene el rechazo de usos en paquetes puros.
+- Tests nuevos en `tests/packages/audit.test.ts` y `tests/e2e/ffi.test.ts`;
+  documentación actualizada en `docs/safety.md`, `docs/ffi.md`,
+  `docs/cheatsheet.md` y ayuda del CLI.
+
 ## Fase 15.16 — tareas y async/await en C++ (Fase D completa)
 
 - Nuevo runtime `::pengu::Task<T>`/`Task<void>` respaldado por

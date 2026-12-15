@@ -1876,6 +1876,14 @@ template <class E>
   throw std::runtime_error(message);
 }
 
+[[noreturn]] inline void abort_callback_panic(const char* message) {
+  std::cout.flush();
+  std::fflush(stdout);
+  std::fprintf(stderr, "panic: %s\\n", message);
+  std::fflush(stderr);
+  std::abort();
+}
+
 // --- Aritmética entera comprobada -----------------------------------------
 //
 // El código seguro no puede depender del UB de C++ para +, -, *, /, %,

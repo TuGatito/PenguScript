@@ -4,8 +4,7 @@ Las llamadas a cualquier función declarada `extern "C"`, incluidas las de
 bindings importados, exigen un bloque o expresión `unsafe` en el punto de
 llamada: `E0603`. Los shims nativos de un paquete `cpp`/`hybrid` pueden usar
 `unsafe` internamente, pero un paquete `kind = "pengu"` no puede contener
-`unsafe`, `extern`, `raw<T>` ni `get_unchecked` en sus fuentes. `pengu audit
---unsafe` enumera cada uso con archivo y línea para revisión.
+`unsafe`, `extern`, `raw<T>` ni `get_unchecked` en sus fuentes. `pengu audit --unsafe` enumera cada uso con archivo y línea para revisión.
 
 PenguScript no tiene un FFI aparte: un archivo `.d.pengu` es un módulo normal
 con las declaraciones que describen una cabecera C, y `pengu bindgen` lo
@@ -208,3 +207,16 @@ enlaces comprometidos aquí.
 Si el LSP y el CLI discrepan, ejecuta `pengu doctor`: compara la stdlib del
 proyecto con la del compilador y muestra versión, compiladores y ruta del
 proyecto.
+
+
+### Pánico y callbacks
+
+Un callback PenguScript que C invoca se envuelve en un adaptador que captura
+cualquier excepción (`std::exception` o desconocida): en lugar de desenrollar
+a través del marco C —UB—, imprime `panic: <mensaje>` y llama a
+`std::abort()`. Los pánicos normales en código PenguScript siguen siendo
+excepciones capturadas por el lanzador `main`.
+
+`pengu audit --unsafe --json` emite el inventario de `unsafe`/`extern`/`raw`/
+`get_unchecked` con archivo, línea y texto, y rechaza los usos en paquetes
+`kind = "pengu"`.
