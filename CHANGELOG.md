@@ -1,5 +1,17 @@
 # Changelog
 
+## Fase 15.18 — paridad sistemática y TSan (Fase F)
+
+- `tests/e2e/js_parity_systematic.test.ts` compara C++20 y JavaScript en
+  `async`/`await`, aritmética comprobada/`wrapping_*`/`try_from`, propagación
+  con `?` y closures/bucles.
+- CI: nuevo job `thread-sanitizer` con `-fsanitize=thread` sobre la suite de
+  concurrencia; `native-macos` amplía la cobertura a refs almacenadas,
+  seguridad de hilos, `Channel`/`ThreadPool`/`async` C++; Windows añade el
+  checker de seguridad y el fuzzing determinista a su cobertura portable.
+- `docs/testing.md` y `docs/safety.md` actualizados; se documenta que el
+  runtime nativo Windows sigue sin verificación completa.
+
 ## Fase 15.17 — TCB, auditoría JSON y pánico seguro en callbacks (Fase E)
 
 - Los adaptadores de callbacks PenguScript invocados desde C capturan

@@ -119,3 +119,13 @@ pruebas portables porque su runtime POSIX nativo no está verificado.
 Cada ejecución usa la caché normal del compilador (`.pengu-cache/` junto al
 archivo de prueba). Esa carpeta está excluida del descubrimiento, así que las
 sucesivas ejecuciones no tratan los artefactos como pruebas.
+
+## Fase F: paridad y sanitizers de hilos
+
+`tests/e2e/js_parity_systematic.test.ts` compila y compara C++20 contra
+JavaScript en `async`/`await`, aritmética comprobada y `wrapping_*`,
+propagación con `?` y closures/bucles. El job `thread-sanitizer` de CI compila
+la suite de concurrencia con `PENGU_CXXFLAGS="-fsanitize=thread -g -O1"` para
+detectar carreras de datos en `Mutex`/`RwLock`, `Channel<T>`, `ThreadPool` y
+`condition_variable`; el job nativo de macOS ejecuta además las suites de
+seguridad, tareas y referencias almacenadas.
