@@ -148,6 +148,7 @@ describe("gramática de PenguScript", () => {
       ["  if not vacio then", "not", "keyword.operator.word.pengu"],
       ["  match forma", "match", "keyword.control.pengu"],
       ["  defer limpiar()", "defer", "keyword.control.pengu"],
+      ["private saldo = 1", "private", "keyword.control.pengu"],
     ];
     for (const [line, text, expected] of cases) {
       const found = scopes_of(line, text);

@@ -25,6 +25,7 @@ import { infer_expr, report_error } from "./checker_expr.ts";
 import { unify_sigils } from "./checker_generics.ts";
 import { check_argument_value, check_mut_argument, root_ident, sequence_element_of } from "./checker_call.ts";
 import { lookup } from "./scopes.ts";
+import { check_private } from "./visibility.ts";
 
 /** Una sobrecarga ya instanciada para el receptor concreto. */
 interface Candidate {
@@ -285,6 +286,9 @@ export function resolve_enchanted_call(
     chosen = best.candidate;
   }
 
+  if (!check_private(ctx, chosen.method.info.is_private, chosen.method.info.realm, name, node.callee.span)) {
+    return UNKNOWN;
+  }
   if (chosen.method.info.mutable) check_mut_self(ctx, node.callee, object);
   validate_arguments(ctx, chosen, node, name, args);
   annotate(ctx, node.callee, chosen.method);
@@ -311,6 +315,9 @@ export function resolve_enchanted_member(
     return UNKNOWN;
   }
   const only = candidates[0] as Candidate;
+  if (!check_private(ctx, only.method.info.is_private, only.method.info.realm, node.name, node.span)) {
+    return UNKNOWN;
+  }
   if (only.method.info.mutable) {
     report_error(
       ctx,

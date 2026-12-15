@@ -102,6 +102,7 @@ import { check_capabilities, check_generic_instantiation, unify_sigils } from ".
 import { record_call_origins } from "./ref_origins.ts";
 import { infer_block, infer_expr, report_error, known_names, with_new_scope, with_loop, loop_result_type } from "./checker_expr.ts";
 import { infer_primitive_conversion, is_conversion_target, is_display, ORDERING_VARIANTS } from "./checker_ops.ts";
+import { check_private, check_rune_private } from "./visibility.ts";
 
 
 export function infer_call(ctx: CheckContext, node: CallNode): PenguType {
@@ -238,6 +239,8 @@ function infer_call_impl(ctx: CheckContext, node: CallNode): PenguType {
       const rune = imported?.env.runes.get(second);
       const method = rune?.methods.get(third);
       if (method !== undefined && method.associated) {
+        if (rune !== undefined && !check_rune_private(ctx, rune, second, node.span)) return UNKNOWN;
+        if (!check_private(ctx, method.is_private, method.realm, `${second}::${third}`, node.span)) return UNKNOWN;
         check_arguments(ctx, method.params, node.args, node.span, `${second}::${third}`);
         return method.result;
       }
@@ -610,12 +613,17 @@ export function infer_construction(
 ): PenguType {
   const alias = ctx.module.env.aliases.get(name);
   if (alias !== undefined) {
+    if (!check_private(ctx, alias.is_private, alias.realm, name, span)) return UNKNOWN;
     check_arguments(ctx, [alias.target], args, span, name);
     return alias.seal ? named(name) : alias.target;
   }
 
   const rune = rune_lookup(ctx, name)?.rune;
   if (rune === undefined) return any_type(name);
+  if (!check_rune_private(ctx, rune, name, span)) return UNKNOWN;
+  if (rune.constructor !== undefined && !check_private(ctx, rune.constructor.is_private, rune.constructor.realm, name, span)) {
+    return UNKNOWN;
+  }
 
   // Una unión se crea vacía y se escribe campo a campo.
   if (rune.meld === true) {
@@ -647,6 +655,11 @@ export function infer_construction(
       check_arguments(ctx, rune.constructor.params, args, span, name, false, rune.constructor.required);
     } else {
       const fields = [...rune.fields.values()];
+      const hidden = fields.find((field) => field.is_private && field.realm !== ctx.module.realm);
+      if (hidden !== undefined) {
+        check_private(ctx, true, hidden.realm, hidden.name, span);
+        return instantiated;
+      }
       check_arguments(
         ctx,
         fields.map((field) => field.type),
@@ -674,6 +687,11 @@ export function infer_construction(
   }
 
   const fields = [...rune.fields.values()];
+  const hidden = fields.find((field) => field.is_private && field.realm !== ctx.module.realm);
+  if (hidden !== undefined) {
+    check_private(ctx, true, hidden.realm, hidden.name, span);
+    return named(name);
+  }
   check_arguments(
     ctx,
     fields.map((field) => field.type),

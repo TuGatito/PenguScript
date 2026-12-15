@@ -1,0 +1,12 @@
+-- `private`: ámbito de realm. El resto de realms solo ve la API pública.
+
+realm main
+
+invoke "std/io"
+invoke "./caja" as caja
+
+main = ->
+  mut cuenta = caja::crear(150)
+  io::println("inicial: #{cuenta.mostrar()}")
+  cuenta.ingresar(25)
+  io::println("después: #{cuenta.mostrar()}")

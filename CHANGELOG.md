@@ -4,6 +4,26 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 14.F — visibilidad privada de realm
+
+- **Parser y AST:** nuevo modificador opt-in `private` para funciones,
+  constantes, `static mut`, runes, omens, echoes, seals, campos,
+  constructores y métodos `enchanting`; `private realm` y `private destructor`
+  son `E0208`.
+- **Metadatos y checker:** campos, métodos, constructores, runes, omens y
+  aliases recuerdan su realm de origen y si son privados. El acceso desde otro
+  realm se rechaza con `E0405` en rutas `alias::simbolo`, imports selectivos,
+  campos, métodos, constructores, métodos enhechizados y escritura de campos.
+  Los archivos del mismo realm, incluido un realm reabierto, comparten sus
+  símbolos privados.
+- **Ejemplo y documentación:** `examples/155_visibility` muestra una API
+  pública mínima con campos, constructor, función, constante y método
+  privados; se actualizan el índice de ejemplos, la paridad C++/JS, la
+  cheatsheet y el catálogo de errores.
+- **Tests:** `tests/checker/private.test.ts` cubre flags del parser, acceso
+  interno, rechazo entre realms, constructor/campos/métodos privados, imports
+  selectivos, realms reabiertos, `enchanting` privado y errores de sintaxis.
+
 ## Fase 14.E — propagación de errores y ausencias con `?`
 
 - **Parser y AST:** nuevo postfijo `expr?` para `Result<T, E>` y opcionales.

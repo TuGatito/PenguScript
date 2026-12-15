@@ -124,7 +124,7 @@ export function collect_module(
       realm = decl.name;
       continue;
     }
-    register_type_decl(decl, env, sink);
+    register_type_decl(decl, env, sink, realm);
   }
 
   // Los `enchanting` necesitan que los runes ya existan.
@@ -179,16 +179,16 @@ function default_realm(file: string): string {
   return base.replace(/\.d\.pengu$/, "").replace(/\.pengu$/, "");
 }
 
-function register_type_decl(decl: DeclNode, env: TypeEnv, sink: DiagnosticSink): void {
+function register_type_decl(decl: DeclNode, env: TypeEnv, sink: DiagnosticSink, realm: string): void {
   switch (decl.kind) {
     case "rune_decl":
-      register_rune(decl, env, sink, false);
+      register_rune(decl, env, sink, realm, false);
       break;
     case "meld_decl":
-      register_rune({ ...decl, kind: "rune_decl", constructor: undefined, destructor: undefined, parent: undefined }, env, sink, true);
+      register_rune({ ...decl, kind: "rune_decl", constructor: undefined, destructor: undefined, parent: undefined }, env, sink, realm, true);
       break;
     case "omen_decl":
-      register_omen(decl, env, sink);
+      register_omen(decl, env, sink, realm);
       break;
     case "opaque_decl": {
       if (env.opaques.has(decl.name) || env.runes.has(decl.name) || env.omens.has(decl.name) || env.aliases.has(decl.name)) {
@@ -232,6 +232,8 @@ function register_type_decl(decl: DeclNode, env: TypeEnv, sink: DiagnosticSink):
         seal: decl.kind === "seal_decl",
         target,
         sigils: decl.sigils,
+        is_private: decl.is_private === true,
+        realm,
         span: decl.name_span,
         methods: new Map(),
       };
@@ -243,7 +245,7 @@ function register_type_decl(decl: DeclNode, env: TypeEnv, sink: DiagnosticSink):
   }
 }
 
-function register_rune(rune: RuneDecl, env: TypeEnv, sink: DiagnosticSink, meld = false): void {
+function register_rune(rune: RuneDecl, env: TypeEnv, sink: DiagnosticSink, realm: string, meld = false): void {
   if (env.runes.has(rune.name) || env.omens.has(rune.name) || env.aliases.has(rune.name)) {
     duplicate(sink, rune.name, rune.name_span);
     return;
@@ -264,6 +266,8 @@ function register_rune(rune: RuneDecl, env: TypeEnv, sink: DiagnosticSink, meld 
       type,
       has_default: field.default_value !== undefined,
       bits: field.bits,
+      is_private: field.is_private === true,
+      realm,
       span: field.span,
     });
   }
@@ -280,17 +284,25 @@ function register_rune(rune: RuneDecl, env: TypeEnv, sink: DiagnosticSink, meld 
     fields,
     methods: new Map(),
     constructor: rune.constructor
-      ? { params: params.map((param) => param.type), required: params.filter((param) => !param.has_default && !param.variadic).length, span: rune.constructor.span }
+      ? {
+          params: params.map((param) => param.type),
+          required: params.filter((param) => !param.has_default && !param.variadic).length,
+          is_private: rune.constructor.is_private === true,
+          realm,
+          span: rune.constructor.span,
+        }
       : undefined,
     parent: rune.parent,
     has_destructor: rune.destructor !== undefined,
+    is_private: rune.is_private === true,
+    realm,
     span: rune.name_span,
   };
   env.runes.set(rune.name, info);
   restore_sigils(env, previous);
 }
 
-function register_omen(omen: OmenDecl, env: TypeEnv, sink: DiagnosticSink): void {
+function register_omen(omen: OmenDecl, env: TypeEnv, sink: DiagnosticSink, realm: string): void {
   if (env.runes.has(omen.name) || env.omens.has(omen.name) || env.aliases.has(omen.name)) {
     duplicate(sink, omen.name, omen.name_span);
     return;
@@ -330,6 +342,8 @@ function register_omen(omen: OmenDecl, env: TypeEnv, sink: DiagnosticSink): void
     is_flags: omen.is_flags,
     underlying,
     variants,
+    is_private: omen.is_private === true,
+    realm,
     span: omen.name_span,
   };
   env.omens.set(omen.name, info);
@@ -356,7 +370,7 @@ function register_enchanting(
   for (const sigil of [...target_sigils, ...decl.sigils]) env.sigils.set(sigil, generic_type(sigil));
 
   for (const method of decl.methods) {
-    const info = resolve_method(method, env, sink);
+    const info = resolve_method(method, env, sink, realm);
     const previous_method = rune?.methods.get(info.name) ?? alias?.methods.get(info.name);
     if (previous_method !== undefined) {
       // Los métodos de un rune o de un sello viven en un `Map` por nombre:
@@ -460,7 +474,7 @@ function register_builtin_enchanting(
       );
       continue;
     }
-    const info = resolve_method(method, env, sink);
+    const info = resolve_method(method, env, sink, realm);
     const list = entry.methods.get(info.name) ?? [];
     if (list.some((existing) => same_method_signature(existing.info, info))) {
       sink.add(
@@ -507,7 +521,7 @@ function method_uses_self(body: Block): boolean {
   return found;
 }
 
-export function resolve_method(method: MethodDecl, env: TypeEnv, sink: DiagnosticSink): MethodInfo {
+export function resolve_method(method: MethodDecl, env: TypeEnv, sink: DiagnosticSink, realm: string): MethodInfo {
   const sigils = [...env.sigils.keys()];
   const params = resolve_params(method.params, env, sink);
   const declared = method.result ? resolve_type_node(method.result, env, sink) : UNKNOWN;
@@ -526,6 +540,8 @@ export function resolve_method(method: MethodDecl, env: TypeEnv, sink: Diagnosti
     sigils,
     span: method.name_span,
     decl: method,
+    is_private: method.is_private === true,
+    realm,
   };
 }
 

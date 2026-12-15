@@ -80,7 +80,7 @@ Formato: `archivo:línea:columna: severidad[código]: mensaje`.
 | E0402 | `reserved_name` | Nombre reservado por el lenguaje. |
 | E0403 | `unknown_identifier` | Identificador que no existe; sugiere el más parecido. |
 | E0404 | `unknown_realm` | Realm no importado. |
-| E0405 | `private_symbol` | Símbolo no visible desde este módulo. |
+| E0405 | `private_symbol` | Símbolo privado del realm al que pertenece; solo accesible desde ese realm. |
 | E0406 | `mutable_required` | Se muta algo inmutable: falta `mut` en el binding, en el argumento o en el parámetro. También cubre un `mut ref<T>` devuelto desde un método que no es `mut` y el primer argumento `mut` de un `pipe`, que el azúcar no puede aportar. |
 | E0407 | `missing_entry` | El realm de entrada no define `main`: el backend JavaScript no sabe por dónde empezar. |
 

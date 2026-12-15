@@ -59,6 +59,7 @@ export interface ConstDecl {
   readonly mutable: boolean;
   // `define NOMBRE = valor`: se emite `inline constexpr` y es exportable.
   readonly is_define: boolean;
+  readonly is_private?: boolean;
   readonly span: Span;
 }
 
@@ -76,6 +77,7 @@ export interface FunctionDecl {
   // Presente en los operadores libres (`operator + = (a, b) -> T`):
   // el nombre real de la función es el símbolo del operador.
   readonly operator?: string;
+  readonly is_private?: boolean;
   readonly span: Span;
 }
 
@@ -85,12 +87,14 @@ export interface FieldDecl {
   readonly default_value: ExprNode | undefined;
   // `bits N nombre: Tipo`: ancho del bitfield; `undefined` si no lo es.
   readonly bits: number | undefined;
+  readonly is_private?: boolean;
   readonly span: Span;
 }
 
 export interface ConstructorDecl {
   readonly params: readonly ParamNode[];
   readonly body: Block;
+  readonly is_private?: boolean;
   readonly span: Span;
 }
 
@@ -103,6 +107,7 @@ export interface RuneDecl {
   readonly fields: readonly FieldDecl[];
   readonly constructor: ConstructorDecl | undefined;
   readonly destructor: Block | undefined;
+  readonly is_private?: boolean;
   readonly span: Span;
 }
 
@@ -118,6 +123,7 @@ export interface MethodDecl {
   readonly body: Block;
   readonly is_unsafe: boolean;
   readonly is_async: boolean;
+  readonly is_private?: boolean;
   readonly span: Span;
 }
 
@@ -148,6 +154,7 @@ export interface OmenDecl {
   readonly underlying: TypeNode | undefined;
   readonly is_flags: boolean;
   readonly variants: readonly OmenVariant[];
+  readonly is_private?: boolean;
   readonly span: Span;
 }
 
@@ -157,6 +164,7 @@ export interface EchoDecl {
   readonly name_span: Span;
   readonly sigils: readonly string[];
   readonly target: TypeNode;
+  readonly is_private?: boolean;
   readonly span: Span;
 }
 
@@ -166,6 +174,7 @@ export interface SealDecl {
   readonly name_span: Span;
   readonly sigils: readonly string[];
   readonly target: TypeNode;
+  readonly is_private?: boolean;
   readonly span: Span;
 }
 

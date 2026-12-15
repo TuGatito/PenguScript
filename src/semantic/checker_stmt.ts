@@ -32,6 +32,7 @@ import type { PenguType } from "./types.ts";
 import { resolve_type_node } from "./type_env.ts";
 import { reject_opaque_by_value } from "./opaque_check.ts";
 import { builtin_index_result, member_of_builtin } from "./builtin_members.ts";
+import { check_private } from "./visibility.ts";
 
 export function check_statement(ctx: CheckContext, statement: StmtNode): PenguType {
   switch (statement.kind) {
@@ -389,6 +390,7 @@ function assign_target(
           );
           return;
         }
+        if (!check_private(ctx, field.is_private, field.realm, target.name, target.span)) return;
         check_initialization(ctx, field.type, value, node.value.span, `al asignar a «${target.name}»`, node.value);
         return;
       }

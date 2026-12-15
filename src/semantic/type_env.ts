@@ -36,6 +36,8 @@ export interface FieldInfo {
   readonly has_default: boolean;
   // Ancho en bits de un bitfield (`bits 3 modo: uint32_t`).
   readonly bits: number | undefined;
+  readonly is_private: boolean;
+  readonly realm: string;
   readonly span: Span;
 }
 
@@ -57,11 +59,15 @@ export interface MethodInfo {
   readonly span: Span;
   /** Nodo de la declaración que originó el método, para el prepass. */
   readonly decl?: MethodDecl;
+  readonly is_private: boolean;
+  readonly realm: string;
 }
 
 export interface ConstructorInfo {
   params: PenguType[];
   required: number;
+  readonly is_private: boolean;
+  readonly realm: string;
   readonly span: Span;
 }
 
@@ -79,6 +85,8 @@ export interface RuneInfo {
   // destructor libera. Las closures no la capturan hasta que exista una regla
   // de propiedad más fina.
   readonly has_destructor: boolean;
+  readonly is_private: boolean;
+  readonly realm: string;
   readonly span: Span;
 }
 
@@ -112,6 +120,8 @@ export interface OmenInfo {
   readonly is_flags: boolean;
   readonly underlying: PenguType | undefined;
   readonly variants: Map<string, OmenVariantInfo>;
+  readonly is_private: boolean;
+  readonly realm: string;
   readonly span: Span;
 }
 
@@ -121,6 +131,8 @@ export interface AliasInfo {
   readonly seal: boolean;
   readonly target: PenguType;
   readonly sigils: readonly string[];
+  readonly is_private: boolean;
+  readonly realm: string;
   readonly span: Span;
   readonly methods: Map<string, MethodInfo>;
 }

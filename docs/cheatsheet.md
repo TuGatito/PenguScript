@@ -452,7 +452,7 @@ invoke "logger"                -- logger uses config::DEFAULTS
 
 ### What gets imported
 
-Everything top-level is public: functions, `const`s, `static mut`s, runes, omens, echoes, seals, and free operators. There is no `pub`/`private`; the `_` prefix is a convention, not enforcement. `invoke "math"` binds the realm name (`math::sqrt`); selective imports bind the names directly (`sqrt`); `as` renames either form locally. A realm's symbols are visible only in files that import it (or reopen it).
+Top-level declarations are public by default: functions, `const`s, `static mut`s, runes, omens, echoes, seals, and free operators. Prefix a declaration with `private` to hide it from other realms; the declaration remains visible to every file of its own realm, including reopened files. `invoke "math"` binds the realm name (`math::sqrt`); selective imports bind the names directly (`sqrt`); `as` renames either form locally. A realm's symbols are visible only in files that import it (or reopen it). Accessing a private symbol from another realm is `E0405`.
 
 ## Realms
 ---
@@ -528,20 +528,20 @@ The two never mix. `geometry.x` is a type error (`geometry` is a realm, not a va
 - **Reapertura**: varios archivos pueden declarar el mismo realm; sus tipos, funciones y constantes se **fusionan**, así que un archivo ve lo que declara otro del mismo realm. Un tipo declarado dos veces en el mismo realm es `E0304`.
 - **`const`**: se evalúa si puede hacerse en compilación y se emite como `constexpr` cuando es evaluable (literales, aritmética pura y `const` previas, en cualquier orden del archivo). Si envuelve `atomic`/`mutex`/`shared_mutex`, se emite como `inline` no constante para permitir la mutación interior. Los contenedores se construyen en ejecución (`const` normal).
 - **`static mut`**: se emite como variable `static` de módulo. Su inicializador puede evaluarse en ejecución (mapas, vectores, llamadas), así que sirve para registros; `define` y `const` siguen exigiendo un valor const-evaluable. Leerla o escribirla exige `unsafe`.
-- **`_`**: el prefijo es solo una convención; no cambia la visibilidad (todo lo de nivel superior es público).
+- **`private`**: oculta la declaración a otros realms (`E0405`); dentro del mismo realm, incluso reabierto en varios archivos, sigue siendo accesible. Sin `private`, todo es público. El prefijo `_` sigue siendo solo una convención de estilo.
 
 ### Names on both sides
 
-It works just like in C/C++. Everything is accessible from any place where the *realm* is imported. The Lua/C/Python convention for "private" symbols is used—for example, `_function_intended_for_internal_module_use_only`. This signals to the programmer that they should not use that method, though it remains technically accessible.
+Declarations are public by default. Add `private` before a top-level declaration (function, `const`, `static mut`, rune, omen, echo or seal), field, constructor or `enchanting` method to restrict it to its realm: other realms get `E0405`, including through `alias::simbolo` and selective imports. The check is by realm, so all files of a reopened realm share their private symbols. The `_` prefix remains a style convention and does not change visibility.
 
 ```coffee
 realm strings
 
-_helper = (s: ref<string>) -> string
+private _helper = (s: ref<string>) -> string
   ...
 
 upper = (s: ref<string>) -> string
-  strings::_helper(s)                  -- OK: same module
+  strings::_helper(s)                  -- OK: same realm
   ...
 ```
 
@@ -552,7 +552,7 @@ upper = (s: ref<string>) -> string
 | Declaration | `namespace` | `package` | `mod` | `realm` |
 | Access operator | `::` | `.` | `::` | `::` |
 | Reopening across files | yes | yes (per package) | yes (per module tree) | yes |
-| Visibility modifier | `public`/`private` in class| capitalized-first-letter | `pub` | no (convention: _prefix is private-by-convention)|
+| Visibility modifier | `public`/`private` in class| capitalized-first-letter | `pub` | `private` opt-in, realm scope (default public) |
 | Mutable realm member | yes | yes | yes | only explicit `static mut`; no implicit globals |
 
 ## Assignment
@@ -2994,24 +2994,37 @@ This is stricter than C++, where slicing is silently allowed. It is the price of
 
 ### Visibility
 
-There is no `pub` or `private`. All fields and all methods are public, same as C `struct`s. Internal helpers are marked by convention with a leading underscore:
+Everything is public by default. `private` is an opt-in modifier with **realm scope**: it can precede top-level functions, `const`, `static mut`, runes, omens, echoes, seals and free operators, and inside a `rune` or `enchanting` block it can hide a field, constructor or method. Every file belonging to the same realm (including a reopened realm) can use the private symbol; other realms get `E0405`.
 
 ```coffee
-rune Stack
-  _items: vector<int>
+realm caja
 
-  constructor()
-    @_items = []
+private LIMITE = 100
 
-enchanting Stack
-  _ensure_capacity = (n: size_t) -> void
-    ...
+private normalizar = (x: int) -> int
+  ...
 
-  push = (v: int) -> void
-    @_items.push(v)
+rune Cuenta
+  private saldo: int
+
+  private constructor(inicial: int)
+    @saldo = inicial
+
+enchanting Cuenta
+  private mut sumar = (x: int) -> void
+    @saldo = @saldo + x
+
+  mostrar = -> int
+    @saldo
+
+  mut ingresar = (x: int) -> void
+    @.sumar(x)
+
+crear = (inicial: int) -> Cuenta
+  Cuenta(normalizar(inicial))
 ```
 
-The `_` prefix is documentation, not enforcement — the compiler does not hide `_ensure_capacity`. This matches the C/Python/Lua convention and lets code be tested and inspected freely.
+From another realm only `caja::crear`, `mostrar` and `ingresar` are usable; `caja::LIMITE`, `normalizar`, the private field, constructor and `sumar` are rejected. `private` is not allowed on `realm` or `destructor` (`E0208`). The `_` prefix remains a style convention and is not required.
 
 ### Summary
 
@@ -3026,7 +3039,7 @@ The `_` prefix is documentation, not enforcement — the compiler does not hide 
 | Parent constructor call | `parent(...)` (first statement) | initializer list |
 | Const method | default | `const` |
 | Mut method | `mut name = ...` | non-`const` |
-| Field visibility | all public (`_` = internal convention) | all public |
+| Field visibility | public by default, `private` within the realm | all public |
 | Implicit upcast | **forbidden** | allowed (slicing) |
 | Safe upcast | `ref<Parent>(ref(child))` | `static_cast<Parent&>(child)` |
 

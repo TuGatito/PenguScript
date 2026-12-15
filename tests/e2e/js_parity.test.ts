@@ -34,6 +34,7 @@ const PARITY_EXAMPLES = [
   "130_echo_seal",
   "140_sigils",
   "150_modules",
+  "155_visibility",
   "160_ownership",
   "165_defer",
   "190_inheritance",

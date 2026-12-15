@@ -102,6 +102,7 @@ import { check_statement } from "./checker_stmt.ts";
 import { infer_block, infer_expr, report_error, known_names, with_new_scope, with_loop, loop_result_type } from "./checker_expr.ts";
 import { resolve_enchanted_member } from "./checker_enchants.ts";
 import { infer_primitive_conversion, is_conversion_target, is_display, ORDERING_VARIANTS } from "./checker_ops.ts";
+import { check_module_symbol_private, check_private, check_rune_private } from "./visibility.ts";
 
 
 export function infer_path(
@@ -167,6 +168,7 @@ export function infer_path(
   // Módulos importados con `invoke "ruta"`: `alias::simbolo`.
   const imported_module = ctx.external?.modules.get(first);
   if (imported_module !== undefined && second !== undefined) {
+    if (!check_module_symbol_private(ctx, imported_module, second, span)) return UNKNOWN;
     const type = symbol_type_of(imported_module, second);
     if (type !== undefined) return type;
     report_error(ctx, CODES.unknown_identifier, `el módulo «${first}» no exporta «${second}»`, span);
@@ -227,8 +229,10 @@ export function infer_path(
 
     const rune = rune_lookup(ctx, first)?.rune;
     if (rune !== undefined) {
+      if (!check_rune_private(ctx, rune, first, span)) return UNKNOWN;
       const method = rune.methods.get(second);
       if (method !== undefined) {
+        if (!check_private(ctx, method.is_private, method.realm, `${first}::${second}`, span)) return UNKNOWN;
         return function_type(
           method.params,
           method.result,
@@ -313,6 +317,7 @@ export function infer_member(
     if (lookup !== undefined) {
       const field = find_rune_field(lookup.env, lookup.rune, name);
       if (field !== undefined) {
+        if (!check_private(ctx, field.is_private, field.realm, name, span)) return UNKNOWN;
         // Leer un campo de una unión depende del miembro activo: es
         // responsabilidad del programador, así que pide `unsafe`.
         if (lookup.rune.meld === true && ctx.unsafe_depth === 0) {
@@ -327,6 +332,7 @@ export function infer_member(
       }
       const method = find_rune_method(lookup.env, lookup.rune, name);
       if (method !== undefined) {
+        if (!check_private(ctx, method.is_private, method.realm, name, span)) return UNKNOWN;
         if (node !== undefined) ctx.member_methods.set(node, method);
         return function_type(
           method.params,
@@ -342,6 +348,7 @@ export function infer_member(
     if (alias !== undefined) {
       const method = alias.methods.get(name);
       if (method !== undefined) {
+        if (!check_private(ctx, method.is_private, method.realm, name, span)) return UNKNOWN;
         if (node !== undefined) ctx.member_methods.set(node, method);
         return function_type(
           method.params,
@@ -358,6 +365,7 @@ export function infer_member(
     if (external_alias !== undefined) {
       const method = external_alias.alias.methods.get(name);
       if (method !== undefined) {
+        if (!check_private(ctx, method.is_private, method.realm, name, span)) return UNKNOWN;
         if (node !== undefined) ctx.member_methods.set(node, method);
         return function_type(
           method.params,
@@ -371,6 +379,7 @@ export function infer_member(
     if (omen !== undefined) {
       const method = omen_methods_of(omen)?.get(name);
       if (method !== undefined) {
+        if (!check_private(ctx, method.is_private, method.realm, name, span)) return UNKNOWN;
         if (node !== undefined) ctx.member_methods.set(node, method);
         return function_type(
           method.params,
@@ -390,6 +399,7 @@ export function infer_member(
       const external = external_omen_of(ctx, object.name);
       const method = external === undefined ? undefined : omen_methods_of(external.omen)?.get(name);
       if (external !== undefined && method !== undefined) {
+        if (!check_private(ctx, method.is_private, method.realm, name, span)) return UNKNOWN;
         if (node !== undefined) {
           ctx.member_targets?.set(node, {
             realm: external.realm,
@@ -410,6 +420,7 @@ export function infer_member(
 
   const echo_method = find_echo_method(ctx.module.env, object, name);
   if (echo_method !== undefined) {
+    if (!check_private(ctx, echo_method.is_private, echo_method.realm, name, span)) return UNKNOWN;
     if (node !== undefined) ctx.member_methods.set(node, echo_method);
     return function_type(
       echo_method.params,

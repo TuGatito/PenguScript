@@ -107,6 +107,29 @@ export function parse_decl(c: Cursor): DeclNode | undefined {
   }
 
   switch (token.kind) {
+    case "private": {
+      const start = advance(c);
+      const decl = parse_decl(c);
+      if (decl === undefined) return undefined;
+      if (
+        decl.kind === "const_decl" ||
+        decl.kind === "function_decl" ||
+        decl.kind === "rune_decl" ||
+        decl.kind === "omen_decl" ||
+        decl.kind === "echo_decl" ||
+        decl.kind === "seal_decl"
+      ) {
+        return { ...decl, is_private: true, span: merge_span(start.span, decl.span) };
+      }
+      push_error(
+        c,
+        CODES.invalid_declaration,
+        `«private» no se admite en «${decl.kind}»`,
+        start.span,
+        "solo se aplica a funciones, constantes, runes, omens, echoes, seals, campos, constructores y métodos",
+      );
+      return decl;
+    }
     case "realm":
       return parse_realm(c);
     case "invoke":
@@ -584,6 +607,10 @@ function parse_rune(c: Cursor): RuneDecl {
       }
 
       let item_end = peek(c).span;
+      let private_start: Span | undefined;
+      if (at(c, "private")) {
+        private_start = advance(c).span;
+      }
       if (at(c, "constructor")) {
         const ctor_start = advance(c);
         const params = at(c, "(") ? parse_params(c) : [];
@@ -592,14 +619,22 @@ function parse_rune(c: Cursor): RuneDecl {
         const body = at(c, "newline") && peek(c, 1).kind !== "indent"
           ? empty_block(peek(c).span)
           : parse_block(c, "del constructor");
-        constructor = { params, body, span: merge_span(ctor_start.span, body.span) };
+        constructor = {
+          params,
+          body,
+          ...(private_start !== undefined ? { is_private: true } : {}),
+          span: merge_span(private_start ?? ctor_start.span, body.span),
+        };
         item_end = body.span;
       } else if (at(c, "destructor")) {
+        if (private_start !== undefined) {
+          push_error(c, CODES.invalid_declaration, "un destructor no puede ser «private»", private_start);
+        }
         advance(c);
         destructor = parse_block(c, "del destructor");
         item_end = destructor.span;
       } else {
-        const field = parse_field(c);
+        const field = parse_field(c, private_start);
         fields.push(field);
         item_end = field.span;
       }
@@ -623,7 +658,7 @@ function parse_rune(c: Cursor): RuneDecl {
   };
 }
 
-function parse_field(c: Cursor): FieldDecl {
+function parse_field(c: Cursor, private_start?: Span): FieldDecl {
   // `bits 3 modo: uint32_t`: `bits` es contextual (solo aquí y seguido de
   // un entero), así que sigue siendo un identificador normal en el resto
   // del lenguaje.
@@ -644,7 +679,8 @@ function parse_field(c: Cursor): FieldDecl {
     type,
     default_value,
     bits,
-    span: merge_span(name?.span ?? type.span, default_value?.span ?? type.span),
+    ...(private_start !== undefined ? { is_private: true } : {}),
+    span: merge_span(private_start ?? name?.span ?? type.span, default_value?.span ?? type.span),
   };
 }
 
@@ -844,7 +880,8 @@ function parse_enchanting(c: Cursor): EnchantingDecl {
         advance(c);
         continue;
       }
-      const method = parse_method(c);
+      const private_start = at(c, "private") ? advance(c).span : undefined;
+      const method = parse_method(c, private_start);
       methods.push(method);
       accept_line_break(c, method.span, "en el enchanting");
     }
@@ -873,7 +910,7 @@ function parse_enchant_pattern(c: Cursor): TypeNode | undefined {
   return { kind: "named_type", name: "array", args: [element], span: merge_span(name.span, element.span) };
 }
 
-function parse_method(c: Cursor): MethodDecl {
+function parse_method(c: Cursor, private_start?: Span): MethodDecl {
   const async_token = eat(c, "async");
   const is_async = async_token !== undefined;
   const mutable = eat(c, "mut") !== undefined;
@@ -923,7 +960,8 @@ function parse_method(c: Cursor): MethodDecl {
     body,
     is_unsafe: false,
     is_async,
-    span: merge_span(name?.span ?? peek(c).span, body.span),
+    ...(private_start !== undefined ? { is_private: true } : {}),
+    span: merge_span(private_start ?? name?.span ?? peek(c).span, body.span),
   };
 }
 

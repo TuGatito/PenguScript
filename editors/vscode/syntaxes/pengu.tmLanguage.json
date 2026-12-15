@@ -493,7 +493,7 @@
         },
         {
           "name": "keyword.control.pengu",
-          "match": "\\b(if|unless|else|then|switch|when|match|do|while|until|repeat|for|in|break|continue|return|pass|defer|await)\\b"
+          "match": "\\b(if|unless|else|then|switch|when|match|do|while|until|repeat|for|in|break|continue|return|pass|defer|private|await)\\b"
         },
         {
           "name": "keyword.operator.word.pengu",

@@ -82,7 +82,8 @@ import type { FunctionInfo } from "./module_info.ts";
 import { builtin_function, is_builtin_module } from "./builtin_modules.ts";
 import { shared_type, unique_type, weak_type } from "./types.ts";
 import { find_echo_method, find_rune_field, find_rune_method, is_heir_of, resolve_type_node } from "./type_env.ts";
-import { has_rune, rune_lookup } from "./rune_lookup.ts";
+import { rune_lookup } from "./rune_lookup.ts";
+import { check_module_symbol_private, check_private, check_rune_private } from "./visibility.ts";
 import type { TypeEnv } from "./type_env.ts";
 import type { OmenInfo } from "./type_env.ts";
 import {
@@ -582,13 +583,21 @@ function infer_ident(ctx: CheckContext, name: string, span: Span): PenguType {
   const fn = ctx.module.functions.get(name);
   if (fn !== undefined) return function_type_of(fn);
 
-  if (has_rune(ctx, name) || ctx.module.env.omens.has(name)) {
+  const visible_rune = rune_lookup(ctx, name);
+  if (visible_rune !== undefined) {
+    if (!check_rune_private(ctx, visible_rune.rune, name, span)) return UNKNOWN;
+    return named(name);
+  }
+  if (ctx.module.env.omens.has(name)) {
+    const omen = ctx.module.env.omens.get(name);
+    if (omen !== undefined && !check_private(ctx, omen.is_private, omen.realm, name, span)) return UNKNOWN;
     return named(name);
   }
 
   // `invoke {a, b} from "mod"` importa los símbolos por su nombre.
   const selective = ctx.external?.selective.get(name);
   if (selective !== undefined) {
+    if (!check_module_symbol_private(ctx, selective.module, selective.name, span)) return UNKNOWN;
     const type = symbol_type_of(selective.module, selective.name);
     if (type !== undefined) return type;
   }

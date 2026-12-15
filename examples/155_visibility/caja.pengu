@@ -1,0 +1,37 @@
+-- Módulo con una API pública pequeña y detalles privados del realm.
+
+realm caja
+
+invoke "std/io"
+
+private LIMITE = 100
+
+private normalizar = (x: int) -> int
+  if x < 0
+    0
+  else if x > LIMITE
+    LIMITE
+  else
+    x
+
+rune Cuenta
+  private saldo: int
+
+  private constructor(inicial: int)
+    @saldo = inicial
+
+enchanting Cuenta
+  private mut sumar = (x: int) -> void
+    @saldo = @saldo + x
+
+  mostrar = -> int
+    @saldo
+
+  mut ingresar = (x: int) -> void
+    if x < 0
+      io::println("ignorado")
+    else
+      @.sumar(x)
+
+crear = (inicial: int) -> Cuenta
+  Cuenta(normalizar(inicial))
