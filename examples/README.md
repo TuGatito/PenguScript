@@ -77,6 +77,8 @@ Reglas para añadir un ejemplo:
 | 175 | `175_iterators` | Iterables personalizados | `iter()`, `next() -> T?`, `for` y comprensiones | C++ + JS |
 | 180 | `180_unsafe` | Código inseguro | `raw<T>`, `static mut`, bloques `unsafe` | Solo C++ |
 | 185 | `185_descriptors` | Descriptores de campos | `descriptor<Rune>`, `FieldDescriptor<T, V>`, lectura y escritura tipadas | C++ + JS |
+| 187 | `187_system_io` | E/S de sistema portable | `size`, `write_at`, `read_at`, `truncate`, `sync`, `sync_data` | C++ + JS |
+| 188 | `188_mmap_locks` | Memoria mapeada y bloqueos | `MappedFile`, `mmap`/`msync`, `lock_exclusive`, `unlock` | Solo C++ |
 | 190 | `190_inheritance` | Herencia | `heir`, `parent`, despacho estático, operadores | C++ + JS |
 | 200 | `200_stdlib` | Biblioteca estándar | vectores, mapas, conjuntos, opcionales, `math` | C++ + JS |
 | 210 | `210_collections` | Colecciones | `string`, `vector`, `map`, `set`, `optional`, números | C++ + JS |

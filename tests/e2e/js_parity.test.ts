@@ -40,6 +40,7 @@ const PARITY_EXAMPLES = [
   "165_defer",
   "175_iterators",
   "185_descriptors",
+  "187_system_io",
   "190_inheritance",
   "200_stdlib",
   "210_collections",

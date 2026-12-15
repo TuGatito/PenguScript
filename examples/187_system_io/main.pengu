@@ -1,0 +1,31 @@
+-- E/S de sistema portable: acceso aleatorio, tamaño, truncado y sync.
+
+realm main
+
+invoke "std/file"
+invoke "std/io"
+invoke "std/vector"
+
+main = -> void
+  ruta = "/tmp/pengu_ejemplo_187.bin"
+  abierto = file::open(ruta, "w+")
+  if abierto.is_none()
+    io::println("no se pudo abrir")
+    return
+
+  mut archivo = abierto.value()
+  mut inicial: vector<uint8_t> = vector<uint8_t>[10, 20, 30, 40]
+  io::println("escrito: #{archivo.write_at(0, ref(inicial))}")
+  io::println("tamaño: #{archivo.size().value_or(-1)}")
+
+  const leidos = archivo.read_at(1, 2)
+  io::println("leídos: #{#leidos.value_or(vector<uint8_t>[])}")
+  mut reemplazo: vector<uint8_t> = vector<uint8_t>[99]
+  io::println("reemplazo: #{archivo.write_at(2, ref(reemplazo))}")
+
+  mut bytes: vector<uint8_t> = archivo.read_at(0, 4).value_or(vector<uint8_t>[])
+  io::println("bytes: #{bytes[0] == 10} #{bytes[1] == 20} #{bytes[2] == 99} #{bytes[3] == 40}")
+  io::println("truncado: #{archivo.truncate(3)}")
+  io::println("tamaño final: #{archivo.size().value_or(-1)}")
+  io::println("sync: #{archivo.sync()} #{archivo.sync_data()}")
+  archivo.close()

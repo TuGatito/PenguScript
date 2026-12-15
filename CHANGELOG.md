@@ -4,6 +4,30 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 14.J — E/S de sistema controlada
+
+- **`std/file`:** nuevos intrínsecos y métodos seguros para motores
+  persistentes: `sync`/`sync_data` (`fsync`/`fdatasync`), `size`,
+  `read_at`/`write_at` posicionales, `truncate`, bloqueos advisory
+  (`lock_exclusive`, `try_lock_exclusive`, `lock_shared`, `unlock`) y
+  `map`/`MappedFile` para memoria mapeada con rangos comprobados.
+- **Runtime C++:** implementación POSIX/Windows con `pread`/`pwrite`,
+  `ftruncate`, `flock`/`LockFileEx`, `mmap`/`MapViewOfFile`, `msync`/
+  `FlushViewOfFile` y registro de tokens de mapeo; nunca expone punteros
+  crudos ni permite accesos fuera de rango. Windows usa `_commit`,
+  `_chsize_s` y las APIs de bloqueo/mapeo nativas.
+- **Runtime JavaScript:** el subconjunto portable (`sync`, `size`, `read_at`,
+  `write_at`, `truncate`) se implementa con `node:fs` y mantiene paridad con
+  C++; los bloqueos y `mmap` fallan de forma limpia (`false`/`none`) y se
+  documentan como solo C++. Se corrige además `file::open` en JS para mapear
+  correctamente modos `r+`/`w+`/`a+` y devolver `0` en fallo como C++.
+- **Ejemplo, documentación y tests:** `examples/187_system_io` (portable
+  C++/JS), `examples/188_mmap_locks` (solo C++), se actualizan el índice de
+  ejemplos, la paridad, la cheatsheet, `docs/stdlib.md`, la API generada y el
+  bundle embebido; se añade `tests/std/system_io.test.ts` con pruebas reales
+  de acceso aleatorio, truncado, `fsync`, `mmap`, validación de rangos,
+  bloqueos y paridad portable.
+
 ## Fase 14.I — descriptores de campos de runes
 
 - **Lenguaje:** nueva expresión `descriptor<Rune>` que produce un tuple

@@ -1,0 +1,45 @@
+-- Solo C++: memoria mapeada y bloqueo advisory entre manejadores.
+
+realm main
+
+invoke "std/file"
+invoke "std/io"
+invoke "std/vector"
+
+main = -> void
+  ruta = "/tmp/pengu_ejemplo_188.bin"
+  abierto = file::open(ruta, "w+")
+  if abierto.is_none()
+    io::println("no se pudo abrir")
+    return
+
+  mut archivo = abierto.value()
+  mut datos: vector<uint8_t> = vector<uint8_t>[1, 2, 3, 4]
+  archivo.write_at(0, ref(datos))
+  archivo.sync()
+
+  const quizas = archivo.map(0, 4, true)
+  if quizas.is_none()
+    io::println("map falló")
+    archivo.close()
+    return
+  mut mapa = quizas.value()
+  io::println("mapa: #{mapa.len()} bytes, escritura #{mapa.is_writable()}")
+  mut nuevo: vector<uint8_t> = vector<uint8_t>[77]
+  io::println("mapa escribe: #{mapa.write_at(1, ref(nuevo))} flush #{mapa.flush()}")
+  mapa.close()
+  const releido = archivo.read_at(0, 4).value_or(vector<uint8_t>[])
+  io::println("archivo ve: #{releido[1] == 77}")
+  archivo.close()
+
+  primero = file::open(ruta, "r+")
+  segundo = file::open(ruta, "r+")
+  if primero.is_none() or segundo.is_none()
+    io::println("no se pudo abrir para bloquear")
+    return
+  mut a = primero.value()
+  mut b = segundo.value()
+  io::println("bloqueo: #{a.lock_exclusive()} #{b.try_lock_exclusive()}")
+  io::println("libera: #{a.unlock()} #{b.try_lock_exclusive()} #{b.unlock()}")
+  a.close()
+  b.close()

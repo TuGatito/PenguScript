@@ -41,6 +41,7 @@ export const RUNTIME_HEADER = `// Runtime generado por pengu 0.1.0. No editar a 
 #include <limits>
 #include <numeric>
 #include <cstddef>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstdint>
@@ -58,10 +59,14 @@ export const RUNTIME_HEADER = `// Runtime generado por pengu 0.1.0. No editar a 
 #include <unistd.h>
 #if defined(_WIN32)
 #include <windows.h>
+#include <io.h>
 #include <bcrypt.h>
 #pragma comment(lib, "bcrypt.lib")
 #else
 #include <sys/wait.h>
+#include <sys/stat.h>
+#include <sys/mman.h>
+#include <sys/file.h>
 #endif
 #include <functional>
 #include <numbers>
@@ -1080,6 +1085,313 @@ inline bool file_eof_raw(std::int64_t handle) {
   std::FILE* stream = file_stream(handle);
   if (stream == nullptr) return true;
   return std::feof(stream) != 0;
+}
+
+// ---- E/S de sistema: sincronización, acceso aleatorio y mmap ------------
+
+inline int file_descriptor_of(std::FILE* stream) {
+#ifdef _WIN32
+  return _fileno(stream);
+#else
+  return fileno(stream);
+#endif
+}
+
+inline bool file_sync_raw(std::int64_t handle, bool data_only) {
+  std::FILE* stream = file_stream(handle);
+  if (stream == nullptr) return false;
+  if (std::fflush(stream) != 0) return false;
+  const int fd = file_descriptor_of(stream);
+  if (fd < 0) return false;
+#ifdef _WIN32
+  (void)data_only;
+  return _commit(fd) == 0;
+#else
+#if defined(__linux__)
+  return (data_only ? ::fdatasync(fd) : ::fsync(fd)) == 0;
+#else
+  (void)data_only;
+  return ::fsync(fd) == 0;
+#endif
+#endif
+}
+
+inline std::optional<std::int64_t> file_size_raw(std::int64_t handle) {
+  std::FILE* stream = file_stream(handle);
+  if (stream == nullptr) return std::nullopt;
+  std::fflush(stream);
+#ifdef _WIN32
+  const __int64 size = _filelengthi64(file_descriptor_of(stream));
+  if (size < 0) return std::nullopt;
+  return static_cast<std::int64_t>(size);
+#else
+  struct stat info {};
+  if (::fstat(file_descriptor_of(stream), &info) != 0) return std::nullopt;
+  return static_cast<std::int64_t>(info.st_size);
+#endif
+}
+
+inline std::optional<std::vector<std::uint8_t>> file_read_at_raw(
+    std::int64_t handle, std::int64_t position, std::int64_t count) {
+  std::FILE* stream = file_stream(handle);
+  if (stream == nullptr || position < 0 || count < 0) return std::nullopt;
+  if (position > std::numeric_limits<std::int64_t>::max() - count) return std::nullopt;
+  if (static_cast<std::uint64_t>(count) > std::numeric_limits<std::size_t>::max()) return std::nullopt;
+  std::fflush(stream);
+  std::vector<std::uint8_t> out(static_cast<std::size_t>(count));
+  if (out.empty()) return out;
+#ifdef _WIN32
+  const __int64 saved = _ftelli64(stream);
+  if (saved < 0 || _fseeki64(stream, position, SEEK_SET) != 0) return std::nullopt;
+  const std::size_t got = std::fread(out.data(), 1, out.size(), stream);
+  const bool failed = std::ferror(stream) != 0;
+  if (failed) std::clearerr(stream);
+  _fseeki64(stream, saved, SEEK_SET);
+  if (failed) return std::nullopt;
+  out.resize(got);
+  return out;
+#else
+  const int fd = file_descriptor_of(stream);
+  if (fd < 0) return std::nullopt;
+  std::size_t done = 0;
+  while (done < out.size()) {
+    const std::int64_t offset = position + static_cast<std::int64_t>(done);
+    const ssize_t got = ::pread(fd, out.data() + done, out.size() - done, static_cast<off_t>(offset));
+    if (got < 0) {
+      if (errno == EINTR) continue;
+      return std::nullopt;
+    }
+    if (got == 0) break;
+    done += static_cast<std::size_t>(got);
+  }
+  out.resize(done);
+  return out;
+#endif
+}
+
+inline bool file_write_at_raw(
+    std::int64_t handle, std::int64_t position, const std::vector<std::uint8_t>& data) {
+  std::FILE* stream = file_stream(handle);
+  if (stream == nullptr || position < 0) return false;
+  if (data.size() > static_cast<std::size_t>(std::numeric_limits<std::int64_t>::max())) return false;
+  if (position > std::numeric_limits<std::int64_t>::max() - static_cast<std::int64_t>(data.size())) return false;
+  if (std::fflush(stream) != 0) return false;
+  if (data.empty()) return true;
+#ifdef _WIN32
+  const __int64 saved = _ftelli64(stream);
+  if (saved < 0 || _fseeki64(stream, position, SEEK_SET) != 0) return false;
+  const std::size_t written = std::fwrite(data.data(), 1, data.size(), stream);
+  const bool flushed = std::fflush(stream) == 0;
+  _fseeki64(stream, saved, SEEK_SET);
+  return written == data.size() && flushed;
+#else
+  const int fd = file_descriptor_of(stream);
+  if (fd < 0) return false;
+  std::size_t done = 0;
+  while (done < data.size()) {
+    const std::int64_t offset = position + static_cast<std::int64_t>(done);
+    const ssize_t written = ::pwrite(fd, data.data() + done, data.size() - done, static_cast<off_t>(offset));
+    if (written < 0) {
+      if (errno == EINTR) continue;
+      return false;
+    }
+    if (written == 0) return false;
+    done += static_cast<std::size_t>(written);
+  }
+  return true;
+#endif
+}
+
+inline bool file_truncate_raw(std::int64_t handle, std::int64_t size) {
+  std::FILE* stream = file_stream(handle);
+  if (stream == nullptr || size < 0) return false;
+  if (std::fflush(stream) != 0) return false;
+  const int fd = file_descriptor_of(stream);
+  if (fd < 0) return false;
+#ifdef _WIN32
+  return _chsize_s(fd, size) == 0;
+#else
+  return ::ftruncate(fd, static_cast<off_t>(size)) == 0;
+#endif
+}
+
+inline bool file_lock_raw(std::int64_t handle, bool exclusive, bool wait) {
+  std::FILE* stream = file_stream(handle);
+  if (stream == nullptr) return false;
+#ifdef _WIN32
+  HANDLE file_handle = reinterpret_cast<HANDLE>(_get_osfhandle(file_descriptor_of(stream)));
+  if (file_handle == INVALID_HANDLE_VALUE) return false;
+  OVERLAPPED overlapped {};
+  DWORD flags = exclusive ? LOCKFILE_EXCLUSIVE_LOCK : 0;
+  if (!wait) flags |= LOCKFILE_FAIL_IMMEDIATELY;
+  return LockFileEx(file_handle, flags, 0, MAXDWORD, MAXDWORD, &overlapped) != 0;
+#else
+  const int fd = file_descriptor_of(stream);
+  if (fd < 0) return false;
+  const int operation = (exclusive ? LOCK_EX : LOCK_SH) | (wait ? 0 : LOCK_NB);
+  return ::flock(fd, operation) == 0;
+#endif
+}
+
+inline bool file_unlock_raw(std::int64_t handle) {
+  std::FILE* stream = file_stream(handle);
+  if (stream == nullptr) return false;
+#ifdef _WIN32
+  HANDLE file_handle = reinterpret_cast<HANDLE>(_get_osfhandle(file_descriptor_of(stream)));
+  if (file_handle == INVALID_HANDLE_VALUE) return false;
+  OVERLAPPED overlapped {};
+  return UnlockFileEx(file_handle, 0, MAXDWORD, MAXDWORD, &overlapped) != 0;
+#else
+  const int fd = file_descriptor_of(stream);
+  if (fd < 0) return false;
+  return ::flock(fd, LOCK_UN) == 0;
+#endif
+}
+
+struct FileMapping {
+  void* base;
+  std::size_t map_len;
+  std::size_t length;
+  std::size_t delta;
+  bool writable;
+};
+
+inline std::mutex& file_mapping_mutex() {
+  static std::mutex mutex;
+  return mutex;
+}
+
+inline std::map<std::int64_t, FileMapping>& file_mappings() {
+  static std::map<std::int64_t, FileMapping> mappings;
+  return mappings;
+}
+
+inline std::int64_t page_size_bytes() {
+#ifdef _WIN32
+  SYSTEM_INFO info {};
+  GetSystemInfo(&info);
+  return info.dwAllocationGranularity > 0 ? static_cast<std::int64_t>(info.dwAllocationGranularity) : 4096;
+#else
+  const long size = ::sysconf(_SC_PAGESIZE);
+  return size > 0 ? static_cast<std::int64_t>(size) : 4096;
+#endif
+}
+
+inline std::optional<std::int64_t> file_map_raw(
+    std::int64_t handle, std::int64_t position, std::int64_t length, bool writable) {
+  std::FILE* stream = file_stream(handle);
+  if (stream == nullptr || position < 0 || length <= 0) return std::nullopt;
+  if (position > std::numeric_limits<std::int64_t>::max() - length) return std::nullopt;
+  if (static_cast<std::uint64_t>(length) > std::numeric_limits<std::size_t>::max()) return std::nullopt;
+  std::fflush(stream);
+  const std::optional<std::int64_t> file_size = file_size_raw(handle);
+  if (!file_size.has_value() || position + length > file_size.value()) return std::nullopt;
+  const std::int64_t page = page_size_bytes();
+  if (page <= 0) return std::nullopt;
+  const std::int64_t aligned = (position / page) * page;
+  const std::size_t delta = static_cast<std::size_t>(position - aligned);
+  const std::size_t size = static_cast<std::size_t>(length);
+  if (size > std::numeric_limits<std::size_t>::max() - delta) return std::nullopt;
+  const std::size_t map_len = delta + size;
+  void* base = nullptr;
+#ifdef _WIN32
+  HANDLE file_handle = reinterpret_cast<HANDLE>(_get_osfhandle(file_descriptor_of(stream)));
+  if (file_handle == INVALID_HANDLE_VALUE) return std::nullopt;
+  const DWORD protection = writable ? PAGE_READWRITE : PAGE_READONLY;
+  const DWORD access = writable ? FILE_MAP_WRITE : FILE_MAP_READ;
+  const std::uint64_t offset = static_cast<std::uint64_t>(aligned);
+  HANDLE mapping = CreateFileMappingA(
+      file_handle, nullptr, protection,
+      static_cast<DWORD>((offset >> 32) & 0xFFFFFFFFu),
+      static_cast<DWORD>(offset & 0xFFFFFFFFu), nullptr);
+  if (mapping == nullptr) return std::nullopt;
+  base = MapViewOfFile(
+      mapping, access,
+      static_cast<DWORD>((offset >> 32) & 0xFFFFFFFFu),
+      static_cast<DWORD>(offset & 0xFFFFFFFFu), map_len);
+  CloseHandle(mapping);
+  if (base == nullptr) return std::nullopt;
+#else
+  const int fd = file_descriptor_of(stream);
+  if (fd < 0) return std::nullopt;
+  const int protection = PROT_READ | (writable ? PROT_WRITE : 0);
+  base = ::mmap(nullptr, map_len, protection, MAP_SHARED, fd, static_cast<off_t>(aligned));
+  if (base == MAP_FAILED) return std::nullopt;
+#endif
+  std::lock_guard<std::mutex> lock(file_mapping_mutex());
+  auto& mappings = file_mappings();
+  static std::int64_t next_token = 0;
+  const std::int64_t token = ++next_token;
+  mappings.emplace(token, FileMapping{base, map_len, size, delta, writable});
+  return token;
+}
+
+inline bool file_unmap_raw(std::int64_t token) {
+  std::lock_guard<std::mutex> lock(file_mapping_mutex());
+  auto& mappings = file_mappings();
+  const auto found = mappings.find(token);
+  if (found == mappings.end()) return false;
+  bool ok = false;
+#ifdef _WIN32
+  ok = UnmapViewOfFile(found->second.base) != 0;
+#else
+  ok = ::munmap(found->second.base, found->second.map_len) == 0;
+#endif
+  mappings.erase(found);
+  return ok;
+}
+
+inline bool file_mapping_range(
+    const FileMapping& mapping, std::int64_t position, std::int64_t count, std::size_t& offset) {
+  if (position < 0 || count < 0) return false;
+  if (static_cast<std::uint64_t>(position) > mapping.length) return false;
+  const std::size_t start = static_cast<std::size_t>(position);
+  if (static_cast<std::uint64_t>(count) > mapping.length - start) return false;
+  if (static_cast<std::uint64_t>(count) > std::numeric_limits<std::size_t>::max()) return false;
+  offset = start;
+  return true;
+}
+
+inline std::optional<std::vector<std::uint8_t>> file_map_read_raw(
+    std::int64_t token, std::int64_t position, std::int64_t count) {
+  std::lock_guard<std::mutex> lock(file_mapping_mutex());
+  const auto found = file_mappings().find(token);
+  if (found == file_mappings().end()) return std::nullopt;
+  std::size_t offset = 0;
+  if (!file_mapping_range(found->second, position, count, offset)) return std::nullopt;
+  std::vector<std::uint8_t> out(static_cast<std::size_t>(count));
+  if (!out.empty()) {
+    const auto* bytes = static_cast<const std::uint8_t*>(found->second.base);
+    std::memcpy(out.data(), bytes + found->second.delta + offset, out.size());
+  }
+  return out;
+}
+
+inline bool file_map_write_raw(
+    std::int64_t token, std::int64_t position, const std::vector<std::uint8_t>& data) {
+  std::lock_guard<std::mutex> lock(file_mapping_mutex());
+  const auto found = file_mappings().find(token);
+  if (found == file_mappings().end() || !found->second.writable) return false;
+  if (data.size() > static_cast<std::size_t>(std::numeric_limits<std::int64_t>::max())) return false;
+  std::size_t offset = 0;
+  if (!file_mapping_range(
+          found->second, position, static_cast<std::int64_t>(data.size()), offset)) return false;
+  if (!data.empty()) {
+    auto* bytes = static_cast<std::uint8_t*>(found->second.base);
+    std::memcpy(bytes + found->second.delta + offset, data.data(), data.size());
+  }
+  return true;
+}
+
+inline bool file_map_flush_raw(std::int64_t token) {
+  std::lock_guard<std::mutex> lock(file_mapping_mutex());
+  const auto found = file_mappings().find(token);
+  if (found == file_mappings().end()) return false;
+#ifdef _WIN32
+  return FlushViewOfFile(found->second.base, found->second.map_len) != 0;
+#else
+  return ::msync(found->second.base, found->second.map_len, MS_SYNC) == 0;
+#endif
 }
 
 // ---- Procesos (F8) -------------------------------------------------------

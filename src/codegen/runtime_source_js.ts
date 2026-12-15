@@ -1088,16 +1088,18 @@ const FILES = new Map();
 
 export function file_open(ruta, modo) {
   try {
-    const opciones = text_of(modo).includes("w")
-      ? "w"
-      : text_of(modo).includes("a")
-        ? "a"
-        : "r";
-    const descriptor = fs.openSync(text_of(ruta), opciones === "w" ? "w" : opciones === "a" ? "a" : "r");
+    const text = text_of(modo).replace(/b/g, "");
+    const plus = text.includes("+");
+    const opciones = text.includes("w")
+      ? (plus ? "w+" : "w")
+      : text.includes("a")
+        ? (plus ? "a+" : "a")
+        : (plus ? "r+" : "r");
+    const descriptor = fs.openSync(text_of(ruta), opciones);
     FILES.set(descriptor, { descriptor, pendiente: "" });
     return BigInt(descriptor);
   } catch {
-    return -1n;
+    return 0n;
   }
 }
 
@@ -1181,6 +1183,102 @@ export function file_eof(manejador) {
   } catch {
     return true;
   }
+}
+
+export function file_sync(manejador, _datos) {
+  try {
+    fs.fsyncSync(Number(manejador));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function file_size(manejador) {
+  try {
+    return BigInt(fs.fstatSync(Number(manejador)).size);
+  } catch {
+    return null;
+  }
+}
+
+export function file_read_at(manejador, posicion, cantidad) {
+  try {
+    const descriptor = Number(manejador);
+    const pos = Number(posicion);
+    const count = Number(cantidad);
+    if (!Number.isSafeInteger(pos) || !Number.isSafeInteger(count) || pos < 0 || count < 0) return null;
+    const buffer = Buffer.alloc(count);
+    let total = 0;
+    while (total < count) {
+      const got = fs.readSync(descriptor, buffer, total, count - total, pos + total);
+      if (got <= 0) break;
+      total += got;
+    }
+    return Array.from(buffer.subarray(0, total));
+  } catch {
+    return null;
+  }
+}
+
+export function file_write_at(manejador, posicion, datos) {
+  try {
+    const descriptor = Number(manejador);
+    const pos = Number(posicion);
+    if (!Number.isSafeInteger(pos) || pos < 0) return false;
+    const bytes = Buffer.from(datos);
+    let total = 0;
+    while (total < bytes.length) {
+      const written = fs.writeSync(descriptor, bytes, total, bytes.length - total, pos + total);
+      if (written <= 0) return false;
+      total += written;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function file_truncate(manejador, tamano) {
+  try {
+    const size = Number(tamano);
+    if (!Number.isSafeInteger(size) || size < 0) return false;
+    fs.ftruncateSync(Number(manejador), size);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Node no expone bloqueos de archivo advisory ni mmap sin addons nativos.
+// En JavaScript estas operaciones fallan de forma limpia (false/none); la
+// implementación real vive en el backend C++.
+export function file_lock(_manejador, _exclusivo, _espera) {
+  return false;
+}
+
+export function file_unlock(_manejador) {
+  return false;
+}
+
+export function file_map(_manejador, _posicion, _tamano, _escritura) {
+  return null;
+}
+
+export function file_unmap(_token) {
+  return false;
+}
+
+export function file_map_read(_token, _posicion, _cantidad) {
+  return null;
+}
+
+export function file_map_write(_token, _posicion, _datos) {
+  return false;
+}
+
+export function file_map_flush(_token) {
+  return false;
 }
 
 // Carácter a partir de un punto de código (json::code_char_raw).

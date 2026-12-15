@@ -289,10 +289,12 @@ Realm: `file`.
 Runes:
 
 - `rune File` — campos: `manejador: int64_t`, `ruta: string`, `modo: string`, `abierto: bool` · constructor `File(manejador: int64_t, ruta: string, modo: string, abierto: bool)`
+- `rune MappedFile` — campos: `token: int64_t`, `longitud: int64_t`, `escritura: bool`, `abierto: bool` · constructor `MappedFile(token: int64_t, longitud: int64_t, escritura: bool, abierto: bool)`
 
 Métodos (enchantings):
 
-- `enchanting File` — `is_open() -> bool`, `path() -> string`, `mode() -> string`, `mut close() -> bool`, `mut read_all() -> string?`, `mut read_line() -> string?`, `mut write(texto: string) -> bool`, `mut write_line(texto: string) -> bool`, `mut flush() -> bool`, `mut is_eof() -> bool`, `to_string() -> string`
+- `enchanting MappedFile` — `len() -> int64_t`, `is_writable() -> bool`, `is_open() -> bool`, `read_at(posicion: int64_t, cantidad: int64_t) -> vector<uint8_t>?`, `mut write_at(posicion: int64_t, datos: ref<vector<uint8_t>>) -> bool`, `mut flush() -> bool`, `mut close() -> bool`, `to_string() -> string`
+- `enchanting File` — `is_open() -> bool`, `path() -> string`, `mode() -> string`, `mut close() -> bool`, `mut read_all() -> string?`, `mut read_line() -> string?`, `mut write(texto: string) -> bool`, `mut write_line(texto: string) -> bool`, `mut flush() -> bool`, `mut is_eof() -> bool`, `mut sync() -> bool`, `mut sync_data() -> bool`, `size() -> int64_t?`, `mut read_at(posicion: int64_t, cantidad: int64_t) -> vector<uint8_t>?`, `mut write_at(posicion: int64_t, datos: ref<vector<uint8_t>>) -> bool`, `mut truncate(tamano: int64_t) -> bool`, `mut lock_exclusive(espera: bool = true) -> bool`, `mut try_lock_exclusive() -> bool`, `mut lock_shared(espera: bool = true) -> bool`, `mut unlock() -> bool`, `mut map(posicion: int64_t, tamano: int64_t, escritura: bool = false) -> MappedFile?`, `to_string() -> string`
 
 Funciones:
 
@@ -303,7 +305,7 @@ Funciones:
 - `write_text(ruta: string, texto: string) -> bool`
 - `append_text(ruta: string, texto: string) -> bool`
 
-Intrínsecos (`declare`): `open_raw`, `close_raw`, `read_all_raw`, `read_line_raw`, `write_raw`, `flush_raw`, `eof_raw`.
+Intrínsecos (`declare`): `open_raw`, `close_raw`, `read_all_raw`, `read_line_raw`, `write_raw`, `flush_raw`, `eof_raw`, `sync_raw`, `size_raw`, `read_at_raw`, `write_at_raw`, `truncate_raw`, `lock_raw`, `unlock_raw`, `map_raw`, `unmap_raw`, `map_read_raw`, `map_write_raw`, `map_flush_raw`.
 
 ## `std/float`
 

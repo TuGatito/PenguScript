@@ -9,6 +9,7 @@ realm file
 invoke "std/int"
 invoke "std/optional"
 invoke "std/string"
+invoke "std/vector"
 
 declare
   open_raw = (ruta: string, modo: string) -> int64_t
@@ -18,6 +19,22 @@ declare
   write_raw = (manejador: int64_t, texto: string) -> bool
   flush_raw = (manejador: int64_t) -> bool
   eof_raw = (manejador: int64_t) -> bool
+
+  -- E/S de sistema: sincronización, acceso aleatorio, bloqueo y mmap.
+  -- Las posiciones y tamaños son en bytes. Los tokens de mmap son
+  -- opacos y el runtime valida rangos antes de tocar memoria.
+  sync_raw = (manejador: int64_t, datos: bool) -> bool
+  size_raw = (manejador: int64_t) -> int64_t?
+  read_at_raw = (manejador: int64_t, posicion: int64_t, cantidad: int64_t) -> vector<uint8_t>?
+  write_at_raw = (manejador: int64_t, posicion: int64_t, datos: ref<vector<uint8_t>>) -> bool
+  truncate_raw = (manejador: int64_t, tamano: int64_t) -> bool
+  lock_raw = (manejador: int64_t, exclusivo: bool, espera: bool) -> bool
+  unlock_raw = (manejador: int64_t) -> bool
+  map_raw = (manejador: int64_t, posicion: int64_t, tamano: int64_t, escritura: bool) -> int64_t?
+  unmap_raw = (token: int64_t) -> bool
+  map_read_raw = (token: int64_t, posicion: int64_t, cantidad: int64_t) -> vector<uint8_t>?
+  map_write_raw = (token: int64_t, posicion: int64_t, datos: ref<vector<uint8_t>>) -> bool
+  map_flush_raw = (token: int64_t) -> bool
 
 rune File
   manejador: int64_t
@@ -30,6 +47,54 @@ rune File
     @ruta = ruta
     @modo = modo
     @abierto = abierto
+
+rune MappedFile
+  token: int64_t
+  longitud: int64_t
+  escritura: bool
+  abierto: bool
+
+  private constructor(token: int64_t, longitud: int64_t, escritura: bool, abierto: bool)
+    @token = token
+    @longitud = longitud
+    @escritura = escritura
+    @abierto = abierto
+
+enchanting MappedFile
+  len = -> int64_t
+    @longitud
+
+  is_writable = -> bool
+    @escritura
+
+  is_open = -> bool
+    @abierto
+
+  read_at = (posicion: int64_t, cantidad: int64_t) -> vector<uint8_t>?
+    mut salida: vector<uint8_t>? = none
+    if @abierto
+      salida = file::map_read_raw(@token, posicion, cantidad)
+    salida
+
+  mut write_at = (posicion: int64_t, datos: ref<vector<uint8_t>>) -> bool
+    if not @abierto or not @escritura
+      false
+    else
+      file::map_write_raw(@token, posicion, datos)
+
+  mut flush = -> bool
+    if not @abierto then false else file::map_flush_raw(@token)
+
+  mut close = -> bool
+    if not @abierto
+      false
+    else
+      cerrado = file::unmap_raw(@token)
+      @abierto = false
+      cerrado
+
+  to_string = -> string
+    "MappedFile(#{@longitud} bytes, escritura=#{@escritura})"
 
 enchanting File
   is_open = -> bool
@@ -72,6 +137,50 @@ enchanting File
 
   mut is_eof = -> bool
     if not @abierto then true else file::eof_raw(@manejador)
+
+  mut sync = -> bool
+    if not @abierto then false else file::sync_raw(@manejador, false)
+
+  mut sync_data = -> bool
+    if not @abierto then false else file::sync_raw(@manejador, true)
+
+  size = -> int64_t?
+    mut salida: int64_t? = none
+    if @abierto
+      salida = file::size_raw(@manejador)
+    salida
+
+  mut read_at = (posicion: int64_t, cantidad: int64_t) -> vector<uint8_t>?
+    mut salida: vector<uint8_t>? = none
+    if @abierto
+      salida = file::read_at_raw(@manejador, posicion, cantidad)
+    salida
+
+  mut write_at = (posicion: int64_t, datos: ref<vector<uint8_t>>) -> bool
+    if not @abierto then false else file::write_at_raw(@manejador, posicion, datos)
+
+  mut truncate = (tamano: int64_t) -> bool
+    if not @abierto then false else file::truncate_raw(@manejador, tamano)
+
+  mut lock_exclusive = (espera: bool = true) -> bool
+    if not @abierto then false else file::lock_raw(@manejador, true, espera)
+
+  mut try_lock_exclusive = -> bool
+    if not @abierto then false else file::lock_raw(@manejador, true, false)
+
+  mut lock_shared = (espera: bool = true) -> bool
+    if not @abierto then false else file::lock_raw(@manejador, false, espera)
+
+  mut unlock = -> bool
+    if not @abierto then false else file::unlock_raw(@manejador)
+
+  mut map = (posicion: int64_t, tamano: int64_t, escritura: bool = false) -> MappedFile?
+    mut salida: MappedFile? = none
+    if @abierto
+      token = file::map_raw(@manejador, posicion, tamano, escritura)
+      if token.is_some()
+        salida = MappedFile(token.value(), tamano, escritura, true)
+    salida
 
   to_string = -> string
     "File(#{@ruta}, #{@modo})"

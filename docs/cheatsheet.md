@@ -2662,6 +2662,45 @@ Rules:
 | `set{expr for ...}` | expression | `set<T>` | IIFE + `insert` |
 
 
+### Safe system I/O (`std/file`)
+
+`std/file` exposes a safe, explicit API over file descriptors. Positions and
+sizes are byte counts (`int64_t`); every operation returns `bool` or `T?`, and
+out-of-range positions/counts fail without undefined behavior or process
+aborts.
+
+```coffee
+invoke "std/file"
+invoke "std/vector"
+
+main = -> void
+  archivo = file::open("/tmp/datos.bin", "w+").value()
+  mut datos: vector<uint8_t> = vector<uint8_t>[1, 2, 3, 4]
+  archivo.write_at(0, ref(datos))
+  archivo.sync()
+  const leidos = archivo.read_at(1, 2)
+  archivo.truncate(3)
+  archivo.close()
+```
+
+- **Portable in C++ and JavaScript (Node):** `size`, `read_at`, `write_at`,
+  `truncate`, `sync`, `sync_data`. `write_at`/`read_at` use positional I/O and
+  do not depend on the stream cursor. `sync` flushes with `fsync`; `sync_data`
+  uses `fdatasync` where available (`fsync` fallback).
+- **C++ only:** `lock_exclusive`, `try_lock_exclusive`, `lock_shared`,
+  `unlock` are advisory locks (`flock` on POSIX, `LockFileEx` on Windows).
+  `map` returns a `MappedFile?` token over `mmap`/`MapViewOfFile`; `MappedFile`
+  offers checked `read_at`/`write_at`, `flush` (`msync`/`FlushViewOfFile`) and
+  `close` (`munmap`/`UnmapViewOfFile`). In JavaScript these calls fail cleanly:
+  locks return `false`, `map` returns `none`. No raw pointer or `unsafe` is
+  exposed by the public API.
+- `MappedFile` requires `0 < tamano` and `posicion + tamano` within the current
+  file size; grow the file with `truncate` first. A mapped region writes
+  through to the file; `flush` asks the OS to persist it. Close mappings and
+  files explicitly (or with `defer`); mappings do not outlive the runtime.
+- Maps are shared (`MAP_SHARED`): changes may be visible through other handles
+  before `flush`, and `flush` synchronizes them with the underlying file.
+
 ### Field descriptors (`descriptor<Rune>`)
 
 `descriptor<Rune>` is a compile-time reflection expression that produces a
