@@ -115,6 +115,13 @@ por un análisis de regiones real. Las referencias no pueden escapar de su
 región, capturarse por copia en closures ni transferirse a otro hilo salvo que
 el contrato lo permita (no lo permite en el subconjunto seguro).
 
+Estado actual de la Fase 3: el checker ya distingue préstamos compartidos y
+mutables, rechaza préstamos incompatibles con `E0602` y mantiene vivo el
+préstamo cuando una referencia se liga a una variable. Un argumento
+`mut ref(x)` o `ref(x)` es un préstamo temporal que solo choca durante la
+llamada; no bloquea mutar el lugar después. La inferencia de regiones y el
+almacenamiento seguro de referencias siguen pendientes.
+
 ### 3.3 Inicialización, `defer` y pánico
 
 Toda variable local debe estar inicializada antes de leerse en cualquier camino
@@ -248,7 +255,7 @@ Inventario inicial (Fase 0):
 |------|----------------------------|-------|
 | Sin UB en memoria/ownership básico | Parcial | Movimientos de `unique<T>` sensibles a ramas, bucles y reasignación; quedan inicialización/drop exactos y el resto de fases 2–3. |
 | CFG y análisis de flujo | Parcial | Análisis de flujo de movimientos integrado; falta la IR tipada con CFG y resúmenes de funciones. |
-| Regiones inferidas y refs almacenadas | Objetivo de fase 3 | Hasta entonces `E0605` sigue rechazando refs almacenadas. |
+| Regiones inferidas y refs almacenadas | Parcial | Préstamos compartidos XOR mutable, préstamos persistentes al ligar una referencia y préstamos temporales de argumentos; faltan regiones inferidas, refs almacenadas y resúmenes interprocedurales. Hasta entonces `E0605` sigue rechazando refs almacenadas. |
 | `shared<T>` inmutable + guardas | Objetivo de fase 4 | Hasta entonces se aplica la matriz Send/Sync de 14.K. |
 | Enteros sin signo comprobados | Objetivo de fase 5 | Hasta entonces el wrap sin signo de C++ está documentado como divergencia. |
 | FFI solo en `unsafe` | Objetivo de fase 6 | Hasta entonces las reglas vigentes están en `docs/ffi.md`. |

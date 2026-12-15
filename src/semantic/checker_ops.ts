@@ -27,6 +27,7 @@ import { with_scope } from "./checker_context.ts";
 import { symbol_type_of } from "./external.ts";
 import {
   add_borrow,
+  ensure_can_borrow,
   ensure_not_iterating,
   can_assign,
   check_initialization,
@@ -133,6 +134,10 @@ export function infer_unary(
     }
     case "&": {
       const type = infer_expr(ctx, operand);
+      const root = ref_root(operand);
+      if (root !== undefined && lookup(ctx.scope, root.name) !== undefined) {
+        ensure_can_borrow(ctx, root.name, span, false);
+      }
       return ref_to(type, false);
     }
     case "*": {
@@ -182,6 +187,12 @@ export function validate_ordering_pair(
     `«${operator}» no compara «${type_display(left)}» con «${type_display(right)}»`,
     span,
   );
+}
+
+function ref_root(expr: ExprNode): Extract<ExprNode, { kind: "ident" }> | undefined {
+  if (expr.kind === "ident") return expr;
+  if (expr.kind === "member" || expr.kind === "index") return ref_root(expr.object);
+  return undefined;
 }
 
 export function infer_binary(

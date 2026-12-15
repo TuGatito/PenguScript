@@ -4,6 +4,21 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 15.3 — exclusividad de préstamos
+
+- **Préstamos compartidos XOR mutable:** `Borrow` distingue modo compartido y
+  mutable. `ensure_can_borrow` rechaza con `E0602` un préstamo mutable si hay
+  otro activo y un compartido si existe uno mutable; dos compartidos coexisten.
+- **Préstamos persistentes y temporales:** un `ref(x)`/`mut ref(x)` o `&x`
+  ligado a una variable registra un préstamo hasta cerrar su ámbito
+  (`src/semantic/loans.ts`), mientras que un préstamo pasado como argumento
+  solo se comprueba durante la llamada. `mut ref(x)` se reconoce aunque el
+  `mut` viva en el argumento externo y no en el `CallNode` de `ref`.
+- **Tests:** `tests/checker/ref_origins.test.ts` cubre conflictos compartido /
+  mutable, bloqueo de mutación y reasignación bajo préstamo, `&x` compartido y
+  llamadas consecutivas con `mut ref(x)`. El contrato marca la Fase 3 como
+  parcial hasta completar regiones y referencias almacenadas.
+
 ## Fase 15.1–15.2 — flujo de movimientos
 
 - **Análisis de flujo:** `src/semantic/flow.ts` mantiene instantáneas de

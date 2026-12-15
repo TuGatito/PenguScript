@@ -38,6 +38,9 @@ export interface Borrow {
   readonly name: string;
   readonly depth: number;
   readonly span: Span;
+  // Un préstamo mutable es exclusivo: no admite otro préstamo del mismo
+  // lugar, ni siquiera compartido.
+  readonly mutable: boolean;
 }
 
 // Lambda cuyo cuerpo se está chequeando. `base_scope` es el ámbito anterior
@@ -181,9 +184,44 @@ export function make_context(
   };
 }
 
-// Registra un préstamo de `name` en el ámbito actual.
-export function add_borrow(ctx: CheckContext, name: string, span: Span): void {
-  ctx.borrows.push({ name, depth: ctx.scope_depth, span });
+// Comprueba que se puede crear un préstamo de `name`. Los préstamos
+// compartidos pueden coexistir; uno mutable exige exclusividad.
+export function ensure_can_borrow(
+  ctx: CheckContext,
+  name: string,
+  span: Span,
+  mutable: boolean,
+): boolean {
+  for (let index = ctx.borrows.length - 1; index >= 0; index -= 1) {
+    const borrow = ctx.borrows[index];
+    if (borrow === undefined || borrow.name !== name) continue;
+    if (!mutable && !borrow.mutable) continue;
+    ctx.sink.add(
+      make_error(
+        CODES.exclusive_borrow,
+        `no se puede crear un préstamo ${mutable ? "mutable" : "compartido"} de «${name}»: ya existe un préstamo ${borrow.mutable ? "mutable" : "compartido"} activo`,
+        span,
+        `el préstamo se creó en la línea ${borrow.span.start.line}`,
+        mutable
+          ? "espera a que el préstamo anterior deje de usarse o cierra su ámbito"
+          : "solo puede haber un préstamo mutable a la vez; los compartidos sí pueden coexistir",
+      ),
+    );
+    return false;
+  }
+  return true;
+}
+
+// Registra un préstamo persistente de `name` en el ámbito actual.
+export function add_borrow(
+  ctx: CheckContext,
+  name: string,
+  span: Span,
+  mutable = false,
+): boolean {
+  if (!ensure_can_borrow(ctx, name, span, mutable)) return false;
+  ctx.borrows.push({ name, depth: ctx.scope_depth, span, mutable });
+  return true;
 }
 
 // Devuelve el préstamo activo de `name`, si lo hay.

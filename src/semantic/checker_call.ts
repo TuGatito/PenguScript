@@ -31,7 +31,7 @@ import { literal_fits_type } from "./literal_fit.ts";
 import { has_enchanted_method, resolve_enchanted_call } from "./checker_enchants.ts";
 import { is_host_name } from "./host_types.ts";
 import {
-  add_borrow,
+  ensure_can_borrow,
   ensure_not_iterating,
   can_assign,
   check_initialization,
@@ -146,7 +146,9 @@ function infer_call_impl(ctx: CheckContext, node: CallNode): PenguType {
           ],
         );
       } else {
-        add_borrow(ctx, root.name, node.span);
+        // El préstamo se vuelve persistente solo si la referencia se liga a
+        // una variable; como argumento temporal solo comprobamos conflictos.
+        ensure_can_borrow(ctx, root.name, node.span, mutable);
       }
     }
     const target = node.type_args[0];
@@ -752,7 +754,14 @@ export function check_arguments(
 
   let position = 0;
   for (const arg of args) {
-    const actual = infer_expr(ctx, arg.expr);
+    const inferred = infer_expr(ctx, arg.expr);
+    // `mut ref(x)`: el `mut` pertenece al argumento, no al `ref(...)`
+    // interno. La mutabilidad del préstamo se refleja en el tipo que ve el
+    // contrato de la llamada.
+    const actual = arg.mutable && inferred.kind === "ref"
+      ? ref_to(inferred.inner, true)
+      : inferred;
+    if (actual !== inferred) ctx.types?.set(arg.expr, actual);
     check_mut_argument(ctx, param_mutables, position, arg, name);
     const expected = position < fixed_count ? params[position] : element;
     if (!arg.spread && expected !== undefined && expected.kind === "function") {
@@ -850,6 +859,8 @@ export function check_mut_argument(
     return;
   }
   reject_captured_write(ctx, variable, arg.expr.span);
+  // Un argumento `mut` necesita acceso exclusivo al lugar prestado.
+  if (root !== undefined) ensure_can_borrow(ctx, root.name, arg.expr.span, true);
 }
 
 // Un enumerador de un omen unitario (los enums de C) encaja donde se

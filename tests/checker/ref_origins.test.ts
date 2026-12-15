@@ -256,3 +256,112 @@ describe("almacenamiento de referencias", () => {
     );
   });
 });
+
+describe("exclusividad de préstamos", () => {
+  test("dos préstamos compartidos activos pueden coexistir", () => {
+    expect_ok(
+      `main = ->
+  x = 5
+  a: ref<int> = ref(x)
+  b: ref<int> = ref(x)
+`,
+    );
+  });
+
+  test("un préstamo mutable choca con uno compartido activo", () => {
+    expect_code(
+      `tomar = (mut destino: ref<int>) -> int
+  0
+
+main = ->
+  mut x = 5
+  r: ref<int> = ref(x)
+  tomar(mut ref(x))
+`,
+      "E0602",
+    );
+  });
+
+  test("un préstamo mutable temporal no bloquea mutar después de la llamada", () => {
+    expect_ok(
+      `tomar = (mut destino: ref<int>) -> int
+  0
+
+main = ->
+  mut x = 5
+  tomar(mut ref(x))
+  x = 7
+`,
+    );
+  });
+});
+
+describe("exclusividad de préstamos persistentes", () => {
+  test("un préstamo mutable activo rechaza otro préstamo compartido", () => {
+    expect_code(
+      `prestar = (mut valor: mut ref<int>) -> mut ref<int>
+  valor
+
+main = ->
+  mut x = 5
+  r = prestar(mut ref(x))
+  s = ref(x)
+`,
+      "E0602",
+    );
+  });
+
+  test("un préstamo mutable activo rechaza otro préstamo mutable", () => {
+    expect_code(
+      `prestar = (mut valor: mut ref<int>) -> mut ref<int>
+  valor
+
+tomar = (mut destino: mut ref<int>) -> int
+  0
+
+main = ->
+  mut x = 5
+  r = prestar(mut ref(x))
+  tomar(mut ref(x))
+`,
+      "E0602",
+    );
+  });
+
+  test("un préstamo mutable activo bloquea mutar la variable", () => {
+    expect_code(
+      `prestar = (mut valor: mut ref<int>) -> mut ref<int>
+  valor
+
+main = ->
+  mut x = 5
+  r = prestar(mut ref(x))
+  x = 6
+`,
+      "E0602",
+    );
+  });
+
+  test("dos préstamos compartidos permiten tomar &x", () => {
+    expect_ok(
+      `main = ->
+  x = 5
+  r: ref<int> = ref(x)
+  p = &x
+`,
+    );
+  });
+
+  test("dos llamadas con mut ref(x) consecutivas son válidas", () => {
+    expect_ok(
+      `tomar = (mut destino: ref<int>) -> int
+  0
+
+main = ->
+  mut x = 5
+  tomar(mut ref(x))
+  tomar(mut ref(x))
+`,
+    );
+  });
+});
