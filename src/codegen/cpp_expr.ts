@@ -33,6 +33,7 @@ import { is_adapter_type, is_map_type, is_sequence_container, is_set_type } from
 import { omen_methods_of } from "../semantic/module_info.ts";
 import { find_echo_method } from "../semantic/type_env.ts";
 import type { PenguType } from "../semantic/types.ts";
+import { type_display } from "../semantic/types.ts";
 import { UNKNOWN, is_float, is_numeric, is_string, named, primitive, type_equals } from "../semantic/types.ts";
 import { is_conversion_target } from "../semantic/checker_expr.ts";
 import { resolve_type_node } from "../semantic/type_env.ts";
@@ -128,6 +129,19 @@ export function emit_expr(g: GenContext, node: ExprNode): string {
     case "parent_call":
       gc_error(g, "«parent» solo puede aparecer como primera sentencia de un constructor", node.span);
       return "/* parent */";
+    case "descriptor": {
+      const info = g.module.descriptor_info.get(node);
+      if (info === undefined) {
+        gc_error(g, "descriptor sin resolver", node.span);
+        return "std::make_tuple()";
+      }
+      const owner = cpp_type(info.target, g.type_realms);
+      const fields = info.fields.map((field) => {
+        const value = cpp_type(field.type, g.type_realms);
+        return `::pengu::FieldDescriptor<${owner}, ${value}>{${JSON.stringify(field.name)}, ${JSON.stringify(type_display(field.type))}, [](const ${owner}& _o) -> ${value} { return _o.${cpp_identifier(field.name)}; }, []( ${owner}& _o, ${value} _v) { _o.${cpp_identifier(field.name)} = std::move(_v); }}`;
+      });
+      return `std::make_tuple(${fields.join(", ")})`;
+    }
     case "member": {
       // `enchanting` sobre un tipo incorporado: el checker anotó la
       // función libre, no un acceso a miembro.

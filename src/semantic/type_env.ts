@@ -341,6 +341,15 @@ export function resolve_named_type(
   // `Ordering` es el resultado de `<=>` y lo aporta el runtime.
   if (name === "Ordering" && args.length === 0) return named("Ordering");
 
+  // `FieldDescriptor<T, V>` es el descriptor tipado de un campo de rune.
+  if (name === "FieldDescriptor") {
+    if (args.length !== 2) {
+      sink.add(make_error(CODES.wrong_arity, "«FieldDescriptor» necesita dos argumentos de tipo: el rune y el campo", span));
+      return UNKNOWN;
+    }
+    return named("FieldDescriptor", args);
+  }
+
   // `future<T>` es el resultado de una función `async` (P5).
   if (name === "future") {
     if (args.length !== 1) {

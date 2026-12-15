@@ -104,6 +104,15 @@ export function member_of_builtin(type: PenguType, name: string): PenguType | un
 
   if (type.kind === "named" && type.name === "Ordering") return ORDERING_METHODS.get(name);
 
+  if (type.kind === "named" && type.name === "FieldDescriptor" && type.args.length === 2) {
+    const owner = type.args[0] as PenguType;
+    const value = type.args[1] as PenguType;
+    if (name === "name" || name === "type_name") return STRING;
+    if (name === "get") return function_type([owner], value);
+    if (name === "set") return function_type([owner, value], VOID);
+    return undefined;
+  }
+
   if (type.kind === "named" && type.name === "atomic") {
     const inner = type.args[0] ?? ANY_UNUSED;
     if (name === "load") return function_type([], inner);
@@ -408,7 +417,7 @@ const MEMBER_CANDIDATES: readonly string[] = [
   "is_none", "first", "second", "lock", "unlock", "lock_shared", "unlock_shared",
   "is_lt", "is_eq", "is_gt", "reverse", "load", "store", "fetch_add", "real",
   "imag", "join", "detach", "test", "set", "reset", "flip", "count", "all",
-  "any", "none", "sqrt", "abs", "is_nan",
+  "any", "none", "sqrt", "abs", "is_nan", "name", "type_name",
 ];
 
 export function builtin_member_names(type: PenguType): string[] {

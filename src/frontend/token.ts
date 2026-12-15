@@ -12,6 +12,7 @@ export const KEYWORDS = [
   "enchanting",
   "concept",
   "impl",
+  "descriptor",
   "heir",
   "constructor",
   "destructor",

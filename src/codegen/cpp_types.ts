@@ -127,6 +127,9 @@ export function cpp_type(type: PenguType, realms?: TypeRealms): string {
       return PRIMITIVES[type.name] ?? type.name;
     case "named": {
       if (type.name === "Ordering" && type.args.length === 0) return "::pengu::Ordering";
+      if (type.name === "FieldDescriptor" && type.args.length === 2) {
+        return `::pengu::FieldDescriptor<${cpp_type(type.args[0] as PenguType, realms)}, ${cpp_type(type.args[1] as PenguType, realms)}>`;
+      }
       // `future<T>` no tiene equivalente en C++20: el diagnóstico E0804 lo
       // emite el emisor, aquí solo se evita generar un tipo inexistente.
       if (type.name === "future") return "::pengu::Value";

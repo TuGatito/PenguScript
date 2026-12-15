@@ -9,7 +9,7 @@
 import type { ExprNode, StringPartNode } from "../frontend/ast_expr.ts";
 import type { Block } from "../frontend/ast_stmt.ts";
 import type { PenguType } from "../semantic/types.ts";
-import { INT, is_char, is_float, is_integer, is_string, is_void, type_equals } from "../semantic/types.ts";
+import { INT, is_char, is_float, is_integer, is_string, is_void, type_equals, type_display } from "../semantic/types.ts";
 import { is_map_type, map_key_value } from "../semantic/builtin_members.ts";
 import { element_of_iterable } from "../semantic/checker_control.ts";
 import {
@@ -18,6 +18,7 @@ import {
   is_bigint_type,
   js_integer_kind,
   js_int_normalizer,
+  needs_clone,
 } from "./js_types.ts";
 import {
   cross_reference,
@@ -117,6 +118,21 @@ export function emit_expr(g: JsContext, node: ExprNode, expected?: PenguType): s
     }
     case "path": {
       return emit_path_reference(g, node.segments, node.span);
+    }
+    case "descriptor": {
+      const info = current_unit(g).module.descriptor_info.get(node);
+      if (info === undefined) {
+        js_error(g, "descriptor sin resolver", node.span);
+        return "[]";
+      }
+      const runtime = info.fields.some((field) => needs_clone(field.type)) ? runtime_name(g) : undefined;
+      const entries = info.fields.map((field) => {
+        const field_name = js_identifier(field.name);
+        const read = runtime === undefined ? `_o.${field_name}` : `${runtime}.clone(_o.${field_name})`;
+        const write = runtime === undefined ? `_v` : `${runtime}.clone(_v)`;
+        return `{ name: ${js_string_literal(field.name)}, type_name: ${js_string_literal(type_display(field.type))}, get: (_o) => ${read}, set: (_o, _v) => { _o.${field_name} = ${write}; } }`;
+      });
+      return `[${entries.join(", ")}]`;
     }
     case "member": {
       return `${emit_expr(g, node.object)}.${js_identifier(node.name)}`;

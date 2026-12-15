@@ -39,6 +39,7 @@ const PARITY_EXAMPLES = [
   "160_ownership",
   "165_defer",
   "175_iterators",
+  "185_descriptors",
   "190_inheritance",
   "200_stdlib",
   "210_collections",

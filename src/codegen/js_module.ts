@@ -129,6 +129,7 @@ function merge_units_by_realm(units: readonly ProgramUnit[]): Map<string, Progra
       consts,
       links: [...links],
       param_types: new Map(),
+      descriptor_info: new Map(),
       defaults_prepared: true,
     };
     merged.set(realm, {

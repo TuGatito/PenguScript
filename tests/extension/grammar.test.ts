@@ -149,6 +149,7 @@ describe("gramática de PenguScript", () => {
       ["  match forma", "match", "keyword.control.pengu"],
       ["  defer limpiar()", "defer", "keyword.control.pengu"],
       ["private saldo = 1", "private", "keyword.control.pengu"],
+      ["const c = descriptor<Usuario>", "descriptor", "keyword.control.pengu"],
       ["concept Mostrable<T>", "concept", "keyword.declaration.type.pengu"],
       ["impl Mostrable for Punto", "impl", "keyword.declaration.type.pengu"],
     ];

@@ -80,6 +80,7 @@ export const CODES = {
   invalid_try: "E0520",
   concept_mismatch: "E0521",
   invalid_iterable: "E0522",
+  invalid_descriptor: "E0523",
   native_build: "E0810",
   native_link: "E0811",
   package_layer: "E0812",

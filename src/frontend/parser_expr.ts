@@ -793,6 +793,15 @@ function parse_primary(c: Cursor): ExprNode {
     case "nullptr":
       advance(c);
       return { kind: "nullptr_lit", span: token.span };
+    case "descriptor": {
+      const start = advance(c);
+      const type_args = parse_type_arguments(c);
+      const last = type_args[type_args.length - 1]?.span ?? start.span;
+      if (type_args.length !== 1) {
+        push_error(c, CODES.wrong_arity, "«descriptor» necesita exactamente un argumento de tipo", merge_span(start.span, last));
+      }
+      return { kind: "descriptor", type_args, span: merge_span(start.span, last) };
+    }
     case "ident": {
       const typed = try_typed_literal(c);
       return typed ?? parse_ident_primary(c);

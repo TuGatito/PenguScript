@@ -83,6 +83,7 @@ import { builtin_function, is_builtin_module } from "./builtin_modules.ts";
 import { shared_type, unique_type, weak_type } from "./types.ts";
 import { find_echo_method, find_rune_field, find_rune_method, is_heir_of, resolve_type_node } from "./type_env.ts";
 import { rune_lookup } from "./rune_lookup.ts";
+import { descriptor_tuple_type, resolve_descriptor } from "./descriptor.ts";
 import { check_module_symbol_private, check_private, check_rune_private } from "./visibility.ts";
 import type { TypeEnv } from "./type_env.ts";
 import type { OmenInfo } from "./type_env.ts";
@@ -312,6 +313,20 @@ function infer_expr_impl(ctx: CheckContext, node: ExprNode): PenguType {
       return ctx.self_type;
     case "parent_call":
       return any_type("llamada a parent");
+    case "descriptor": {
+      const type_node = node.type_args[0];
+      if (type_node === undefined) return UNKNOWN;
+      const target = resolve_type_node(type_node, ctx.module.env, ctx.sink);
+      const envs = [ctx.module.env, ...[...(ctx.external?.modules.values() ?? [])].map((module) => module.env)];
+      const resolution = resolve_descriptor(target, envs, ctx.module.realm);
+      if (resolution.error !== undefined) {
+        report_error(ctx, resolution.error.code, resolution.error.message, node.span, [...resolution.error.notes]);
+        return UNKNOWN;
+      }
+      const info = resolution.info!;
+      ctx.module.descriptor_info.set(node, info);
+      return descriptor_tuple_type(info.target, info.fields);
+    }
     case "path":
       return infer_path(ctx, node.segments, node.span, node.type_args);
     case "member":

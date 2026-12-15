@@ -47,6 +47,7 @@ export type ExprNode =
   | LambdaNode
   | AwaitNode
   | TryNode
+  | DescriptorNode
   | UnsafeNode;
 
 export interface IntLitNode {
@@ -153,6 +154,12 @@ export interface CallNode {
 export interface TryNode {
   readonly kind: "try";
   readonly value: ExprNode;
+  readonly span: Span;
+}
+
+export interface DescriptorNode {
+  readonly kind: "descriptor";
+  readonly type_args: readonly TypeNode[];
   readonly span: Span;
 }
 

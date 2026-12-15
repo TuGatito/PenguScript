@@ -2661,6 +2661,45 @@ Rules:
 | `{k: v for ...}` | expression | `map<K,V>` | IIFE + `insert` |
 | `set{expr for ...}` | expression | `set<T>` | IIFE + `insert` |
 
+
+### Field descriptors (`descriptor<Rune>`)
+
+`descriptor<Rune>` is a compile-time reflection expression that produces a
+typed tuple with one `FieldDescriptor<Rune, V>` per visible field, in
+declaration order (inherited fields first, then own fields):
+
+```coffee
+invoke "std/io"
+
+rune Usuario
+  id: int
+  nombre: string
+  activo: bool = true
+
+main = ->
+  id_campo, nombre_campo, activo_campo = descriptor<Usuario>
+  mut u = Usuario(1, "Ada")
+  io::println("#{id_campo.name} (#{id_campo.type_name}) = #{id_campo.get(u)}")
+  id_campo.set(mut u, 42)
+```
+
+- `campo.name` is the field name and `campo.type_name` its static type name
+  (for example `"int"` or `"vector<string>"`).
+- `campo.get(objeto)` returns the field value. In C++ it reads by copy, so
+  the field type must be copyable. In JS value-like fields are cloned.
+- `campo.set(mut objeto, valor)` writes the field. The argument must be a
+  mutable binding (`mut` at the call and mutable variable), just like any
+  other `mut` parameter. The descriptor itself is immutable.
+- Generic runes substitute their sigils: `descriptor<Caja<int>>` produces
+  `FieldDescriptor<Caja<int>, int>` for a field declared as `valor: T`.
+- Fields hidden by `private` in another realm are omitted. The rune must be
+  visible from the current realm. The target must be a declared rune (not a
+  meld or a builtin); otherwise `E0523 invalid_descriptor` is reported.
+- Descriptors are not dynamic reflection: there is no runtime lookup by
+  name and no erased `any`. The tuple is statically typed and works in both
+  C++ and JavaScript backends. It is intended for mapping models to columns,
+  hydrating rows, and building serializers without member pointers.
+
 ## Runes
 ---
 

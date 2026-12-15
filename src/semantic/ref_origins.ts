@@ -122,6 +122,7 @@ export function origin_of(ctx: CheckContext, expr: ExprNode | undefined): Origin
       return expr.op === "*" ? temporary(expr.span) : new Map();
     case "binary":
     case "chained_compare":
+    case "descriptor":
     case "try":
     case "int_lit":
     case "float_lit":

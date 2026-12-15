@@ -2269,6 +2269,16 @@ inline std::string hex64_raw(std::uint64_t value) {
 // otros guards y a los locales del ámbito. La lambda se construye con
 // capturas explícitas para no capturar por referencia implícita.
 
+template <class T, class V>
+struct FieldDescriptor {
+  std::string name;
+  std::string type_name;
+  V (*getter)(const T&);
+  void (*setter)(T&, V);
+  V get(const T& object) const { return getter(object); }
+  void set(T& object, V value) const { setter(object, std::move(value)); }
+};
+
 template <class F>
 class DeferGuard {
  public:

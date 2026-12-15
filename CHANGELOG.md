@@ -4,6 +4,26 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 14.I — descriptores de campos de runes
+
+- **Lenguaje:** nueva expresión `descriptor<Rune>` que produce un tuple
+  estático de `FieldDescriptor<Rune, V>`, uno por cada campo visible del rune
+  en orden de declaración (primero los heredados). Los descriptores exponen
+  `name`, `type_name`, `get(objeto)` y `set(mut objeto, valor)`, con tipos
+  comprobados en compilación y sin reflexión dinámica.
+- **Checker:** resuelve el rune, sustituye sigilos genéricos, omite campos
+  privados de otros realms, rechaza meldes/no-runes con `E0523` y guarda el
+  resultado en el módulo para los codegens. `set` reutiliza el contrato `mut`
+  de parámetros (`E0406`).
+- **Codegen C++ y JavaScript:** C++ añade `::pengu::FieldDescriptor<T, V>` con
+  accesores generados; JS emite objetos con `get`/`set`, `name` y
+  `type_name`, con clonado de valores cuando corresponde. Ambos backends
+  tienen paridad en el ejemplo.
+- **Ejemplo, documentación y tests:** se añade `examples/185_descriptors` con
+  lectura, escritura e hidratación de un modelo, se actualizan README,
+  cheatsheet, catálogo de errores (`E0523`) y paridad; se añade
+  `tests/checker/descriptors.test.ts`.
+
 ## Fase 14.H — protocolo de iterables personalizados
 
 - **Checker:** `for x in valor` y las comprensiones detectan el protocolo

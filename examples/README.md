@@ -76,6 +76,7 @@ Reglas para añadir un ejemplo:
 | 170 | `170_shared_weak` | Propiedad compartida | `shared<T>`, `weak<T>`, `lock`, expiración | Solo C++ |
 | 175 | `175_iterators` | Iterables personalizados | `iter()`, `next() -> T?`, `for` y comprensiones | C++ + JS |
 | 180 | `180_unsafe` | Código inseguro | `raw<T>`, `static mut`, bloques `unsafe` | Solo C++ |
+| 185 | `185_descriptors` | Descriptores de campos | `descriptor<Rune>`, `FieldDescriptor<T, V>`, lectura y escritura tipadas | C++ + JS |
 | 190 | `190_inheritance` | Herencia | `heir`, `parent`, despacho estático, operadores | C++ + JS |
 | 200 | `200_stdlib` | Biblioteca estándar | vectores, mapas, conjuntos, opcionales, `math` | C++ + JS |
 | 210 | `210_collections` | Colecciones | `string`, `vector`, `map`, `set`, `optional`, números | C++ + JS |

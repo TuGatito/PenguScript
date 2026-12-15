@@ -1,0 +1,29 @@
+-- `descriptor<Rune>`: metadatos de campos con accesores tipados.
+--
+-- El tuple contiene un `FieldDescriptor<Rune, V>` por campo visible. Sirve
+-- para mapear modelos a columnas o hidratar runes sin reflexión dinámica.
+
+invoke "std/io"
+
+rune Usuario
+  id: int
+  nombre: string
+  activo: bool = true
+
+mostrar_texto = (campo: FieldDescriptor<Usuario, string>, usuario: Usuario) -> void
+  io::println("#{campo.name} (#{campo.type_name}): #{campo.get(usuario)}")
+
+main = ->
+  id_campo, nombre_campo, activo_campo = descriptor<Usuario>
+  mut usuario = Usuario(1, "Ada")
+
+  io::println("#{id_campo.name} (#{id_campo.type_name}): #{id_campo.get(usuario)}")
+  mostrar_texto(nombre_campo, usuario)
+  io::println("#{activo_campo.name} (#{activo_campo.type_name}): #{activo_campo.get(usuario)}")
+
+  -- Hidratar un modelo campo a campo, con tipos comprobados en compilación.
+  mut nuevo = Usuario(0, "", false)
+  id_campo.set( mut nuevo, 42)
+  nombre_campo.set( mut nuevo, "Grace")
+  activo_campo.set( mut nuevo, true)
+  io::println("nuevo: #{nuevo.id} #{nuevo.nombre} #{nuevo.activo}")

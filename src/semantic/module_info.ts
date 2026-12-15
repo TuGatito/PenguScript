@@ -33,6 +33,7 @@ import { register_host_decl } from "./host_types.ts";
 import type { EnchantedType } from "./type_env.ts";
 import { enchant_key, enchant_target_of, enchant_target_names, type_pattern_arity } from "./enchant_targets.ts";
 import { suggest_name } from "../util/suggest.ts";
+import type { DescriptorInfo } from "./descriptor.ts";
 
 export interface ParamInfo {
   readonly name: string;
@@ -104,6 +105,8 @@ export interface ModuleInfo {
   readonly links: string[];
   // Tipos inferidos de parámetros con valor por defecto (prepass).
   readonly param_types: Map<ParamNode, PenguType>;
+  // Resultado resuelto de cada `descriptor<Rune>` para los codegens.
+  readonly descriptor_info: Map<unknown, DescriptorInfo>;
   defaults_prepared: boolean;
 }
 
@@ -118,8 +121,9 @@ export function collect_module(
   const consts = new Map<string, ConstInfo>();
   const links: string[] = [];
   const param_types = new Map<ParamNode, PenguType>();
+  const descriptor_info = new Map<unknown, DescriptorInfo>();
 
-  const module: ModuleInfo = { file, realm: default_realm(file), env, imports, functions, consts, links, param_types, defaults_prepared: false };
+  const module: ModuleInfo = { file, realm: default_realm(file), env, imports, functions, consts, links, param_types, descriptor_info, defaults_prepared: false };
   let realm = module.realm;
 
   for (const decl of program.decls) {

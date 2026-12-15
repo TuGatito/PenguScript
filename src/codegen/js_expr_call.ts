@@ -665,6 +665,11 @@ function emit_member_call(
   const object = emit_expr(g, member.object);
   const name = js_identifier(member.name);
   void name;
+  const receiver_named = unwrap_borrow(object_type);
+  if (receiver_named.kind === "named" && receiver_named.name === "FieldDescriptor") {
+    const args = emit_args(g, undefined, false, node.args);
+    return `${object}.${name}(${args})`;
+  }
   // Método de un bloque `enchanting`: el checker anotó el realm que lo declara
   // y aquí se resuelve a la función libre correspondiente (§4.1).
   const enchanting_target = current_unit(g).member_targets?.get(member);

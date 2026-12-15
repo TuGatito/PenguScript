@@ -82,6 +82,7 @@ export function eval_const(scope: ConstScope, expr: ExprNode): PenguType | undef
       return BOOL;
     }
     case "try":
+    case "descriptor":
       return undefined;
     case "cast": {
       const inner = eval_const(scope, expr.value);
