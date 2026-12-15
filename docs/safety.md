@@ -261,7 +261,7 @@ Inventario inicial (Fase 0):
 | `shared<T>` inmutable + guardas | Implementado | Incluye `Mutex<T>`/`RwLock<T>`, guardas como préstamos y `unsafe impl Send/Sync` manual auditado. |
 | Enteros sin signo comprobados | Implementado | `+`, `-`, `*`, negación y desplazamientos con signo y sin signo comprueban overflow; `T::wrapping_*` es el único wrap y existe en C++ y JS. |
 | FFI solo en `unsafe` | Implementado | Toda llamada `extern "C"` exige `unsafe` (`E0603`); `pengu audit --unsafe` enumera usos y rechaza `unsafe`/`extern`/`raw`/`get_unchecked` en paquetes `kind = "pengu"`. |
-| Paridad JS y CI extendida | Parcial | Aritmética entera comprobada y `T::try_from` con rango en JS; job de ASan/UBSan y fuzzing determinista en CI. Faltan CI nativa ampliada en Windows/macOS y versión 0.3.0. Ver `docs/javascript.md` y `docs/testing.md`. |
+| Paridad JS y CI extendida | Parcial | Aritmética entera comprobada y `T::try_from` con rango en JS; job de ASan/UBSan y fuzzing determinista en CI. Falta CI nativa ampliada en Windows/macOS. Ver `docs/javascript.md` y `docs/testing.md`. |
 
 Una fila "Objetivo" no es una garantía disponible: el checker actual rechaza o
 documenta el comportamiento anterior. Al cerrar cada fase se actualiza esta

@@ -129,7 +129,7 @@ function render(docs: readonly ModuleDoc[]): string {
     "# Referencia de la biblioteca estándar",
     "",
     "Firmas exactas de cada módulo de `std/`, tomadas del parser del compilador.",
-    "Los módulos previstos para 0.2.0 no aparecen aquí porque todavía no existen.",
+    "Los módulos previstos para 0.3.0 no aparecen aquí porque todavía no existen.",
     "",
   ];
   for (const doc of docs) {

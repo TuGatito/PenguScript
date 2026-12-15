@@ -1,5 +1,13 @@
 # Changelog
 
+## Fase 15.8 — lenguaje 0.3.0
+
+- La versión de lenguaje sube a **0.3.0** (`src/version.ts`): contrato de
+  seguridad, guardas de sincronización, `T::wrapping_*`, FFI solo en `unsafe`,
+  `pengu audit --unsafe` y `unsafe impl Send/Sync`.
+- Se actualizan README, cheatsheet, `docs/stdlib.md` y el generador de
+  `docs/stdlib_api.md`; la versión del toolchain sigue siendo 0.1.0.
+
 ## Fase 15.7 — paridad JavaScript de aritmética y conversiones
 
 - El backend JavaScript emite `rt.checked_int` para suma, resta,

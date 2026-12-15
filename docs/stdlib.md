@@ -140,7 +140,7 @@ All `.pengu`.
 | `std/test` | `.pengu` | `is_true`, `is_false`, `equal`, `not_equal`, `is_some`, `is_none` (panican con `assert::fail`). |
 | `std/cli` | `.pengu` | `Flag`, `Parsed`; `flag`, `option`, `short_flag`, `short_option`, `parse`, `usage`. Soporta `--nombre=valor`, `--nombre valor`, `-n valor`, `-n=valor`, `--` y posicionales. |
 
-### Layer 4 — Concurrency and I/O (previstos para 0.2.0)
+### Layer 4 — Concurrency and I/O (previstos para 0.3.0)
 
 All `.pengu`. Not required for the language to be usable, but part of a "complete" stdlib.
 
