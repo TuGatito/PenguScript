@@ -9,7 +9,9 @@ promesa implícita.
 La versión objetivo de este contrato es el lenguaje **0.3.0**. La sección
 [Estado de implementación](#estado-de-implementación) distingue sin ambigüedad
 lo que ya garantiza el toolchain de lo que sigue pendiente. Una garantía no
-listada como implementada no se presenta como disponible.
+listada como implementada no se presenta como disponible. El flujo de
+autoridad, el modelo de validez y los contratos de backend se fijan en
+[docs/architecture.md](architecture.md).
 
 ## 1. Principio
 

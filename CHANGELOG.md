@@ -1,5 +1,18 @@
 # Changelog
 
+## Fase 0 — contrato semántico y arquitectura de seguridad
+
+- Nuevo `docs/architecture.md`: flujo oficial de compilación, distinción entre
+  el flujo actual basado en AST y el objetivo basado en IR verificada,
+  responsabilidades de cada etapa, autoridad única de seguridad, modelo de
+  validez, contrato de módulos para compilación incremental, contratos de
+  backend y alcance de plataformas/TCB.
+- `docs/safety.md` enlaza la arquitectura normativa. No cambia el
+  comportamiento del lenguaje ni se declara implementada ninguna garantía
+  nueva.
+- Test `tests/docs/architecture.test.ts` para mantener las decisiones y sus
+  enlaces en la documentación.
+
 ## Fase 15.20 — ABI C estable para bibliotecas (Fase G)
 
 - Las bibliotecas (`--lib`/`--staticlib`/`--cdylib`) generan envoltorios
