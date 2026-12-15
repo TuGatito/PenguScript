@@ -212,6 +212,9 @@ export interface TypeEnv {
   readonly host_types: Map<string, HostTypeInfo>;
   readonly host_globals: Map<string, HostGlobalInfo>;
   readonly host_namespaces: Map<string, HostNamespaceInfo>;
+  // `unsafe impl Send/Sync for Tipo`: auto traits declarados manualmente.
+  readonly manual_send: Set<string>;
+  readonly manual_sync: Set<string>;
 }
 
 export function make_type_env(): TypeEnv {
@@ -229,6 +232,8 @@ export function make_type_env(): TypeEnv {
     host_types: new Map(),
     host_globals: new Map(),
     host_namespaces: new Map(),
+    manual_send: new Set(),
+    manual_sync: new Set(),
   };
 }
 

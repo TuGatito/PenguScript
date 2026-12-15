@@ -145,6 +145,8 @@ locales ya inicializados.
   `RwLockWriteGuard<T>`) que liberan al salir de su región.
 - Un `unsafe impl Send`/`unsafe impl Sync` solo es posible en código `unsafe`,
   debe documentar su invariante y se audita con `pengu audit --unsafe`.
+  Implementado: `unsafe impl Send for Rune` y `unsafe impl Sync for Rune`
+  registran la capacidad manual del rune; `impl` sin `unsafe` es `E0603`.
 - `thread` solo admite una lambda directa o una función de nivel superior sin
   capturas no seguras; capturar `unique<T>` lo mueve si `T: Send`.
 
@@ -256,7 +258,7 @@ Inventario inicial (Fase 0):
 | Sin UB en memoria/ownership básico | Parcial | Movimientos de `unique<T>` sensibles a ramas, bucles y reasignación; quedan inicialización/drop exactos y el resto de fases 2–3. |
 | CFG y análisis de flujo | Parcial | Análisis de flujo de movimientos integrado; falta la IR tipada con CFG y resúmenes de funciones. |
 | Regiones inferidas y refs almacenadas | Parcial | Préstamos compartidos XOR mutable, préstamos persistentes al ligar una referencia y préstamos temporales de argumentos; faltan regiones inferidas, refs almacenadas y resúmenes interprocedurales. Hasta entonces `E0605` sigue rechazando refs almacenadas. |
-| `shared<T>` inmutable + guardas | Implementado (parcial: sin `unsafe impl Send/Sync` de usuario) | Hasta entonces se aplica la matriz Send/Sync de 14.K. |
+| `shared<T>` inmutable + guardas | Implementado | Incluye `Mutex<T>`/`RwLock<T>`, guardas como préstamos y `unsafe impl Send/Sync` manual auditado. |
 | Enteros sin signo comprobados | Implementado | `+`, `-`, `*`, negación y desplazamientos con signo y sin signo comprueban overflow; `T::wrapping_*` es el único wrap y existe en C++ y JS. |
 | FFI solo en `unsafe` | Implementado | Toda llamada `extern "C"` exige `unsafe` (`E0603`); `pengu audit --unsafe` enumera usos y rechaza `unsafe`/`extern`/`raw`/`get_unchecked` en paquetes `kind = "pengu"`. |
 | Paridad JS y CI extendida | Parcial | Aritmética entera comprobada y `T::try_from` con rango en JS; faltan sanitizers/fuzzing, CI ampliada y versión 0.3.0. Ver `docs/javascript.md` y `docs/testing.md`. |

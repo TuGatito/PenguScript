@@ -691,6 +691,7 @@ function check_method(
 }
 
 function register_impl_concept(ctx: CheckContext, decl: ImplDecl): void {
+  if (decl.concept === "Send" || decl.concept === "Sync") return;
   const concept = find_concept(ctx, decl.concept);
   if (concept === undefined) return;
   const rune = ctx.module.env.runes.get(decl.target);
@@ -756,6 +757,23 @@ function isBuiltinCapabilityName(name: string): boolean {
 }
 
 function check_impl(ctx: CheckContext, decl: ImplDecl): void {
+  if (decl.concept === "Send" || decl.concept === "Sync") {
+    if (!decl.unsafe) {
+      ctx.sink.add(make_error(
+        CODES.unsafe_required,
+        `«impl ${decl.concept}» requiere «unsafe» y un invariante documentado`,
+        decl.span,
+        `escribe «unsafe impl ${decl.concept} for ${decl.target}» solo si garantizas la propiedad`,
+      ));
+    } else if (decl.methods.length > 0) {
+      ctx.sink.add(make_error(
+        CODES.invalid_declaration,
+        `«unsafe impl ${decl.concept}» no admite métodos`,
+        decl.span,
+      ));
+    }
+    return;
+  }
   const rune = ctx.module.env.runes.get(decl.target);
   if (rune === undefined) {
     ctx.sink.add(make_error(

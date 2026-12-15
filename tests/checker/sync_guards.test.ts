@@ -136,3 +136,35 @@ main = -> void
     expect(codes).toContain(CODES.thread_unsafe);
   });
 });
+
+describe("unsafe impl Send/Sync", () => {
+  test("impl Send sin unsafe es E0603", () => {
+    const codes = check(
+      `rune Caja
+  datos: shared<vector<int>>
+
+impl Send for Caja
+`,
+    );
+    expect(codes).toContain(CODES.unsafe_required);
+  });
+
+  test("unsafe impl Send permite transferir el rune a un hilo", () => {
+    expect(
+      check(
+        `rune Caja
+  id: int
+  datos: shared<vector<int>>
+
+unsafe impl Send for Caja
+
+run = (caja: Caja) -> void
+  mut t = thread(() -> int
+    caja.id
+  )
+  t.join()
+`,
+      ),
+    ).toEqual([]);
+  });
+});

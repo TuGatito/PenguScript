@@ -169,6 +169,7 @@ export function parse_decl(c: Cursor): DeclNode | undefined {
     }
     case "unsafe": {
       advance(c);
+      if (at(c, "impl")) return parse_impl(c, token.span);
       const name = expect_ident(c, "tras unsafe");
       if (!name) return undefined;
       expect(c, "=", "en la firma de la función");
@@ -932,7 +933,7 @@ function parse_concept_requirement(c: Cursor): ConceptRequirementDecl {
   };
 }
 
-function parse_impl(c: Cursor): ImplDecl | undefined {
+function parse_impl(c: Cursor, unsafe_start?: Span): ImplDecl | undefined {
   const start = advance(c);
   const concept = expect_qualified_ident(c, "tras impl");
   expect(c, "for", "en la implementación del concepto");
@@ -957,7 +958,8 @@ function parse_impl(c: Cursor): ImplDecl | undefined {
     concept: concept?.text ?? "__error__",
     target: target?.text ?? "__error__",
     methods,
-    span: merge_span(start.span, end),
+    unsafe: unsafe_start !== undefined,
+    span: merge_span(unsafe_start ?? start.span, end),
   };
 }
 

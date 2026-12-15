@@ -26,6 +26,8 @@
 - Se actualizan `packages/tinta` (pool compartido con `shared<Mutex<...>>`),
   ejemplos, tests de checker/e2e (`sync_guards`), documentación y
   `docs/stdlib_api.md`.
+- `unsafe impl Send/Sync for Rune` registra auto traits manuales auditados;
+  `impl Send/Sync` sin `unsafe` es `E0603`.
 
 ## Fase 15.6 — FFI y bindings solo en `unsafe`
 

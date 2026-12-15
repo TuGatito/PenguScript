@@ -105,6 +105,10 @@ function capability_reason(
   seen: Set<string>,
 ): string | undefined {
   const label = capability_label(mode);
+  if (type.kind === "named") {
+    if (mode === "send" && env.manual_send.has(type.name)) return undefined;
+    if (mode === "sync" && env.manual_sync.has(type.name)) return undefined;
+  }
   switch (type.kind) {
     case "primitive":
       if (type.name.endsWith("_view")) {

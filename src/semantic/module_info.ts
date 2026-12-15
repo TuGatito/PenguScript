@@ -403,6 +403,20 @@ function register_concept(decl: ConceptDecl, env: TypeEnv, sink: DiagnosticSink)
 
 function register_impl(decl: ImplDecl, env: TypeEnv, sink: DiagnosticSink, realm: string): void {
   const rune = env.runes.get(decl.target);
+  if (decl.concept === "Send" || decl.concept === "Sync") {
+    if (!decl.unsafe) return;
+    if (rune === undefined) {
+      sink.add(make_error(
+        CODES.concept_mismatch,
+        `«${decl.target}» no es un rune declarado en este módulo: «unsafe impl ${decl.concept}» solo admite runes`,
+        decl.span,
+      ));
+      return;
+    }
+    if (decl.concept === "Send") env.manual_send.add(decl.target);
+    else env.manual_sync.add(decl.target);
+    return;
+  }
   const omen = env.omens.get(decl.target);
   const alias = env.aliases.get(decl.target);
   if (!rune && !omen && !alias) return;

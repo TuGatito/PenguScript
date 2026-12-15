@@ -165,6 +165,8 @@ export interface ImplDecl {
   readonly concept: string;
   readonly target: string;
   readonly methods: readonly MethodDecl[];
+  /** `unsafe impl Send/Sync`: auto trait manual auditado. */
+  readonly unsafe: boolean;
   readonly span: Span;
 }
 
