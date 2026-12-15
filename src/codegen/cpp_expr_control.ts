@@ -34,6 +34,7 @@ import { resolve_type_node } from "../semantic/type_env.ts";
 import { STRING_TYPES } from "../frontend/ast_type.ts";
 import type { TypeNode } from "../frontend/ast_type.ts";
 import { default_slots, emit_default_prologue, emit_param } from "./cpp_decl.ts";
+import { emit_cpp_try_boundary } from "./cpp_try.ts";
 import { emit_block, emit_value_block } from "./cpp_stmt.ts";
 
 
@@ -505,12 +506,17 @@ export function emit_lambda(g: GenContext, node: import("../frontend/ast_expr.ts
     })
     .join(", ");
   const result = node.result ? cpp_type_node(node.result, g.module.env, g.type_realms) : "auto";
+  const result_type = node.result === undefined
+    ? undefined
+    : resolve_type_node(node.result, g.module.env, g.sink);
   const captures = (node.capture_list ?? []).map((capture) => cpp_identifier(capture.name));
   return build_lambda(g, params, result, () => {
     push_scope(g);
     for (const param of node.params) declare_local(g, param.name);
-    emit_default_prologue(g, slots);
-    emit_value_block(g, node.body, result);
+    emit_cpp_try_boundary(g, node.body, result_type, result, () => {
+      emit_default_prologue(g, slots);
+      emit_value_block(g, node.body, result);
+    });
     pop_scope(g);
   }, `[${captures.join(", ")}]`);
 }

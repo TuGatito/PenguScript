@@ -34,7 +34,7 @@ import {
   with_file,
   type JsContext,
 } from "./js_context.ts";
-import { capture_lines, emit_expr, emit_value_block } from "./js_expr.ts";
+import { capture_lines, emit_expr, emit_js_try_boundary, emit_value_block } from "./js_expr.ts";
 import { js_identifier } from "./js_names.ts";
 import { emit_jsdoc } from "./js_doc.ts";
 import { operator_method_name } from "./js_type_decl.ts";
@@ -247,8 +247,10 @@ function emit_enchanting(
     });
     line(g, `export ${method.is_async ? "async " : ""}function ${exported}(${signature}) {`);
     g.indent += 1;
-    emit_js_default_prologue(g, method.params, (param) => emit_expr(g, param.default_value!));
-    emit_value_block(g, method.body, result);
+    emit_js_try_boundary(g, method.body, result, () => {
+      emit_js_default_prologue(g, method.params, (param) => emit_expr(g, param.default_value!));
+      emit_value_block(g, method.body, result);
+    });
     g.indent -= 1;
     line(g, "}");
   });

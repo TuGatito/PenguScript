@@ -2232,6 +2232,43 @@ Rules:
 - C++ emits a scoped RAII guard with explicit captures; JavaScript uses a
   per-scope cleanup stack in `try/finally`.
 
+### Propagación con `?`
+
+El postfijo `?` desempaqueta un `Result` o un opcional y sale de la función
+inmediatamente si el valor es un error o `none`:
+
+```coffee
+dividir = (a: int, b: int) -> Result<int, string>
+  if b == 0
+    return err<int, string>("división por cero")
+  ok<int, string>(a / b)
+
+doble = (a: int, b: int) -> Result<int, string>
+  const valor = dividir(a, b)?
+  ok<int, string>(valor * 2)
+
+buscar = (xs: ref<vector<int>>, i: int) -> int?
+  if i < 0 or i >= #xs
+    return none
+  xs[i]
+```
+
+Reglas:
+
+- `expr?` evalúa `expr` una sola vez. Si es `Result<T, E>` y la función
+  devuelve `Result<U, E>`, propaga el mismo tipo de error `E` y produce `T`.
+  Si es un opcional y la función devuelve un opcional, propaga `none` y produce
+  el valor interior.
+- El tipo de error debe coincidir; no hay conversión implícita entre errores.
+- `?` necesita un retorno declarado `Result` u opcional en la función o lambda
+  que lo contiene. Un lambda con `?` debe anotar su tipo de retorno.
+- `?` dentro de un `defer` es `E0209`; la propagación anticipada ya ejecuta los
+  `defer` y destructores del ámbito automáticamente.
+- En C++ se implementa con señales internas (`TryNone`/`TryErr`) capturadas en
+  la frontera de la función; en JavaScript con `TrySignal` y `try/catch`. No
+  hay excepciones de usuario.
+- `?` sobre otro tipo, o en una función con retorno incompatible, es `E0520`.
+
 ### `while` and `until`
 
 ```coffee
@@ -2574,6 +2611,7 @@ Rules:
 | `break value` | statement | `Never` (sets the loop result) | `return value;` in IIFE |
 | `return expr` | statement | `Never` | `return expr;` |
 | `defer` | statement | — | RAII guard / cleanup stack |
+| `expr?` | expression | `T` | IIFE + señal `TryNone`/`TryErr`; JS `TrySignal` |
 | `return` | statement | `Never` | `return;` |
 | `[expr for ...]` | expression | `vector<T>` | IIFE + `push_back` |
 | `{k: v for ...}` | expression | `map<K,V>` | IIFE + `insert` |

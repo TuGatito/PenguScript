@@ -4,6 +4,22 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 14.E — propagación de errores y ausencias con `?`
+
+- **Parser y AST:** nuevo postfijo `expr?` para `Result<T, E>` y opcionales.
+- **Checker:** verifica que `?` se use en una función/lambda con retorno
+  compatible; propaga el mismo tipo de error o `none`, evalúa el operando una
+  vez y rechaza `?` dentro de `defer` (`E0209`) o sobre tipos no propagables
+  (`E0520`).
+- **Codegen C++ y JavaScript:** señales internas de propagación capturadas en
+  la frontera de funciones, métodos y lambdas; la salida anticipada ejecuta
+  `defer` y destructores mediante RAII/`try/finally`.
+- **Ejemplo y documentación:** se añade `examples/045_try_propagation` para
+  `Result` y opcionales; se actualizan índice de ejemplos, paridad C++/JS,
+  cheatsheet y catálogo de errores (`E0520`).
+- **Tests:** se añade `tests/checker/try_propagation.test.ts` con propagación
+  válida, errores de tipo, retorno incompatible, error distinto y `defer`.
+
 ## Fase 14.D — limpieza diferida con `defer`
 
 - **Parser y AST:** nueva sentencia `defer expr` y `defer` con bloque

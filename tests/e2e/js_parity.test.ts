@@ -21,6 +21,7 @@ const PARITY_EXAMPLES = [
   "030_control",
   "035_chained_comparisons",
   "040_control_expressions",
+  "045_try_propagation",
   "050_loop_expressions",
   "060_comprehensions",
   "070_functions",

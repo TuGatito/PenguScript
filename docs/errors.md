@@ -107,6 +107,7 @@ Formato: `archivo:línea:columna: severidad[código]: mensaje`.
 | E0517 | `async_not_allowed` | `async` donde no cabe (campo de `rune`, `declare`, operador libre…). |
 | E0518 | `host_unsupported_target` | El programa invoca `std/js/*` (objetos del navegador) y se compila con `--target cpp`. |
 | E0519 | `invalid_callback` | Un valor de función con capturas se intenta pasar a un tipo `callback` (puntero a función C). |
+| E0520 | `invalid_try` | `?` se usa fuera de una función que devuelva `Result` u opcional, sobre un valor que no es ninguno de los dos, o con un tipo de error incompatible. |
 
 ## Memoria (E06xx)
 

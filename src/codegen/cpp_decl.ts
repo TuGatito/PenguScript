@@ -32,6 +32,7 @@ import { is_type_decl, order_type_decls } from "./cpp_type_order.ts";
 import { enchant_target_of, type_pattern_type } from "../semantic/enchant_targets.ts";
 import { is_hashable } from "../semantic/key_types.ts";
 import { resolve_type_node } from "../semantic/type_env.ts";
+import { emit_cpp_try_boundary } from "./cpp_try.ts";
 
 
 // Los sigilos deben estar activos mientras se emite una declaración
@@ -460,8 +461,13 @@ function emit_function(g: GenContext, decl: FunctionDecl): void {
   g.indent += 1;
   push_scope(g);
   for (const param of decl.params) declare_local(g, param.name);
-  emit_default_prologue(g, default_slots(g, decl.params));
-  emit_value_block(g, decl.body, sig.result);
+  const result_type = decl.result === undefined
+    ? undefined
+    : resolve_type_node(decl.result, g.module.env, g.sink);
+  emit_cpp_try_boundary(g, decl.body, result_type, sig.result, () => {
+    emit_default_prologue(g, default_slots(g, decl.params));
+    emit_value_block(g, decl.body, sig.result);
+  });
   pop_scope(g);
   g.indent -= 1;
   line(g, "}");
@@ -513,6 +519,9 @@ function emit_builtin_enchanting(g: GenContext, decl: EnchantingDecl): void {
         line(g, `template <${names.map((sigil) => `typename ${sigil}`).join(", ")}>`);
       }
       const result = method.result ? cpp_type_node(method.result, g.module.env, g.type_realms) : "void";
+      const result_type = method.result === undefined
+        ? undefined
+        : resolve_type_node(method.result, g.module.env, g.sink);
       const params = (overrides?.rendered ?? method.params.map((param) => emit_param(g, param, false, slots.get(param)))).join(", ");
       const separator = params.length > 0 ? ", " : "";
       // En unique/shared la escritura va por `(*self)`: el puntero en sí
@@ -527,10 +536,12 @@ function emit_builtin_enchanting(g: GenContext, decl: EnchantingDecl): void {
       push_scope(g);
       declare_local(g, "self");
       for (const param of method.params) declare_local(g, param.name);
-      emit_default_prologue(g, [...slots.values()]);
       g.self_expression =
         pointer === undefined || pointer === "std::weak_ptr" ? "self" : "(*self)";
-      emit_value_block(g, method.body, result);
+      emit_cpp_try_boundary(g, method.body, result_type, result, () => {
+        emit_default_prologue(g, [...slots.values()]);
+        emit_value_block(g, method.body, result);
+      });
       g.self_expression = previous;
       pop_scope(g);
       g.indent -= 1;
@@ -556,6 +567,9 @@ function emit_free_methods(
   for (const method of methods) {
     const slots = new Map(default_slots(g, method.params).map((slot) => [slot.param, slot]));
     const result = method.result ? cpp_type_node(method.result, g.module.env, g.type_realms) : "void";
+    const result_type = method.result === undefined
+      ? undefined
+      : resolve_type_node(method.result, g.module.env, g.sink);
     const params = method.params.map((param) => emit_param(g, param, false, slots.get(param))).join(", ");
     const separator = params.length > 0 ? ", " : "";
     const name = method.operator ? operator_name(method.operator) : cpp_identifier(method.name);
@@ -565,9 +579,11 @@ function emit_free_methods(
     push_scope(g);
     declare_local(g, "self");
     for (const param of method.params) declare_local(g, param.name);
-    emit_default_prologue(g, [...slots.values()]);
     g.self_expression = "self";
-    emit_value_block(g, method.body, result);
+    emit_cpp_try_boundary(g, method.body, result_type, result, () => {
+      emit_default_prologue(g, [...slots.values()]);
+      emit_value_block(g, method.body, result);
+    });
     g.self_expression = previous;
     pop_scope(g);
     g.indent -= 1;
@@ -947,6 +963,9 @@ function contains_self(node: unknown): boolean {
 function emit_method(g: GenContext, method: MethodDecl): void {
   const slots = new Map(default_slots(g, method.params).map((slot) => [slot.param, slot]));
   const result = method.result ? cpp_type_node(method.result, g.module.env, g.type_realms) : "void";
+  const result_type = method.result === undefined
+    ? undefined
+    : resolve_type_node(method.result, g.module.env, g.sink);
   const params = method.params.map((param) => emit_param(g, param, false, slots.get(param))).join(", ");
   const name = method.operator ? operator_name(method.operator) : cpp_identifier(method.name);
   // Un método que no usa `@` es una función asociada: `Tipo::nombre(...)`.
@@ -958,8 +977,10 @@ function emit_method(g: GenContext, method: MethodDecl): void {
   g.indent += 1;
   push_scope(g);
   for (const param of method.params) declare_local(g, param.name);
-  emit_default_prologue(g, [...slots.values()]);
-  emit_value_block(g, method.body, result);
+  emit_cpp_try_boundary(g, method.body, result_type, result, () => {
+    emit_default_prologue(g, [...slots.values()]);
+    emit_value_block(g, method.body, result);
+  });
   pop_scope(g);
   g.indent -= 1;
   line(g, "}");

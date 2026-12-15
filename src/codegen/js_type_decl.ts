@@ -32,7 +32,7 @@ import {
 } from "./js_context.ts";
 import { js_identifier } from "./js_names.ts";
 import { emit_jsdoc } from "./js_doc.ts";
-import { emit_expr, emit_value_block } from "./js_expr.ts";
+import { emit_expr, emit_js_try_boundary, emit_value_block } from "./js_expr.ts";
 import { emit_js_default_prologue } from "./js_defaults.ts";
 import { emit_statement } from "./js_stmt.ts";
 
@@ -361,8 +361,10 @@ function emit_rune_method(
     const signature = params.length === 0 ? receiver : associated ? params.join(", ") : `self, ${params.join(", ")}`;
     line(g, `export ${method.is_async ? "async " : ""}function ${exported}(${signature}) {`);
     g.indent += 1;
-    emit_js_default_prologue(g, method.params, (param) => emit_expr(g, param.default_value!));
-    emit_value_block(g, method.body, result);
+    emit_js_try_boundary(g, method.body, result, () => {
+      emit_js_default_prologue(g, method.params, (param) => emit_expr(g, param.default_value!));
+      emit_value_block(g, method.body, result);
+    });
     g.indent -= 1;
     line(g, "}");
     return g.file.lines.join("\n");
@@ -522,8 +524,10 @@ function emit_free_method(
   });
   line(g, `export function ${exported}(self${params.length === 0 ? "" : `, ${params.join(", ")}`}) {`);
   g.indent += 1;
-  emit_js_default_prologue(g, method.params, (param) => emit_expr(g, param.default_value!));
-  emit_value_block(g, method.body, result);
+  emit_js_try_boundary(g, method.body, result, () => {
+    emit_js_default_prologue(g, method.params, (param) => emit_expr(g, param.default_value!));
+    emit_value_block(g, method.body, result);
+  });
   g.indent -= 1;
   line(g, "}");
   g.return_type = saved_return;

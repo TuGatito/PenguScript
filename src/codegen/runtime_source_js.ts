@@ -1745,6 +1745,33 @@ export function js_fetch_with(url, opciones) {
 
 // --- Opcionales ---------------------------------------------------------
 
+// Señales internas para ?: se lanzan al fallar un optional/Result y solo
+// las captura la función de usuario cuyo retorno coincide.
+export class TrySignal {
+  constructor(kind, error) {
+    this.kind = kind;
+    this.error = error;
+  }
+}
+
+export function try_none() {
+  throw new TrySignal("none", null);
+}
+
+export function try_err(error) {
+  throw new TrySignal("err", error);
+}
+
+export function try_unwrap_optional(value) {
+  if (value === null || value === undefined) try_none();
+  return value;
+}
+
+export function try_unwrap_result(value) {
+  if (value.fallo !== null && value.fallo !== undefined) try_err(value.fallo);
+  return value.dato;
+}
+
 export function unwrap(value) {
   if (value === null || value === undefined) panic("optional vacío");
   return value;

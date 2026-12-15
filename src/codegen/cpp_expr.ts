@@ -163,6 +163,14 @@ export function emit_expr(g: GenContext, node: ExprNode): string {
       return emit_binary(g, node);
     case "chained_compare":
       return emit_chained_compare(g, node);
+    case "try": {
+      const operand = type_of(g, node.value);
+      const value = emit_expr(g, node.value);
+      if (operand.kind === "optional") {
+        return `([&]() { auto&& _pengu_try = ${value}; if (!_pengu_try.has_value()) ::pengu::throw_none(); return *_pengu_try; }())`;
+      }
+      return `([&]() { auto&& _pengu_try = ${value}; if (_pengu_try.is_err()) ::pengu::throw_err(_pengu_try.error()); return _pengu_try.value(); }())`;
+    }
     case "cast":
       return emit_cast(g, node);
     case "range": {

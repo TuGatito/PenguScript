@@ -1543,6 +1543,20 @@ E from(I value) {
   return static_cast<E>(value);
 }
 
+// Señales internas para ?: nunca escapan de la función de usuario que
+// declara el retorno; sus destructores locales y defer se ejecutan al
+// desenrollar la pila.
+struct TryNone {};
+template <class E>
+struct TryErr {
+  E value;
+};
+[[noreturn]] inline void throw_none() { throw TryNone{}; }
+template <class E>
+[[noreturn]] inline void throw_err(E value) {
+  throw TryErr<E>{std::move(value)};
+}
+
 [[noreturn]] inline void panic(const std::string& message) {
   std::cout.flush();
   std::cerr.flush();

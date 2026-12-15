@@ -335,6 +335,17 @@ function parse_postfix(c: Cursor): ExprNode {
       continue;
     }
 
+    if (at(c, "?")) {
+      const question = advance(c);
+      expr = {
+        kind: "try",
+        value: expr,
+        span: merge_span(expr.span, question.span),
+      };
+      continue;
+    }
+
+
     if (at(c, "<") && expr.kind === "ident" && looks_like_generic_path(c)) {
       const name = expr.name;
       const type_args = parse_type_arguments(c);

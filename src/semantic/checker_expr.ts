@@ -339,6 +339,19 @@ function infer_expr_impl(ctx: CheckContext, node: ExprNode): PenguType {
     }
     case "call":
       return infer_call(ctx, node);
+    case "try": {
+      if (ctx.defer_depth > 0) {
+        report_error(
+          ctx,
+          CODES.invalid_defer,
+          "«?» no puede usarse dentro de un «defer»",
+          node.span,
+          ["el defer se ejecuta al salir del ámbito; no puede propagar un retorno anticipado"],
+        );
+      }
+      const operand = infer_expr(ctx, node.value);
+      return infer_try(ctx, operand, node.span);
+    }
     case "unary":
       return infer_unary(ctx, node.op, node.operand, node.span);
     case "binary":
@@ -478,6 +491,66 @@ export function report_error(
   notes: readonly string[] = [],
 ): void {
   ctx.sink.add(make_error(code, message, span, ...notes));
+}
+
+
+function infer_try(ctx: CheckContext, operand: PenguType, span: Span): PenguType {
+  if (is_any(operand)) return UNKNOWN;
+  const expected = ctx.current_return;
+  if (operand.kind === "optional") {
+    if (expected === undefined || expected.kind !== "optional") {
+      report_error(
+        ctx,
+        CODES.invalid_try,
+        "«?» sobre un opcional solo puede usarse en una función que devuelva un opcional",
+        span,
+        ["anota el retorno como «T?» o usa «match»/«or_else»"],
+      );
+      return operand.inner;
+    }
+    if (!is_any(operand.inner) && !is_any(expected.inner) && !is_generic_type(ctx, operand.inner) && !is_generic_type(ctx, expected.inner) && !type_equals(operand.inner, expected.inner)) {
+      report_error(
+        ctx,
+        CODES.type_mismatch,
+        `«?» produce «${type_display(operand.inner)}» pero la función devuelve «${type_display(expected)}»`,
+        span,
+      );
+    }
+    return operand.inner;
+  }
+  if (operand.kind === "named" && operand.name === "Result" && operand.args.length === 2) {
+    const value = operand.args[0] ?? UNKNOWN;
+    const error = operand.args[1] ?? UNKNOWN;
+    if (expected === undefined || expected.kind !== "named" || expected.name !== "Result" || expected.args.length !== 2) {
+      report_error(
+        ctx,
+        CODES.invalid_try,
+        "«?» sobre un «Result» solo puede usarse en una función que devuelva un «Result»",
+        span,
+        ["anota el retorno como «Result<T, E>» o trata el resultado con «match»"],
+      );
+      return value;
+    }
+    const expected_error = expected.args[1] ?? UNKNOWN;
+    if (!is_any(error) && !is_any(expected_error) && !is_generic_type(ctx, error) && !is_generic_type(ctx, expected_error) && !type_equals(error, expected_error)) {
+      report_error(
+        ctx,
+        CODES.type_mismatch,
+        `«?» propaga un error «${type_display(error)}» pero la función devuelve errores «${type_display(expected_error)}»`,
+        span,
+        ["convierte el error antes con «?» o usa «match»"],
+      );
+    }
+    return value;
+  }
+  report_error(
+    ctx,
+    CODES.invalid_try,
+    `«?» necesita un «Result<T, E>» o un opcional y recibió «${type_display(operand)}»`,
+    span,
+    ["usa «?» solo sobre valores que representan éxito o fallo"],
+  );
+  return UNKNOWN;
 }
 
 function infer_ident(ctx: CheckContext, name: string, span: Span): PenguType {

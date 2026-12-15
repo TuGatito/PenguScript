@@ -1,0 +1,35 @@
+-- `?`: propaga errores de `Result` y ausencias de opcionales.
+--
+-- La expresión se evalúa una sola vez; si es un error o `none`, la función
+-- devuelve ese mismo error/ausencia inmediatamente, ejecutando los `defer`
+-- y destructores del ámbito.
+
+invoke "std/io"
+invoke "std/result"
+
+dividir = (a: int, b: int) -> result::Result<int, string>
+  if b == 0
+    return result::err<int, string>("división por cero")
+  result::ok<int, string>(a / b)
+
+doble = (a: int, b: int) -> result::Result<int, string>
+  const valor = dividir(a, b)?
+  result::ok<int, string>(valor * 2)
+
+buscar = (xs: ref<vector<int>>, i: int) -> int?
+  if i < 0 or i >= #xs
+    return none
+  xs[i]
+
+doble_buscado = (xs: ref<vector<int>>, i: int) -> int?
+  const valor = buscar(xs, i)?
+  valor * 2
+
+main = ->
+  const bien = doble(10, 2)
+  io::println("bien: #{bien.value()}")
+  const mal = doble(10, 0)
+  io::println("error: #{mal.error()}")
+  const xs = [3, 4, 5]
+  io::println("presente: #{doble_buscado(ref(xs), 1)}")
+  io::println("ausente: #{doble_buscado(ref(xs), 9)}")

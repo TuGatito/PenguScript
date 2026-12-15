@@ -56,6 +56,7 @@ Reglas para añadir un ejemplo:
 | 030 | `030_control` | Control básico | `if`, `switch`, `for`, `while`, `repeat` | C++ + JS |
 | 035 | `035_chained_comparisons` | Comparaciones encadenadas | `a < b < c`, cortocircuito y evaluación única | C++ + JS |
 | 040 | `040_control_expressions` | Condicionales como valor | `if`/`unless`/`switch`/`do`, opcionales | C++ + JS |
+| 045 | `045_try_propagation` | Propagación con `?` | `Result`, opcionales, salida anticipada y limpieza | C++ + JS |
 | 050 | `050_loop_expressions` | Bucles como valor | `break valor`, `for … else`, `until`, `repeat` | C++ + JS |
 | 060 | `060_comprehensions` | Comprehensions | vectores, rangos, anidamiento, índice, map, set | C++ + JS |
 | 070 | `070_functions` | Funciones | parámetros, defaults, recursión, retorno implícito | C++ + JS |

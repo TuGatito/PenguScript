@@ -41,6 +41,7 @@ import {
 import { free_operator_name, js_identifier, js_string_literal } from "./js_names.ts";
 import { emit_js_default_prologue } from "./js_defaults.ts";
 import { emit_call, emit_path_reference } from "./js_expr_call.ts";
+import { contains_try } from "./try_support.ts";
 import {
   emit_comprehension,
   emit_match_statement,
@@ -133,6 +134,13 @@ export function emit_expr(g: JsContext, node: ExprNode, expected?: PenguType): s
     }
     case "chained_compare": {
       return emit_chained_compare(g, node);
+    }
+    case "try": {
+      const rt = runtime_name(g);
+      const operand = expression_type(g, node.value);
+      const value = emit_expr(g, node.value);
+      if (operand.kind === "optional") return `${rt}.try_unwrap_optional(${value})`;
+      return `${rt}.try_unwrap_result(${value})`;
     }
     case "cast": {
       return emit_cast(g, node);
@@ -494,6 +502,48 @@ function escape_template(text: string): string {
   return js_string_literal(text).slice(1, -1).replace(/`/g, "\\`").replace(/\$\{/g, "\\${");
 }
 
+// Envuelve el cuerpo de una función/método/lambda para convertir las señales
+// internas de `?` en el retorno de la función. Solo se emite si el cuerpo usa
+// `?`; las lambdas anidadas tienen su propia frontera.
+export function emit_js_try_boundary(
+  g: JsContext,
+  block: Block,
+  result: PenguType | undefined,
+  emit_body: () => void,
+): void {
+  if (!contains_try(block) || result === undefined) {
+    emit_body();
+    return;
+  }
+  const rt = runtime_name(g);
+  const error_name = fresh_name(g, "try");
+  line(g, "try {");
+  g.indent += 1;
+  emit_body();
+  g.indent -= 1;
+  line(g, `} catch (${error_name}) {`);
+  g.indent += 1;
+  line(g, `if (!(${error_name} instanceof ${rt}.TrySignal)) throw ${error_name};`);
+  if (result.kind === "optional") {
+    line(g, `if (${error_name}.kind === "none") return null;`);
+    line(g, `throw ${error_name};`);
+  } else if (result.kind === "named" && result.name === "Result" && result.args.length === 2) {
+    line(g, `if (${error_name}.kind === "none") throw ${error_name};`);
+    const realm = realm_of_type(g, "Result");
+    if (realm !== undefined) {
+      ensure_function(g, realm, "err");
+      const err = cross_reference(g, realm, "err");
+      line(g, `return ${err}(${error_name}.error);`);
+    } else {
+      line(g, `throw ${error_name};`);
+    }
+  } else {
+    line(g, `throw ${error_name};`);
+  }
+  g.indent -= 1;
+  line(g, "}");
+}
+
 function emit_lambda(g: JsContext, node: Extract<ExprNode, { kind: "lambda" }>): string {
   const params = node.params.map((param) => {
     const name = js_identifier(param.name);
@@ -509,8 +559,10 @@ function emit_lambda(g: JsContext, node: Extract<ExprNode, { kind: "lambda" }>):
   const body = capture_lines(
     g,
     () => {
-      emit_js_default_prologue(g, node.params, (param) => emit_expr(g, param.default_value!));
-      emit_value_block(g, node.body, result);
+      emit_js_try_boundary(g, node.body, result, () => {
+        emit_js_default_prologue(g, node.params, (param) => emit_expr(g, param.default_value!));
+        emit_value_block(g, node.body, result);
+      });
     },
     g.indent + 1,
   );
