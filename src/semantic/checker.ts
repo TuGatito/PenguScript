@@ -73,8 +73,11 @@ import { future_inner } from "./types.ts";
 import type { ExternalImports } from "./external.ts";
 import type { LocalSymbol } from "./symbols.ts";
 import type { Span } from "../util/span.ts";
-import { analyze_module, lower_program } from "../ir/index.ts";
+import { lower_program } from "../ir/index.ts";
 import type { IrModule } from "../ir/index.ts";
+import { build_typed_unit } from "./typed_unit.ts";
+import { lower_semantic_unit, verify_module } from "../ir/semantic/index.ts";
+import type { VerifiedModule } from "../ir/semantic/index.ts";
 
 export interface CheckOptions {
   // Si se pasa, el checker anota el tipo de cada expresión. Lo usa el
@@ -90,6 +93,8 @@ export interface CheckOptions {
   // Permite desactivar los diagnósticos de la IR (E0610/E0611) cuando el
   // llamador solo quiere los diagnósticos del checker.
   readonly ir_diagnostics?: boolean;
+  // Recibe la IR semántica ya verificada (Fase 1).
+  readonly semantic_ir?: (module: VerifiedModule) => void;
 }
 
 export function check_program(
@@ -133,28 +138,30 @@ export function check_loaded_module(
 
   report_pending_types(module.env, sink);
   if (options.types !== undefined) {
-    const ir = lower_program(program, { types: options.types });
+    const unit = build_typed_unit(module.file, program, module, options.types);
+    const semantic = lower_semantic_unit(unit);
+    const verified = verify_module(semantic);
     if (options.ir_diagnostics !== false) {
-      const analysis = analyze_module(ir);
-      for (const diagnostic of analysis.diagnostics) {
-        const duplicate = sink.diagnostics.some(
-          (item) =>
-            item.span.start.offset === diagnostic.span.start.offset &&
-            item.span.file === diagnostic.span.file &&
-            item.code.startsWith("E06"),
-        );
-        if (duplicate) continue;
-        const code = diagnostic.code === "E0611" ? CODES.invalid_drop : CODES.uninitialized_use;
+      for (const diagnostic of verified.diagnostics) {
+        const code = diagnostic.code === "E0611"
+          ? CODES.invalid_drop
+          : diagnostic.code === "E0610"
+            ? CODES.uninitialized_use
+            : CODES.exclusive_borrow;
         sink.add(
           make_error(
             code,
             diagnostic.message,
             diagnostic.span,
-            "el análisis de inicialización, movimientos y drops de la IR detectó este error",
+            diagnostic.note ?? "el verificador único de seguridad de la IR detectó este error",
           ),
         );
       }
     }
+    options.semantic_ir?.(verified);
+    // La IR legacy sigue alimentando el callback del codegen/LSP durante la
+    // transición; no decide diagnósticos de seguridad.
+    const ir = lower_program(program, { types: options.types });
     options.ir?.(ir);
   }
 }

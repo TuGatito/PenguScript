@@ -249,7 +249,9 @@ segura para aritmética exacta. Las comprobaciones de rango, préstamos y
 
 La TCB del subconjunto seguro está formada por:
 
-- el checker semántico y el análisis de seguridad (`src/semantic/`);
+- el checker semántico, la unidad tipada, el lowering, el validador
+  estructural, el verificador único y el intérprete de referencia
+  (`src/semantic/` y `src/ir/semantic/`);
 - el runtime C++ generado (`src/codegen/runtime_source.ts`) y el runtime JS
   (`src/codegen/runtime_source_js.ts`);
 - las primitivas de sincronización y E/S de la biblioteca estándar, que se
@@ -279,7 +281,7 @@ Inventario inicial (Fase 0):
 | Área | Estado en 0.3.0 (objetivo) | Evidencia | Fase objetivo | Notas |
 |------|----------------------------|-----------|---------------|-------|
 | Sin UB en memoria/ownership básico | Parcial | `tests/checker/flow.test.ts`, `tests/e2e/flow.test.ts` | B | Movimientos de `unique<T>` sensibles a ramas, bucles y reasignación; quedan inicialización/drop exactos y el resto de fases 2–3. |
-| CFG y análisis de flujo | Parcial | `tests/checker/flow.test.ts`, `tests/checker/safety_fuzz.test.ts`, `tests/ir/ir_cfg.test.ts` | B | IR tipada con CFG, alcanzabilidad, dominadores, inicialización/movimientos, drops explícitos y resúmenes interprocedurales en `src/ir/`; el checker ejecuta el análisis de la IR y traduce E0610/E0611 cuando hay tipos anotados, y las unidades del driver reciben la IR. El codegen aún no emite desde la IR ni hay consumo de IR en JS; faltan resúmenes completos de préstamos/escapes. |
+| CFG y análisis de flujo | Parcial | `tests/ir/ir_cfg.test.ts`, `tests/ir/semantic_ir.test.ts`, `tests/checker/flow.test.ts`, `tests/checker/safety_fuzz.test.ts` | B | Fase 1: IR semántica versionada y serializable en `src/ir/semantic/` con lugares/proyecciones, validador estructural con `IrInternalError`, verificador único que decide E0610/E0611 y planes de drops, `VerifiedModule` opaco, resúmenes por `FunctionId`/SCC e intérprete de referencia fail-closed. El checker aún emite E0601–E0609 y conserva `moved`/`borrowed`; el codegen y JS todavía no consumen la IR verificada; los préstamos/regiones completos y los genéricos polimórficos quedan pendientes. |
 | Regiones inferidas y refs almacenadas | Implementado | `tests/checker/ref_origins.test.ts`, `tests/e2e/stored_refs.test.ts`, `tests/checker/flow.test.ts` | C | Préstamos compartidos XOR mutable, regiones léxicas inferidas y propagación conservadora por llamadas; las refs en campos, contenedores y omens se permiten con comprobación de región y préstamo. Las referencias almacenadas usan `::pengu::Ref<T>` (wrapper copiable/reasignable) y el acceso a miembros/índices desenvuelve con `.get()`. Las regiones siguen siendo conservadoras: no hay lifetimes polimórficos ni préstamos que sobrevivan a su ámbito. |
 | `shared<T>` inmutable + guardas | Implementado | `tests/checker/sync_guards.test.ts`, `tests/e2e/sync_guards.test.ts`, `tests/checker/thread_safety.test.ts` | — | Incluye `Mutex<T>`/`RwLock<T>`, guardas como préstamos y `unsafe impl Send/Sync` manual auditado. |
 | `Channel<T>`, `ThreadPool`, tareas y espera con guardas | Implementado | `tests/checker/concurrency_phase_d.test.ts`, `tests/e2e/concurrency_phase_d.test.ts`, `tests/e2e/cpp_async.test.ts` | D | Canal acotado al contrato `Send` de `T`, pool de hilos no capturable entre hilos, `submit` con `Task<T>`, `condition_variable.wait(MutexGuard)` RAII y `async`/`await` C++ con `Task<T>` eager. La ejecución asíncrona C++ no suspende el hilo llamante: el cuerpo se evalúa al crear la tarea y `await` espera/extrae el resultado. |

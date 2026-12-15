@@ -23,6 +23,26 @@ negativo. Los códigos E0601–E0609 congelados por
 `tests/checker/diagnostics_golden.test.ts` solo cambian si el contrato cambia
 de forma deliberada y documentada.
 
+## Estado de la Fase 1
+
+La Fase 1 introduce la IR semántica versionada, la unidad tipada, el validador
+estructural, el verificador único y el intérprete de referencia. El cambio de
+autoridad es explícito y por familias:
+
+- **Migrado:** E0610 (`uninitialized_use`) y E0611 (`invalid_drop`) se emiten
+  únicamente desde el verificador sobre la IR semántica. Se eliminó la
+  deduplicación por span que ocultaba diagnósticos de la IR cuando el checker
+  ya había emitido otro E06xx.
+- **Transitorio:** E0601–E0609 siguen emitiéndose desde el checker mientras se
+  migran al verificador; no hay flag de usuario para elegir comprobador. La IR
+  legacy de `src/ir/` permanece para el callback del codegen y sus tests.
+- **Fail-closed:** una función con tipos incompletos (`type_complete: false`)
+  no recibe diagnósticos ni garantías del verificador; el intérprete rechaza
+  esas funciones, `unsafe`, FFI, `await` y operaciones opacas.
+- **Sin cambio de lenguaje:** no se rechazan programas antes aceptados por una
+  regla nueva; las pruebas diferenciales comparan aceptación/rechazo de
+  E0610/E0611 frente a la IR legacy.
+
 ## Reglas futuras y programas afectados
 
 | Fase | Regla futura | Programas que podrían verse afectados | Estrategia de migración |

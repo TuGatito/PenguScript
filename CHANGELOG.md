@@ -1,5 +1,41 @@
 # Changelog
 
+## Fase 1 — IR semántica, verificador único e intérprete de referencia
+
+- Nueva IR semántica versionada y serializable en `src/ir/semantic/`
+  (`pengu.semantic-ir` v1): IDs de función/símbolo/local/lugar/bloque, lugares
+  con proyecciones (campo, tupla, índice, desreferenciado), CFG, instrucciones
+  de `storage_live`/`storage_dead`/`init`/`assign`/`copy`/`move`/`drop`/`borrow`/
+  `end_borrow`/`use`/`effect`/`suspend`, clasificación de seguridad y
+  fronteras (`extern`, `raw`, `callback`, `static_mut`, `unsafe_block`).
+- Unidad tipada del checker (`src/semantic/typed_unit.ts`) con firmas, tipos
+  de parámetros y funciones explícitas; el mapa `ExprNode -> PenguType` queda
+  como vista derivada.
+- Validador estructural independiente con `IrInternalError` y volcado de IR;
+  prohíbe `UNKNOWN` en funciones tipadas.
+- Verificador único de seguridad: estado por lugar (inicialización,
+  movimientos con proyecciones, drops), préstamos básicos, punto fijo con unión
+  conservadora, planes de drops, diagnósticos E0610/E0611 y `VerifiedModule`
+  opaco (marca de tipo y símbolo de runtime). El checker ya no usa la IR legacy
+  para emitir E0610/E0611 ni deduplica diagnósticos por span; el callback `ir`
+  legacy se conserva para codegen/LSP durante la transición.
+- Resúmenes interprocedurales indexados por `FunctionId` con grafo de llamadas,
+  SCC y punto fijo monótono (`compute_contracts`).
+- Intérprete de referencia sobre IR verificada para el subconjunto puro, con
+  límite de pasos, traza de drops y fallo cerrado ante `unsafe`, FFI, `await`,
+  efectos opacos, préstamos en llamadas y funciones no verificadas.
+- Tests nuevos `tests/ir/semantic_ir.test.ts`: serialización/rechazo de
+  versión, validador estructural, `UNKNOWN` prohibido, uso tras movimiento en
+  ramas, doble drop sintético, planes de drops, resúmenes por ID/SCC,
+  intérprete, fail-closed, límite de pasos, diferencial E0610/E0611 frente a la
+  IR legacy y no duplicación de diagnósticos.
+- Documentación actualizada: `docs/architecture.md` (estado real de Fase 1),
+  `docs/safety.md` (§9 y §10), `docs/safety-migration.md` y `docs/errors.md`.
+- Pendiente explícito para el cierre de la migración: E0601–E0609 y el estado
+  `moved`/`borrowed` del checker, consumo de la IR verificada por C++/JS,
+  compilación incremental por contratos de módulo e intérprete de toda la
+  stdlib. El codegen sigue emitiendo desde el AST.
+
 ## Fase 0 — contrato semántico y arquitectura de seguridad
 
 - Nuevo `docs/architecture.md`: flujo oficial de compilación, distinción entre

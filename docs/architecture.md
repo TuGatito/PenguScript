@@ -28,14 +28,55 @@ fuente
 El flujo actual (0.3.0) es una transición:
 
 ```text
-fuente → AST → checker (tipos + seguridad + IR de análisis)
+fuente → AST → checker (tipos + seguridad + unidad tipada)
+       → lowering a IR semántica → validador estructural → verificador único
+       → IR verificada (E0610/E0611 con autoridad del verificador)
        → codegen C++ o JS desde AST
 ```
 
-La IR de `src/ir/` se usa hoy como análisis de inicialización, movimientos,
-drops y resúmenes de consumo. El codegen todavía no la consume. Por tanto, la
-migración a la IR semántica es un cambio de núcleo, no un detalle de
-implementación.
+La IR de `src/ir/` (legacy) se usa hoy como análisis de inicialización,
+movimientos, drops y resúmenes de consumo para el callback del codegen y los
+tests de transición. La IR semántica de `src/ir/semantic/` es la entrada del
+verificador único y decide ya E0610/E0611; el checker todavía conserva la
+comprobación de E0601–E0609 durante la migración. El codegen todavía no la consume. Por tanto, la migración a la IR semántica es un cambio de núcleo, no un detalle de implementación.
+
+### 1.2 Estado de la Fase 1
+
+Lo implementado en la Fase 1 es un núcleo vertical deliberadamente acotado:
+
+- **IR semántica versionada** (`src/ir/semantic/ir.ts`): formato
+  `pengu.semantic-ir` versión 1, IDs de función/símbolo/local/lugar/bloque,
+  lugares con proyecciones (campo, tupla, índice, desreferenciado), CFG,
+  instrucciones de inicialización/copia/movimiento/drop/préstamo/suspensión,
+  clasificación `checked`/`wrapping`/`unchecked`/`unsafe`, fronteras y
+  serialización JSON con rechazo de versiones desconocidas.
+- **Unidad tipada** (`src/semantic/typed_unit.ts`): el checker entrega tipos de
+  firmas y parámetros explícitos; el mapa `ExprNode -> PenguType` queda como
+  vista derivada para el codegen.
+- **Validador estructural** (`src/ir/semantic/validate.ts`): comprueba IDs,
+  referencias, bloques, terminadores y ausencia de `UNKNOWN` en funciones
+  tipadas. Un fallo lanza `IrInternalError` con volcado de la IR; es un error
+  interno, no un diagnóstico de usuario.
+- **Verificador único** (`src/ir/semantic/verify.ts`): análisis de flujo por
+  lugar con estado de inicialización, movimientos (incluidas proyecciones),
+  drops y préstamos básicos, punto fijo con unión conservadora, planes de
+  drops, diagnósticos E0610/E0611 y `VerifiedModule` opaco (marca de tipo y
+  símbolo en runtime). Las funciones `type_complete: false` (errores de tipos o
+  construcciones no representadas) se omiten: no reciben garantías.
+- **Resúmenes por ID y SCC** (`src/ir/semantic/summary.ts`): contratos de
+  consumo/préstamo indexados por `FunctionId`, grafo de llamadas y componentes
+  fuertemente conexas con punto fijo monótono.
+- **Intérprete de referencia** (`src/ir/semantic/interpreter.ts`): ejecuta solo
+  `VerifiedModule` en el subconjunto puro (literales, aritmética, control,
+  llamadas del módulo, agregados básicos), con límite de pasos, traza de drops
+  y fallo cerrado (`InterpreterError`) ante `unsafe`, FFI, `await`, efectos
+  opacos, préstamos en llamadas o funciones no verificadas.
+
+Pendiente explícito de la Fase 1 para siguientes incrementos: migrar
+E0601–E0609 y eliminar el estado mutable `moved`/`borrowed` del checker,
+consumir la IR verificada desde C++/JS y compilar incrementalmente por
+contratos de módulo. Mientras tanto, el codegen no está bloqueado por una IR
+no verificada y el intérprete no modela toda la stdlib.
 
 ### 1.1 Responsabilidades
 
