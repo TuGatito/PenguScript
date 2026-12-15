@@ -96,6 +96,8 @@ export const CODES = {
   invalid_closure_capture: "E0607",
   captured_mutation: "E0608",
   thread_unsafe: "E0609",
+  uninitialized_use: "E0610",
+  invalid_drop: "E0611",
 
   omen_not_exhaustive: "E0701",
   invalid_omen_variant: "E0702",

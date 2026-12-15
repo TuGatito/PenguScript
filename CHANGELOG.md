@@ -1,5 +1,16 @@
 # Changelog
 
+## Fase 15.10 — IR tipada, CFG y análisis de drops (Fase B, núcleo)
+
+- Nuevo `src/ir/`: IR tipada (`IrFunction`, bloques básicos, instrucciones,
+  terminadores), lowering de funciones, `if`, `while`, `repeat`, `for`, `do`,
+  `switch`/`match`, movimientos y drops explícitos en orden inverso.
+- Análisis de alcanzabilidad, predecesores, dominadores, inicialización
+  definitiva, movimientos y drops condicionados; diagnósticos internos E0610
+  (`uninitialized_use`) y E0611 (`invalid_drop`) añadidos al catálogo.
+- Tests `tests/ir/ir_cfg.test.ts`; `docs/safety.md` actualiza la evidencia.
+  El codegen aún no consume la IR y quedan resúmenes interprocedurales.
+
 ## Fase 15.9 — línea base y diagnósticos dorados (Fase A)
 
 - Añadido `tests/checker/diagnostics_golden.test.ts`: fija código, mensaje y
