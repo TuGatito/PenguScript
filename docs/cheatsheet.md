@@ -2352,7 +2352,51 @@ for i: size_t = 0, n - 1
 
 ### `for` — iterable form
 
-`for x in seq` iterates any sequence-like value: `vector<T>`, `array<T,N>`, `string`, `string_view`, `span<T>`, and ranges. Bindings are references by default (same rules as in **Arrays**); `string` is the exception — it yields `char` values, so `mut` on the element is not allowed.
+`for x in seq` iterates any sequence-like value: `vector<T>`, `array<T,N>`, `string`, `string_view`, `span<T>`, and ranges, or a user-defined iterable (see below). Bindings are references by default (same rules as in **Arrays**); `string` is the exception — it yields `char` values, so `mut` on the element is not allowed.
+
+### Custom iterables (`iter` + `next`)
+
+A rune becomes iterable by implementing two methods:
+
+- `iter = -> Iterador` on the iterable: zero parameters, non-`mut`, returns a rune iterator.
+- `next = -> T?` on the iterator: zero parameters, returns the next element as `T?` and `none` when exhausted. `next` may be `mut` (`mut next`) so the cursor advances its own state.
+
+```coffee
+rune Rango
+  inicio: int
+  fin: int
+
+rune RangoCursor
+  actual: int
+  fin: int
+
+enchanting Rango
+  iter = -> RangoCursor
+    RangoCursor(@.inicio, @.fin)
+
+enchanting RangoCursor
+  mut next = -> int?
+    if @.actual > @.fin
+      none
+    else
+      const valor = @.actual
+      @.actual += 1
+      valor
+
+for n in Rango(1, 4)
+  io::println(n)                 -- 1, 2, 3, 4
+
+const dobles = [n * 2 for n in Rango(1, 3)]   -- [2, 4, 6]
+```
+
+Rules and boundaries (0.1.0):
+
+- The protocol works in `for x in valor` and in comprehensions (`[x for x in valor]`, map/set comprehensions). A custom iterable always uses **one** loop variable; `for i, x in valor` is `E0522`.
+- `for` creates the iterator as a mutable local, so `next` can be a normal or `mut` method. `iter` itself cannot be `mut` (`E0522`).
+- `for x` binds a const reference to the optional value returned by `next`; `for mut x` binds a mutable copy. Mutating the iterable itself does not invalidate the cursor because the cursor is an independent rune.
+- `break`, `break valor` and loop `else` work as in native loops. `iter` and `next` follow visibility rules: a `private` protocol method in another realm is `E0405`.
+- Missing or malformed `iter`/`next` is `E0522` with a note pointing to the required signature. A type with the protocol can receive it through `enchanting` or `impl`.
+- C++ emits `auto it = valor.iter(); while (true) { auto item = it.next(); if (!item.has_value()) break; ... }`; JavaScript does the same through the prototype method dispatcher. Both backends implement the protocol per type with no dynamic dispatch requirement in user code.
 
 ```coffee
 for x in items                -- x: const T&

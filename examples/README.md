@@ -74,6 +74,7 @@ Reglas para añadir un ejemplo:
 | 160 | `160_ownership` | Ownership | `unique<T>`, move, `E0601` | C++ + JS |
 | 165 | `165_defer` | Limpieza diferida | `defer expr`/bloque, LIFO, `return` y destructores | C++ + JS |
 | 170 | `170_shared_weak` | Propiedad compartida | `shared<T>`, `weak<T>`, `lock`, expiración | Solo C++ |
+| 175 | `175_iterators` | Iterables personalizados | `iter()`, `next() -> T?`, `for` y comprensiones | C++ + JS |
 | 180 | `180_unsafe` | Código inseguro | `raw<T>`, `static mut`, bloques `unsafe` | Solo C++ |
 | 190 | `190_inheritance` | Herencia | `heir`, `parent`, despacho estático, operadores | C++ + JS |
 | 200 | `200_stdlib` | Biblioteca estándar | vectores, mapas, conjuntos, opcionales, `math` | C++ + JS |

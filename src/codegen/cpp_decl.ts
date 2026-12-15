@@ -56,13 +56,69 @@ export function emit_declarations(g: GenContext, decls: readonly DeclNode[]): vo
 // Solo tipos: se emiten antes de las especializaciones de `std::hash`, que
 // a su vez deben estar declaradas antes de cualquier función que use
 // contenedores `unordered_*`.
+function collect_type_names(node: TypeNode | undefined, out: Set<string>): void {
+  if (node === undefined) return;
+  switch (node.kind) {
+    case "primitive_type":
+      return;
+    case "named_type":
+      out.add(node.name);
+      for (const arg of node.args) collect_type_names(arg, out);
+      return;
+    case "optional_type":
+    case "ref_type":
+      collect_type_names(node.inner, out);
+      return;
+    case "tuple_type":
+      for (const item of node.items) collect_type_names(item, out);
+      return;
+    case "array_type":
+      collect_type_names(node.element, out);
+      return;
+    case "function_type":
+      for (const param of node.params) collect_type_names(param, out);
+      collect_type_names(node.result, out);
+      return;
+  }
+}
+
+// Los métodos de un rune pueden devolver otro rune definido más abajo; C++
+// necesita el tipo completo en el punto de definición del método, así que
+// estos nombres también cuentan como dependencias de ordenación.
+function declaration_type_dependencies(decls: readonly DeclNode[]): ReadonlyMap<string, readonly string[]> {
+  const deps = new Map<string, string[]>();
+  const add = (owner: string, type: TypeNode | undefined): void => {
+    const names = new Set<string>();
+    collect_type_names(type, names);
+    names.delete(owner);
+    if (names.size === 0) return;
+    const list = deps.get(owner) ?? [];
+    for (const name of names) if (!list.includes(name)) list.push(name);
+    deps.set(owner, list);
+  };
+  for (const decl of decls) {
+    if (decl.kind === "enchanting_decl") {
+      for (const method of decl.methods) {
+        for (const param of method.params) add(decl.target, param.type);
+        add(decl.target, method.result);
+      }
+    } else if (decl.kind === "impl_decl") {
+      for (const method of decl.methods) {
+        for (const param of method.params) add(decl.target, param.type);
+        add(decl.target, method.result);
+      }
+    }
+  }
+  return deps;
+}
+
 export function emit_type_declarations(g: GenContext, decls: readonly DeclNode[]): void {
   const methods_by_rune = collect_methods(decls);
   const type_decls: TypeDecl[] = [];
   for (const decl of decls) {
     if (is_type_decl(decl)) type_decls.push(decl);
   }
-  const types = order_type_decls(type_decls);
+  const types = order_type_decls(type_decls, declaration_type_dependencies(decls));
 
   // Los opacos son declaraciones incompletas: van antes que cualquier tipo.
   for (const decl of decls) {

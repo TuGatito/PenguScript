@@ -38,6 +38,7 @@ import {
   symbol_name,
   type JsContext,
 } from "./js_context.ts";
+import { resolve_iterator_protocol } from "../semantic/iterator_protocol.ts";
 import { free_operator_name, js_identifier, js_string_literal } from "./js_names.ts";
 import { emit_js_default_prologue } from "./js_defaults.ts";
 import { emit_call, emit_path_reference } from "./js_expr_call.ts";
@@ -828,7 +829,14 @@ function emit_for_iter(g: JsContext, node: Extract<ExprNode, { kind: "for_iter" 
   // como Url y la llamada `ruta.method()` se rechazara en JS).
   const iterable_type = expression_type(g, node.iterable);
   const iterable_inner = iterable_type.kind === "ref" ? iterable_type.inner : iterable_type;
-  if (node.variables.length === 1) {
+  const custom = resolve_iterator_protocol(
+    iterable_type,
+    [...g.units.values()].map((unit) => unit.module.env),
+  ).protocol;
+  if (custom !== undefined && node.variables.length === 1) {
+    const first = node.variables[0];
+    if (first !== undefined) declare_local_type(g, first, custom.element);
+  } else if (node.variables.length === 1) {
     const first = node.variables[0];
     if (first !== undefined) declare_local_type(g, first, element_of_iterable(iterable_inner));
   } else if (node.variables.length === 2) {
@@ -840,7 +848,21 @@ function emit_for_iter(g: JsContext, node: Extract<ExprNode, { kind: "for_iter" 
     }
   }
 
-  if (node.iterable.kind === "range") {
+  if (custom !== undefined && node.variables.length === 1) {
+    const source = fresh_name(g, "src");
+    const iterator = fresh_name(g, "it");
+    const item = fresh_name(g, "item");
+    line(g, `const ${source} = ${emit_expr(g, node.iterable)};`);
+    line(g, `const ${iterator} = ${source}.iter();`);
+    line(g, "while (true) {");
+    g.indent += 1;
+    line(g, `const ${item} = ${iterator}.next();`);
+    line(g, `if (${item} === null || ${item} === undefined) break;`);
+    line(g, `const ${variables[0] ?? "_"} = ${item};`);
+    emit_block_statements(g, node.body);
+    g.indent -= 1;
+    line(g, "}");
+  } else if (node.iterable.kind === "range") {
     runtime_name(g);
     const start = emit_expr(g, node.iterable.start);
     const end = emit_expr(g, node.iterable.end);

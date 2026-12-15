@@ -1,0 +1,39 @@
+-- Protocolo de iteración personalizado: `for` usa `iter()` y `next()`.
+
+invoke "std/io"
+invoke "std/optional"
+
+rune Rango
+  inicio: int
+  fin: int
+
+rune RangoCursor
+  actual: int
+  fin: int
+
+enchanting Rango
+  iter = -> RangoCursor
+    RangoCursor(@.inicio, @.fin)
+
+enchanting RangoCursor
+  mut next = -> int?
+    if @.actual > @.fin
+      none
+    else
+      const valor = @.actual
+      @.actual += 1
+      valor
+
+main = ->
+  for n in Rango(1, 4)
+    io::println("n: #{n}")
+
+  const pares = [n for n in Rango(1, 6) if n % 2 == 0]
+  io::println("pares: #{pares}")
+
+  const primero = for n in Rango(10, 20)
+    if n > 12
+      break n
+  else
+    -1
+  io::println("primero: #{primero.or_else(-1)}")

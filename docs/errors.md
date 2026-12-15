@@ -109,6 +109,7 @@ Formato: `archivo:línea:columna: severidad[código]: mensaje`.
 | E0519 | `invalid_callback` | Un valor de función con capturas se intenta pasar a un tipo `callback` (puntero a función C). |
 | E0520 | `invalid_try` | `?` se usa fuera de una función que devuelva `Result` u opcional, sobre un valor que no es ninguno de los dos, o con un tipo de error incompatible. |
 | E0521 | `concept_mismatch` | Concepto inexistente en `needs`/`impl`, `impl` sobre un tipo no soportado, requisito sin implementar o método del `impl` con firma distinta a la del concepto. |
+| E0522 | `invalid_iterable` | Un `for` o comprensión recorre un tipo sin el protocolo `iter()` + `next() -> T?`, con firma incorrecta, con `iter` mut, o usando dos variables con un iterable personalizado. |
 
 ## Memoria (E06xx)
 

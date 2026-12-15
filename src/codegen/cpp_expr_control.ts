@@ -36,6 +36,7 @@ import type { TypeNode } from "../frontend/ast_type.ts";
 import { default_slots, emit_default_prologue, emit_param } from "./cpp_decl.ts";
 import { emit_cpp_try_boundary } from "./cpp_try.ts";
 import { emit_block, emit_value_block } from "./cpp_stmt.ts";
+import { resolve_iterator_protocol } from "../semantic/iterator_protocol.ts";
 
 
 import { cpp_string, emit_expr } from "./cpp_expr.ts";
@@ -59,6 +60,14 @@ function strip_outer_parens(code: string): string {
 
 function condition_code(g: GenContext, expression: ExprNode): string {
   return strip_outer_parens(emit_expr(g, expression));
+}
+
+function iterator_envs(g: GenContext) {
+  const envs = [g.module.env];
+  for (const module of g.external_modules.values()) {
+    if (!envs.includes(module.env)) envs.push(module.env);
+  }
+  return envs;
 }
 
 export function emit_comprehension(g: GenContext, node: ComprehensionNode): string {
@@ -88,8 +97,21 @@ export function emit_comprehension_clauses(g: GenContext, node: ComprehensionNod
 
   const clause = node.clauses[index] as ForClauseNode;
   const iterable = emit_expr(g, clause.iterable);
+  const protocol = resolve_iterator_protocol(type_of(g, clause.iterable), iterator_envs(g)).protocol;
+  const custom = protocol !== undefined && clause.variables.length === 1;
   push_scope(g);
-  if (is_map_type(type_of(g, clause.iterable)) && clause.variables.length === 2) {
+  if (custom) {
+    const name = clause.variables[0] ?? "x";
+    const iterator = fresh_name(g, "it");
+    const item = fresh_name(g, "item");
+    line(g, `auto ${iterator} = ${iterable}.iter();`);
+    line(g, "while (true) {");
+    g.indent += 1;
+    line(g, `auto ${item} = ${iterator}.next();`);
+    line(g, `if (!${item}.has_value()) break;`);
+    line(g, `const auto& ${cpp_identifier(name)} [[maybe_unused]] = *${item};`);
+    declare_local(g, name);
+  } else if (is_map_type(type_of(g, clause.iterable)) && clause.variables.length === 2) {
     const [first, second] = clause.variables;
     const prefix = clause.mutable ? "auto&" : "const auto&";
     line(g, `for (${prefix} [${cpp_identifier(first ?? "k")}, ${cpp_identifier(second ?? "v")}] : ${iterable}) {`);
@@ -111,7 +133,7 @@ export function emit_comprehension_clauses(g: GenContext, node: ComprehensionNod
     line(g, `for (${prefix} ${cpp_identifier(name)} [[maybe_unused]] : ${iterable}) {`);
     declare_local(g, name);
   }
-  g.indent += 1;
+  if (!custom) g.indent += 1;
   if (clause.condition) {
     line(g, `if (${condition_code(g, clause.condition)}) {`);
     g.indent += 1;
@@ -450,7 +472,25 @@ export function emit_for_iter(
     const flag = node.else_block ? fresh_name(g, "broke") : undefined;
     if (flag !== undefined) line(g, `bool ${flag} = false;`);
     if (flag !== undefined) g.break_flags.push(flag);
-    if (is_map_type(iterable_inner) && node.variables.length === 2) {
+    const protocol = resolve_iterator_protocol(iterable_type, iterator_envs(g)).protocol;
+    if (protocol !== undefined && node.variables.length === 1) {
+      const name = node.variables[0] ?? "x";
+      const iterator = fresh_name(g, "it");
+      const item = fresh_name(g, "item");
+      line(g, `auto ${iterator} = ${iterable}.iter();`);
+      line(g, "while (true) {");
+      g.indent += 1;
+      line(g, `auto ${item} = ${iterator}.next();`);
+      line(g, `if (!${item}.has_value()) break;`);
+      if (node.mutable) {
+        line(g, `auto ${cpp_identifier(name)} [[maybe_unused]] = std::move(*${item});`);
+      } else {
+        line(g, `const auto& ${cpp_identifier(name)} [[maybe_unused]] = *${item};`);
+      }
+      declare_local(g, name);
+      emit_value_block(g, node.body, "void");
+      g.indent -= 1;
+    } else if (is_map_type(iterable_inner) && node.variables.length === 2) {
       const [first, second] = node.variables;
       const prefix = node.mutable ? "auto&" : "const auto&";
       line(g, `for (${prefix} [${cpp_identifier(first ?? "k")}, ${cpp_identifier(second ?? "v")}] : ${iterable}) {`);

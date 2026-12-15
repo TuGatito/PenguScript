@@ -31,6 +31,7 @@ import {
 import { is_map_type } from "../semantic/builtin_members.ts";
 import { js_identifier } from "./js_names.ts";
 import { capture_iife, emit_block_statements, emit_expr, emit_value_block } from "./js_expr.ts";
+import { resolve_iterator_protocol } from "../semantic/iterator_protocol.ts";
 import { ensure_type } from "./js_module.ts";
 import { emit_statement } from "./js_stmt.ts";
 
@@ -315,9 +316,23 @@ function emit_clauses(
   // elemento», no «clave y valor». Un `for...of` destructurante falla con
   // arrays de primitivos, así que se emite un índice explícito como C++.
   const indexed = names.length === 2 && !is_map_type(expression_type(g, clause.iterable));
+  const protocol = resolve_iterator_protocol(
+    expression_type(g, clause.iterable),
+    [...g.units.values()].map((unit) => unit.module.env),
+  ).protocol;
+  const custom = protocol !== undefined && names.length === 1;
   let container = "";
   let position = "";
-  if (indexed) {
+  let iterator = "";
+  let item = "";
+  if (custom) {
+    const source = fresh_name(g, "src");
+    iterator = fresh_name(g, "it");
+    item = fresh_name(g, "item");
+    line(g, `const ${source} = ${iterable};`);
+    line(g, `const ${iterator} = ${source}.iter();`);
+    line(g, "while (true) {");
+  } else if (indexed) {
     container = fresh_name(g, "c");
     position = fresh_name(g, "i");
     line(g, `const ${container} = ${iterable};`);
@@ -329,7 +344,11 @@ function emit_clauses(
   g.indent += 1;
   push_scope(g);
   try {
-    if (indexed) {
+    if (custom) {
+      line(g, `const ${item} = ${iterator}.next();`);
+      line(g, `if (${item} === null || ${item} === undefined) break;`);
+      line(g, `const ${names[0]} = ${item};`);
+    } else if (indexed) {
       line(g, `const ${names[0]} = ${position};`);
       line(g, `const ${names[1]} = ${container}[${position}];`);
     }

@@ -4,6 +4,27 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 14.H — protocolo de iterables personalizados
+
+- **Checker:** `for x in valor` y las comprensiones detectan el protocolo
+  `iter() -> Iterador` + `next() -> T?` en runes definidos por el usuario.
+  Valida firmas, que `iter` no sea `mut`, que `next` devuelva un opcional y que
+  el iterable personalizado use una sola variable; los fallos son `E0522`. Los
+  métodos privados del protocolo siguen las reglas de visibilidad (`E0405`).
+- **Codegen C++:** emite un cursor local (`auto it = valor.iter()`) y un bucle
+  `while` que llama a `next()` y desenvuelve el opcional, conservando
+  `break`/`break valor`/`else` y las comprensiones. Los métodos de rune que
+  devuelven otro rune se ordenan ahora topológicamente para que el tipo esté
+  completo en C++.
+- **Codegen JavaScript:** emite el mismo bucle con `iter()`/`next()` sobre los
+  métodos de prototipo y mantiene `break`/`else` y las comprensiones.
+- **Ejemplo y documentación:** `examples/175_iterators` implementa un rango
+  perezoso con cursor mutable, usado en `for`, comprensión y `break valor`;
+  se actualizan índice de ejemplos, paridad C++/JS, cheatsheet y errores.
+- **Tests:** `tests/checker/iterators.test.ts` cubre el protocolo válido,
+  ausencia de `iter`, retorno inválido, cursor sin `next`, `next` no opcional,
+  `iter mut`, dos variables en `for`/comprensión y visibilidad privada.
+
 ## Fase 14.G — conceptos definidos por usuario e `impl`
 
 - **Parser y AST:** nuevas declaraciones `concept Nombre<T>` con requisitos de

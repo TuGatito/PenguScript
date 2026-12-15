@@ -42,7 +42,10 @@ export function type_decl_name(decl: TypeDecl): string {
 
 // Orden estable: conserva el orden original salvo cuando un tipo
 // depende de otro declarado más tarde.
-export function order_type_decls(decls: readonly TypeDecl[]): readonly TypeDecl[] {
+export function order_type_decls(
+  decls: readonly TypeDecl[],
+  extra_dependencies: ReadonlyMap<string, readonly string[]> = new Map(),
+): readonly TypeDecl[] {
   const by_name = new Map<string, TypeDecl>();
   for (const decl of decls) by_name.set(type_decl_name(decl), decl);
 
@@ -55,7 +58,7 @@ export function order_type_decls(decls: readonly TypeDecl[]): readonly TypeDecl[
     if (done.has(name)) return;
     if (visiting.has(name)) return; // ciclo: se queda en orden de aparición
     visiting.add(name);
-    for (const dependency of dependencies_of(decl)) {
+    for (const dependency of [...dependencies_of(decl), ...(extra_dependencies.get(name) ?? [])]) {
       const target = by_name.get(dependency);
       if (target !== undefined) visit(target);
     }

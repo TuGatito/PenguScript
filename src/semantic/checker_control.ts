@@ -101,6 +101,8 @@ import { check_statement } from "./checker_stmt.ts";
 import { infer_block, infer_expr, report_error, known_names, with_new_scope, with_loop, loop_result_type } from "./checker_expr.ts";
 import { param_binding_type, root_ident } from "./checker_call.ts";
 import { is_display } from "./checker_ops.ts";
+import { check_private } from "./visibility.ts";
+import { resolve_iterator_protocol } from "./iterator_protocol.ts";
 
 export function infer_if(ctx: CheckContext, node: Extract<ExprNode, { kind: "if" }>): PenguType {
   const condition = infer_expr(ctx, node.condition);
@@ -315,7 +317,29 @@ export function infer_comprehension(
       const iterable = infer_expr(ctx, clause.iterable);
       const [first, second] = clause.variables;
       if (first === undefined) continue;
-      const element = element_of_iterable(iterable);
+      let element = element_of_iterable(iterable);
+      let custom = false;
+      if (!is_native_iterable(iterable) && !is_generic_type(ctx, iterable)) {
+        const resolution = resolve_iterator_protocol(iterable, iterator_envs(ctx));
+        if (resolution.protocol !== undefined) {
+          const protocol = resolution.protocol;
+          check_private(ctx, protocol.iterMethod.is_private, protocol.iterMethod.realm, "iter", clause.iterable.span);
+          check_private(ctx, protocol.nextMethod.is_private, protocol.nextMethod.realm, "next", clause.iterable.span);
+          custom = true;
+          element = protocol.element;
+        } else if (resolution.error !== undefined) {
+          report_error(ctx, CODES.invalid_iterable, resolution.error.message, clause.iterable.span, resolution.error.notes);
+        }
+      }
+      if (custom && second !== undefined) {
+        report_error(
+          ctx,
+          CODES.invalid_iterable,
+          "un iterable personalizado se recorre con una sola variable",
+          clause.span,
+          ["usa «for x in valor»; el índice es responsabilidad del iterador"],
+        );
+      }
       if (second !== undefined) {
         const index = INT;
         declare(ctx.scope, first, index, { mutable: clause.mutable, kind: "local", span: clause.span });
@@ -340,6 +364,17 @@ export function infer_comprehension(
   });
 }
 
+function is_native_iterable(type: PenguType): boolean {
+  const inner = type.kind === "ref" ? type.inner : type;
+  if (is_any(inner)) return true;
+  if (inner.kind === "range") return true;
+  if (is_string_type(inner)) return true;
+  if (is_map_type(inner)) return true;
+  if (sequence_element(inner) !== undefined) return true;
+  if (is_set_type(inner) && inner.kind === "named") return true;
+  return false;
+}
+
 export function element_of_iterable(type: PenguType): PenguType {
   if (is_any(type)) return type;
   if (type.kind === "range") return type.element;
@@ -353,6 +388,15 @@ export function element_of_iterable(type: PenguType): PenguType {
   if (element !== undefined) return element;
   if (is_set_type(type) && type.kind === "named") return type.args[0] ?? UNKNOWN;
   return UNKNOWN;
+}
+
+function iterator_envs(ctx: CheckContext) {
+  const envs = [ctx.module.env];
+  for (const module of ctx.external?.modules.values() ?? []) envs.push(module.env);
+  for (const symbol of ctx.external?.selective.values() ?? []) {
+    if (!envs.includes(symbol.module.env)) envs.push(symbol.module.env);
+  }
+  return envs;
 }
 
 export function infer_for_numeric(
@@ -393,7 +437,29 @@ export function infer_for_iter(
   node: Extract<ExprNode, { kind: "for_iter" }>,
 ): PenguType {
   const iterable = infer_expr(ctx, node.iterable);
-  const element = element_of_iterable(iterable);
+  let element = element_of_iterable(iterable);
+  let custom = false;
+  if (!is_native_iterable(iterable) && !is_generic_type(ctx, iterable)) {
+    const resolution = resolve_iterator_protocol(iterable, iterator_envs(ctx));
+    if (resolution.protocol !== undefined) {
+      const protocol = resolution.protocol;
+      check_private(ctx, protocol.iterMethod.is_private, protocol.iterMethod.realm, "iter", node.iterable.span);
+      check_private(ctx, protocol.nextMethod.is_private, protocol.nextMethod.realm, "next", node.iterable.span);
+      custom = true;
+      element = protocol.element;
+    } else if (resolution.error !== undefined) {
+      report_error(ctx, CODES.invalid_iterable, resolution.error.message, node.iterable.span, resolution.error.notes);
+    }
+  }
+  if (custom && node.variables.length > 1) {
+    report_error(
+      ctx,
+      CODES.invalid_iterable,
+      "un iterable personalizado se recorre con una sola variable",
+      node.span,
+      ["usa «for x in valor»; el índice es responsabilidad del iterador"],
+    );
+  }
 
   return with_new_scope(ctx, () => {
     const [first, second] = node.variables;
