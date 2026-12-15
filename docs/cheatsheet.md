@@ -129,7 +129,7 @@ This guide is the source of truth for the language. These are the decisions the 
 | Generics | Sigils on functions, runes, omens, echoes, and seals. Inference from arguments; explicit instantiation when a sigil appears only in the return type. |
 | Generic types | Generic `omen`, `echo`, and `seal` are supported alongside generic `rune` and functions. |
 | Memory | `ref<T>` borrows; `unique<T>` moves; `shared<T>` counts; `weak<T>` observes and must be promoted with `.lock()`; `raw<T>` is `unsafe` only. Law of Exclusivity prevents aliasing mutation and iterator invalidation at compile time. |
-| Concurrency | `thread` verifica las capturas con una regla estructural `ThreadSafe` conservadora (`E0609`). Captura valores copiables y sin estado mutable compartido; `shared<T>` solo se acepta para primitivas de sincronización. `join`/`detach` exigen `mut`. `static mut` requiere `unsafe`. No hay `Send`/`Sync` ni análisis global. |
+| Concurrency | `thread` verifica las capturas con los auto traits `Send`/`Sync` (`E0609`) y permite mover `unique<T>` a un hilo (`E0601` si se reutiliza). `shared<T>`/`weak<T>` solo son `Send`/`Sync` para primitivas de sincronización. `join`/`detach` exigen `mut`; `static mut` requiere `unsafe`. Sin análisis global. |
 | Unsafe casts | There is no `unsafe as` keyword. The same `as` operator is checked in safe code and unchecked inside an `unsafe` block or function. |
 | Module state | `const` is immutable and const-evaluable (or a non-reassignable synchronization primitive). `static mut` is `unsafe`-only mutable module-level state. There are no implicit globals. |
 | Characters | `char` has character literals (`'a'`, escapes). `string[i]` and `string_view[i]` return `char`. |
@@ -278,7 +278,7 @@ These are methods, not free functions: `x.sqrt()`, not `sqrt(x)`. They are what 
 | `mutex` | `std::mutex` | `<mutex>` | mutual exclusion lock |
 | `shared_mutex` | `std::shared_mutex` | `<shared_mutex>` | reader-writer lock |
 | `condition_variable` | `std::condition_variable` | `<condition_variable>` | |
-| `thread` | `std::thread` | `<thread>` | capturas verificadas con `ThreadSafe` (`E0609`); solo C++ |
+| `thread` | `std::thread` | `<thread>` | capturas verificadas con `Send`/`Sync` (`E0609`); solo C++ |
 
 State in 0.1.0: `any` is implemented as `::pengu::Value`, a heterogeneous
 `Display` box (it can be printed and passed to variadics, but not extracted
@@ -888,7 +888,7 @@ rune Handler
 Rules:
 
 - `function<Sig>` is a first-class type; there is no separate `fn` declaration syntax. A named function is just a local holding a function literal.
-- **Captured by copy.** A closure captures the variables it reads from the enclosing scope by copying them when the closure is created. The closure owns that state, so returning it or storing it in a field does not by itself leave a dangling reference. A captured `raw<T>` remains unsafe to dereference. For `thread`, a captured `shared<T>` is accepted only when `T` is a synchronization primitive; other shared mutable data is `E0609` (see **Concurrency and `ThreadSafe`**).
+- **Captured by copy.** A closure captures the variables it reads from the enclosing scope by copying them when the closure is created. The closure owns that state, so returning it or storing it in a field does not by itself leave a dangling reference. A captured `raw<T>` remains unsafe to dereference. For `thread`, copied captures must be `Send`; a captured `shared<T>` is accepted only when `T` is a synchronization primitive. A directly captured `unique<T>` is moved into the lambda and must be `Send` (the original binding becomes moved); see **Concurrency, `Send` and `Sync`**.
 - **Non-capturing literals emit `[]`.** A closure that captures nothing has no environment; C++ receives a stateless lambda.
 - **No reference capture in 0.1.0.** Capturing a `ref<T>`, `@`, non-copyable values such as `unique<T>`, a rune with a custom destructor, or containers holding them is **E0607**. Copy the value first, pass it as a parameter, or use `shared<T>` for shared ownership. Capture by reference and move-only function values are future work.
 - **Captured variables are read-only inside the closure.** Assigning to a captured variable, taking a reference to it, passing it as a `mut` argument, iterating it with `mut`, or mutating its copied value through a mutating method is **E0608**: the copy cannot mutate the original. Handles such as `shared<T>` and `raw<T>` can still update their target; `ref<T>` and `unique<T>` are already **E0607** when captured. Return a value, or share state explicitly with `shared<T>` and synchronization.
@@ -1379,7 +1379,7 @@ Rules:
 
 - **`raw<T>` operations require `unsafe`.** The type may appear in a signature, but creating, reading, writing, or doing arithmetic on a raw pointer outside `unsafe` is a compile error.
 - **`static mut` access requires `unsafe`.** Reading or writing a `static mut` variable in safe code is a compile error.
-- **A `ThreadSafe` transfer is required for `thread` captures.** A direct lambda or top-level function may be passed to `thread`; every captured value must be copiable and structurally thread-safe. Unsafe copyable captures such as `raw<T>`, `function<...>`, `any`, string views or `shared<vector<T>>` produce `E0609`, even inside `unsafe`. `ref<T>`, `@`, `unique<T>` and other non-copiable captures produce `E0607` first. See **Concurrency and `ThreadSafe`**.
+- **A `Send` transfer is required for `thread` captures.** A direct lambda or top-level function may be passed to `thread`; every copied capture must be copiable and `Send`. Unsafe captures such as `raw<T>`, `function<...>`, `any`, string views or `shared<vector<T>>` produce `E0609`, even inside `unsafe`. `ref<T>` and `@` remain `E0607`. A directly captured `unique<T>` is moved into the lambda (it must be `Send`, and reusing the original binding is `E0601`). See **Concurrency, `Send` and `Sync`**.
 - **An unsafe function is unsafe to call.** Calling it from safe code requires wrapping the call in `unsafe` (or being inside another unsafe function).
 - **Keep `unsafe` blocks as small as possible.** The larger the block, the more code loses compiler guarantees.
 - **Justify every `unsafe` with a comment.** Inside an unsafe block, the compiler trusts the programmer — say why that trust is warranted.
@@ -1395,97 +1395,115 @@ Rules:
 - **Movimiento**: pasar un `unique<T>` a un parámetro por valor lo mueve, también a través de `campo` e `índice`; usar la raíz después da `E0601`.
 - **`unsafe`**: obligatorio para `*p` sobre `raw<T>`, para crear `raw<T>(ref(x))`, para leer o escribir `static mut`, para `get_unchecked` y para llamar a una función `unsafe`. Las conversiones estrechas dentro de `unsafe` siguen el mismo camino que `as`.
 
-### Concurrency and `ThreadSafe`
+### Concurrency, `Send` and `Sync`
 
 `thread` maps to `std::thread` in C++ and is not available in the JS backend.
-The checker applies a conservative structural `ThreadSafe` rule to the values
-captured by the thread function. It is not `Send`/`Sync`, has no keywords, and
-does not analyze module globals or native library internals.
+The checker has two built-in auto traits, usable in `needs` as well as in
+`thread` capture checking:
+
+- **`Send`**: ownership of the value can be moved to another thread.
+- **`Sync`**: the value can be shared by reference between threads.
+
+They are structural and conservative; they do not prove anything about
+native library internals or module globals.
 
 **What is verified in 0.1.0:**
 
 - `thread` takes exactly one zero-parameter function: a direct lambda or a
   top-level function. A local variable of function type is rejected because its
   captures cannot be inspected.
-- The lambda captures by copy (Phase 2). Each captured value must be copiable
-  and thread-safe. A non-copiable capture is already `E0607`; a copiable but
-  thread-unsafe capture is `E0609`.
-- Thread-safe by value: primitives except `*_view` string views, owned strings,
-  `optional<T>`, arrays, tuples, ranges, pure containers of thread-safe values
+- Lambda captures are by copy and must be `Send`. Non-copiable captures such as
+  `ref<T>` or `@` are `E0607`; copied captures that are not `Send` are `E0609`.
+- A `unique<T>` captured directly by the thread lambda is **moved** into the
+  lambda. `T` must be `Send`; afterwards the original binding is moved
+  (`E0601` if used again). The lambda owns the moved value and may mutate it.
+  Nested lambdas still capture by copy and cannot capture `unique<T>`.
+- `Send` and `Sync` by value: primitives except `*_view` views, owned strings,
+  `optional<T>`, arrays, tuples, ranges, and pure containers of `Send` values
   (`vector`, `map`, `set`, `unordered_map`, `unordered_set`, `deque`, `list`,
-  `pair`, `bitset`), runes whose own and inherited fields are safe (without a
-  custom destructor or `meld`), and omens with safe payloads.
-- Synchronization primitives participate through `shared<T>`:
-  `shared<atomic<T>>`, `shared<mutex>`, `shared<shared_mutex>` and
-  `shared<condition_variable>` are accepted. Capturing `atomic`, `mutex`,
-  `shared_mutex` or `condition_variable` directly is `E0607`: they are not
-  copyable.
-- `shared<T>` is accepted only when `T` is one of those synchronization
-  primitives. `shared<vector<int>>`, `shared<rune>` and other mutable shared
-  data are rejected with `E0609` until an immutable/synchronized wrapper
-  exists.
-- Rejected with `E0609`: `raw<T>`, `function<...>`, `any`, `weak<T>`, string
-  views, unknown/opaque named types, and `File` because copying the handle does
-  not create an independent resource. Non-copiable values such as `unique<T>`,
-  `ref<T>` and `@` are rejected earlier with `E0607`.
+  `pair`, `bitset`). A rune is derived from its own and inherited fields
+  (rejecting `meld` and custom destructors); omens and seals follow their
+  payload/target. `File` and `MappedFile` are neither `Send` nor `Sync`.
+- `unique<T>` is `Send` when `T` is `Send`, and never `Sync`.
+- `atomic<T>` is `Send`/`Sync` when `T` is `Send`; `mutex`, `shared_mutex`
+  and `condition_variable` handles are `Send`/`Sync`.
+- `shared<T>` and `weak<T>` are `Send`/`Sync` only when `T` is one of those
+  synchronization primitives. `shared<vector<int>>` and `shared<rune>` are
+  `E0609`; capture/replace immutable shared data or wrap synchronized state in
+  a primitive. Use `shared<T>.get_mut()` to obtain a `mut ref<T>` for interior
+  mutation (for example `contador.get_mut().fetch_add(1)`).
+- Rejected with `E0609`: `raw<T>`, `function<...>`, `any`, string views,
+  unknown/opaque named types, and unsynchronized `shared<T>`/`weak<T>`.
+  `ref<T>`, `@` and other non-copiable values are `E0607`.
+- Generic captures are allowed only when the active `needs` include `Send`
+  (directly or through a concept). `needs Sync` is checked on concrete
+  instantiation.
 - `join()` and `detach()` mutate the `std::thread`, so the binding must be
   `mut`: `mut t = thread(...); t.join()`.
-
-Module globals are not part of this check. For shared global state use
-`const` with `atomic<T>`, or wrap it in `mutex`/`shared_mutex`; `static mut`
-still requires `unsafe`.
-
-```pengu
-invoke "std/io"
-
-worker = (steps: int) -> void
-  io::println("trabajo #{steps}")
-
-main = -> void
-  n = 41
-  mut t = thread(() -> void
-    io::println("#{n + 1}")
-  )
-  t.join()
-```
-
-```c++
-#include <iostream>
-#include <thread>
-
-void worker(int steps) {
-  std::cout << "trabajo " << steps << '\n';
-}
-
-int main() {
-  int n = 41;
-  std::thread t([n]() -> void {
-    std::cout << (n + 1) << '\n';
-  });
-  t.join();
-}
-```
-
-This example is compiled in CI:
 
 <!-- compile -->
 ```pengu
 invoke "std/io"
+invoke "std/memory"
 
-worker = (steps: int) -> void
-  io::println("trabajo #{steps}")
+rune Tarea
+  id: int
+  constructor(id: int)
+    @id = id
+
+enchanting Tarea
+  to_string = -> string
+    "tarea #{@id}"
 
 main = -> void
-  mut t = thread(() -> void
-    worker(1000)
+  const contador = shared<atomic<int>>(atomic<int>(0))
+  mut hilo = thread(() -> int
+    contador.get_mut().fetch_add(1)
   )
-  t.join()
+  hilo.join()
+  io::println("contador: #{contador.get().load()}")
+
+  const tarea = unique<Tarea>(7)
+  mut hilo_tarea = thread(() -> void
+    io::println("en hilo: #{tarea.get()}")
+  )
+  hilo_tarea.join()
 ```
 
-**Deliberately not implemented in 0.1.0:** capture by reference, moving a
-`unique<T>` into a thread, `Send`/`Sync` type names, a proof that
-`shared<rune>` is internally synchronized, and analysis of globals or foreign
-callbacks. These require explicit future phases.
+```c++
+#include <atomic>
+#include <iostream>
+#include <memory>
+#include <thread>
+
+struct Tarea {
+  int id;
+  explicit Tarea(int id_) : id(id_) {}
+  std::string to_string() const { return "tarea " + std::to_string(id); }
+};
+
+int main() {
+  auto contador = std::make_shared<std::atomic<int>>(0);
+  std::thread hilo([contador]() -> int {
+    return contador->fetch_add(1);
+  });
+  hilo.join();
+  std::cout << "contador: " << contador->load() << '\n';
+
+  auto tarea = std::make_unique<Tarea>(7);
+  std::thread hilo_tarea([tarea = std::move(tarea)]() mutable -> void {
+    std::cout << "en hilo: " << tarea->to_string() << '\n';
+  });
+  hilo_tarea.join();
+}
+```
+
+A complete runnable example lives in `examples/189_threads`.
+
+**Deliberately not implemented in 0.1.0:** capture by reference, `unsafe impl
+Send/Sync`, user-supplied `impl Send for T`, a proof that `shared<rune>` is
+internally synchronized, `Channel<T>`, async C++, and analysis of module
+globals or foreign callbacks.
 
 ### Choosing a type — quick reference
 

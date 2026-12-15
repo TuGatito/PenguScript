@@ -1,9 +1,9 @@
-// Seguridad de hilos para valores que cruzan a `thread`.
+// Auto traits `Send`/`Sync` para valores que cruzan a `thread`.
 //
-// La comprobación es estructural y conservadora: no es un sistema de tipos
-// `Send`/`Sync` ni demuestra nada sobre el estado interno de una biblioteca
-// nativa. Un valor es ThreadSafe si copiarlo a otro hilo no comparte estado
-// mutable sin sincronización.
+// La comprobación es estructural y conservadora: `Send` significa que el
+// valor puede moverse a otro hilo sin compartir estado mutable sin
+// sincronizar; `Sync` significa que puede compartirse por referencia entre
+// hilos. No demuestra nada sobre el interior de una biblioteca nativa.
 
 import type { PenguType } from "./types.ts";
 import { substitute_generics } from "./types.ts";
@@ -31,7 +31,9 @@ const PURE_CONTAINERS = new Set([
 
 // Tipos de la stdlib que envuelven un recurso del sistema. Aunque sus campos
 // sean enteros y cadenas, copiar el valor no crea un recurso independiente.
-const THREAD_UNSAFE_STD_RUNES = new Set(["File"]);
+const THREAD_UNSAFE_STD_RUNES = new Set(["File", "MappedFile"]);
+
+type Mode = "send" | "sync";
 
 function alias_target(env: TypeEnv, type: PenguType): PenguType | undefined {
   if (type.kind !== "named") return undefined;
@@ -52,12 +54,17 @@ export function is_synchronization_type(env: TypeEnv, type: PenguType): boolean 
   return target === undefined ? false : is_synchronization_type(env, target);
 }
 
+function capability_label(mode: Mode): string {
+  return mode === "send" ? "Send" : "Sync";
+}
+
 function safe_fields(
   env: TypeEnv,
   rune: { readonly parent: string | undefined; readonly fields: ReadonlyMap<string, { readonly type: PenguType }> },
   args: readonly PenguType[],
   sigils: readonly string[],
   seen: Set<string>,
+  mode: Mode,
 ): string | undefined {
   const mapping = new Map<string, PenguType>();
   for (let index = 0; index < sigils.length; index += 1) {
@@ -66,48 +73,48 @@ function safe_fields(
   }
   for (const field of rune.fields.values()) {
     const field_type = substitute_generics(field.type, mapping);
-    const reason = thread_unsafe_reason(env, field_type, seen);
+    const reason = capability_reason(env, field_type, mode, seen);
     if (reason !== undefined) return reason;
   }
   return undefined;
 }
 
-/**
- * Devuelve el motivo por el que un tipo no puede cruzar a un hilo, o
- * `undefined` si es ThreadSafe según la regla estructural del compilador.
- */
-export function thread_unsafe_reason(
+function capability_reason(
   env: TypeEnv,
   type: PenguType,
-  seen: Set<string> = new Set(),
+  mode: Mode,
+  seen: Set<string>,
 ): string | undefined {
+  const label = capability_label(mode);
   switch (type.kind) {
     case "primitive":
       if (type.name.endsWith("_view")) {
-        return `«${type.name}» es una vista no propietaria`;
+        return `«${type.name}» es una vista no propietaria y no es ${label}`;
       }
       return undefined;
     case "optional":
-      return thread_unsafe_reason(env, type.inner, seen);
+      return capability_reason(env, type.inner, mode, seen);
     case "array":
-      return thread_unsafe_reason(env, type.element, seen);
+      return capability_reason(env, type.element, mode, seen);
     case "tuple": {
       for (const item of type.items) {
-        const reason = thread_unsafe_reason(env, item, seen);
+        const reason = capability_reason(env, item, mode, seen);
         if (reason !== undefined) return reason;
       }
       return undefined;
     }
     case "range":
-      return thread_unsafe_reason(env, type.element, seen);
+      return capability_reason(env, type.element, mode, seen);
     case "ref":
       return "contiene ref<T>; la referencia podría apuntar a un valor local";
     case "raw":
       return "contiene raw<T>; su acceso no está verificado";
     case "unique":
-      return "contiene unique<T>; no se puede copiar a otro hilo";
+      if (mode === "sync") return "unique<T> es de un solo dueño y no es Sync";
+      return capability_reason(env, type.inner, "send", seen);
     case "weak":
-      return "contiene weak<T>; el valor compartido podría no ser seguro";
+      if (is_synchronization_type(env, type.inner)) return undefined;
+      return `weak<T> solo es ${label} cuando T es atomic, mutex, shared_mutex o condition_variable`;
     case "function":
       return "contiene una function<...>; sus capturas no son verificables";
     case "any":
@@ -118,13 +125,18 @@ export function thread_unsafe_reason(
       return undefined;
     case "shared": {
       if (is_synchronization_type(env, type.inner)) return undefined;
-      return "shared<T> solo es seguro cuando T es atomic, mutex, shared_mutex o condition_variable";
+      return `shared<T> solo es ${label} cuando T es atomic, mutex, shared_mutex o condition_variable`;
     }
     case "named": {
       if (THREAD_UNSAFE_STD_RUNES.has(type.name)) {
-        return `«${type.name}» envuelve un recurso del sistema y no se puede compartir por copia`;
+        return `«${type.name}» envuelve un recurso del sistema y no es ${label}`;
       }
-      if (is_synchronization_type(env, type)) return undefined;
+      if (is_synchronization_type(env, type)) {
+        if (type.name === "atomic" && type.args[0] !== undefined) {
+          return capability_reason(env, type.args[0], "send", seen);
+        }
+        return undefined;
+      }
 
       const rune = env.runes.get(type.name);
       if (rune !== undefined) {
@@ -143,7 +155,7 @@ export function thread_unsafe_reason(
             reason = `«${current.name}» tiene destructor propio`;
             break;
           }
-          reason = safe_fields(env, current, type.args, current.sigils, seen);
+          reason = safe_fields(env, current, type.args, current.sigils, seen, mode);
           if (reason !== undefined) break;
           current = current.parent === undefined ? undefined : env.runes.get(current.parent);
         }
@@ -157,7 +169,7 @@ export function thread_unsafe_reason(
         if (target === undefined) return `«${type.name}» no se puede resolver`;
         if (seen.has(type.name)) return undefined;
         seen.add(type.name);
-        const reason = thread_unsafe_reason(env, target, seen);
+        const reason = capability_reason(env, target, mode, seen);
         seen.delete(type.name);
         return reason;
       }
@@ -175,7 +187,7 @@ export function thread_unsafe_reason(
         for (const variant of omen.variants.values()) {
           for (const payload of variant.payload) {
             const payload_type = substitute_generics(payload, mapping);
-            reason = thread_unsafe_reason(env, payload_type, seen);
+            reason = capability_reason(env, payload_type, mode, seen);
             if (reason !== undefined) break;
           }
           if (reason !== undefined) break;
@@ -186,12 +198,30 @@ export function thread_unsafe_reason(
 
       if (PURE_CONTAINERS.has(type.name)) {
         for (const arg of type.args) {
-          const reason = thread_unsafe_reason(env, arg, seen);
+          const reason = capability_reason(env, arg, mode, seen);
           if (reason !== undefined) return reason;
         }
         return undefined;
       }
-      return `«${type.name}» no tiene una regla de seguridad de hilos conocida`;
+      return `«${type.name}» no tiene una regla de ${label} conocida`;
     }
   }
+}
+
+/** Motivo por el que un tipo no es `Send`, o `undefined` si lo es. */
+export function send_reason(
+  env: TypeEnv,
+  type: PenguType,
+  seen: Set<string> = new Set(),
+): string | undefined {
+  return capability_reason(env, type, "send", seen);
+}
+
+/** Motivo por el que un tipo no es `Sync`, o `undefined` si lo es. */
+export function sync_reason(
+  env: TypeEnv,
+  type: PenguType,
+  seen: Set<string> = new Set(),
+): string | undefined {
+  return capability_reason(env, type, "sync", seen);
 }

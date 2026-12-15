@@ -4,12 +4,18 @@ enchanting unique<T>
   get = -> ref<T>
     ref(@)
 
+  mut get_mut = -> mut ref<T>
+    return @
+
   mut set = (valor: T) -> void
     @ = valor
 
 enchanting shared<T>
   get = -> ref<T>
     ref(@)
+
+  mut get_mut = -> mut ref<T>
+    return @
 
   mut set = (valor: T) -> void
     @ = valor

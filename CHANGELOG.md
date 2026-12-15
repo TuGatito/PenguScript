@@ -4,6 +4,33 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 14.K — `Send`/`Sync` y transferencia de `unique<T>` a hilos
+
+- **Auto traits `Send`/`Sync`:** sustituyen a la regla `ThreadSafe` en el
+  checker y pueden usarse en `needs` (`<T needs Send, Sync>`). Matriz
+  estructural: contenedores elementwise, runes derivados de campos/herencia,
+  `unique<T>` Send si `T` es Send y nunca Sync, `shared<T>`/`weak<T>`
+  Send+Sync solo para primitivas de sincronización, y `File`/`MappedFile`,
+  `raw`, `ref`, `function`, `any` y vistas rechazados.
+- **Capturas de `thread`:** las capturas por copia exigen `Send`; en una
+  lambda genérica se permite si el `needs` activo incluye `Send`. Una captura
+  directa de `unique<T>` se mueve a la lambda (`[x = std::move(x)]`, lambda
+  `mutable`), marca el binding original como movido (`E0601`) y exige Send
+  (`E0609`). `ref<T>`/`@` siguen siendo `E0607`.
+- **`std/memory`:** `unique<T>` y `shared<T>` añaden `mut get_mut -> mut ref<T>`
+  para mutar el contenido con sincronización interior (por ejemplo
+  `shared<atomic<T>>`). Los atómicos a través de `ref<atomic<T>>` conservan su
+  mutabilidad interior en el checker.
+- **Ejemplo y documentación:** `examples/189_threads` (solo C++) muestra
+  `shared<atomic<int>>`, `fetch_add`, `join` y mover un `unique<T>` a un hilo;
+  se actualizan cheatsheet, errores, índice de ejemplos, API generada de
+  stdlib y este changelog.
+- **Tests:** se amplía `tests/checker/thread_safety.test.ts` con `needs
+  Send`/`Sync`, capturas genéricas, `shared<vector>` rechazado, `unique<int>`
+  Send no Sync, runes derivados y `E0601`; se añade prueba e2e C++ de movimiento
+  de `unique<T>` a un hilo. `tests/docs/snippets.test.ts` actualiza sus
+  comprobaciones y compila en CI el ejemplo de hilos de la cheatsheet.
+
 ## Fase 14.J — E/S de sistema controlada
 
 - **`std/file`:** nuevos intrínsecos y métodos seguros para motores

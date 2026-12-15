@@ -79,9 +79,9 @@ describe("snippets ejecutables", () => {
     const text = readFileSync(join(root, "docs/cheatsheet.md"), "utf8");
     expect(text).not.toContain("thread(->");
     expect(text).not.toContain("\nt = thread(");
-    expect(text).toContain("mut t = thread(() -> void");
+    expect(text).toContain("mut hilo = thread(() -> void");
     expect(text).toContain("E0609");
-    expect(text).toContain("Concurrency and `ThreadSafe`");
+    expect(text).toContain("Concurrency, `Send` and `Sync`");
   });
 
   test("la cheatsheet describe la captura de closures por copia", () => {

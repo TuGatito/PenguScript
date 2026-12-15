@@ -99,6 +99,9 @@ export interface CheckContext {
   // Lambdas activas de fuera hacia dentro. Una lectura exterior debe
   // capturarse en cada lambda que la rodea; una escritura exterior es E0608.
   lambda_stack: LambdaFrame[];
+  // Lambda directa que se está pasando a `thread`: permite capturar un
+  // `unique<T>` por movimiento en lugar de copiarlo.
+  thread_lambda?: LambdaNode;
   // Profundidad de `defer` activo y bucle exterior al `defer` actual.
   defer_depth: number;
   defer_loop_base: number | undefined;

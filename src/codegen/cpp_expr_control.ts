@@ -549,7 +549,12 @@ export function emit_lambda(g: GenContext, node: import("../frontend/ast_expr.ts
   const result_type = node.result === undefined
     ? undefined
     : resolve_type_node(node.result, g.module.env, g.sink);
-  const captures = (node.capture_list ?? []).map((capture) => cpp_identifier(capture.name));
+  const capture_list = node.capture_list ?? [];
+  const captures = capture_list.map((capture) => {
+    const name = cpp_identifier(capture.name);
+    return capture.moved === true ? `${name} = std::move(${name})` : name;
+  });
+  const mutable_lambda = capture_list.some((capture) => capture.moved === true);
   return build_lambda(g, params, result, () => {
     push_scope(g);
     for (const param of node.params) declare_local(g, param.name);
@@ -558,7 +563,7 @@ export function emit_lambda(g: GenContext, node: import("../frontend/ast_expr.ts
       emit_value_block(g, node.body, result);
     });
     pop_scope(g);
-  }, `[${captures.join(", ")}]`);
+  }, `[${captures.join(", ")}]`, mutable_lambda);
 }
 
 // Construye una lambda. Por defecto captura por referencia: solo lo usan
@@ -570,6 +575,7 @@ export function build_lambda(
   result: string | undefined,
   build: () => void,
   capture = "[&]",
+  mutable_lambda = false,
 ): string {
   const outer_lines = g.lines;
   const outer_indent = g.indent;
@@ -580,8 +586,9 @@ export function build_lambda(
   g.lines = outer_lines;
   g.indent = outer_indent;
   const signature = result === undefined ? "" : ` -> ${result}`;
+  const mutable_text = mutable_lambda ? " mutable" : "";
   const pad = "  ".repeat(outer_indent);
   const body = inner.length === 0 ? `${pad}  ;` : inner.map((text) => `${pad}  ${text}`).join("\n");
-  return `${capture}(${params})${signature} {\n${body}\n${pad}}`;
+  return `${capture}(${params})${mutable_text}${signature} {\n${body}\n${pad}}`;
 }
 

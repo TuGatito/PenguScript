@@ -26,7 +26,8 @@ import type { CheckContext } from "./checker_context.ts";
 import { with_scope } from "./checker_context.ts";
 import { symbol_type_of } from "./external.ts";
 import { record_lambda_read, record_lambda_self, is_copyable } from "./closure_captures.ts";
-import { thread_unsafe_reason } from "./thread_safety.ts";
+import { send_reason } from "./thread_safety.ts";
+import { needs_include_capability } from "./checker_generics.ts";
 import {
   add_borrow,
   ensure_not_iterating,
@@ -106,7 +107,7 @@ import {
 } from "./host_types.ts";
 import { check_statement } from "./checker_stmt.ts";
 import { origin_of } from "./ref_origins.ts";
-import { infer_call, infer_construction, infer_declared, literal_element } from "./checker_call.ts";
+import { infer_call, infer_construction, infer_declared, literal_element, mark_moved } from "./checker_call.ts";
 import { infer_member, infer_path, rune_operator_method } from "./checker_member.ts";
 import { infer_binary, infer_cast, infer_unary, is_display, validate_ordering_pair } from "./checker_ops.ts";
 import {
@@ -142,6 +143,15 @@ export function infer_expr(ctx: CheckContext, node: ExprNode): PenguType {
   return type;
 }
 
+function thread_capture_reason(ctx: CheckContext, type: PenguType): string | undefined {
+  if (type.kind === "named" && type.generic === true) {
+    return needs_include_capability(ctx, "Send")
+      ? undefined
+      : "el parámetro genérico no declara «needs Send»";
+  }
+  return send_reason(ctx.module.env, type);
+}
+
 function check_thread_new(
   ctx: CheckContext,
   node: Extract<ExprNode, { kind: "container_new" }>,
@@ -167,7 +177,15 @@ function check_thread_new(
     );
     return result;
   }
-  const value = infer_expr(ctx, argument.expr);
+  const direct_lambda = argument.expr.kind === "lambda" ? argument.expr : undefined;
+  const previous_thread_lambda = ctx.thread_lambda;
+  if (direct_lambda !== undefined) ctx.thread_lambda = direct_lambda;
+  let value: PenguType;
+  try {
+    value = infer_expr(ctx, argument.expr);
+  } finally {
+    ctx.thread_lambda = previous_thread_lambda;
+  }
   if (value.kind !== "function" || value.variadic || value.params.length > 0) {
     report_error(
       ctx,
@@ -200,10 +218,29 @@ function check_thread_new(
         );
         continue;
       }
+      if (capture.moved === true) {
+        const reason = thread_capture_reason(ctx, variable.type);
+        if (reason !== undefined) {
+          report_error(
+            ctx,
+            CODES.thread_unsafe,
+            `no se puede mover «${capture.name}» a un hilo: no es Send`,
+            capture.span ?? argument.expr.span,
+            [reason],
+          );
+        } else if (!variable.moved) {
+          mark_moved(
+            ctx,
+            { kind: "ident", name: capture.name, span: capture.span ?? argument.expr.span },
+            variable.type,
+          );
+        }
+        continue;
+      }
       // Si no es copiable, la captura ya emitió E0607. Aquí solo se
-      // comprueba que la copia no comparta estado mutable.
+      // comprueba que la copia es Send.
       if (!is_copyable(ctx.module.env, variable.type)) continue;
-      const reason = thread_unsafe_reason(ctx.module.env, variable.type);
+      const reason = thread_capture_reason(ctx, variable.type);
       if (reason !== undefined) {
         report_error(
           ctx,

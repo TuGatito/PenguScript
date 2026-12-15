@@ -79,6 +79,7 @@ Reglas para añadir un ejemplo:
 | 185 | `185_descriptors` | Descriptores de campos | `descriptor<Rune>`, `FieldDescriptor<T, V>`, lectura y escritura tipadas | C++ + JS |
 | 187 | `187_system_io` | E/S de sistema portable | `size`, `write_at`, `read_at`, `truncate`, `sync`, `sync_data` | C++ + JS |
 | 188 | `188_mmap_locks` | Memoria mapeada y bloqueos | `MappedFile`, `mmap`/`msync`, `lock_exclusive`, `unlock` | Solo C++ |
+| 189 | `189_threads` | Hilos y Send/Sync | `thread`, `Send`/`Sync`, `shared<atomic<T>>`, mover `unique<T>` | Solo C++ |
 | 190 | `190_inheritance` | Herencia | `heir`, `parent`, despacho estático, operadores | C++ + JS |
 | 200 | `200_stdlib` | Biblioteca estándar | vectores, mapas, conjuntos, opcionales, `math` | C++ + JS |
 | 210 | `210_collections` | Colecciones | `string`, `vector`, `map`, `set`, `optional`, números | C++ + JS |

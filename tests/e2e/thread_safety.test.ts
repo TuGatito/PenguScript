@@ -56,4 +56,29 @@ main = -> void
     );
     expect(stdout.trim()).toBe("4");
   });
+  test("mueve un unique<T> a un hilo y lo consume", () => {
+    const stdout = ejecutar(
+      `invoke "std/io"
+invoke "std/memory"
+
+rune Tarea
+  id: int
+  constructor(id: int)
+    @id = id
+
+enchanting Tarea
+  to_string = -> string
+    "tarea #{@id}"
+
+main = -> void
+  const tarea = unique<Tarea>(7)
+  mut t = thread(() -> void
+    io::println("en hilo: #{tarea.get()}")
+  )
+  t.join()
+`,
+      "unique_move",
+    );
+    expect(stdout.trim()).toBe("en hilo: tarea 7");
+  });
 });

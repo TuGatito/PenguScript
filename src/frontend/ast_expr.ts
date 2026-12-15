@@ -352,6 +352,9 @@ export interface AwaitNode {
 
 export interface LambdaCapture {
   readonly name: string;
+  // Captura por movimiento (solo `unique<T>` en la lambda directa de `thread`).
+  readonly moved?: boolean;
+  readonly span?: Span;
 }
 
 export interface LambdaNode {

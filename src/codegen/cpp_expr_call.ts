@@ -328,6 +328,18 @@ export function emit_ident_call(
   if (intrinsic !== undefined) return `${intrinsic}(${args})`;
   if ((name === "unique" || name === "shared") && type_args.length === 1) {
     const maker = name === "unique" ? "std::make_unique" : "std::make_shared";
+    // `atomic<T>` no es copiable: `shared<atomic<int>>(atomic<int>(0))`
+    // debe construir el atómico directamente con sus argumentos.
+    const first = node.args[0];
+    if (
+      first !== undefined &&
+      first.expr.kind === "container_new" &&
+      first.expr.name === "atomic" &&
+      type_args[0]?.startsWith("std::atomic<") === true
+    ) {
+      const inner = first.expr.args.map((arg) => emit_expr(g, arg.expr)).join(", ");
+      return `${maker}<${type_args[0]}>(${inner})`;
+    }
     return `${maker}<${type_args[0]}>(${args})`;
   }
 

@@ -1,5 +1,4 @@
-// Fase 3: `thread` solo acepta funciones sin argumentos cuyas capturas sean
-// copiables y seguras para ejecutarse en otro hilo. No hay `Send`/`Sync`.
+// `thread`, `Send`/`Sync` y transferencia de `unique<T>` a hilos.
 
 import { describe, expect, test } from "bun:test";
 import { parse_text } from "../../src/frontend/parser.ts";
@@ -196,5 +195,150 @@ main = -> void
 `,
       ),
     ).toContain(CODES.mutable_required);
+  });
+  test("capturar un unique<T> por movimiento es seguro y deja la variable movida", () => {
+    expect(
+      check(
+        `main = -> void
+  const caja = unique<int>(41)
+  mut t = thread(() -> unique<int>
+    caja
+  )
+  t.join()
+`,
+      ),
+    ).toEqual([]);
+  });
+
+  test("usar un unique<T> después de moverlo al hilo es E0601", () => {
+    expect(
+      check(
+        `main = -> void
+  const caja = unique<int>(41)
+  mut t = thread(() -> unique<int>
+    caja
+  )
+  t.join()
+  x = caja
+`,
+      ),
+    ).toContain(CODES.use_after_move);
+  });
+
+  test("mover un unique<T> no Send a un hilo es E0609", () => {
+    expect(
+      check(
+        `invoke "std/file"
+
+main = -> void
+  const caja = unique<file::File>(1)
+  mut t = thread(() -> int
+    caja.get()
+  )
+  t.join()
+`,
+      ),
+    ).toContain(CODES.thread_unsafe);
+  });
+
+  test("needs Send acepta un tipo Send y rechaza shared<vector<int>>", () => {
+    expect(
+      check(
+        `enviar = <T needs Send>(x: T) -> T
+  x
+
+run = (p: shared<vector<int>>) -> void
+  enviar(p)
+`,
+      ),
+    ).toContain(CODES.missing_capability);
+  });
+
+  test("needs Send se propaga a las capturas genéricas", () => {
+    expect(
+      check(
+        `consumir = <U needs Send>(v: U) -> void
+  pass
+
+capturar = <T needs Send>(x: T) -> void
+  mut t = thread(() -> void
+    consumir(x)
+  )
+  t.join()
+`,
+      ),
+    ).toEqual([]);
+  });
+
+  test("una captura genérica sin needs Send es E0609", () => {
+    expect(
+      check(
+        `consumir = <U needs Send>(v: U) -> void
+  pass
+
+capturar = <T>(x: T) -> void
+  mut t = thread(() -> void
+    consumir(x)
+  )
+  t.join()
+`,
+      ),
+    ).toContain(CODES.thread_unsafe);
+  });
+
+  test("unique<int> es Send pero no Sync; shared<atomic<int>> es Sync", () => {
+    expect(
+      check(
+        `enviar = <T needs Send>(x: T) -> void
+  pass
+
+sincronizar = <T needs Sync>(x: T) -> void
+  pass
+
+run = (u: unique<int>, s: shared<atomic<int>>) -> void
+  enviar(u)
+  sincronizar(s)
+
+mal = (u: unique<int>) -> void
+  sincronizar(u)
+`,
+      ),
+    ).toContain(CODES.missing_capability);
+  });
+
+  test("un rune derivado es Send si todos sus campos lo son; un recurso del sistema no", () => {
+    expect(
+      check(
+        `rune Punto
+  x: int
+  y: int
+
+rune ArchivoLocal
+  descriptor: int
+
+enviar = <T needs Send>(x: T) -> void
+  pass
+
+run = (p: Punto) -> void
+  enviar(p)
+
+run2 = (f: File) -> void
+  enviar(f)
+`,
+      ),
+    ).toContain(CODES.missing_capability);
+  });
+
+  test("needs Sync acepta int y mutex y rechaza string_view", () => {
+    expect(
+      check(
+        `sincronizar = <T needs Sync>(x: T) -> void
+  pass
+
+run = (s: string_view) -> void
+  sincronizar(s)
+`,
+      ),
+    ).toContain(CODES.missing_capability);
   });
 });

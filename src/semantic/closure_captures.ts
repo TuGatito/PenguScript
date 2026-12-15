@@ -47,9 +47,22 @@ export function is_captured_from_lambda(ctx: CheckContext, variable: VarInfo): b
   return !declared_inside(ctx.scope, frame.base_scope, variable);
 }
 
-function add_capture(frame: CheckContext["lambda_stack"][number], name: string): void {
+function add_capture(
+  frame: CheckContext["lambda_stack"][number],
+  name: string,
+  moved = false,
+  span?: Span,
+): void {
   const list = frame.node.capture_list ?? (frame.node.capture_list = []);
-  if (!list.some((capture) => capture.name === name)) list.push({ name });
+  const existing = list.find((capture) => capture.name === name);
+  if (existing !== undefined) {
+    if (moved && existing.moved !== true) {
+      const index = list.indexOf(existing);
+      list[index] = { ...existing, moved: true, ...(span === undefined ? {} : { span }) };
+    }
+    return;
+  }
+  list.push({ name, ...(moved ? { moved: true } : {}), ...(span === undefined ? {} : { span }) });
 }
 
 function report_error(
@@ -71,6 +84,14 @@ export function record_lambda_read(ctx: CheckContext, name: string, variable: Va
   for (const frame of ctx.lambda_stack) {
     if (declared_inside(ctx.scope, frame.base_scope, variable)) continue;
     frame.node.captures = true;
+    if (
+      frame.node === ctx.thread_lambda &&
+      ctx.lambda_stack.length === 1 &&
+      variable.type.kind === "unique"
+    ) {
+      add_capture(frame, name, true, span);
+      continue;
+    }
     if (variable.type.kind === "ref") {
       if (!reported) {
         report_error(
@@ -125,6 +146,14 @@ export function record_lambda_self(ctx: CheckContext, span: Span): void {
 // permite `mut` implícito: la copia capturada no puede modificar el original.
 export function reject_captured_write(ctx: CheckContext, variable: VarInfo, span: Span): boolean {
   if (!is_captured_from_lambda(ctx, variable)) return false;
+  const frame = ctx.current_lambda;
+  if (
+    frame !== undefined &&
+    frame.node.capture_list?.some((capture) => capture.name === variable.name && capture.moved === true)
+  ) {
+    // La captura movida es propiedad de la lambda: puede mutarse.
+    return false;
+  }
   report_error(
     ctx,
     CODES.captured_mutation,

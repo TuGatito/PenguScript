@@ -609,8 +609,8 @@ Realm: `memory`.
 
 Métodos (enchantings):
 
-- `enchanting unique<T>` — `get() -> ref<T>`, `mut set(valor: T) -> void`
-- `enchanting shared<T>` — `get() -> ref<T>`, `mut set(valor: T) -> void`
+- `enchanting unique<T>` — `get() -> ref<T>`, `mut get_mut() -> ref<T>`, `mut set(valor: T) -> void`
+- `enchanting shared<T>` — `get() -> ref<T>`, `mut get_mut() -> ref<T>`, `mut set(valor: T) -> void`
 - `enchanting weak<T>` — `is_alive() -> bool`
 
 ## `std/noise`

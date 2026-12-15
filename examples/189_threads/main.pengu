@@ -1,0 +1,28 @@
+-- Concurrencia: `Send`/`Sync`, capturas verificadas y `unique<T>` movido a un hilo.
+--
+-- Solo C++: `thread` se traduce a `std::thread`.
+
+realm main
+
+invoke "std/io"
+invoke "std/memory"
+
+rune Tarea
+  id: int
+
+  constructor(id: int)
+    @id = id
+
+enchanting Tarea
+  to_string = -> string
+    "tarea #{@id}"
+
+main = -> void
+  const contador = shared<atomic<int>> (atomic<int>(0))
+  mut hilo = thread(() -> int contador.get_mut().fetch_add(1))
+  hilo.join()
+  io::println("contador: #{contador.get().load()}")
+
+  const tarea = unique<Tarea>(7)
+  mut hilo_tarea = thread(() -> void io::println("en hilo: #{tarea.get()}"))
+  hilo_tarea.join()

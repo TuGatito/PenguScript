@@ -415,8 +415,16 @@ export function check_mut_receiver(
   // `FieldDescriptor.set(mut modelo, valor)`: el descriptor es inmutable; la
   // mutación recae en el argumento `mut`, no en el receptor.
   if (receiver.kind === "named" && receiver.name === "FieldDescriptor") return;
-  // `atomic` y los mutex tienen mutabilidad interior: no exigen `mut`.
+  // `atomic` y los mutex tienen mutabilidad interior: no exigen `mut`, aunque
+  // se accedan a través de una referencia devuelta por `shared<T>.get()`.
   if (receiver.kind === "named" && INTERIOR_MUTABLE.has(receiver.name)) return;
+  if (
+    receiver.kind === "ref" &&
+    receiver.inner.kind === "named" &&
+    INTERIOR_MUTABLE.has(receiver.inner.name)
+  ) {
+    return;
+  }
   // Un objeto del host es una referencia del navegador: modificar sus campos
   // (`url.search_params.set(...)`) no depende de que la variable sea `mut`.
   if (receiver.kind === "named" && is_host_name(receiver.name)) return;
