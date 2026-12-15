@@ -108,19 +108,19 @@ su lugar prestado. Las reglas son las de préstamos compartidos XOR mutable:
   `E0605`.
 
 Las referencias pueden almacenarse en campos de runes, elementos de
-contenedores y payloads de omens **solo** con una región inferida que impida
-que la referencia sobreviva a su lugar. Esto elimina la prohibición histórica
-de `ref<T>` en campos/contenedores (`E0605` de almacenamiento) y la sustituye
-por un análisis de regiones real. Las referencias no pueden escapar de su
-región, capturarse por copia en closures ni transferirse a otro hilo salvo que
-el contrato lo permita (no lo permite en el subconjunto seguro).
+contenedores y payloads de omens con una región inferida que impida que la
+referencia sobreviva a su lugar. C++ usa el wrapper `::pengu::Ref<T>` para las
+referencias almacenadas, copiable y reasignable; el acceso a miembros, índices
+y llamadas desenvuelve el wrapper. Las referencias no pueden escapar de su
+región ni transferirse a otro hilo; capturar una referencia por copia sigue
+siendo `E0607`.
 
-Estado actual de la Fase 3: el checker ya distingue préstamos compartidos y
-mutables, rechaza préstamos incompatibles con `E0602` y mantiene vivo el
-préstamo cuando una referencia se liga a una variable. Un argumento
-`mut ref(x)` o `ref(x)` es un préstamo temporal que solo choca durante la
-llamada; no bloquea mutar el lugar después. La inferencia de regiones y el
-almacenamiento seguro de referencias siguen pendientes.
+Estado actual de la Fase C: el checker distingue préstamos compartidos y
+mutables, rechaza préstamos incompatibles con `E0602`, mantiene vivo el
+préstamo cuando una referencia se liga a una variable o se guarda en un
+contenedor, y propaga regiones a través de llamadas que devuelven referencias.
+Las refs almacenadas en runes, contenedores y omens están permitidas con
+comprobación de región (`E0605`).
 
 ### 3.3 Inicialización, `defer` y pánico
 
@@ -257,7 +257,7 @@ Inventario inicial (Fase 0):
 |------|----------------------------|-----------|---------------|-------|
 | Sin UB en memoria/ownership básico | Parcial | `tests/checker/flow.test.ts`, `tests/e2e/flow.test.ts` | B | Movimientos de `unique<T>` sensibles a ramas, bucles y reasignación; quedan inicialización/drop exactos y el resto de fases 2–3. |
 | CFG y análisis de flujo | Parcial | `tests/checker/flow.test.ts`, `tests/checker/safety_fuzz.test.ts`, `tests/ir/ir_cfg.test.ts` | B | IR tipada con CFG, alcanzabilidad, dominadores, inicialización/movimientos, drops explícitos y resúmenes interprocedurales en `src/ir/`; el checker ejecuta el análisis de la IR y traduce E0610/E0611 cuando hay tipos anotados, y las unidades del driver reciben la IR. El codegen aún no emite desde la IR ni hay consumo de IR en JS; faltan resúmenes completos de préstamos/escapes. |
-| Regiones inferidas y refs almacenadas | Parcial | `tests/checker/ref_origins.test.ts`, `tests/checker/flow.test.ts` | C | Préstamos compartidos XOR mutable, préstamos persistentes, préstamos temporales de argumentos y regiones léxicas inferidas para referencias locales (una referencia externa no puede apuntar a un lugar de un ámbito más interno); la región se propaga de forma conservadora a través de llamadas que devuelven referencias; faltan refs almacenadas en runes/contenedores/omens. Hasta entonces `E0605` sigue rechazando refs almacenadas. |
+| Regiones inferidas y refs almacenadas | Implementado | `tests/checker/ref_origins.test.ts`, `tests/e2e/stored_refs.test.ts`, `tests/checker/flow.test.ts` | C | Préstamos compartidos XOR mutable, regiones léxicas inferidas y propagación conservadora por llamadas; las refs en campos, contenedores y omens se permiten con comprobación de región y préstamo. Las referencias almacenadas usan `::pengu::Ref<T>` (wrapper copiable/reasignable) y el acceso a miembros/índices desenvuelve con `.get()`. Las regiones siguen siendo conservadoras: no hay lifetimes polimórficos ni préstamos que sobrevivan a su ámbito. |
 | `shared<T>` inmutable + guardas | Implementado | `tests/checker/sync_guards.test.ts`, `tests/e2e/sync_guards.test.ts`, `tests/checker/thread_safety.test.ts` | — | Incluye `Mutex<T>`/`RwLock<T>`, guardas como préstamos y `unsafe impl Send/Sync` manual auditado. |
 | Enteros sin signo comprobados | Implementado | `tests/checker/arithmetic.test.ts`, `tests/e2e/arithmetic.test.ts`, `tests/e2e/js_parity.test.ts` | — | `+`, `-`, `*`, negación y desplazamientos con signo y sin signo comprueban overflow; `T::wrapping_*` es el único wrap y existe en C++ y JS. |
 | FFI solo en `unsafe` | Implementado | `tests/packages/audit.test.ts`, `tests/e2e/ffi.test.ts`, `tests/checker/callbacks.test.ts` | — | Toda llamada `extern "C"` exige `unsafe` (`E0603`); `pengu audit --unsafe` enumera usos y rechaza `unsafe`/`extern`/`raw`/`get_unchecked` en paquetes `kind = "pengu"`. |

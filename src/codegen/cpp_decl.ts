@@ -593,16 +593,9 @@ function emit_builtin_enchanting(g: GenContext, decl: EnchantingDecl): void {
       // mutabilidad interior (atomic, Mutex, RwLock) C++ exige T& aunque el
       // contrato PenguScript sea `ref<T>`. El checker ya decide qué métodos
       // mutables se permiten sobre esa referencia.
-      const shared_get =
-        decl.target === "shared" &&
-        method.name === "get" &&
-        result_type?.kind === "ref" &&
-        !result_type.mutable;
-      const result = shared_get
-        ? `${cpp_type(result_type.inner, g.type_realms)}&`
-        : method.result
-          ? cpp_type_node(method.result, g.module.env, g.type_realms)
-          : "void";
+      const result = method.result
+        ? cpp_type_node(method.result, g.module.env, g.type_realms)
+        : "void";
       const params = (overrides?.rendered ?? method.params.map((param) => emit_param(g, param, false, slots.get(param)))).join(", ");
       const separator = params.length > 0 ? ", " : "";
       // En unique/shared la escritura va por `(*self)`: el puntero en sí
@@ -742,12 +735,10 @@ export function emit_param(
   slot_default = false,
 ): string {
   const name = cpp_identifier(param.name);
-  // Un parámetro `ref<T>` ya es una referencia en C++: el `mut` del
-  // contrato decide si es `T&` o `const T&`, y no hay que envolverlo en
-  // otro `&` ni perder el `const` de dentro.
+  // Un parámetro `ref<T>` usa el wrapper `::pengu::Ref<T>`; la mutabilidad
+  // del préstamo decide si el parámetro interno es `const T` o `T`.
   if (param.type?.kind === "ref_type") {
-    const inner = cpp_type_node(param.type.inner, g.module.env, g.type_realms);
-    const rendered = param.mutable ? `${inner}&` : `const ${inner}&`;
+    const rendered = cpp_type_node(param.type, g.module.env, g.type_realms);
     return wrap
       ? `std::type_identity_t<${rendered}> ${name}`
       : `${rendered} ${name}`;

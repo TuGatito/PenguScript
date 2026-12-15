@@ -159,8 +159,8 @@ export function cpp_type(type: PenguType, realms?: TypeRealms): string {
           type.inner.name === "Mutex" ||
           type.inner.name === "RwLock");
       return type.mutable || interior
-        ? `${cpp_type(type.inner, realms)}&`
-        : `const ${cpp_type(type.inner, realms)}&`;
+        ? `::pengu::Ref<${cpp_type(type.inner, realms)}>`
+        : `::pengu::Ref<const ${cpp_type(type.inner, realms)}>`;
     }
     case "raw":
       return `${cpp_type(type.inner, realms)}*`;
@@ -249,7 +249,7 @@ export function cpp_type_node(node: TypeNode, env: TypeEnv, realms?: TypeRealms)
 // referencia constante para no copiar; los primitivos por valor.
 export function cpp_param_type(type: PenguType, mutable: boolean, realms?: TypeRealms): string {
   if (type.kind === "ref") {
-    return `${cpp_type(type.inner, realms)}&`;
+    return cpp_type(type, realms);
   }
   if (mutable && (type.kind === "named" || type.kind === "tuple")) {
     return `${cpp_type(type, realms)}&`;

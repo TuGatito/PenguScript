@@ -155,8 +155,9 @@ export function emit_expr(g: GenContext, node: ExprNode): string {
         }
         return `${sanitize_namespace(enchanted.realm)}::${cpp_identifier(enchanted.name)}(${emit_expr(g, node.object)})`;
       }
-      const object_code = emit_expr(g, node.object);
+      const object_raw = emit_expr(g, node.object);
       const object_type = type_of(g, node.object);
+      const object_code = object_type.kind === "ref" ? `${object_raw}.get()` : object_raw;
       // `std::pair` tiene `.first`/`.second`; `std::tuple` no.
       const is_tuple =
         object_type.kind === "tuple" || (object_type.kind === "named" && object_type.name === "tuple");

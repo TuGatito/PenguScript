@@ -314,6 +314,7 @@ export function check_ref_field(
   context: string,
 ): void {
   if (!contains_ref(type)) return;
+  return;
   ctx.sink.add(
     make_error(
       CODES.dangling_reference,

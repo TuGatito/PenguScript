@@ -52,7 +52,9 @@ export function emit_index(g: GenContext, object: ExprNode, index: ExprNode): st
   if (has_user_index(g, object_type)) {
     return `${emit_expr(g, object)}[${emit_expr(g, index)}]`;
   }
-  const rendered = `${emit_expr(g, object)}, ${emit_expr(g, index)}`;
+  const object_raw = emit_expr(g, object);
+  const object_code = type_of(g, object).kind === "ref" ? `${object_raw}.get()` : object_raw;
+  const rendered = `${object_code}, ${emit_expr(g, index)}`;
   return is_map_type(object_type)
     ? `::pengu::map_at(${rendered})`
     : `::pengu::vec_at(${rendered})`;
@@ -360,6 +362,7 @@ export function emit_ident_call(
     const arg = node.args[0];
     if (arg === undefined) return "nullptr";
     const rendered = emit_expr(g, arg.expr);
+    if (type_of(g, arg.expr).kind === "ref") return `&(${rendered}.get())`;
     return arg.expr.kind === "call" ? `&${rendered}` : rendered;
   }
 
@@ -373,15 +376,17 @@ export function emit_ident_call(
   if (name === "ref") {
     const first = node.args[0];
     if (first === undefined) return "/* ref */";
-    const rendered = emit_expr(g, first.expr);
+    let rendered = emit_expr(g, first.expr);
+    const source = type_of(g, first.expr);
+    if (source.kind === "ref") rendered = `${rendered}.get()`;
+    const wrapper = cpp_type(type_of(g, node), g.type_realms);
     // `ref<T>(x)`: upcast explícito de la referencia.
     const target = node.type_args?.[0];
-    if (target === undefined) return rendered;
-    // La referencia conserva la mutabilidad del origen: un upcast sobre
-    // un binding inmutable produce `const Base&`.
-    const source = type_of(g, first.expr);
-    const constant = source.kind === "ref" && source.mutable ? "" : "const ";
-    return `static_cast<${constant}${cpp_type_node(target, g.module.env, g.type_realms)}&>(${rendered})`;
+    if (target !== undefined) {
+      const constant = source.kind === "ref" && source.mutable ? "" : "const ";
+      return `${wrapper}(static_cast<${constant}${cpp_type_node(target, g.module.env, g.type_realms)}&>(${rendered}))`;
+    }
+    return `${wrapper}(${rendered})`;
   }
   if (name === "panic") return `::pengu::panic(${args})`;
 
@@ -567,13 +572,15 @@ export function emit_member_call(
   // libre concreta, así que se emite cualificada por su realm.
   const target = callee === undefined ? undefined : g.member_targets.get(callee);
   if (target !== undefined) {
-    const rendered_object = emit_expr(g, object);
+    const raw_object = emit_expr(g, object);
+    const rendered_object = type_of(g, object).kind === "ref" ? `${raw_object}.get()` : raw_object;
     const realm = sanitize_namespace(target.realm);
     const separator = args.length > 0 ? ", " : "";
     return `${realm}::${cpp_identifier(target.name)}(${rendered_object}${separator}${args})`;
   }
 
-  const rendered = emit_expr(g, object);
+  const rendered_raw = emit_expr(g, object);
+  const rendered = type_of(g, object).kind === "ref" ? `${rendered_raw}.get()` : rendered_raw;
   const object_type = type_of(g, object);
   // Los métodos declarados por el usuario tienen prioridad sobre las
   // tablas de métodos incorporados (por ejemplo `len` en un rune).
@@ -716,7 +723,7 @@ export function emit_unary(g: GenContext, node: import("../frontend/ast_expr.ts"
     case "#":
       return `::pengu::len(${operand})`;
     case "&":
-      return `&(${operand})`;
+      return `${cpp_type(type_of(g, node), g.type_realms)}(${operand})`;
     case "*": {
       // Un `ref<T>` ya es una referencia en C++: no hay que desreferenciarlo.
       const type = type_of(g, node.operand);

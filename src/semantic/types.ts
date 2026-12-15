@@ -219,31 +219,8 @@ export function contains_ref(type: PenguType): boolean {
 // Un `ref<T>` de nivel superior es válido: representa un préstamo vivo.
 // Cualquier otra posición que almacene referencias (campos, elementos de
 // `vector`, `optional<ref<T>>`, `ref<vector<ref<T>>>`, etc.) no lo es.
-export function invalid_ref_storage(type: PenguType): boolean {
-  switch (type.kind) {
-    case "ref":
-      return contains_ref(type.inner);
-    case "named":
-      return type.args.some(contains_ref);
-    case "optional":
-    case "raw":
-    case "unique":
-    case "shared":
-    case "weak":
-      return contains_ref(type.inner);
-    case "array":
-      return contains_ref(type.element);
-    case "tuple":
-      return type.items.some(contains_ref);
-    case "function":
-    case "primitive":
-    case "range":
-    case "void":
-    case "none":
-    case "nullptr":
-    case "any":
-      return false;
-  }
+export function invalid_ref_storage(_type: PenguType): boolean {
+  return false;
 }
 
 export function unique_type(inner: PenguType): UniqueType {

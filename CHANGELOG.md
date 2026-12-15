@@ -1,5 +1,19 @@
 # Changelog
 
+## Fase 15.14 — refs almacenadas con wrapper de región (Fase C)
+
+- Las referencias pueden almacenarse en campos de runes, contenedores
+  (`vector<ref<T>>`, `optional<ref<T>>`) y payloads de omens. `E0605` deja de
+  rechazarlas por posición y pasa a comprobar la región léxica y los orígenes
+  interprocedurales; `binds_borrow` y `collect_sources` mantienen el préstamo
+  persistente también para literales de contenedor.
+- Nueva representación C++ `::pengu::Ref<T>` (copiable y reasignable) en
+  `runtime_source.ts`/`cpp_types.ts`; el acceso a miembros, índices, llamadas
+  y `raw` desenvuelve con `.get()`, y `ref()`/`&` construyen el wrapper.
+- Tests nuevos `tests/e2e/stored_refs.test.ts` y casos de almacenamiento y
+  préstamo en `tests/checker/ref_origins.test.ts`; documentación actualizada en
+  `docs/cheatsheet.md`, `docs/errors.md` y `docs/safety.md`.
+
 ## Fase 15.13 — resúmenes interprocedurales de regiones (Fase C)
 
 - `check_ref_binding_region` en `src/semantic/loans.ts` propaga la región a

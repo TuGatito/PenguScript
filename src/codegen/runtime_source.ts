@@ -2679,6 +2679,23 @@ template <class T>
 class RwLockReadGuard;
 
 template <class T>
+class Ref {
+  T* ptr_;
+ public:
+  Ref(T& value) : ptr_(&value) {}
+  std::remove_const_t<T>& get() const { return *const_cast<std::remove_const_t<T>*>(ptr_); }
+  operator T&() const { return *ptr_; }
+  template <class U = T>
+  auto begin() const -> decltype(std::declval<U&>().begin()) { return ptr_->begin(); }
+  template <class U = T>
+  auto end() const -> decltype(std::declval<U&>().end()) { return ptr_->end(); }
+  template <class U = T>
+  auto size() const -> decltype(std::declval<U&>().size()) { return ptr_->size(); }
+  template <class U = T>
+  auto empty() const -> decltype(std::declval<U&>().empty()) { return ptr_->empty(); }
+};
+
+template <class T>
 class RwLockWriteGuard;
 
 template <class T>
@@ -2719,8 +2736,8 @@ class MutexGuard {
     return *this;
   }
   ~MutexGuard() { release(); }
-  const T& get() const { return *value_; }
-  T& get_mut() { return *value_; }
+  ::pengu::Ref<const T> get() const { return ::pengu::Ref<const T>(*value_); }
+  ::pengu::Ref<T> get_mut() { return ::pengu::Ref<T>(*value_); }
   template <class U>
   void set(U&& value) {
     *value_ = std::forward<U>(value);
@@ -2817,8 +2834,8 @@ class RwLockWriteGuard {
     return *this;
   }
   ~RwLockWriteGuard() { release(); }
-  const T& get() const { return *value_; }
-  T& get_mut() { return *value_; }
+  ::pengu::Ref<const T> get() const { return ::pengu::Ref<const T>(*value_); }
+  ::pengu::Ref<T> get_mut() { return ::pengu::Ref<T>(*value_); }
   template <class U>
   void set(U&& value) {
     *value_ = std::forward<U>(value);
@@ -2835,6 +2852,12 @@ class RwLockWriteGuard {
   T* value_;
   bool active_;
 };
+
+
+template <class T>
+std::string to_string(const Ref<T>& value) {
+  return ::pengu::to_string(value.get());
+}
 
 }  // namespace pengu
 `;

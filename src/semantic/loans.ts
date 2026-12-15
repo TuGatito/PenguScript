@@ -104,6 +104,11 @@ function collect_sources(expr: ExprNode, sources: BorrowSource[], mutable_hint =
         return;
       }
       return;
+    case "vector_lit":
+    case "set_lit":
+    case "tuple":
+      for (const item of expr.items) collect_sources(item, sources, mutable_hint);
+      return;
     case "cast":
       collect_sources(expr.value, sources, mutable_hint);
       return;

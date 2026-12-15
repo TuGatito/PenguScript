@@ -120,7 +120,7 @@ Formato: `archivo:línea:columna: severidad[código]: mensaje`.
 | E0602 | `exclusive_borrow` | Mutación mientras hay un préstamo activo o mientras se recorre un contenedor. |
 | E0603 | `unsafe_required` | Operación `unsafe` fuera de un bloque `unsafe`. |
 | E0604 | `mutation_during_iteration` | Mutación estructural durante la iteración. |
-| E0605 | `dangling_reference` | Referencia que sobreviviría a su valor: retorno de un origen local, `return @` desde un sello/eco sin identidad, o `ref<T>` almacenado en un campo/contenedor. Es un análisis local de origen, no un sistema de lifetimes. |
+| E0605 | `dangling_reference` | Referencia que sobreviviría a su valor: retorno de un origen local, `return @` desde un sello/eco sin identidad, o una referencia almacenada que apunta a una variable de un ámbito más interno. Es un análisis conservador de regiones, no un sistema de lifetimes completo. |
 | E0606 | `borrow_across_await` | Un `ref<T>` local seguiría vivo después de un `await`. |
 | E0607 | `invalid_closure_capture` | Una closure intenta capturar `ref<T>`, `@`, un valor no copiable como `unique<T>` o una rune con destructor propio. La captura es por copia. |
 | E0608 | `captured_mutation` | Una closure intenta asignar a una variable capturada, tomar una referencia a ella, pasarla como argumento `mut`, recorrerla con `mut` o mutar su copia mediante un método mutante. La copia no puede mutar el original; los handles `shared`/`raw` sí pueden actualizar su destino. |

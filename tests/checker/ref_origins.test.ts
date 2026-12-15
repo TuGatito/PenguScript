@@ -193,57 +193,63 @@ desde_valor = (h: Holder) -> ref<int>
 });
 
 describe("almacenamiento de referencias", () => {
-  test("un campo ref directo es E0605", () => {
-    expect_code(
+  test("un campo ref directo es válido", () => {
+    expect_ok(
       `rune Holder
   x: int
   r: ref<int>
 `,
-      "E0605",
     );
   });
 
-  test("un campo con vector<ref> es E0605", () => {
-    expect_code(
+  test("un campo con vector<ref> es válido", () => {
+    expect_ok(
       `rune Holder
   xs: vector<ref<int>>
 `,
-      "E0605",
     );
   });
 
-  test("un campo con optional<ref> es E0605", () => {
-    expect_code(
+  test("un campo con optional<ref> es válido", () => {
+    expect_ok(
       `rune Holder
   r: ref<int>?
 `,
-      "E0605",
     );
   });
 
-  test("un payload de omen con ref es E0605", () => {
-    expect_code(
+  test("un payload de omen con ref es válido", () => {
+    expect_ok(
       `omen Valor
   Malo(ref<int>)
 `,
-      "E0605",
     );
   });
 
-  test("un seal no puede envolver una referencia", () => {
-    expect_code(
+  test("un seal puede envolver una referencia como alias", () => {
+    expect_ok(
       `seal Puntero = ref<int>
 `,
-      "E0605",
     );
   });
 
-  test("una variable local vector<ref> es E0605", () => {
+  test("una variable local vector<ref> es válida", () => {
+    expect_ok(
+      `main = ->
+  mut x = 5
+  xs: vector<ref<int>> = [ref(x)]
+`,
+    );
+  });
+
+  test("un vector de refs mantiene el préstamo hasta cerrar el ámbito", () => {
     expect_code(
       `main = ->
-  xs: vector<ref<int>> = []
+  mut a = 1
+  xs: vector<ref<int>> = [ref(a)]
+  a = 2
 `,
-      "E0605",
+      "E0602",
     );
   });
 

@@ -1233,7 +1233,7 @@ Rules:
 - `mut x: T` already compiles to `T&`. Do not write `mut ref<T>` for a parameter or local binding — it is redundant.
 - Assignment through a `mut` binding writes to the **referent**. Rebinding is not possible; use `raw<T>` under `unsafe` if you need that.
 - As a **return type**, `ref<T>` means `const T&` and `mut ref<T>` means `T&`. This is the only place where `mut ref<T>` is meaningful; it is how a const/mut `operator []` returns a writable element.
-- `ref<T>` is **not allowed as a struct field, an omen payload, or inside a stored container** (`vector<ref<T>>`, `optional<ref<T>>`, `shared<ref<T>>`). In 0.1.0 the checker rejects these positions with `E0605`; a top-level `ref<T>` local or parameter remains valid. Use `raw<T>` under `unsafe` if a borrow must outlive the current scope; the danger has to be visible.
+- `ref<T>` can be stored in rune fields, omen payloads and containers (`vector<ref<T>>`, `optional<ref<T>>`) under the inferred lexical region rules: a reference cannot point to a variable of a more inner scope (`E0605`) and keeps its borrow alive while stored (`E0602`). C++ uses a copyable/reassignable `::pengu::Ref<T>` wrapper. Use `raw<T>` under `unsafe` if a borrow must outlive its region.
 - `ref<shared<T>>` is redundant: declare `mut x: shared<T>` instead.
 - `ref<unique<T>>` is redundant: use `mut box: unique<T>` to mutate the pointer in place, or `raw<T>` under `unsafe` to observe it without owning.
 - Passing a temporary to `ref<T>` extends its lifetime for the call (same as C++).
@@ -1393,7 +1393,7 @@ Rules:
 #### Estado en 0.1.0 (memoria, `mut` y `unsafe`)
 
 - **Ley de Exclusividad**: `r = ref(x)` registra un préstamo de `x` en el ámbito actual; mutar `x` (`x = …`, `x += …`, `x.campo = …`, un método `mut` o `f(mut x)`) mientras el préstamo viva da `E0602`. El préstamo termina al cerrar el ámbito: un bloque `do` lo libera (`do { r = ref(n) }; n = 2` compila).
-- **Origen de referencias**: un `ref<T>` devuelto solo puede venir de un parámetro `ref`/`mut` o del receptor de una `rune`, `unique<T>` o `shared<T>`. Un origen local o un parámetro por valor da `E0605`. Campos y contenedores que almacenan `ref<T>` también dan `E0605`. Es un análisis local de origen, no un sistema de lifetimes; `unsafe` y `extern` pueden escapar deliberadamente.
+- **Origen de referencias**: un `ref<T>` devuelto solo puede venir de un parámetro `ref`/`mut` o del receptor de una `rune`, `unique<T>` o `shared<T>`. Un origen local o un parámetro por valor da `E0605`. Las refs almacenadas en campos, contenedores y omens se permiten si su región no escapa a un ámbito más interno; es un análisis conservador de regiones, no lifetimes completos.
 - **Recorrer y mutar**: `for x in xs` bloquea la mutación estructural de `xs` durante el bucle (`E0602`).
 - **Contrato `mut`**: si la función declara `mut n`, la llamada debe escribir `incrementar(mut n)`; pasa una variable `mut`, no una expresión. Escribir `mut` sobre un parámetro que no lo declara también es error (`E0406`).
 - **Campos y métodos**: `p.x = …` y `p.metodo_mut()` exigen que `p` se declare `mut` (o que sea `ref`/`shared`/`unique`/`raw`). Se exime a `atomic`, `mutex`, `shared_mutex` y `condition_variable`, que tienen mutabilidad interior.
@@ -4846,7 +4846,7 @@ Lo que el compilador ya comprueba y traduce:
 - **`enchanting` sobre omens y sellos**: los métodos se emiten como funciones libres (omens) o métodos del `struct` (sellos). En sellos `@` es el valor subyacente, así que `@ * 3.28084` es válido.
 - **Un `echo` no admite operadores** (`E0706`): es un alias transparente y hereda los del tipo subyacente.
 - **`Ordering`**: `o.is_lt()`, `o.is_eq()`, `o.is_gt()`, `o.reverse()` y comparación con `Ordering::Less`/`Equal`/`Greater`. El valor envuelve `std::partial_ordering`, de modo que un `<=>` sobre `double` (con `NaN`) también encaja.
-- **`vector<ref<T>>` no es válido**: las referencias no se almacenan. Para polimorfismo heterogéneo, pasa `ref<Animal>` como parámetro (o usa `shared<T>`).
+- **`vector<ref<T>>` es válido**: almacena referencias con región comprobada; para polimorfismo heterogéneo también puedes pasar `ref<Animal>` como parámetro o usar `shared<T>`.
 
 ### Interaction with sigils and `needs`
 

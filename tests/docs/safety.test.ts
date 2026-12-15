@@ -44,7 +44,7 @@ describe("contrato de seguridad", () => {
 
   test("no presenta como implementadas las fases pendientes", () => {
     expect(safety).toContain("Una fila \"Objetivo\" no es una garantía disponible");
-    expect(safety).toContain("Hasta entonces `E0605` sigue rechazando refs almacenadas");
+    expect(safety).toContain("Las referencias almacenadas usan `::pengu::Ref<T>`");
   });
 
   test("documenta evidencia y migración de las fases pendientes", () => {

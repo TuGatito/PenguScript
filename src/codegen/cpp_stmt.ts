@@ -7,6 +7,7 @@
 import type { Block, StmtNode } from "../frontend/ast_stmt.ts";
 import type { ExprNode } from "../frontend/ast_expr.ts";
 import { emit_expr } from "./cpp_expr.ts";
+import { has_user_index } from "./cpp_expr_call.ts";
 import { cpp_type_node, cpp_identifier } from "./cpp_types.ts";
 import type { GenContext } from "./cpp_context.ts";
 import { declare_local, fresh_name, gc_error, line, pop_scope, push_scope, type_of } from "./cpp_context.ts";
@@ -293,12 +294,21 @@ interface AssignLike {
   readonly declared_type: import("../frontend/ast_type.ts").TypeNode | undefined;
 }
 
+function assignment_target(g: GenContext, target: ExprNode): string {
+  const rendered = emit_expr(g, target);
+  if (type_of(g, target).kind === "ref") return `${rendered}.get()`;
+  if (target.kind === "index" && has_user_index(g, type_of(g, target.object))) {
+    return `${rendered}.get()`;
+  }
+  return rendered;
+}
+
 function emit_assign(g: GenContext, statement: AssignLike): void {
   const value = emit_expr(g, statement.value);
   if (statement.op !== "=") {
     const target = statement.targets[0];
     if (target === undefined) return;
-    line(g, `${emit_expr(g, target)} ${statement.op} ${value};`);
+    line(g, `${assignment_target(g, target)} ${statement.op} ${value};`);
     return;
   }
 
@@ -330,7 +340,7 @@ function emit_assign(g: GenContext, statement: AssignLike): void {
     return;
   }
 
-  const targets = statement.targets.map((target) => emit_expr(g, target)).join(", ");
+  const targets = statement.targets.map((target) => assignment_target(g, target)).join(", ");
   line(g, `${targets} = ${value};`);
 }
 
