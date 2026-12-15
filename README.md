@@ -542,6 +542,7 @@ and an Android/Emscripten toolchain job. See [docs/testing.md](docs/testing.md).
 ## Documentation
 
 - [Language cheat sheet](docs/cheatsheet.md)
+- [Safety contract](docs/safety.md)
 - [Error catalog](docs/errors.md)
 - [Platform guide](docs/platforms.md)
 - [Embedded assets](docs/arca.md)

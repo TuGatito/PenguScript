@@ -4,6 +4,19 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato
 sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el proyecto usa
 [versionado semántico](https://semver.org/lang/es/).
 
+## Fase 15.0 — contrato de seguridad
+
+- **Especificación normativa:** se añade `docs/safety.md` con el contrato del
+  subconjunto seguro (memoria, propiedad, préstamos y regiones, inicialización,
+  aritmética, conversiones, concurrencia, `unsafe`/FFI, JS y TCB), la tabla de
+  diagnóstico asociada y el inventario inicial de fronteras de confianza.
+- **Línea base honesta:** el documento separa las garantías vigentes del
+  objetivo 0.3.0 y no presenta como implementadas las áreas que se cierran en
+  las fases 1–7. `README.md` enlaza el contrato.
+- **Tests:** `tests/docs/safety.test.ts` fija la presencia del contrato, sus
+  secciones obligatorias y la ausencia de promesas de características que aún
+  figuran como objetivo.
+
 ## Fase 14.K — `Send`/`Sync` y transferencia de `unique<T>` a hilos
 
 - **Auto traits `Send`/`Sync`:** sustituyen a la regla `ThreadSafe` en el
