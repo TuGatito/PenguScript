@@ -28,17 +28,21 @@ fuente
 El flujo actual (0.3.0) es una transición:
 
 ```text
-fuente → AST → checker (tipos + seguridad + unidad tipada)
-       → lowering a IR semántica → validador estructural → verificador único
-       → IR verificada (E0610/E0611 con autoridad del verificador)
+fuente → AST → checker (tipos + hechos tipados)
+       → lowering a IR semántica + sesión de verificación
+       → validador estructural → verificador único de seguridad de la IR
+       → IR verificada (E0601–E0611 con autoridad del verificador)
        → codegen C++ o JS desde AST
 ```
 
 La IR de `src/ir/` (legacy) se usa hoy como análisis de inicialización,
 movimientos, drops y resúmenes de consumo para el callback del codegen y los
 tests de transición. La IR semántica de `src/ir/semantic/` es la entrada del
-verificador único y decide ya E0610/E0611; el checker todavía conserva la
-comprobación de E0601–E0609 durante la migración. El codegen todavía no la consume. Por tanto, la migración a la IR semántica es un cambio de núcleo, no un detalle de implementación.
+verificador único: decide E0601–E0611, con E0601–E0609 sobre hechos de la
+sesión de verificación (préstamos, regiones, capturas, hilos y fronteras
+`unsafe`) y E0610/E0611 sobre el CFG y los lugares de la IR. El checker ya no
+emite esos diagnósticos ni conserva `moved`/`borrowed`. El codegen todavía no la consume. Por tanto, la migración a la IR semántica es un
+cambio de núcleo, no un detalle de implementación.
 
 ### 1.2 Estado de la Fase 1
 
@@ -57,12 +61,17 @@ Lo implementado en la Fase 1 es un núcleo vertical deliberadamente acotado:
   referencias, bloques, terminadores y ausencia de `UNKNOWN` en funciones
   tipadas. Un fallo lanza `IrInternalError` con volcado de la IR; es un error
   interno, no un diagnóstico de usuario.
-- **Verificador único** (`src/ir/semantic/verify.ts`): análisis de flujo por
-  lugar con estado de inicialización, movimientos (incluidas proyecciones),
-  drops y préstamos básicos, punto fijo con unión conservadora, planes de
-  drops, diagnósticos E0610/E0611 y `VerifiedModule` opaco (marca de tipo y
-  símbolo en runtime). Las funciones `type_complete: false` (errores de tipos o
-  construcciones no representadas) se omiten: no reciben garantías.
+- **Verificador único** (`src/ir/semantic/verify.ts` y
+  `src/ir/semantic/security/`): análisis de flujo por lugar con estado de
+  inicialización, movimientos (incluidas proyecciones), drops y préstamos,
+  punto fijo con unión conservadora, planes de drops y diagnósticos
+  E0601–E0611. Los dominios de préstamos/regiones, movimientos, `unsafe`,
+  closures e hilos se ejecutan sobre la sesión de hechos recogida durante el
+  recorrido tipado (`src/ir/semantic/session.ts`) y sus diagnósticos se
+  incorporan a `VerifiedModule` sin duplicados. `VerifiedModule` sigue siendo
+  opaco (marca de tipo y símbolo en runtime). Las funciones
+  `type_complete: false` (errores de tipos o construcciones no representadas)
+  se omiten en la IR y no reciben garantías.
 - **Resúmenes por ID y SCC** (`src/ir/semantic/summary.ts`): contratos de
   consumo/préstamo indexados por `FunctionId`, grafo de llamadas y componentes
   fuertemente conexas con punto fijo monótono.
@@ -72,11 +81,18 @@ Lo implementado en la Fase 1 es un núcleo vertical deliberadamente acotado:
   y fallo cerrado (`InterpreterError`) ante `unsafe`, FFI, `await`, efectos
   opacos, préstamos en llamadas o funciones no verificadas.
 
-Pendiente explícito de la Fase 1 para siguientes incrementos: migrar
-E0601–E0609 y eliminar el estado mutable `moved`/`borrowed` del checker,
-consumir la IR verificada desde C++/JS y compilar incrementalmente por
-contratos de módulo. Mientras tanto, el codegen no está bloqueado por una IR
-no verificada y el intérprete no modela toda la stdlib.
+La migración de autoridad E0601–E0609 está completada: el checker solo emite
+diagnósticos de tipos, nombres y sintaxis; el estado mutable de movimientos de
+`VarInfo` y las emisiones de seguridad se trasladaron a la sesión y a los
+dominios del verificador. Las pruebas estructurales de
+`tests/ir/security_authority.test.ts` impiden reintroducir códigos o campos de
+seguridad en `src/semantic/`.
+
+Pendiente explícito para siguientes incrementos: serializar las obligaciones
+de la sesión de verificación dentro de la IR semántica, consumir la IR
+verificada desde C++/JS, compilar incrementalmente por contratos de módulo y
+ampliar el intérprete a toda la stdlib. Mientras tanto, el codegen no está
+bloqueado por una IR no verificada y el intérprete no modela toda la stdlib.
 
 ### 1.1 Responsabilidades
 

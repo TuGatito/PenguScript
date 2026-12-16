@@ -116,7 +116,7 @@ Formato: `archivo:línea:columna: severidad[código]: mensaje`.
 
 | Código | Nombre | Cuándo aparece |
 | --- | --- | --- |
-| E0601 | `use_after_move` | Uso de un valor `unique` después de moverlo. |
+| E0601 | `use_after_move` | Uso de un valor `unique` después de moverlo. Lo decide el dominio de movimientos del verificador único; un movimiento seguido de uso no emite también E0610. |
 | E0602 | `exclusive_borrow` | Mutación mientras hay un préstamo activo o mientras se recorre un contenedor. |
 | E0603 | `unsafe_required` | Operación `unsafe` fuera de un bloque `unsafe`. |
 | E0604 | `mutation_during_iteration` | Mutación estructural durante la iteración. |
@@ -125,7 +125,7 @@ Formato: `archivo:línea:columna: severidad[código]: mensaje`.
 | E0607 | `invalid_closure_capture` | Una closure intenta capturar `ref<T>`, `@`, un valor no copiable como `unique<T>` o una rune con destructor propio. La captura es por copia. |
 | E0608 | `captured_mutation` | Una closure intenta asignar a una variable capturada, tomar una referencia a ella, pasarla como argumento `mut`, recorrerla con `mut` o mutar su copia mediante un método mutante. La copia no puede mutar el original; los handles `shared`/`raw` sí pueden actualizar su destino. |
 | E0609 | `thread_unsafe` | Una captura o el argumento de `thread` no es seguro para otro hilo: no es `Send`, o es `raw<T>`, `function<...>`, `any`, `weak<T>`/`shared<T>` no sincronizado, una vista, `File`/`MappedFile`, un tipo desconocido, o el argumento no es una lambda directa/función de nivel superior sin argumentos. `ref<T>` y `@` se rechazan antes con `E0607`. |
-| E0610 | `uninitialized_use` | Uso o movimiento de una variable antes de estar inicializada en todos los caminos del CFG de la IR semántica. Lo emite el verificador único de seguridad. |
+| E0610 | `uninitialized_use` | Uso o movimiento de una variable antes de estar inicializada en todos los caminos del CFG de la IR semántica, o uso de un lugar ya destruido. Lo emite el verificador único de seguridad; no se usa para lugares movidos (esos son E0601). |
 | E0611 | `invalid_drop` | Doble destrucción o destrucción de un valor no inicializado detectada por el verificador único de seguridad sobre la IR semántica. |
 
 ## Runes y omens (E07xx)

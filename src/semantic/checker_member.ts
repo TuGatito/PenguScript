@@ -1,3 +1,8 @@
+import {
+  add_borrow,
+  ensure_not_iterating,
+  ensure_not_borrowed,
+} from "../ir/semantic/security/borrows.ts";
 // Acceso a miembros, rutas `realm::simbolo` e índices implícitos.
 
 
@@ -32,11 +37,8 @@ import type { CheckContext } from "./checker_context.ts";
 import { with_scope } from "./checker_context.ts";
 import { symbol_type_of } from "./external.ts";
 import {
-  add_borrow,
-  ensure_not_iterating,
   can_assign,
   check_initialization,
-  ensure_not_borrowed,
   expect_bool,
   is_generic_type,
   report_type_mismatch,

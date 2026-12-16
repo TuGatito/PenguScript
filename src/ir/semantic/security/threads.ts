@@ -5,9 +5,13 @@
 // sincronizar; `Sync` significa que puede compartirse por referencia entre
 // hilos. No demuestra nada sobre el interior de una biblioteca nativa.
 
-import type { PenguType } from "./types.ts";
-import { substitute_generics } from "./types.ts";
-import type { TypeEnv } from "./type_env.ts";
+import type { PenguType } from "../../../semantic/types.ts";
+import { substitute_generics } from "../../../semantic/types.ts";
+import { CODES } from "../../../diagnostics/codes.ts";
+import { error as make_error } from "../../../diagnostics/diagnostic.ts";
+import type { Span } from "../../../util/span.ts";
+import type { CheckContext } from "../../../semantic/checker_context.ts";
+import type { TypeEnv } from "../../../semantic/type_env.ts";
 
 const SYNCHRONIZATION_TYPES = new Set([
   "atomic",
@@ -265,4 +269,15 @@ export function sync_reason(
   seen: Set<string> = new Set(),
 ): string | undefined {
   return capability_reason(env, type, "sync", seen);
+}
+
+// Emite E0609 desde el verificador con el mensaje y las notas ya descritos
+// por el recorrido tipado.
+export function report_thread_unsafe(
+  ctx: CheckContext,
+  message: string,
+  span: Span,
+  notes: readonly string[] = [],
+): void {
+  ctx.sink.add(make_error(CODES.thread_unsafe, message, span, ...notes));
 }

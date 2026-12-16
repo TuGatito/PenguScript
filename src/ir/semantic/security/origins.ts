@@ -6,16 +6,16 @@
 // si su origen es un parámetro `ref`/`mut` o el receptor de un método.
 // La comprobación es local y deliberadamente conservadora.
 
-import type { Block, CallNode, ExprNode } from "../frontend/ast.ts";
-import { CODES } from "../diagnostics/codes.ts";
-import { error as make_error } from "../diagnostics/diagnostic.ts";
-import type { Span } from "../util/span.ts";
-import type { CheckContext } from "./checker_context.ts";
-import { lookup } from "./scopes.ts";
-import type { VarInfo } from "./scopes.ts";
-import type { FunctionInfo } from "./module_info.ts";
-import { contains_ref, invalid_ref_storage, type_display } from "./types.ts";
-import type { PenguType } from "./types.ts";
+import type { Block, CallNode, ExprNode } from "../../../frontend/ast.ts";
+import { CODES } from "../../../diagnostics/codes.ts";
+import { error as make_error } from "../../../diagnostics/diagnostic.ts";
+import type { Span } from "../../../util/span.ts";
+import type { CheckContext } from "../../../semantic/checker_context.ts";
+import { lookup } from "../../../semantic/scopes.ts";
+import type { VarInfo } from "../../../semantic/scopes.ts";
+import type { FunctionInfo } from "../../../semantic/module_info.ts";
+import { contains_ref, invalid_ref_storage, type_display } from "../../../semantic/types.ts";
+import type { PenguType } from "../../../semantic/types.ts";
 
 type Origins = Map<string, string>;
 
@@ -56,7 +56,7 @@ export function origin_of(ctx: CheckContext, expr: ExprNode | undefined): Origin
       // Un campo o un elemento comparte el lugar de su raíz.
       return origin_of(ctx, expr.object);
     case "call": {
-      const recorded = ctx.call_origins.get(expr);
+      const recorded = ctx.session.call_origins.get(expr);
       if (recorded !== undefined) return new Map(recorded);
       if (expr.callee.kind === "ident" && expr.callee.name === "ref") {
         const first = expr.args[0];
@@ -225,7 +225,7 @@ function add_parameter_origins(
 
 export function record_call_origins(ctx: CheckContext, node: CallNode, type: PenguType): void {
   if (!contains_ref(type)) return;
-  ctx.call_origins.set(node, call_origins(ctx, node));
+  ctx.session.call_origins.set(node, call_origins(ctx, node));
 }
 
 // Marca un parámetro `ref<T>` o `mut` como origen que puede escapar.
@@ -259,8 +259,8 @@ export function allowed_return_origins(
 // cuerpo. No intenta demostrar que el préstamo dura lo suficiente: solo
 // que el llamante posee el lugar de donde sale.
 export function check_ref_return(ctx: CheckContext, expr: ExprNode | undefined): void {
-  if (ctx.return_origins === undefined || expr === undefined) return;
-  const origins = ctx.expr_origins.get(expr) ?? origin_of(ctx, expr);
+  if (ctx.session.return_origins === undefined || expr === undefined) return;
+  const origins = ctx.session.expr_origins.get(expr) ?? origin_of(ctx, expr);
   if (origins.size === 0) {
     ctx.sink.add(
       make_error(
@@ -273,7 +273,7 @@ export function check_ref_return(ctx: CheckContext, expr: ExprNode | undefined):
     return;
   }
   for (const [id, label] of origins) {
-    if (ctx.return_origins.has(id)) continue;
+    if (ctx.session.return_origins.has(id)) continue;
     ctx.sink.add(
       make_error(
         CODES.dangling_reference,

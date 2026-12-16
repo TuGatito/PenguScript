@@ -1,3 +1,9 @@
+import { ensure_no_borrow_across_await } from "../ir/semantic/security/borrows.ts";
+import {
+  add_borrow,
+  ensure_not_iterating,
+  ensure_not_borrowed,
+} from "../ir/semantic/security/borrows.ts";
 // Inferencia de las expresiones de control: `if`, `unless`, `switch`,
 // `match`, `do`, bucles, comprensiones y funciones literales.
 
@@ -23,20 +29,17 @@ import { suggest_name } from "../util/suggest.ts";
 import { declare, lookup } from "./scopes.ts";
 import type { CheckContext } from "./checker_context.ts";
 import { record_local, with_scope, with_concept_needs } from "./checker_context.ts";
-import { reject_captured_write } from "./closure_captures.ts";
+import { reject_captured_write } from "../ir/semantic/security/closures.ts";
 import {
   allowed_return_origins,
   check_ref_return,
   check_ref_storage,
   mark_parameter_origin,
-} from "./ref_origins.ts";
+} from "../ir/semantic/security/origins.ts";
 import { symbol_type_of } from "./external.ts";
 import {
-  add_borrow,
-  ensure_not_iterating,
   can_assign,
   check_initialization,
-  ensure_not_borrowed,
   expect_bool,
   is_generic_type,
   report_type_mismatch,
@@ -533,7 +536,7 @@ export function infer_for_iter(
         }
       }
     }
-    if (root !== undefined) ctx.iterating.push({ name: root.name, span: node.span });
+    if (root !== undefined) ctx.session.iterating.push({ name: root.name, span: node.span });
     if (second !== undefined) {
       // `for i, x in seq` recorre índices; `for k, v in m` recorre pares.
       const pair = is_map_type(iterable) ? map_key_value(iterable) : undefined;
@@ -558,8 +561,8 @@ export function infer_for_iter(
       if (node.else_block !== undefined) infer_block(ctx, node.else_block);
     } finally {
       if (root !== undefined) {
-        const index = ctx.iterating.findIndex((item) => item.name === root.name && item.span === node.span);
-        if (index >= 0) ctx.iterating.splice(index, 1);
+        const index = ctx.session.iterating.findIndex((item) => item.name === root.name && item.span === node.span);
+        if (index >= 0) ctx.session.iterating.splice(index, 1);
       }
     }
     return loop_result_type(break_types);
@@ -585,18 +588,7 @@ export function infer_await(ctx: CheckContext, node: AwaitNode): PenguType {
     return UNKNOWN;
   }
 
-  const borrow = ctx.borrows[ctx.borrows.length - 1];
-  if (borrow !== undefined) {
-    ctx.sink.add(
-      make_error(
-        CODES.borrow_across_await,
-        `«${borrow.name}» sigue prestado cuando la tarea se suspende`,
-        node.span,
-        "suelta el préstamo antes del «await»: una referencia no puede cruzar un punto de suspensión",
-      ),
-    );
-    return UNKNOWN;
-  }
+  if (ensure_no_borrow_across_await(ctx, node.span)) return UNKNOWN;
 
   const task_inner = operand.kind === "named" && operand.name === "Task" ? operand.args[0] : undefined;
   const inner = future_inner(operand) ?? task_inner ?? host_promise_inner(operand);
@@ -632,13 +624,13 @@ export function infer_lambda(ctx: CheckContext, node: LambdaNode): PenguType {
   }
 
   const previous_return = ctx.current_return;
-  const previous_origins = ctx.return_origins;
+  const previous_origins = ctx.session.return_origins;
   const previous_async = ctx.async_depth;
   const previous_lambda = ctx.current_lambda;
   const frame = { node, base_scope: ctx.scope };
   ctx.current_return = declared_result;
   ctx.current_lambda = frame;
-  ctx.lambda_stack.push(frame);
+  ctx.session.lambda_stack.push(frame);
   // Una lambda no `async` dentro de una `async` no hereda el permiso de
   // `await`: el contexto se reinicia.
   ctx.async_depth = node.is_async ? previous_async + 1 : 0;
@@ -717,7 +709,7 @@ export function infer_lambda(ctx: CheckContext, node: LambdaNode): PenguType {
         record_local(ctx, param.name, binding, param.mutable, "parameter", param.span, node.body.span);
         params.push(type);
       }
-      ctx.return_origins = node.is_unsafe
+      ctx.session.return_origins = node.is_unsafe
         ? undefined
         : allowed_return_origins(ctx, node.params.map((param) => param.name), false);
       const inferred = infer_block(ctx, node.body);
@@ -740,10 +732,10 @@ export function infer_lambda(ctx: CheckContext, node: LambdaNode): PenguType {
     });
   } finally {
     ctx.current_return = previous_return;
-    ctx.return_origins = previous_origins;
+    ctx.session.return_origins = previous_origins;
     ctx.async_depth = previous_async;
     ctx.current_lambda = previous_lambda;
-    ctx.lambda_stack.pop();
+    ctx.session.lambda_stack.pop();
   }
 }
 

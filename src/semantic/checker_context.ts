@@ -31,29 +31,15 @@ import { host_is_ancestor, is_host_name } from "./host_types.ts";
 import type { IntegerShape } from "./types.ts";
 import type { ExternalImports } from "./external.ts";
 import type { LocalSymbol } from "./symbols.ts";
-
-// Préstamo activo de una variable (`r = ref(x)`): mientras viva, `x`
-// no se puede mutar ni pasar como `mut` (Ley de Exclusividad).
-export interface Borrow {
-  readonly name: string;
-  readonly depth: number;
-  readonly span: Span;
-  // Un préstamo mutable es exclusivo: no admite otro préstamo del mismo
-  // lugar, ni siquiera compartido.
-  readonly mutable: boolean;
-}
-
-// Lambda cuyo cuerpo se está chequeando. `base_scope` es el ámbito anterior
-// al cuerpo: una variable declarada dentro de la lambda no se captura.
-export interface LambdaFrame {
-  readonly node: LambdaNode;
-  readonly base_scope: Scope;
-}
+import { make_security_session } from "../ir/semantic/session.ts";
+import type { SecuritySession, LambdaFrame } from "../ir/semantic/session.ts";
 
 export interface CheckContext {
   readonly file: string;
   readonly sink: DiagnosticSink;
   readonly module: ModuleInfo;
+  // Estado y diagnóstico del verificador de seguridad para este módulo.
+  readonly session: SecuritySession;
   scope: Scope;
   current_return: PenguType | undefined;
   unsafe_depth: number;
@@ -71,27 +57,12 @@ export interface CheckContext {
   types: Map<ExprNode, PenguType> | undefined;
   // Métodos enhechizados ya resueltos: nodo del miembro → función libre.
   member_targets: Map<ExprNode, MethodTarget> | undefined;
-  // Origen de las referencias que devuelve cada llamada. Se consulta al
-  // comprobar retornos y asignaciones para no perder el lugar prestado.
-  call_origins: Map<CallNode, ReadonlyMap<string, string>>;
-  // Origen de toda expresión que produce una referencia, anotado mientras
-  // su ámbito léxico sigue vivo. Es lo que permite comprobar la última
-  // expresión de una función después de cerrar su bloque.
-  expr_origins: Map<ExprNode, ReadonlyMap<string, string>>;
   // Método concreto que resuelve un acceso `obj.metodo`, para mapear sus
   // parámetros `ref`/`mut` al origen de los argumentos.
   member_methods: Map<ExprNode, MethodInfo>;
-  // Orígenes que un `return` de tipo `ref<T>` puede devolver. `undefined`
-  // significa que no se comprueba (función `unsafe`, retorno no-ref, etc.).
-  return_origins: Set<string> | undefined;
   // Módulos importados con `invoke`, resueltos por el cargador.
   external: ExternalImports | undefined;
-  // Préstamos activos y profundidad de ámbitos.
-  borrows: Borrow[];
   scope_depth: number;
-  // Contenedores que se están recorriendo con `for`: mutarlos
-  // estructuralmente invalida el iterador.
-  iterating: { readonly name: string; readonly span: Span }[];
   // Declaraciones locales (parámetros, variables de bucle, patrones):
   // alimentan el índice de símbolos del LSP.
   locals: LocalSymbol[];
@@ -100,19 +71,11 @@ export interface CheckContext {
   // Lambda cuyo cuerpo se está chequeando: si un identificador resuelve a un
   // ámbito exterior, el literal captura estado y no puede cruzar a C.
   current_lambda?: LambdaFrame;
-  // Lambdas activas de fuera hacia dentro. Una lectura exterior debe
-  // capturarse en cada lambda que la rodea; una escritura exterior es E0608.
-  lambda_stack: LambdaFrame[];
-  // Lambda directa que se está pasando a `thread`: permite capturar un
-  // `unique<T>` por movimiento en lugar de copiarlo.
-  thread_lambda?: LambdaNode;
   // Profundidad de `defer` activo y bucle exterior al `defer` actual.
   defer_depth: number;
   defer_loop_base: number | undefined;
   // Ámbitos exteriores al `defer` actual, para prohibir mover valores externos.
   defer_outer_scopes: Scope[];
-  // Variables referenciadas por defers activos: moverlas antes del cierre es E0601.
-  deferred_use_frames: { readonly depth: number; readonly names: ReadonlySet<string>; readonly span: Span }[];
   // Pila de caminos de control activos (para `return`/`break`/`continue`).
   flow_frames: FlowFrame[];
   // Un bloque marcado aquí termina siempre en todas sus rutas.
@@ -152,6 +115,7 @@ export function make_context(
     file,
     sink,
     module,
+    session: make_security_session(),
     scope: make_scope(),
     current_return: undefined,
     unsafe_depth: 0,
@@ -164,116 +128,17 @@ export function make_context(
     self_assign: false,
     types: undefined,
     member_targets: undefined,
-    call_origins: new Map(),
-    expr_origins: new Map(),
     member_methods: new Map(),
-    return_origins: undefined,
     external: undefined,
-    borrows: [],
     scope_depth: 0,
-    iterating: [],
     locals: [],
     block_span: undefined,
-    lambda_stack: [],
     defer_depth: 0,
     defer_loop_base: undefined,
     defer_outer_scopes: [],
-    deferred_use_frames: [],
     flow_frames: [],
     block_terminated: new Map(),
   };
-}
-
-// Comprueba que se puede crear un préstamo de `name`. Los préstamos
-// compartidos pueden coexistir; uno mutable exige exclusividad.
-export function ensure_can_borrow(
-  ctx: CheckContext,
-  name: string,
-  span: Span,
-  mutable: boolean,
-): boolean {
-  for (let index = ctx.borrows.length - 1; index >= 0; index -= 1) {
-    const borrow = ctx.borrows[index];
-    if (borrow === undefined || borrow.name !== name) continue;
-    if (!mutable && !borrow.mutable) continue;
-    ctx.sink.add(
-      make_error(
-        CODES.exclusive_borrow,
-        `no se puede crear un préstamo ${mutable ? "mutable" : "compartido"} de «${name}»: ya existe un préstamo ${borrow.mutable ? "mutable" : "compartido"} activo`,
-        span,
-        `el préstamo se creó en la línea ${borrow.span.start.line}`,
-        mutable
-          ? "espera a que el préstamo anterior deje de usarse o cierra su ámbito"
-          : "solo puede haber un préstamo mutable a la vez; los compartidos sí pueden coexistir",
-      ),
-    );
-    return false;
-  }
-  return true;
-}
-
-// Registra un préstamo persistente de `name` en el ámbito actual.
-export function add_borrow(
-  ctx: CheckContext,
-  name: string,
-  span: Span,
-  mutable = false,
-): boolean {
-  if (!ensure_can_borrow(ctx, name, span, mutable)) return false;
-  ctx.borrows.push({ name, depth: ctx.scope_depth, span, mutable });
-  return true;
-}
-
-// Devuelve el préstamo activo de `name`, si lo hay.
-export function borrow_of(ctx: CheckContext, name: string): Borrow | undefined {
-  for (let index = ctx.borrows.length - 1; index >= 0; index -= 1) {
-    const borrow = ctx.borrows[index];
-    if (borrow !== undefined && borrow.name === name) return borrow;
-  }
-  return undefined;
-}
-
-// Error si `name` se está recorriendo con `for`.
-export function ensure_not_iterating(
-  ctx: CheckContext,
-  name: string,
-  span: Span,
-  action: string,
-): boolean {
-  const active = ctx.iterating.find((item) => item.name === name);
-  if (active === undefined) return true;
-  ctx.sink.add(
-    make_error(
-      CODES.mutation_during_iteration,
-      `no se puede ${action} «${name}» mientras se recorre con «for»`,
-      span,
-      `el bucle empieza en la línea ${active.span.start.line}`,
-      "recorre una copia o recoge los cambios y aplícalos después",
-    ),
-  );
-  return false;
-}
-
-// Error si `name` está prestado: mutar mientras hay un alias activo
-// rompe la exclusividad.
-export function ensure_not_borrowed(
-  ctx: CheckContext,
-  name: string,
-  span: Span,
-  action: string,
-): boolean {
-  const borrow = borrow_of(ctx, name);
-  if (borrow === undefined) return true;
-  ctx.sink.add(
-    make_error(
-      CODES.exclusive_borrow,
-      `no se puede ${action} «${name}» mientras existe un préstamo activo`,
-      span,
-      `el préstamo se creó en la línea ${borrow.span.start.line}`,
-      "cierra el préstamo en un bloque «do» o deja de usar la referencia",
-    ),
-  );
-  return false;
 }
 
 export function with_scope<T>(ctx: CheckContext, fn: (inner: CheckContext) => T): T {
@@ -287,15 +152,15 @@ export function with_scope<T>(ctx: CheckContext, fn: (inner: CheckContext) => T)
     ctx.scope = previous;
     ctx.scope_depth = previous_depth;
     // Los préstamos del ámbito que se cierra dejan de existir.
-    while (ctx.borrows.length > 0) {
-      const last = ctx.borrows[ctx.borrows.length - 1];
+    while (ctx.session.borrows.length > 0) {
+      const last = ctx.session.borrows[ctx.session.borrows.length - 1];
       if (last === undefined || last.depth <= previous_depth) break;
-      ctx.borrows.pop();
+      ctx.session.borrows.pop();
     }
-    while (ctx.deferred_use_frames.length > 0) {
-      const last = ctx.deferred_use_frames[ctx.deferred_use_frames.length - 1];
+    while (ctx.session.deferred_use_frames.length > 0) {
+      const last = ctx.session.deferred_use_frames[ctx.session.deferred_use_frames.length - 1];
       if (last === undefined || last.depth <= previous_depth) break;
-      ctx.deferred_use_frames.pop();
+      ctx.session.deferred_use_frames.pop();
     }
   }
 }

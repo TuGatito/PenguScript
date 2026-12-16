@@ -1,5 +1,30 @@
 # Changelog
 
+## Fase 1.1 — migración de E0601–E0609 al verificador único
+
+- El checker de tipos ya no emite ningún diagnóstico de seguridad E0601–E0609
+  ni conserva estado `moved`/`borrowed` en `VarInfo`. Las decisiones viven en
+  `src/ir/semantic/security/` (movimientos, préstamos/regiones, `unsafe`,
+  closures e hilos) sobre la sesión de verificación `src/ir/semantic/session.ts`.
+- Taxonomía única: un lugar movido produce E0601; uno nunca inicializado o
+  destruido produce E0610; un drop inválido produce E0611. Se elimina el
+  solapamiento y la deduplicación por span; los diagnósticos de seguridad se
+  incorporan a `VerifiedModule.diagnostics` y se publican una sola vez.
+- `lower_semantic_unit` y el verificador reciben la vista tipada también cuando
+  el llamante no pide conservar tipos; `check_program` verifica siempre. Los
+  programas con errores previos de sintaxis/tipos no convierten una IR ambigua
+  en un fallo interno; el código sin errores propaga `IrInternalError`.
+- Pruebas nuevas `tests/ir/security_authority.test.ts`: los nueve códigos
+  llegan desde el verificador al callback y al sink sin duplicados, el checker
+  no contiene códigos ni campos de seguridad, y `ir_diagnostics:false` no
+  silencia los diagnósticos de seguridad ya decididos.
+- Documentación actualizada: `docs/architecture.md` (autoridad E0601–E0611),
+  `docs/safety.md` §10, `docs/safety-migration.md` y `docs/errors.md` (E0601
+  frente a E0610).
+- Pendiente: serializar las obligaciones de la sesión dentro de la IR, consumo
+  de la IR verificada por C++/JS, compilación incremental por contratos y
+  ampliación del intérprete a toda la stdlib. El codegen sigue usando AST.
+
 ## Fase 1 — IR semántica, verificador único e intérprete de referencia
 
 - Nueva IR semántica versionada y serializable en `src/ir/semantic/`

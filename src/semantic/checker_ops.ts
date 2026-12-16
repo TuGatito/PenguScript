@@ -1,3 +1,9 @@
+import {
+  add_borrow,
+  ensure_can_borrow,
+  ensure_not_iterating,
+  ensure_not_borrowed,
+} from "../ir/semantic/security/borrows.ts";
 // Operadores, conversiones, precedencia y `Display`.
 //
 // Parte de la inferencia de expresiones: reglas de los operadores
@@ -24,14 +30,11 @@ import { suggest_name } from "../util/suggest.ts";
 import { declare, lookup } from "./scopes.ts";
 import type { CheckContext } from "./checker_context.ts";
 import { with_scope } from "./checker_context.ts";
+import { report_unsafe, require_unsafe } from "../ir/semantic/security/unsafe.ts";
 import { symbol_type_of } from "./external.ts";
 import {
-  add_borrow,
-  ensure_can_borrow,
-  ensure_not_iterating,
   can_assign,
   check_initialization,
-  ensure_not_borrowed,
   expect_bool,
   is_generic_type,
   report_type_mismatch,
@@ -142,13 +145,8 @@ export function infer_unary(
     }
     case "*": {
       const type = infer_expr(ctx, operand);
-      if (type.kind === "raw" && ctx.unsafe_depth === 0) {
-        report_error(
-          ctx,
-          CODES.unsafe_required,
-          "desreferenciar un «raw<T>» requiere «unsafe»",
-          span,
-        );
+      if (type.kind === "raw") {
+        require_unsafe(ctx, span, "desreferenciar un «raw<T>» requiere «unsafe»");
       }
       if (
         type.kind === "raw" ||
@@ -374,11 +372,10 @@ export function infer_cast(ctx: CheckContext, node: Extract<ExprNode, { kind: "c
 
   if (source.kind === "named" && source.name === "variant" && source.args.length > 0) {
     if (!source.args.some((option) => type_equals(option, target))) {
-      report_error(
+      report_unsafe(
         ctx,
-        CODES.unsafe_required,
-        `«${type_display(source)}» no contiene «${type_display(target)}»`,
         node.span,
+        `«${type_display(source)}» no contiene «${type_display(target)}»`,
       );
     }
     return target;
@@ -386,14 +383,11 @@ export function infer_cast(ctx: CheckContext, node: Extract<ExprNode, { kind: "c
 
   const safe = is_safe_cast(source, target, ctx.module.env);
   if (!safe) {
-    if (ctx.unsafe_depth === 0) {
-      report_error(
-        ctx,
-        CODES.unsafe_required,
-        `la conversión de «${type_display(source)}» a «${type_display(target)}» requiere «unsafe»`,
-        node.span,
-      );
-    }
+    require_unsafe(
+      ctx,
+      node.span,
+      `la conversión de «${type_display(source)}» a «${type_display(target)}» requiere «unsafe»`,
+    );
   }
   return target;
 }

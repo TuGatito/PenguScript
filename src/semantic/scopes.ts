@@ -24,8 +24,6 @@ export interface VarInfo {
   // Orígenes que puede alcanzar el valor actual. Un `ref` local guarda aquí
   // el lugar prestado, no su propia identidad.
   origins: Map<string, string>;
-  moved: boolean;
-  borrowed: boolean;
 }
 
 export interface Scope {
@@ -55,8 +53,6 @@ export function declare(
     span: options.span,
     origin: `${kind}:${options.span.file}:${options.span.start.offset}:${name}`,
     origins: new Map(),
-    moved: false,
-    borrowed: false,
   };
   scope.vars.set(name, info);
   return info;

@@ -270,7 +270,7 @@ export interface SemanticIrModule {
 }
 
 export interface SemanticDiagnostic {
-  readonly code: "E0601" | "E0602" | "E0604" | "E0605" | "E0606" | "E0610" | "E0611";
+  readonly code: "E0601" | "E0602" | "E0603" | "E0604" | "E0605" | "E0606" | "E0607" | "E0608" | "E0609" | "E0610" | "E0611";
   readonly message: string;
   readonly span: Span;
   readonly function_id: FunctionId;
@@ -334,6 +334,10 @@ export interface VerifyOptions {
   // Exige que todas las funciones sean `type_complete`; útil para tests y
   // para el futuro camino de codegen que consuma la IR verificada.
   readonly strict_types?: boolean;
+  // Diagnósticos de seguridad ya decididos por los dominios del verificador
+  // que trabajan sobre hechos de la sesión (préstamos, regiones, capturas,
+  // hilos y frontera unsafe). Se publican junto a los de la IR.
+  readonly additional_diagnostics?: readonly SemanticDiagnostic[];
 }
 
 export interface IrInternalIssue {

@@ -20,9 +20,9 @@ import type {
 import type { ParamNode } from "../frontend/ast_param.ts";
 import type { DiagnosticSink } from "../diagnostics/sink.ts";
 import { make_sink } from "../diagnostics/sink.ts";
-import { CODES } from "../diagnostics/codes.ts";
 import { error as make_error } from "../diagnostics/diagnostic.ts";
 import type { CheckContext } from "./checker_context.ts";
+import { require_unsafe } from "../ir/semantic/security/unsafe.ts";
 import { annotate_literal, check_initialization, make_context, record_local, report_type_mismatch, with_concept_needs } from "./checker_context.ts";
 import { collect_module, omen_methods_of } from "./module_info.ts";
 import { eval_const, make_const_scope } from "./const_eval.ts";
@@ -67,7 +67,7 @@ import {
   check_ref_return,
   check_ref_storage,
   mark_parameter_origin,
-} from "./ref_origins.ts";
+} from "../ir/semantic/security/origins.ts";
 import type { PenguType } from "./types.ts";
 import { future_inner } from "./types.ts";
 import type { ExternalImports } from "./external.ts";
@@ -75,9 +75,15 @@ import type { LocalSymbol } from "./symbols.ts";
 import type { Span } from "../util/span.ts";
 import { lower_program } from "../ir/index.ts";
 import type { IrModule } from "../ir/index.ts";
+import { CODES } from "../diagnostics/codes.ts";
 import { build_typed_unit } from "./typed_unit.ts";
+import {
+  collect_security_diagnostics,
+  publish_verified_diagnostics,
+} from "../ir/semantic/security/diagnostics.ts";
 import { lower_semantic_unit, verify_module } from "../ir/semantic/index.ts";
 import type { VerifiedModule } from "../ir/semantic/index.ts";
+import { IrInternalError } from "../ir/semantic/index.ts";
 
 export interface CheckOptions {
   // Si se pasa, el checker anota el tipo de cada expresión. Lo usa el
@@ -120,7 +126,8 @@ export function check_loaded_module(
     prepare_defaults_fixpoint(module, program, options);
   }
   const ctx = make_context(module.file, module, sink);
-  ctx.types = options.types;
+  const types = options.types ?? new Map<ExprNode, PenguType>();
+  ctx.types = types;
   ctx.member_targets = options.member_targets;
   ctx.external = options.external;
   if (options.locals !== undefined) ctx.locals = options.locals;
@@ -137,33 +144,31 @@ export function check_loaded_module(
   }
 
   report_pending_types(module.env, sink);
-  if (options.types !== undefined) {
-    const unit = build_typed_unit(module.file, program, module, options.types);
+  // El verificador es autoridad siempre, aunque el llamante no haya pedido
+  // conservar la vista de tipos para codegen/LSP. En ese caso el mapa es
+  // local y no cambia la API observable.
+  try {
+    const unit = build_typed_unit(module.file, program, module, types);
     const semantic = lower_semantic_unit(unit);
-    const verified = verify_module(semantic);
+    const verified = verify_module(semantic, {
+      additional_diagnostics: collect_security_diagnostics(sink, module.file),
+    });
     if (options.ir_diagnostics !== false) {
-      for (const diagnostic of verified.diagnostics) {
-        const code = diagnostic.code === "E0611"
-          ? CODES.invalid_drop
-          : diagnostic.code === "E0610"
-            ? CODES.uninitialized_use
-            : CODES.exclusive_borrow;
-        sink.add(
-          make_error(
-            code,
-            diagnostic.message,
-            diagnostic.span,
-            diagnostic.note ?? "el verificador único de seguridad de la IR detectó este error",
-          ),
-        );
-      }
+      publish_verified_diagnostics(sink, verified);
     }
     options.semantic_ir?.(verified);
-    // La IR legacy sigue alimentando el callback del codegen/LSP durante la
-    // transición; no decide diagnósticos de seguridad.
-    const ir = lower_program(program, { types: options.types });
-    options.ir?.(ir);
+  } catch (error) {
+    // Un programa que ya tiene errores de tipos/sintaxis puede producir una IR
+    // estructuralmente ambigua (por ejemplo, dos funciones con el mismo ID).
+    // El usuario ya recibe diagnósticos; no se convierte en un fallo interno.
+    // En código sin errores previos, cualquier fallo del verificador se
+    // propaga con el volcado de IR.
+    if (!(error instanceof IrInternalError) || sink.diagnostics.length === 0) throw error;
   }
+  // La IR legacy sigue alimentando el callback del codegen/LSP durante la
+  // transición; no decide diagnósticos de seguridad.
+  const ir = lower_program(program, { types });
+  options.ir?.(ir);
 }
 
 function check_decl(ctx: CheckContext, decl: DeclNode): void {
@@ -308,7 +313,7 @@ function check_function(ctx: CheckContext, decl: FunctionDecl): void {
   reject_opaque_by_value(ctx, info.result, decl.span, "el retorno de la función");
   check_ref_storage(ctx, info.result, decl.result?.span ?? decl.span, "el retorno de la función");
   const previous_return = ctx.current_return;
-  const previous_origins = ctx.return_origins;
+  const previous_origins = ctx.session.return_origins;
   const previous_unsafe = ctx.unsafe_depth;
   const previous_async = ctx.async_depth;
   // El cuerpo de una función `async` vale `T` (no `future<T>`), que es lo que
@@ -325,7 +330,7 @@ function check_function(ctx: CheckContext, decl: FunctionDecl): void {
   try {
     const body = with_fresh_scope(ctx, () => {
       check_params(ctx, decl.params, decl.body.span);
-      ctx.return_origins = ctx.current_return?.kind === "ref" && !decl.is_unsafe
+      ctx.session.return_origins = ctx.current_return?.kind === "ref" && !decl.is_unsafe
         ? allowed_return_origins(ctx, decl.params.map((param) => param.name), false)
         : undefined;
       const inferred = infer_block(ctx, decl.body);
@@ -347,7 +352,7 @@ function check_function(ctx: CheckContext, decl: FunctionDecl): void {
     }
   } finally {
     ctx.current_return = previous_return;
-    ctx.return_origins = previous_origins;
+    ctx.session.return_origins = previous_origins;
     ctx.unsafe_depth = previous_unsafe;
     ctx.async_depth = previous_async;
   }
@@ -682,7 +687,7 @@ function check_method(
   if (ctx.current_return !== undefined) {
     check_ref_storage(ctx, ctx.current_return, method.result?.span ?? method.span, `el retorno de «${method.name}»`);
   }
-  const previous_origins = ctx.return_origins;
+  const previous_origins = ctx.session.return_origins;
   if (method.is_unsafe) ctx.unsafe_depth += 1;
   if (method.is_async) ctx.async_depth += 1;
 
@@ -691,7 +696,7 @@ function check_method(
     let self_ref = false;
     const body = with_fresh_scope(ctx, () => {
       check_params(ctx, method.params, method.body.span);
-      ctx.return_origins = ctx.current_return?.kind === "ref" && !method.is_unsafe
+      ctx.session.return_origins = ctx.current_return?.kind === "ref" && !method.is_unsafe
         ? allowed_return_origins(
           ctx,
           method.params.map((param) => param.name),
@@ -724,7 +729,7 @@ function check_method(
     ctx.self_type = previous_self;
     ctx.self_mutable = previous_mutable;
     ctx.current_return = previous_return;
-    ctx.return_origins = previous_origins;
+    ctx.session.return_origins = previous_origins;
     ctx.unsafe_depth = previous_unsafe;
     ctx.async_depth = previous_async;
   }
@@ -799,12 +804,12 @@ function isBuiltinCapabilityName(name: string): boolean {
 function check_impl(ctx: CheckContext, decl: ImplDecl): void {
   if (decl.concept === "Send" || decl.concept === "Sync") {
     if (!decl.unsafe) {
-      ctx.sink.add(make_error(
-        CODES.unsafe_required,
-        `«impl ${decl.concept}» requiere «unsafe» y un invariante documentado`,
+      require_unsafe(
+        ctx,
         decl.span,
-        `escribe «unsafe impl ${decl.concept} for ${decl.target}» solo si garantizas la propiedad`,
-      ));
+        `«impl ${decl.concept}» requiere «unsafe» y un invariante documentado`,
+        [`escribe «unsafe impl ${decl.concept} for ${decl.target}» solo si garantizas la propiedad`],
+      );
     } else if (decl.methods.length > 0) {
       ctx.sink.add(make_error(
         CODES.invalid_declaration,

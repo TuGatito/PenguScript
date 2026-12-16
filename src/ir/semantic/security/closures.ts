@@ -6,14 +6,15 @@
 // variable exterior desde dentro de la lambda es E0608: la copia no puede
 // modificar el original y un `[&]` implícito rompería la garantía de escape.
 
-import { CODES } from "../diagnostics/codes.ts";
-import { error as make_error } from "../diagnostics/diagnostic.ts";
-import type { Span } from "../util/span.ts";
-import type { CheckContext } from "./checker_context.ts";
-import type { Scope, VarInfo } from "./scopes.ts";
-import type { TypeEnv } from "./type_env.ts";
-import { substitute_generics, type_display, UNKNOWN } from "./types.ts";
-import type { PenguType } from "./types.ts";
+import { CODES } from "../../../diagnostics/codes.ts";
+import { error as make_error } from "../../../diagnostics/diagnostic.ts";
+import type { Span } from "../../../util/span.ts";
+import type { CheckContext } from "../../../semantic/checker_context.ts";
+import type { LambdaFrame } from "../session.ts";
+import type { Scope, VarInfo } from "../../../semantic/scopes.ts";
+import type { TypeEnv } from "../../../semantic/type_env.ts";
+import { substitute_generics, type_display, UNKNOWN } from "../../../semantic/types.ts";
+import type { PenguType } from "../../../semantic/types.ts";
 
 // Tipos incorporados que C++ no puede copiar aunque no contengan `unique`:
 // primitivas de sincronización e hilos. Capturarlos por copia no compilaría
@@ -53,7 +54,7 @@ export function is_captured_from_lambda(ctx: CheckContext, variable: VarInfo): b
 }
 
 function add_capture(
-  frame: CheckContext["lambda_stack"][number],
+  frame: LambdaFrame,
   name: string,
   moved = false,
   span?: Span,
@@ -84,14 +85,14 @@ function report_error(
 // que no declaró la variable la captura por copia; si el tipo no se puede
 // copiar, E0607 y no se añade a la lista de captura.
 export function record_lambda_read(ctx: CheckContext, name: string, variable: VarInfo, span: Span): void {
-  if (ctx.lambda_stack.length === 0) return;
+  if (ctx.session.lambda_stack.length === 0) return;
   let reported = false;
-  for (const frame of ctx.lambda_stack) {
+  for (const frame of ctx.session.lambda_stack) {
     if (declared_inside(ctx.scope, frame.base_scope, variable)) continue;
     frame.node.captures = true;
     if (
-      frame.node === ctx.thread_lambda &&
-      ctx.lambda_stack.length === 1 &&
+      frame.node === ctx.session.thread_lambda &&
+      ctx.session.lambda_stack.length === 1 &&
       variable.type.kind === "unique"
     ) {
       add_capture(frame, name, true, span);
@@ -136,8 +137,8 @@ export function record_lambda_read(ctx: CheckContext, name: string, variable: Va
 // `@` dentro de una lambda capturaría el receptor. Se rechaza: el cierre no
 // puede quedarse con un puntero al objeto que quizá ya no exista.
 export function record_lambda_self(ctx: CheckContext, span: Span): void {
-  if (ctx.lambda_stack.length === 0) return;
-  for (const frame of ctx.lambda_stack) frame.node.captures = true;
+  if (ctx.session.lambda_stack.length === 0) return;
+  for (const frame of ctx.session.lambda_stack) frame.node.captures = true;
   report_error(
     ctx,
     CODES.invalid_closure_capture,
@@ -257,4 +258,25 @@ export function is_copyable(env: TypeEnv, type: PenguType, seen: Set<string> = n
       return true;
     }
   }
+}
+
+// Tomar una referencia a un valor capturado por copia desde una closure
+// apuntaría a la copia local. Es E0608; el llamante solo continúa con el
+// préstamo si la variable no está capturada.
+export function reject_reference_capture(
+  ctx: CheckContext,
+  variable: VarInfo,
+  span: Span,
+): boolean {
+  if (!is_captured_from_lambda(ctx, variable)) return false;
+  ctx.sink.add(
+    make_error(
+      CODES.captured_mutation,
+      `no se puede tomar una referencia a «${variable.name}» desde una closure: se captura por copia`,
+      span,
+      "la referencia apuntaría a una copia local de la closure",
+      "pasa el dato como parámetro o comparte el estado con «shared»",
+    ),
+  );
+  return true;
 }

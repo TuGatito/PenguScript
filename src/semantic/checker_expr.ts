@@ -1,3 +1,8 @@
+import {
+  add_borrow,
+  ensure_not_iterating,
+  ensure_not_borrowed,
+} from "../ir/semantic/security/borrows.ts";
 // Inferencia de tipos para expresiones.
 //
 // Cada función devuelve el tipo de la expresión y emite diagnósticos
@@ -23,17 +28,18 @@ import type { ParamNode } from "../frontend/ast_param.ts";
 import { suggest_name } from "../util/suggest.ts";
 import { declare, lookup } from "./scopes.ts";
 import type { CheckContext } from "./checker_context.ts";
+import { is_moved } from "../ir/semantic/session.ts";
 import { with_scope } from "./checker_context.ts";
 import { symbol_type_of } from "./external.ts";
-import { record_lambda_read, record_lambda_self, is_copyable } from "./closure_captures.ts";
-import { send_reason } from "./thread_safety.ts";
+import { record_lambda_read, record_lambda_self, is_copyable } from "../ir/semantic/security/closures.ts";
+import { check_moved_use, mark_thread_capture_moved } from "../ir/semantic/security/moves.ts";
+import { require_unsafe } from "../ir/semantic/security/unsafe.ts";
+import { report_thread_unsafe } from "../ir/semantic/security/threads.ts";
+import { send_reason } from "../ir/semantic/security/threads.ts";
 import { needs_include_capability } from "./checker_generics.ts";
 import {
-  add_borrow,
-  ensure_not_iterating,
   can_assign,
   check_initialization,
-  ensure_not_borrowed,
   expect_bool,
   is_generic_type,
   report_type_mismatch,
@@ -106,7 +112,7 @@ import {
   host_type_of,
 } from "./host_types.ts";
 import { check_statement } from "./checker_stmt.ts";
-import { origin_of } from "./ref_origins.ts";
+import { origin_of } from "../ir/semantic/security/origins.ts";
 import { infer_call, infer_construction, infer_declared, literal_element, mark_moved } from "./checker_call.ts";
 import {
   block_terminated,
@@ -154,7 +160,7 @@ export function with_new_scope<T>(ctx: CheckContext, fn: () => T): T {
 export function infer_expr(ctx: CheckContext, node: ExprNode): PenguType {
   const type = infer_expr_impl(ctx, node);
   ctx.types?.set(node, type);
-  if (contains_ref(type)) ctx.expr_origins.set(node, origin_of(ctx, node));
+  if (contains_ref(type)) ctx.session.expr_origins.set(node, origin_of(ctx, node));
   return type;
 }
 
@@ -193,29 +199,23 @@ function check_thread_new(
     return result;
   }
   const direct_lambda = argument.expr.kind === "lambda" ? argument.expr : undefined;
-  const previous_thread_lambda = ctx.thread_lambda;
-  if (direct_lambda !== undefined) ctx.thread_lambda = direct_lambda;
+  const previous_thread_lambda = ctx.session.thread_lambda;
+  if (direct_lambda !== undefined) ctx.session.thread_lambda = direct_lambda;
   let value: PenguType;
   try {
     value = infer_expr(ctx, argument.expr);
   } finally {
-    ctx.thread_lambda = previous_thread_lambda;
+    ctx.session.thread_lambda = previous_thread_lambda;
   }
   if (value.kind !== "function" || value.variadic || value.params.length > 0) {
-    report_error(
-      ctx,
-      CODES.thread_unsafe,
-      "el argumento de «thread» no es una función de cero parámetros",
+    report_thread_unsafe(ctx, "el argumento de «thread» no es una función de cero parámetros",
       argument.expr.span,
       ["«thread» ejecuta la función sin argumentos; usa una lambda «() -> void»"],
     );
     return result;
   }
   if (argument.mutable) {
-    report_error(
-      ctx,
-      CODES.thread_unsafe,
-      "el argumento de «thread» no puede ser «mut»",
+    report_thread_unsafe(ctx, "el argumento de «thread» no puede ser «mut»",
       argument.span,
     );
     return result;
@@ -225,10 +225,7 @@ function check_thread_new(
     for (const capture of argument.expr.capture_list ?? []) {
       const variable = lookup(ctx.scope, capture.name);
       if (variable === undefined) {
-        report_error(
-          ctx,
-          CODES.thread_unsafe,
-          `no se pudo verificar la captura «${capture.name}» del hilo`,
+        report_thread_unsafe(ctx, `no se pudo verificar la captura «${capture.name}» del hilo`,
           argument.expr.span,
         );
         continue;
@@ -236,19 +233,17 @@ function check_thread_new(
       if (capture.moved === true) {
         const reason = thread_capture_reason(ctx, variable.type);
         if (reason !== undefined) {
-          report_error(
-            ctx,
-            CODES.thread_unsafe,
-            `no se puede mover «${capture.name}» a un hilo: no es Send`,
+          report_thread_unsafe(ctx, `no se puede mover «${capture.name}» a un hilo: no es Send`,
             capture.span ?? argument.expr.span,
             [reason],
           );
-        } else if (!variable.moved) {
+        } else if (!is_moved(ctx.session, variable)) {
           mark_moved(
             ctx,
             { kind: "ident", name: capture.name, span: capture.span ?? argument.expr.span },
             variable.type,
           );
+          mark_thread_capture_moved(ctx, variable);
         }
         continue;
       }
@@ -257,10 +252,7 @@ function check_thread_new(
       if (!is_copyable(ctx.module.env, variable.type)) continue;
       const reason = thread_capture_reason(ctx, variable.type);
       if (reason !== undefined) {
-        report_error(
-          ctx,
-          CODES.thread_unsafe,
-          `la captura «${capture.name}» no es segura para un hilo`,
+        report_thread_unsafe(ctx, `la captura «${capture.name}» no es segura para un hilo`,
           argument.expr.span,
           [reason],
         );
@@ -271,10 +263,7 @@ function check_thread_new(
 
   if (argument.expr.kind === "ident") {
     if (!ctx.module.functions.has(argument.expr.name)) {
-      report_error(
-        ctx,
-        CODES.thread_unsafe,
-        "«thread» solo acepta una lambda directa o una función de nivel superior",
+      report_thread_unsafe(ctx, "«thread» solo acepta una lambda directa o una función de nivel superior",
         argument.expr.span,
         ["una variable local con tipo función puede tener capturas no verificables"],
       );
@@ -287,20 +276,14 @@ function check_thread_new(
     const second = argument.expr.segments[1];
     const imported = first === undefined ? undefined : ctx.external?.modules.get(first);
     if (argument.expr.segments.length !== 2 || imported?.functions.get(second ?? "") === undefined) {
-      report_error(
-        ctx,
-        CODES.thread_unsafe,
-        "«thread» solo acepta una lambda directa o una función de nivel superior",
+      report_thread_unsafe(ctx, "«thread» solo acepta una lambda directa o una función de nivel superior",
         argument.expr.span,
       );
     }
     return result;
   }
 
-  report_error(
-    ctx,
-    CODES.thread_unsafe,
-    "«thread» solo acepta una lambda directa o una función de nivel superior",
+  report_thread_unsafe(ctx, "«thread» solo acepta una lambda directa o una función de nivel superior",
     argument.expr.span,
     ["así el compilador puede verificar todas las capturas"],
   );
@@ -633,22 +616,15 @@ function infer_ident(ctx: CheckContext, name: string, span: Span): PenguType {
     // Un literal que lee una variable exterior la captura por copia: no
     // puede cruzar como callback C y no puede quedarse con una referencia.
     record_lambda_read(ctx, name, variable, span);
-    if (variable.moved) {
-      report_error(ctx, CODES.use_after_move, `«${name}» se usó después de moverse`, span);
-    }
+    check_moved_use(ctx, name, variable, span);
     return variable.type;
   }
 
   const constant = ctx.module.consts.get(name);
   if (constant !== undefined) {
     // `static mut` solo se toca desde `unsafe`.
-    if (constant.is_static && constant.mutable && ctx.unsafe_depth === 0) {
-      report_error(
-        ctx,
-        CODES.unsafe_required,
-        `«${name}» es «static mut»: su acceso requiere «unsafe»`,
-        span,
-      );
+    if (constant.is_static && constant.mutable) {
+      require_unsafe(ctx, span, `«${name}» es «static mut»: su acceso requiere «unsafe»`);
     }
     return constant.type;
   }

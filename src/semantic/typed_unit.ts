@@ -12,7 +12,7 @@ import type { ParamNode } from "../frontend/ast_param.ts";
 import type { ModuleInfo } from "./module_info.ts";
 import type { MethodInfo, TypeEnv } from "./type_env.ts";
 import type { PenguType } from "./types.ts";
-import { UNKNOWN } from "./types.ts";
+import { UNKNOWN, VOID, is_any } from "./types.ts";
 import type { Span } from "../util/span.ts";
 
 export type TypedFunctionDecl = FunctionDecl | MethodDecl;
@@ -137,7 +137,9 @@ export function build_typed_unit(
   const visit = (decl: DeclNode): void => {
     if (decl.kind === "function_decl") {
       const info = module.functions.get(decl.name);
-      const result = info?.result ?? UNKNOWN;
+      const result = decl.result === undefined && info !== undefined && is_any(info.result)
+        ? VOID
+        : info?.result ?? UNKNOWN;
       functions.push(
         typed_function(
           file,
@@ -159,7 +161,9 @@ export function build_typed_unit(
       for (const method of impl.methods) {
         const info = find_method_info(module.env, method);
         const name = `${impl.concept}::${impl.target}.${method.name}`;
-        const result = info?.result ?? UNKNOWN;
+        const result = method.result === undefined && info !== undefined && is_any(info.result)
+          ? VOID
+          : info?.result ?? UNKNOWN;
         functions.push(
           typed_function(file, name, "method", method, info?.params, result, method.is_unsafe, method.is_async, module, types),
         );

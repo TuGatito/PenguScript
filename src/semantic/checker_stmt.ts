@@ -1,3 +1,4 @@
+import { ensure_not_borrowed } from "../ir/semantic/security/borrows.ts";
 // Comprobación de sentencias.
 //
 // Las sentencias no producen valor, salvo una expresión final en un
@@ -10,14 +11,16 @@ import { CODES } from "../diagnostics/codes.ts";
 import { error as make_error } from "../diagnostics/diagnostic.ts";
 import type { Span } from "../util/span.ts";
 import type { CheckContext } from "./checker_context.ts";
+import { set_moved } from "../ir/semantic/session.ts";
+import { require_unsafe } from "../ir/semantic/security/unsafe.ts";
 import { host_index_value_type, host_member_of, host_property_type_of, host_type_of } from "./host_types.ts";
-import { ensure_not_borrowed } from "./checker_context.ts";
+
 import { can_assign, check_initialization, record_local, report_type_mismatch, with_block_span } from "./checker_context.ts";
 import { declare, lookup } from "./scopes.ts";
 import { infer_block, infer_expr, mark_moved, root_ident } from "./checker_expr.ts";
-import { check_ref_return, check_ref_storage, origin_of, set_variable_origins } from "./ref_origins.ts";
-import { reject_captured_write } from "./closure_captures.ts";
-import { bind_reference_borrows, binds_borrow, check_ref_binding_region } from "./loans.ts";
+import { check_ref_return, check_ref_storage, origin_of, set_variable_origins } from "../ir/semantic/security/origins.ts";
+import { reject_captured_write } from "../ir/semantic/security/closures.ts";
+import { bind_reference_borrows, binds_borrow, check_ref_binding_region } from "../ir/semantic/security/loans.ts";
 import { find_rune_field, find_rune_method } from "./type_env.ts";
 import { rune_field_of, rune_method_of } from "./rune_lookup.ts";
 import {
@@ -151,7 +154,7 @@ function check_defer(ctx: CheckContext, statement: DeferStmtNode): PenguType {
     if (lookup(ctx.scope, name) !== undefined) used.add(name);
   }
   const frame = { depth: ctx.scope_depth, names: used, span: statement.span };
-  ctx.deferred_use_frames.push(frame);
+  ctx.session.deferred_use_frames.push(frame);
   ctx.defer_depth += 1;
   const previous_loop_base = ctx.defer_loop_base;
   ctx.defer_loop_base = ctx.loop_depth;
@@ -308,13 +311,7 @@ function assign_target(
     case "ident": {
       const constant = ctx.module.consts.get(target.name);
       if (constant !== undefined && constant.is_static && constant.mutable) {
-        if (ctx.unsafe_depth === 0) {
-          report_error(
-            ctx,
-            CODES.unsafe_required,
-            `«${target.name}» es «static mut»: su escritura requiere «unsafe»`,
-            target.span,
-          );
+        if (require_unsafe(ctx, target.span, `«${target.name}» es «static mut»: su escritura requiere «unsafe»`)) {
           return;
         }
         check_initialization(ctx, constant.type, value, node.value.span, `al asignar a «${target.name}»`, node.value);
@@ -354,7 +351,7 @@ function assign_target(
       check_ref_binding_region(ctx, variable, node.value, target.span);
       check_initialization(ctx, variable.type, value, node.value.span, `al asignar a «${target.name}»`, node.value);
       // Reasignar un valor move-only lo deja inicializado y utilizable de nuevo.
-      if (variable.type.kind === "unique") variable.moved = false;
+      if (variable.type.kind === "unique") set_moved(ctx.session, variable, false);
       return;
     }
     case "member": {
@@ -487,8 +484,7 @@ function assign_target(
         );
         return;
       }
-      if (ctx.unsafe_depth === 0) {
-        report_error(ctx, CODES.unsafe_required, "escribir a través de un «raw<T>» requiere «unsafe»", target.span);
+      if (require_unsafe(ctx, target.span, "escribir a través de un «raw<T>» requiere «unsafe»")) {
         return;
       }
       check_initialization(ctx, operand.inner, value, node.value.span, "al escribir en el puntero", node.value);

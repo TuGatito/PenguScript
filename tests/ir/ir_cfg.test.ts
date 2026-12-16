@@ -272,7 +272,7 @@ probar = (cond: bool) -> int
       },
     });
     expect(seen).toBe(true);
-    expect(sink.diagnostics.some((item) => item.code === "E0610")).toBe(true);
+    expect(sink.diagnostics.some((item) => item.code === "E0601")).toBe(true);
     expect(sink.diagnostics.some((item) => item.code === "E0611")).toBe(false);
   });
 });

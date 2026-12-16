@@ -182,7 +182,7 @@ function read_place(ctx: AnalysisContext, state: FlowState, place_id: PlaceId, s
     return false;
   }
   if (status === "moved") {
-    report(ctx, "E0610", `la variable «${name}» ${action} después de moverse`, span);
+    report(ctx, "E0601", `«${name}» se usó después de moverse`, span);
     return false;
   }
   if (status === "dropped") {
@@ -550,7 +550,7 @@ function analyze_function(fn: SemanticFunction, diagnostics: SemanticDiagnostic[
 export function verify_module(module: SemanticIrModule, options: VerifyOptions = {}): VerifiedModule {
   assert_valid_semantic_ir(module, { strict: options.strict_types === true });
   const contracts: ModuleContracts = compute_contracts(module);
-  const diagnostics: SemanticDiagnostic[] = [];
+  const diagnostics: SemanticDiagnostic[] = [...(options.additional_diagnostics ?? [])];
   const drops: DropEvent[] = [];
   const plans = new Map<FunctionId, readonly DropPlanEntry[]>();
   for (const fn of module.functions) {

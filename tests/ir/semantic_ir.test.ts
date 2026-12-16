@@ -221,13 +221,13 @@ probar = (cond: bool) -> int
   0
 `;
     const { verified, sink } = lower_source(text);
-    expect(verified.diagnostics.map((item) => item.code)).toContain("E0610");
-    expect(sink.diagnostics.map((item) => item.code)).toContain("E0610");
+    expect(verified.diagnostics.map((item) => item.code)).toContain("E0601");
     expect(sink.diagnostics.map((item) => item.code)).toContain("E0601");
-    const safety = sink.diagnostics.filter((item) => item.code === "E0610");
+    expect(sink.diagnostics.some((item) => item.code === "E0610")).toBe(false);
+    const safety = sink.diagnostics.filter((item) => item.code === "E0601");
     const keys = new Set(safety.map((item) => `${item.code}:${item.span.start.offset}:${item.message}`));
     expect(keys.size).toBe(safety.length);
-    const noted = safety.find((item) => item.message.includes("se usa después de moverse"));
+    const noted = safety.find((item) => item.message.includes("se usó después de moverse"));
     expect(noted?.notes.join(" ")).toContain("verificador único de seguridad de la IR");
   });
 
@@ -256,9 +256,9 @@ probar = (cond: bool) -> int
         seen = module;
       },
     });
-    expect(sink.diagnostics.some((item) => item.code === "E0610")).toBe(false);
+    expect(sink.diagnostics.some((item) => item.code === "E0601")).toBe(false);
     expect(seen).toBeDefined();
-    expect(seen?.diagnostics.some((item) => item.code === "E0610")).toBe(true);
+    expect(seen?.diagnostics.some((item) => item.code === "E0601")).toBe(true);
   });
 
   test("detecta uso no inicializado y doble drop en IR sintética", () => {
@@ -320,9 +320,9 @@ f = -> int
   });
 
   test("no elimina diagnósticos por coincidencia de span con el checker", () => {
-    // Antes se deduplicaba por offset si el checker ya había emitido cualquier
-    // E06*. El verificador es autoridad de E0610/E0611 y su diagnóstico debe
-    // llegar al sink junto al E0601 transitorio del checker.
+    // El verificador es autoridad de E0601–E0609 y E0610/E0611. Un movimiento
+    // en una rama seguido de uso debe producir un solo E0601, sin E0610
+    // duplicado ni supresión por coincidencia de span.
     const { sink } = parse_and_check(
       `rune Caja
   valor: int
@@ -338,7 +338,7 @@ probar = (cond: bool) -> int
     );
     const codes = new Set(sink.diagnostics.map((item) => item.code));
     expect(codes.has("E0601")).toBe(true);
-    expect(codes.has("E0610")).toBe(true);
+    expect(codes.has("E0610")).toBe(false);
   });
 });
 
@@ -483,7 +483,7 @@ async main = -> int
 });
 
 describe("diferencial de aceptación y rechazo frente a la IR legacy", () => {
-  test("la aceptación/rechazo de E0610/E0611 coincide en un corpus representativo", () => {
+  test("la aceptación/rechazo coincide con la IR legacy en un corpus representativo", () => {
     const programs = [
       `f = -> int
   1
@@ -532,10 +532,10 @@ f = (cond: bool) -> int
       const new_sink = make_sink({ max: 200 });
       const new_types = new Map<ExprNode, PenguType>();
       check_program("semantic.pengu", parsed.program, new_sink, { types: new_types });
-      const new_codes = new Set(
-        new_sink.diagnostics.filter((item) => item.code === "E0610" || item.code === "E0611").map((item) => item.code),
+      const new_rejected = new_sink.diagnostics.some((item) =>
+        item.code === "E0601" || item.code === "E0610" || item.code === "E0611",
       );
-      expect([...new_codes].sort()).toEqual([...legacy_codes].sort());
+      expect(new_rejected).toBe(legacy_codes.size > 0);
     }
   });
 });

@@ -1,3 +1,8 @@
+import {
+  ensure_can_borrow,
+  ensure_not_iterating,
+  ensure_not_borrowed,
+} from "../ir/semantic/security/borrows.ts";
 // Llamadas: resolución del destino, argumentos, contrato `mut` y
 // comprobaciones de `unsafe`.
 
@@ -17,7 +22,7 @@ import type {
 } from "../frontend/ast.ts";
 import { CODES } from "../diagnostics/codes.ts";
 import { check_first_class_value } from "./checker_first_class.ts";
-import { is_captured_from_lambda, reject_captured_write } from "./closure_captures.ts";
+import { is_captured_from_lambda, reject_captured_write, reject_reference_capture } from "../ir/semantic/security/closures.ts";
 import { callback_accepts, callback_info, captures_state } from "./callbacks.ts";
 import { error as make_error, warning as make_warning } from "../diagnostics/diagnostic.ts";
 import type { Span } from "../util/span.ts";
@@ -25,17 +30,17 @@ import type { ParamNode } from "../frontend/ast_param.ts";
 import { suggest_name } from "../util/suggest.ts";
 import { declare, lookup } from "./scopes.ts";
 import type { CheckContext } from "./checker_context.ts";
+import { is_moved } from "../ir/semantic/session.ts";
+import { register_move } from "../ir/semantic/security/moves.ts";
+import { check_unsafe_call, require_unsafe } from "../ir/semantic/security/unsafe.ts";
 import { with_scope } from "./checker_context.ts";
 import { symbol_type_of } from "./external.ts";
 import { literal_fits_type } from "./literal_fit.ts";
 import { has_enchanted_method, resolve_enchanted_call } from "./checker_enchants.ts";
 import { is_host_name } from "./host_types.ts";
 import {
-  ensure_can_borrow,
-  ensure_not_iterating,
   can_assign,
   check_initialization,
-  ensure_not_borrowed,
   expect_bool,
   is_generic_type,
   report_type_mismatch,
@@ -99,7 +104,7 @@ import {
 import { check_statement } from "./checker_stmt.ts";
 import { infer_member } from "./checker_member.ts";
 import { check_capabilities, check_generic_instantiation, unify_sigils } from "./checker_generics.ts";
-import { record_call_origins } from "./ref_origins.ts";
+import { record_call_origins } from "../ir/semantic/security/origins.ts";
 import { infer_block, infer_expr, report_error, known_names, with_new_scope, with_loop, loop_result_type } from "./checker_expr.ts";
 import {
   infer_primitive_conversion,
@@ -142,18 +147,7 @@ function infer_call_impl(ctx: CheckContext, node: CallNode): PenguType {
     const root = root_ident(first.expr);
     if (root !== undefined) {
       const variable = lookup(ctx.scope, root.name);
-      if (variable !== undefined && is_captured_from_lambda(ctx, variable)) {
-        report_error(
-          ctx,
-          CODES.captured_mutation,
-          `no se puede tomar una referencia a «${root.name}» desde una closure: se captura por copia`,
-          root.span,
-          [
-            "la referencia apuntaría a una copia local de la closure",
-            "pasa el dato como parámetro o comparte el estado con «shared»",
-          ],
-        );
-      } else {
+      if (variable === undefined || !reject_reference_capture(ctx, variable, root.span)) {
         // El préstamo se vuelve persistente solo si la referencia se liga a
         // una variable; como argumento temporal solo comprobamos conflictos.
         ensure_can_borrow(ctx, root.name, node.span, mutable);
@@ -178,9 +172,7 @@ function infer_call_impl(ctx: CheckContext, node: CallNode): PenguType {
   if (node.callee.kind === "ident" && node.callee.name === "raw" && node.type_args.length === 1) {
     const inner = infer_expr(ctx, node.args[0]?.expr ?? node.callee);
     const target = resolve_type_node(node.type_args[0] as TypeNode, ctx.module.env, ctx.sink);
-    if (ctx.unsafe_depth === 0) {
-      report_error(ctx, CODES.unsafe_required, "crear un «raw<T>» requiere «unsafe»", node.span);
-    }
+    require_unsafe(ctx, node.span, "crear un «raw<T>» requiere «unsafe»");
     const payload = inner.kind === "ref" ? inner.inner : inner;
     if (inner.kind !== "ref" && inner.kind !== "nullptr") {
       report_error(
@@ -322,13 +314,8 @@ function infer_call_impl(ctx: CheckContext, node: CallNode): PenguType {
   const callee_type = infer_expr(ctx, node.callee);
   if (node.callee.kind === "member") {
     check_mut_receiver(ctx, node.callee);
-    if (node.callee.name === "get_unchecked" && ctx.unsafe_depth === 0) {
-      report_error(
-        ctx,
-        CODES.unsafe_required,
-        "«get_unchecked» no comprueba límites: úsalo dentro de «unsafe»",
-        node.span,
-      );
+    if (node.callee.name === "get_unchecked") {
+      require_unsafe(ctx, node.span, "«get_unchecked» no comprueba límites: úsalo dentro de «unsafe»");
     }
   }
   check_unsafe_call(ctx, node);
@@ -402,37 +389,6 @@ function infer_call_impl(ctx: CheckContext, node: CallNode): PenguType {
   return UNKNOWN;
 }
 
-// Una función `unsafe` solo se puede llamar desde `unsafe`.
-export function check_unsafe_call(ctx: CheckContext, node: CallNode): void {
-  if (ctx.unsafe_depth > 0) return;
-  let unsafe_function = false;
-  let callee_name = "?";
-  if (node.callee.kind === "ident") {
-    const fn = ctx.module.functions.get(node.callee.name);
-    unsafe_function = fn?.is_unsafe === true || fn?.is_extern === true;
-    callee_name = node.callee.name;
-  } else if (node.callee.kind === "path" && node.callee.segments.length >= 2) {
-    const imported = ctx.external?.modules.get(node.callee.segments[0] ?? "");
-    const fn = imported?.functions.get(node.callee.segments[1] ?? "");
-    unsafe_function = fn?.is_unsafe === true || fn?.is_extern === true;
-    callee_name = node.callee.segments.join("::");
-  }
-  if (!unsafe_function) return;
-  const callee = node.callee;
-  const name = callee.kind === "ident" ? callee.name : callee.kind === "path" ? callee.segments.join("::") : callee_name;
-  const is_extern_call =
-    (callee.kind === "ident" && ctx.module.functions.get(callee.name)?.is_extern === true) ||
-    (callee.kind === "path" &&
-      ctx.external?.modules.get(callee.segments[0] ?? "")?.functions.get(callee.segments[1] ?? "")?.is_extern === true);
-  report_error(
-    ctx,
-    CODES.unsafe_required,
-    is_extern_call
-      ? `«${name}» es «extern»: llámala dentro de un bloque «unsafe»`
-      : `«${name}» es «unsafe»: llámala dentro de un bloque «unsafe»`,
-    node.span,
-  );
-}
 
 // Llamar a un método `mut` (o a un método de contenedor que muta) exige
 // que el receptor sea mutable y no esté prestado.
@@ -1011,41 +967,7 @@ export function mark_moved(ctx: CheckContext, expr: ExprNode, target: PenguType)
   if (root === undefined) return;
   const variable = lookup(ctx.scope, root.name);
   if (variable === undefined) return;
-
-  // Un `defer` no puede consumir valores declarados fuera de él.
-  for (let index = ctx.defer_outer_scopes.length - 1; index >= 0; index -= 1) {
-    const outer = ctx.defer_outer_scopes[index];
-    if (outer !== undefined && lookup(outer, root.name) === variable) {
-      ctx.sink.add(
-        make_error(
-          CODES.invalid_defer,
-          `un «defer» no puede mover «${root.name}», declarado fuera de él`,
-          root.span,
-          "lee el valor o usa un método que tome un préstamo; los valores externos siguen viviendo hasta que el defer termina",
-        ),
-      );
-      return;
-    }
-  }
-
-  // Si un defer activo usa la variable, moverla antes del cierre deja el
-  // defer con un valor movido.
-  for (let index = ctx.deferred_use_frames.length - 1; index >= 0; index -= 1) {
-    const frame = ctx.deferred_use_frames[index];
-    if (frame !== undefined && frame.names.has(root.name)) {
-      ctx.sink.add(
-        make_error(
-          CODES.use_after_move,
-          `«${root.name}» se mueve antes de que se ejecute el «defer» que la usa`,
-          root.span,
-          `el «defer» se registró en la línea ${frame.span.start.line}`,
-          "mueve el valor después del bloque o quita el defer",
-        ),
-      );
-      break;
-    }
-  }
-  variable.moved = true;
+  register_move(ctx, root.name, variable, root.span);
 }
 
 // Identificador raíz de una expresión de acceso (`p.x`, `xs[0]`, `p`).

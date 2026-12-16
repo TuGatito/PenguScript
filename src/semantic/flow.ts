@@ -8,15 +8,13 @@
 
 import type { Block } from "../frontend/ast.ts";
 import type { CheckContext } from "./checker_context.ts";
-import type { VarInfo } from "./scopes.ts";
 
 export interface FlowFrame {
   terminated: boolean;
 }
 
-export interface MoveSnapshot {
-  readonly moved: ReadonlyMap<VarInfo, boolean>;
-}
+import type { MoveSnapshot } from "../ir/semantic/session.ts";
+export type { MoveSnapshot };
 
 export function push_flow_frame(ctx: CheckContext): FlowFrame {
   const frame: FlowFrame = { terminated: false };
@@ -48,32 +46,19 @@ export function record_block_termination(ctx: CheckContext, block: Block, termin
 
 // Estado de todos los `VarInfo` visibles en la pila de ámbitos.
 export function capture_moves(ctx: CheckContext): MoveSnapshot {
-  const moved = new Map<VarInfo, boolean>();
-  let scope: CheckContext["scope"] | undefined = ctx.scope;
-  while (scope !== undefined) {
-    for (const variable of scope.vars.values()) moved.set(variable, variable.moved);
-    scope = scope.parent;
-  }
-  return { moved };
+  return { moved: new Map(ctx.session.moves) };
 }
 
 // Restaura el estado de las variables que ya existían en la instantánea.
 // Las variables declaradas dentro de una rama desaparecen con su ámbito y no
 // forman parte del punto de unión.
 export function restore_moves(ctx: CheckContext, snapshot: MoveSnapshot): void {
-  let scope: CheckContext["scope"] | undefined = ctx.scope;
-  while (scope !== undefined) {
-    for (const variable of scope.vars.values()) {
-      const moved = snapshot.moved.get(variable);
-      if (moved !== undefined) variable.moved = moved;
-    }
-    scope = scope.parent;
-  }
+  ctx.session.moves = new Map(snapshot.moved);
 }
 
 // Unión de caminos alcanzables: movido si lo está en al menos uno.
 export function merge_moves(snapshots: readonly MoveSnapshot[]): MoveSnapshot {
-  const moved = new Map<VarInfo, boolean>();
+  const moved = new Map<NonNullable<typeof snapshots[number]>["moved"] extends ReadonlyMap<infer K, boolean> ? K : never, boolean>();
   for (const snapshot of snapshots) {
     for (const [variable, value] of snapshot.moved) {
       if (value) moved.set(variable, true);

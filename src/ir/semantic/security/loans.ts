@@ -5,17 +5,17 @@
 // persistente cuando la referencia se liga a una variable, y entonces vive
 // hasta que se cierra el ámbito que la contiene.
 
-import type { ExprNode } from "../frontend/ast.ts";
-import type { CheckContext } from "./checker_context.ts";
-import { CODES } from "../diagnostics/codes.ts";
-import { error as make_error } from "../diagnostics/diagnostic.ts";
-import type { Span } from "../util/span.ts";
-import { lookup } from "./scopes.ts";
-import type { VarInfo } from "./scopes.ts";
-import { add_borrow } from "./checker_context.ts";
-import type { PenguType } from "./types.ts";
-import { contains_ref } from "./types.ts";
-import { origin_of } from "./ref_origins.ts";
+import type { ExprNode } from "../../../frontend/ast.ts";
+import type { CheckContext } from "../../../semantic/checker_context.ts";
+import { CODES } from "../../../diagnostics/codes.ts";
+import { error as make_error } from "../../../diagnostics/diagnostic.ts";
+import type { Span } from "../../../util/span.ts";
+import { lookup } from "../../../semantic/scopes.ts";
+import type { VarInfo } from "../../../semantic/scopes.ts";
+import { add_borrow } from "./borrows.ts";
+import type { PenguType } from "../../../semantic/types.ts";
+import { contains_ref } from "../../../semantic/types.ts";
+import { origin_of } from "./origins.ts";
 
 const GUARD_TYPES = new Set(["MutexGuard", "RwLockReadGuard", "RwLockWriteGuard"]);
 
