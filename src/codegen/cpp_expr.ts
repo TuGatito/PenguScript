@@ -129,10 +129,10 @@ export function emit_expr(g: GenContext, node: ExprNode): string {
     case "parent_call":
       gc_error(g, "«parent» solo puede aparecer como primera sentencia de un constructor", node.span);
       return "/* parent */";
-    case "descriptor": {
+    case "mirror": {
       const info = g.module.descriptor_info.get(node);
       if (info === undefined) {
-        gc_error(g, "descriptor sin resolver", node.span);
+        gc_error(g, "mirror sin resolver", node.span);
         return "std::make_tuple()";
       }
       const owner = cpp_type(info.target, g.type_realms);

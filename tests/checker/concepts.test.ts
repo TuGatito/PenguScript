@@ -1,4 +1,4 @@
-// Conceptos definidos por usuario (`concept`) e implementaciones (`impl`).
+// Conceptos definidos por usuario (`glyph`) e implementaciones (`inscribe`).
 
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
@@ -31,14 +31,14 @@ function analyze_project(files: Readonly<Record<string, string>>): readonly Diag
 }
 
 const BASE = `
-concept Mostrable<T>
+glyph Mostrable<T>
   mostrar = -> string
 
 rune Punto
   x: int
   y: int
 
-impl Mostrable for Punto
+inscribe Mostrable for Punto
   mostrar = -> string
     "(#{@.x}, #{@.y})"
 
@@ -47,7 +47,7 @@ presentar = <T needs Mostrable>(x: T) -> string
 `;
 
 describe("conceptos definidos por usuario", () => {
-  test("un impl válido permite llamar al requisito desde un genérico", () => {
+  test("un inscribe válido permite llamar al requisito desde un genérico", () => {
     expect(check(`${BASE}
 main = ->
   p = Punto(1, 2)
@@ -55,20 +55,20 @@ main = ->
 `).codes).toEqual([]);
   });
 
-  test("el parser conserva el concepto, sus requisitos y el impl", () => {
+  test("el parser conserva el concepto, sus requisitos y el inscribe", () => {
     const parsed = parse_text("conceptos.pengu", BASE);
     expect(parsed.diagnostics).toEqual([]);
-    const concept = parsed.program.decls.find((decl) => decl.kind === "concept_decl");
-    expect(concept?.kind === "concept_decl" && concept.sigil).toBe("T");
-    expect(concept?.kind === "concept_decl" && concept.requirements[0]?.name).toBe("mostrar");
-    const impl = parsed.program.decls.find((decl) => decl.kind === "impl_decl");
-    expect(impl?.kind === "impl_decl" && impl.concept).toBe("Mostrable");
-    expect(impl?.kind === "impl_decl" && impl.target).toBe("Punto");
+    const glyph = parsed.program.decls.find((decl) => decl.kind === "concept_decl");
+    expect(glyph?.kind === "concept_decl" && glyph.sigil).toBe("T");
+    expect(glyph?.kind === "concept_decl" && glyph.requirements[0]?.name).toBe("mostrar");
+    const inscribe = parsed.program.decls.find((decl) => decl.kind === "impl_decl");
+    expect(inscribe?.kind === "impl_decl" && inscribe.glyph).toBe("Mostrable");
+    expect(inscribe?.kind === "impl_decl" && inscribe.target).toBe("Punto");
   });
 
-  test("instanciar sin impl da E0513 con una nota accionable", () => {
+  test("instanciar sin inscribe da E0513 con una nota accionable", () => {
     const result = check(`
-concept Mostrable<T>
+glyph Mostrable<T>
   mostrar = -> string
 
 rune SinImpl
@@ -82,19 +82,19 @@ main = ->
 `);
     expect(result.codes).toContain("E0513");
     expect(result.messages.join("\n")).toContain("Mostrable");
-    expect(result.diagnostics[0]?.notes?.join("\n") ?? "").toContain("impl Mostrable for SinImpl");
+    expect(result.diagnostics[0]?.notes?.join("\n") ?? "").toContain("inscribe Mostrable for SinImpl");
   });
 
-  test("un impl sin un requisito da E0521", () => {
+  test("un inscribe sin un requisito da E0521", () => {
     const result = check(`
-concept Mostrable<T>
+glyph Mostrable<T>
   mostrar = -> string
   etiqueta = -> string
 
 rune Punto
   x: int
 
-impl Mostrable for Punto
+inscribe Mostrable for Punto
   mostrar = -> string
     "punto"
 `);
@@ -102,15 +102,15 @@ impl Mostrable for Punto
     expect(result.messages.join("\n")).toContain("etiqueta");
   });
 
-  test("un método del impl con firma distinta da E0521", () => {
+  test("un método del inscribe con firma distinta da E0521", () => {
     const result = check(`
-concept Mostrable<T>
+glyph Mostrable<T>
   mostrar = -> string
 
 rune Punto
   x: int
 
-impl Mostrable for Punto
+inscribe Mostrable for Punto
   mostrar = (extra: int) -> string
     "punto"
 `);
@@ -118,15 +118,15 @@ impl Mostrable for Punto
     expect(result.messages.join("\n")).toContain("no coincide");
   });
 
-  test("un método extra en el impl da E0521", () => {
+  test("un método extra en el inscribe da E0521", () => {
     const result = check(`
-concept Mostrable<T>
+glyph Mostrable<T>
   mostrar = -> string
 
 rune Punto
   x: int
 
-impl Mostrable for Punto
+inscribe Mostrable for Punto
   mostrar = -> string
     "punto"
 
@@ -151,20 +151,20 @@ main = ->
 
   test("un concepto compuesto exige las capacidades de needs", () => {
     const source = `
-concept Mostrable<T>
+glyph Mostrable<T>
   mostrar = -> string
 
-concept Ficha<T> needs Mostrable
+glyph Ficha<T> needs Mostrable
   etiqueta = -> string
 
 rune Punto
   x: int
 
-impl Mostrable for Punto
+inscribe Mostrable for Punto
   mostrar = -> string
     "punto"
 
-impl Ficha for Punto
+inscribe Ficha for Punto
   etiqueta = -> string
     "ficha"
 
@@ -179,16 +179,16 @@ main = ->
 
   test("un concepto compuesto sin la capacidad previa da E0513", () => {
     const result = check(`
-concept Mostrable<T>
+glyph Mostrable<T>
   mostrar = -> string
 
-concept Ficha<T> needs Mostrable
+glyph Ficha<T> needs Mostrable
   etiqueta = -> string
 
 rune Punto
   x: int
 
-impl Ficha for Punto
+inscribe Ficha for Punto
   etiqueta = -> string
     "ficha"
 `);
@@ -197,21 +197,21 @@ impl Ficha for Punto
 
   test("los requisitos mut se rechazan en esta versión", () => {
     const result = check(`
-concept Editable<T>
+glyph Editable<T>
   mut cambiar = (x: int) -> void
 `);
     expect(result.codes).toContain("E0208");
     expect(result.messages.join("\n")).toContain("mut");
   });
 
-  test("impl sobre algo que no es un rune da E0521", () => {
+  test("inscribe sobre algo que no es un rune da E0521", () => {
     const result = check(`
-concept Mostrable<T>
+glyph Mostrable<T>
   mostrar = -> string
 
 seal Id = int
 
-impl Mostrable for Id
+inscribe Mostrable for Id
   mostrar = -> string
     "id"
 `);
@@ -221,7 +221,7 @@ impl Mostrable for Id
   test("un concepto importado se puede implementar y usar en otro realm", () => {
     const diagnostics = analyze_project({
       "contrato.pengu": `realm contrato
-concept Mostrable<T>
+glyph Mostrable<T>
   mostrar = -> string
 `,
       "modelo.pengu": `realm modelo
@@ -230,7 +230,7 @@ invoke "./contrato" as contrato
 rune Punto
   x: int
 
-impl contrato::Mostrable for Punto
+inscribe contrato::Mostrable for Punto
   mostrar = -> string
     "punto"
 

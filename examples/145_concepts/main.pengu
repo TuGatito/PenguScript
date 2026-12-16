@@ -1,26 +1,26 @@
--- Conceptos definidos por usuario y bloques `impl`.
+-- Conceptos definidos por usuario y bloques `inscribe`.
 --
--- Un concepto declara métodos que un tipo debe ofrecer; `impl` los
+-- Un concepto declara métodos que un tipo debe ofrecer; `inscribe` los
 -- implementa para un rune y el checker comprueba la firma y las
 -- capacidades de `needs`. El cuerpo genérico puede llamar a esos métodos.
 
 invoke "std/io"
 
-concept Mostrable<T>
+glyph Mostrable<T>
   mostrar = -> string
 
-concept Ficha<T> needs Mostrable
+glyph Ficha<T> needs Mostrable
   etiqueta = -> string
 
 rune Punto
   x: int
   y: int
 
-impl Mostrable for Punto
+inscribe Mostrable for Punto
   mostrar = -> string
     "(#{@.x}, #{@.y})"
 
-impl Ficha for Punto
+inscribe Ficha for Punto
   etiqueta = -> string
     "Punto " + @.mostrar()
 
@@ -28,11 +28,11 @@ rune Libro
   titulo: string
   paginas: int
 
-impl Mostrable for Libro
+inscribe Mostrable for Libro
   mostrar = -> string
     "#{@.titulo} (#{@.paginas} pág.)"
 
-impl Ficha for Libro
+inscribe Ficha for Libro
   etiqueta = -> string
     "Libro: " + @.mostrar()
 

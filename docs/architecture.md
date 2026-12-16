@@ -25,7 +25,7 @@ fuente
   → ejecución
 ```
 
-El flujo actual (0.3.0) es una transición:
+El flujo actual (0.4.0) es una transición:
 
 ```text
 fuente → AST → checker (tipos + hechos tipados)
@@ -221,7 +221,7 @@ compilación incremental debe coincidir con la limpia.
 ## 5. Concurrencia, `unsafe` y FFI
 
 - `Send` y `Sync` se calculan sobre la IR a partir de campos, genéricos y
-  primitivas auditadas. `unsafe impl` es una frontera explícita con invariante
+  primitivas auditadas. `unsafe inscribe` es una frontera explícita con invariante
   documentado.
 - Las guardas son préstamos con región. No pueden cruzar un `await` ni escapar
   a una tarea o hilo.

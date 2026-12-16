@@ -348,7 +348,7 @@ function infer_expr_impl(ctx: CheckContext, node: ExprNode): PenguType {
       return ctx.self_type;
     case "parent_call":
       return any_type("llamada a parent");
-    case "descriptor": {
+    case "mirror": {
       const type_node = node.type_args[0];
       if (type_node === undefined) return UNKNOWN;
       const target = resolve_type_node(type_node, ctx.module.env, ctx.sink);

@@ -1,7 +1,7 @@
-# PenguScript 0.3.0 - Language Guide
+# PenguScript 0.4.0 - Language Guide
 
 > **Implementation status (toolchain 0.1.0).** This document specifies language
-> 0.3.0. The current toolchain does not implement every rule yet. Sections
+> 0.4.0. The current toolchain does not implement every rule yet. Sections
 > titled **Estado en 0.1.0** describe what actually works; any other capability
 > is a target, not a guarantee. Safety rules that are not enforced are marked
 > **not enforced in 0.1.0**.
@@ -115,7 +115,7 @@ Cada comentario conserva su texto, ocupa su propia línea y se coloca en el nive
 del bloque que marca su columna. `pengu fmt --check` no escribe y sale con 1 si
 el archivo cambiaría.
 
-## Language decisions (v0.3.0)
+## Language decisions (v0.4.0)
 ---
 
 This guide is the source of truth for the language. These are the decisions the implementation must satisfy; later sections describe them in detail.
@@ -129,7 +129,7 @@ This guide is the source of truth for the language. These are the decisions the 
 | Generics | Sigils on functions, runes, omens, echoes, and seals. Inference from arguments; explicit instantiation when a sigil appears only in the return type. |
 | Generic types | Generic `omen`, `echo`, and `seal` are supported alongside generic `rune` and functions. |
 | Memory | `ref<T>` borrows; `unique<T>` moves; `shared<T>` counts; `weak<T>` observes and must be promoted with `.lock()`; `raw<T>` is `unsafe` only. Law of Exclusivity prevents aliasing mutation and iterator invalidation at compile time. |
-| Concurrency | `thread` verifica las capturas con los auto traits `Send`/`Sync` (`E0609`) y permite mover `unique<T>` a un hilo (`E0601` si se reutiliza). `shared<T>`/`weak<T>` son `Send`/`Sync` si `T` es una primitiva de sincronización o `Mutex`/`RwLock` con interior `Send`. `join`/`detach` exigen `mut`; `static mut` requiere `unsafe`. Un rune con interior no estructural puede declarar `unsafe impl Send for Rune` o `unsafe impl Sync for Rune` (auditado por `pengu audit --unsafe`). Sin análisis global. |
+| Concurrency | `thread` verifica las capturas con los auto traits `Send`/`Sync` (`E0609`) y permite mover `unique<T>` a un hilo (`E0601` si se reutiliza). `shared<T>`/`weak<T>` son `Send`/`Sync` si `T` es una primitiva de sincronización o `Mutex`/`RwLock` con interior `Send`. `join`/`detach` exigen `mut`; `static mut` requiere `unsafe`. Un rune con interior no estructural puede declarar `unsafe inscribe Send for Rune` o `unsafe inscribe Sync for Rune` (auditado por `pengu audit --unsafe`). Sin análisis global. |
 | Unsafe casts | There is no `unsafe as` keyword. The same `as` operator is checked in safe code and unchecked inside an `unsafe` block or function. |
 | Module state | `const` is immutable and const-evaluable (or a non-reassignable synchronization primitive). `static mut` is `unsafe`-only mutable module-level state. There are no implicit globals. |
 | Characters | `char` has character literals (`'a'`, escapes). `string[i]` and `string_view[i]` return `char`. |
@@ -139,7 +139,7 @@ This guide is the source of truth for the language. These are the decisions the 
 | Display | Interpolation `"#{expr}"` requires `Display`; runes opt in with a const `to_string = -> string`. |
 | Inheritance | Single inheritance; slicing is forbidden; a child field may not shadow an inherited field (method shadowing is allowed). |
 | Platform | Primitive widths are portable by default (intersection of LP64 and LLP64); the project may pin `lp64` or `llp64`. |
-| Not in v0.3.0 | No exceptions, no virtual dispatch (inheritance is static), no operator overloading on omens, no borrow-checker lifetime annotations (`'a`). |
+| Not in v0.4.0 | No exceptions, no virtual dispatch (inheritance is static), no operator overloading on omens, no borrow-checker lifetime annotations (`'a`). |
 
 ## Types
 ---
@@ -896,7 +896,7 @@ Rules:
 - **No reference capture in 0.1.0.** Capturing a `ref<T>`, `@`, non-copyable values such as `unique<T>`, a rune with a custom destructor, or containers holding them is **E0607**. Copy the value first, pass it as a parameter, or use `shared<T>` for shared ownership. Capture by reference and move-only function values are future work.
 - **Captured variables are read-only inside the closure.** Assigning to a captured variable, taking a reference to it, passing it as a `mut` argument, iterating it with `mut`, or mutating its copied value through a mutating method is **E0608**: the copy cannot mutate the original. Handles such as `shared<T>` and `raw<T>` can still update their target; `ref<T>` and `unique<T>` are already **E0607** when captured. Return a value, or share state explicitly with `shared<T>` and synchronization.
 - **C callbacks still require no capture.** A closure with captured state cannot cross an ABI boundary; that is **E0519**.
-- Function types may contain `ref<T>` and `function<...>` parameters. A `mut` parameter is a calling contract, not part of the type, so function values with `mut` parameters are not first-class in v0.3.0. `unsafe` functions are not first-class values either.
+- Function types may contain `ref<T>` and `function<...>` parameters. A `mut` parameter is a calling contract, not part of the type, so function values with `mut` parameters are not first-class in v0.4.0. `unsafe` functions are not first-class values either.
 
 ```coffee
 -- `name` is copied into the closure, which can escape safely.
@@ -1444,7 +1444,7 @@ native library internals or module globals.
   unknown/opaque named types, and unsynchronized `shared<T>`/`weak<T>`.
   `ref<T>`, `@` and other non-copiable values are `E0607`.
 - Generic captures are allowed only when the active `needs` include `Send`
-  (directly or through a concept). `needs Sync` is checked on concrete
+  (directly or through a glyph). `needs Sync` is checked on concrete
   instantiation.
 - `join()` and `detach()` mutate the `std::thread`, so the binding must be
   `mut`: `mut t = thread(...); t.join()`.
@@ -1508,12 +1508,12 @@ int main() {
 
 A complete runnable example lives in `examples/189_threads`.
 
-**Implementado desde 0.3.0 (Fase D):** `Channel<T>`, `ThreadPool(n)`,
-`condition_variable.wait(MutexGuard)`, `unsafe impl Send/Sync` auditado y
+**Implementado desde 0.4.0 (Fase D):** `Channel<T>`, `ThreadPool(n)`,
+`condition_variable.wait(MutexGuard)`, `unsafe inscribe Send/Sync` auditado y
 `async`/`await` en C++ con `Task<T>`. La ejecución `async` en C++ es eager
 (la tarea se completa al crearse y `await` extrae el resultado), a diferencia
 de las promesas de JavaScript. Sigue sin implementarse: captura por
-referencia en closures, `impl Send/Sync` sin `unsafe` y análisis de globals o
+referencia en closures, `inscribe Send/Sync` sin `unsafe` y análisis de globals o
 callbacks nativos.
 
 ### Choosing a type — quick reference
@@ -1926,7 +1926,7 @@ Key requirements:
 | `map<K,V>` | `<` (strict weak order) |
 | `unordered_map<K,V>` | `==` and a hash function |
 
-Primitives, `string`, and `pair<A,B>` satisfy both. A rune used as a key must declare `operator ==` for the unordered forms; its hash is synthesized field-by-field in declaration order. A seal hashes its underlying value. There is no user-defined hash function in v0.3.0 — if the synthesized hash is unsuitable, use an ordered container.
+Primitives, `string`, and `pair<A,B>` satisfy both. A rune used as a key must declare `operator ==` for the unordered forms; its hash is synthesized field-by-field in declaration order. A seal hashes its underlying value. There is no user-defined hash function in v0.4.0 — if the synthesized hash is unsuitable, use an ordered container.
 
 The compiler checks these requirements when the container type appears: a rune key for `map` needs `operator <=>` (the compiler derives `<`, `>`, `<=` and `>=` from it, since `<=>` returns `Ordering`) or a plain `operator <`; a key for `unordered_*` needs `operator ==` and every field hashable (primitives, text, omens, `pair`/`tuple` of hashable items, `optional` of a hashable item). Unmet requirements are reported as `E0501`.
 
@@ -1951,7 +1951,7 @@ for c in colors           -- elements
   io::println(c)
 ```
 
-Sets iterate in sorted order (for `set<T>`) or unspecified order (for `unordered_set<T>`). Set operations (`union`, `intersection`, `difference`) are not defined in v0.3.0 — use `for` + `insert` explicitly.
+Sets iterate in sorted order (for `set<T>`) or unspecified order (for `unordered_set<T>`). Set operations (`union`, `intersection`, `difference`) are not defined in v0.4.0 — use `for` + `insert` explicitly.
 
 ### Quick reference
 
@@ -2424,7 +2424,7 @@ Rules and boundaries (0.1.0):
 - `for` creates the iterator as a mutable local, so `next` can be a normal or `mut` method. `iter` itself cannot be `mut` (`E0522`).
 - `for x` binds a const reference to the optional value returned by `next`; `for mut x` binds a mutable copy. Mutating the iterable itself does not invalidate the cursor because the cursor is an independent rune.
 - `break`, `break valor` and loop `else` work as in native loops. `iter` and `next` follow visibility rules: a `private` protocol method in another realm is `E0405`.
-- Missing or malformed `iter`/`next` is `E0522` with a note pointing to the required signature. A type with the protocol can receive it through `enchanting` or `impl`.
+- Missing or malformed `iter`/`next` is `E0522` with a note pointing to the required signature. A type with the protocol can receive it through `enchanting` or `inscribe`.
 - C++ emits `auto it = valor.iter(); while (true) { auto item = it.next(); if (!item.has_value()) break; ... }`; JavaScript does the same through the prototype method dispatcher. Both backends implement the protocol per type with no dynamic dispatch requirement in user code.
 
 ```coffee
@@ -2730,9 +2730,9 @@ main = -> void
 - Maps are shared (`MAP_SHARED`): changes may be visible through other handles
   before `flush`, and `flush` synchronizes them with the underlying file.
 
-### Field descriptors (`descriptor<Rune>`)
+### Field descriptors (`mirror<Rune>`)
 
-`descriptor<Rune>` is a compile-time reflection expression that produces a
+`mirror<Rune>` is a compile-time reflection expression that produces a
 typed tuple with one `FieldDescriptor<Rune, V>` per visible field, in
 declaration order (inherited fields first, then own fields):
 
@@ -2745,7 +2745,7 @@ rune Usuario
   activo: bool = true
 
 main = ->
-  id_campo, nombre_campo, activo_campo = descriptor<Usuario>
+  id_campo, nombre_campo, activo_campo = mirror<Usuario>
   mut u = Usuario(1, "Ada")
   io::println("#{id_campo.name} (#{id_campo.type_name}) = #{id_campo.get(u)}")
   id_campo.set(mut u, 42)
@@ -2757,8 +2757,8 @@ main = ->
   the field type must be copyable. In JS value-like fields are cloned.
 - `campo.set(mut objeto, valor)` writes the field. The argument must be a
   mutable binding (`mut` at the call and mutable variable), just like any
-  other `mut` parameter. The descriptor itself is immutable.
-- Generic runes substitute their sigils: `descriptor<Caja<int>>` produces
+  other `mut` parameter. The mirror itself is immutable.
+- Generic runes substitute their sigils: `mirror<Caja<int>>` produces
   `FieldDescriptor<Caja<int>, int>` for a field declared as `valor: T`.
 - Fields hidden by `private` in another realm are omitted. The rune must be
   visible from the current realm. The target must be a declared rune (not a
@@ -2840,7 +2840,7 @@ Rules:
 - **If a rune declares no constructor**, an implicit one is generated taking all fields positionally, in declaration order, with defaults where fields declare them. `rune Point` with `x: double = 0.0, y: double = 0.0` gets `Point()` for free.
 - **If a rune declares a constructor**, every field must still end up initialized — either in the body or via a field default. Uninitialized fields are a compile error.
 - **If a rune declares no destructor**, an implicit one destroys all fields in reverse declaration order. Declaring `destructor` with an empty body is equivalent to omitting it (useful for documentation).
-- **No copy or move constructors** in v0.3.0. A rune is copyable iff all its fields are copyable, moveable iff all its fields are moveable. This is the C++ default and needs no syntax.
+- **No copy or move constructors** in v0.4.0. A rune is copyable iff all its fields are copyable, moveable iff all its fields are moveable. This is the C++ default and needs no syntax.
 
 ### Access — `@`
 
@@ -2883,7 +2883,7 @@ Inside a `constructor` or `destructor`, `@` is always available. Inside an `ench
 
 ### `enchanting` — behavior blocks
 
-Methods that are not the constructor or destructor go in a separate `enchanting` block. This is PenguScript's equivalent of Rust's `impl` — the rune declares data and lifecycle, `enchanting` adds behavior.
+Methods that are not the constructor or destructor go in a separate `enchanting` block. This is PenguScript's equivalent of Rust's `inscribe` — the rune declares data and lifecycle, `enchanting` adds behavior.
 
 ```coffee
 rune Point
@@ -3780,7 +3780,7 @@ int n = id.value;
 - A seal target may be a concrete type (`seal Id<T> = int`) or another generic type. **Estado en 0.1.0:** un objetivo que sea exactamente el sigil (`seal Wrapper<T> = T`) todavía no está implementado; usa un objetivo concreto e instanciación explícita.
 - A generic seal follows the same rules as a non-generic one: no fields, no inheritance, no generated `try_from`, and no implicit operator inheritance.
 
-### Limitations (v0.3.0)
+### Limitations (v0.4.0)
 
 - **No transitive seal unwrapping.** `A as C` where `A` wraps `B` and `B` wraps `C` requires `A as B as C` (or, more likely, is a design smell).
 - **No seal-to-seal casting with `as`.** `m as Celsius` is a compile error; you must go through the underlying type (`Celsius(m as double)`). This is intentional: it forces the conversion to be visible.
@@ -3859,7 +3859,7 @@ Rules:
 Note: `to_upper` and `to_lower` from `std/string` are ASCII-only; they do not
 change `ü`, `ñ` or any other non-ASCII letter.
 
-### Limitations (v0.3.0)
+### Limitations (v0.4.0)
 
 - `raw<T>` cannot be enchanted: its uses belong to `unsafe` code. `unique<T>` and
   `shared<T>` can be enchanted and `@` is the pointee; `weak<T>` exposes the
@@ -4380,7 +4380,7 @@ describe = <T needs Ord, Display>(x: T) -> string
   "#{x} is comparable and printable"
 ```
 
-The built-in constraints are checked **at instantiation**, not at declaration. A rune satisfies a built-in constraint structurally — if it has the required operations via `enchanting`, it satisfies the constraint. There is no `impl Copy for Foo` declaration for built-ins. If the operations exist, the constraint is satisfied; if not, the compiler reports which operation is missing:
+The built-in constraints are checked **at instantiation**, not at declaration. A rune satisfies a built-in constraint structurally — if it has the required operations via `enchanting`, it satisfies the constraint. There is no `inscribe Copy for Foo` declaration for built-ins. If the operations exist, the constraint is satisfied; if not, the compiler reports which operation is missing:
 
 ```
 error: `Point` does not satisfy `Ord` required by `find_min`
@@ -4415,34 +4415,34 @@ struct Container : Animal<T> { T payload; };
 
 A child may **not** inherit from an uninstantiated generic: `rune Dog heir Animal` is a compile error. The parent must be fully instantiated, same rule as C++.
 
-### Limitations (v0.3.0)
+### Limitations (v0.4.0)
 
-- **Conceptos de usuario.** `needs` acepta también conceptos declarados con `concept Nombre<T>` y satisfechos mediante `impl Concepto for Rune`. En esta versión `impl` solo admite runes, los requisitos son métodos sin `mut` ni operadores, los conceptos tienen un único sigilo objetivo y no se admiten implementaciones genéricas que no sean las del propio rune genérico.
+- **Conceptos de usuario.** `needs` acepta también conceptos declarados con `glyph Nombre<T>` y satisfechos mediante `inscribe Concepto for Rune`. En esta versión `inscribe` solo admite runes, los requisitos son métodos sin `mut` ni operadores, los conceptos tienen un único sigilo objetivo y no se admiten implementaciones genéricas que no sean las del propio rune genérico.
 - **No default sigils.** `<T = int>` is not supported.
 - **No variadic sigils.** `<...Ts>` is not supported.
 - **No higher-kinded sigils.** `<F<T>>` is not supported.
 - **No specialization.** Every instantiation uses the same template body.
 
-#### User-defined concepts (`concept` / `impl`)
+#### User-defined concepts (`glyph` / `inscribe`)
 
-A concept names the methods a type must provide. `impl` implements those methods on a rune; `needs` then accepts the concept as a constraint. Concept methods are callable inside generic bodies whose signature requires the concept. A concept may compose other built-in capabilities or concepts with `needs`:
+A glyph names the methods a type must provide. `inscribe` implements those methods on a rune; `needs` then accepts the glyph as a constraint. Concept methods are callable inside generic bodies whose signature requires the glyph. A glyph may compose other built-in capabilities or concepts with `needs`:
 
 ```coffee
-concept Mostrable<T>
+glyph Mostrable<T>
   mostrar = -> string
 
-concept Ficha<T> needs Mostrable
+glyph Ficha<T> needs Mostrable
   etiqueta = -> string
 
 rune Punto
   x: int
   y: int
 
-impl Mostrable for Punto
+inscribe Mostrable for Punto
   mostrar = -> string
     "(#{@.x}, #{@.y})"
 
-impl Ficha for Punto
+inscribe Ficha for Punto
   etiqueta = -> string
     "Punto " + @.mostrar()
 
@@ -4452,11 +4452,11 @@ presentar = <T needs Mostrable>(x: T) -> string
 
 Rules:
 
-- `concept Nombre<T>` has one target sigil `T`; its indented body declares method signatures `nombre = (params) -> result`. Requirements are checked against the `impl` method names, `mut` receiver flag and parameter/result types.
-- `impl Concepto for Rune` adds the required methods to the rune. Missing or mismatched requirements, extra methods or an unknown concept are `E0521`.
-- An instantiation with a type that has no `impl` for the concept is `E0513` (with a note showing the `impl` to add). Imported concepts qualify with `alias::Concepto` in `needs` and `impl`.
-- Concept requirements cannot be `mut` or operators in this version (`E0208`); `impl` supports runes, not seals, omens or built-ins. A generic rune's `impl` uses the rune's sigils.
-- The backend emits the `impl` methods like `enchanting` methods; generic calls resolve to the concrete rune method in C++ and through the runtime method table in JavaScript.
+- `glyph Nombre<T>` has one target sigil `T`; its indented body declares method signatures `nombre = (params) -> result`. Requirements are checked against the `inscribe` method names, `mut` receiver flag and parameter/result types.
+- `inscribe Concepto for Rune` adds the required methods to the rune. Missing or mismatched requirements, extra methods or an unknown glyph are `E0521`.
+- An instantiation with a type that has no `inscribe` for the glyph is `E0513` (with a note showing the `inscribe` to add). Imported concepts qualify with `alias::Concepto` in `needs` and `inscribe`.
+- Concept requirements cannot be `mut` or operators in this version (`E0208`); `inscribe` supports runes, not seals, omens or built-ins. A generic rune's `inscribe` uses the rune's sigils.
+- The backend emits the `inscribe` methods like `enchanting` methods; generic calls resolve to the concrete rune method in C++ and through the runtime method table in JavaScript.
 
 ### Summary
 
@@ -4836,7 +4836,7 @@ Meters operator*(double a, Meters b) {
 
 **Echoes do not need operator overloading.** An `echo X = Y` is transparent — `X` has exactly the operators of `Y`, no more and no less. Declaring `enchanting X { operator + }` where `X` is an alias is a compile error.
 
-**Omens do not support operator overloading** in v0.3.0. Unit-only omens are `enum class` and already have `==` and `!=` for free (and algebraic omens derive `==`/`!=` when all variant payloads are equality-comparable). Adding `+` to an enum is almost always a sign that the type should be a rune or a seal.
+**Omens do not support operator overloading** in v0.4.0. Unit-only omens are `enum class` and already have `==` and `!=` for free (and algebraic omens derive `==`/`!=` when all variant payloads are equality-comparable). Adding `+` to an enum is almost always a sign that the type should be a rune or a seal.
 
 #### Estado en 0.1.0 (operadores e herencia)
 
@@ -4874,9 +4874,9 @@ error: `Point` does not satisfy `Ord` required by `find_min`
   → add `operator <=>` via `enchanting Point`
 ```
 
-The constraints (`Ord`, `Numeric`, etc.) are **structural**: any type that has the right operators satisfies them. There is no `impl Ord for Point` declaration. This is the "no OOP" guarantee extended to type classes.
+The constraints (`Ord`, `Numeric`, etc.) are **structural**: any type that has the right operators satisfies them. There is no `inscribe Ord for Point` declaration. This is the "no OOP" guarantee extended to type classes.
 
-### Limitations (v0.3.0)
+### Limitations (v0.4.0)
 
 - **No assignment operator overloading.** `=` is C++ default copy/move.
 - **No `&&`, `||`, `!`.** Reserved for `bool`.
@@ -4902,7 +4902,7 @@ The constraints (`Ord`, `Numeric`, etc.) are **structural**: any type that has t
 | Arity check | compiler | compiler |
 | Return type check | compiler | compiler |
 | `needs Ord` / `Numeric` satisfaction | structural | structural (C++20 concepts) |
-| User-defined concept | `concept Name<T>` + `impl Name for T` | structural/concept check |
+| User-defined glyph | `glyph Name<T>` + `inscribe Name for T` | structural/glyph check |
 
 
 <!-- Fase D -->

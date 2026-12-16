@@ -158,7 +158,7 @@ export interface TryNode {
 }
 
 export interface DescriptorNode {
-  readonly kind: "descriptor";
+  readonly kind: "mirror";
   readonly type_args: readonly TypeNode[];
   readonly span: Span;
 }

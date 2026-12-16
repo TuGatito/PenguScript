@@ -159,10 +159,10 @@ export function build_typed_unit(
       return;
     }
     if (decl.kind === "impl_decl") {
-      const impl: ImplDecl = decl;
-      for (const method of impl.methods) {
+      const inscribe: ImplDecl = decl;
+      for (const method of inscribe.methods) {
         const info = find_method_info(module.env, method);
-        const name = `${impl.concept}::${impl.target}.${method.name}`;
+        const name = `${inscribe.glyph}::${inscribe.target}.${method.name}`;
         const result = method.result === undefined && info !== undefined && is_any(info.result)
           ? VOID
           : info?.result ?? UNKNOWN;

@@ -431,7 +431,7 @@ export function check_mut_receiver(
   callee: Extract<ExprNode, { kind: "member" }>,
 ): void {
   const receiver = infer_expr(ctx, callee.object);
-  // `FieldDescriptor.set(mut modelo, valor)`: el descriptor es inmutable; la
+  // `FieldDescriptor.set(mut modelo, valor)`: el mirror es inmutable; la
   // mutación recae en el argumento `mut`, no en el receptor.
   if (receiver.kind === "named" && receiver.name === "FieldDescriptor") return;
   // `atomic` y los mutex tienen mutabilidad interior: no exigen `mut`, aunque

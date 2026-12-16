@@ -6,7 +6,7 @@ el runtime, los codegens y los tests deben cumplirla; si el código y este
 documento discrepan, el bug es del código o de este documento, nunca una
 promesa implícita.
 
-La versión objetivo de este contrato es el lenguaje **0.3.0**. La sección
+La versión objetivo de este contrato es el lenguaje **0.4.0**. La sección
 [Estado de implementación](#estado-de-implementación) distingue sin ambigüedad
 lo que ya garantiza el toolchain de lo que sigue pendiente. Una garantía no
 listada como implementada no se presenta como disponible. El flujo de
@@ -145,10 +145,10 @@ locales ya inicializados.
   sincronización. La mutación compartida se hace con `Mutex<T>`, `RwLock<T>` o
   atómicos, cuyas guardas son préstamos (`MutexGuard<T>`, `RwLockReadGuard<T>`,
   `RwLockWriteGuard<T>`) que liberan al salir de su región.
-- Un `unsafe impl Send`/`unsafe impl Sync` solo es posible en código `unsafe`,
+- Un `unsafe inscribe Send`/`unsafe inscribe Sync` solo es posible en código `unsafe`,
   debe documentar su invariante y se audita con `pengu audit --unsafe`.
-  Implementado: `unsafe impl Send for Rune` y `unsafe impl Sync for Rune`
-  registran la capacidad manual del rune; `impl` sin `unsafe` es `E0603`.
+  Implementado: `unsafe inscribe Send for Rune` y `unsafe inscribe Sync for Rune`
+  registran la capacidad manual del rune; `inscribe` sin `unsafe` es `E0603`.
 - `thread` solo admite una lambda directa o una función de nivel superior sin
   capturas no seguras; capturar `unique<T>` lo mueve si `T: Send`.
 - `Channel<T>` transfiere valores entre hilos (`send`, `recv`, `try_recv`,
@@ -278,12 +278,12 @@ Inventario inicial (Fase 0):
 
 ## 10. Estado de implementación
 
-| Área | Estado en 0.3.0 (objetivo) | Evidencia | Fase objetivo | Notas |
+| Área | Estado en 0.4.0 (objetivo) | Evidencia | Fase objetivo | Notas |
 |------|----------------------------|-----------|---------------|-------|
 | Sin UB en memoria/ownership básico | Parcial | `tests/checker/flow.test.ts`, `tests/e2e/flow.test.ts` | B | Movimientos de `unique<T>` sensibles a ramas, bucles y reasignación; quedan inicialización/drop exactos y el resto de fases 2–3. |
 | CFG y análisis de flujo | Parcial | `tests/ir/semantic_ir.test.ts`, `tests/codegen/verified_hir.test.ts`, `tests/checker/flow.test.ts`, `tests/checker/safety_fuzz.test.ts` | B | Fase 1 y migración de autoridad: IR semántica versionada y serializable en `src/ir/semantic/` con lugares/proyecciones, validador estructural con `IrInternalError`, verificador único que decide E0601–E0611 y planes de drops, `VerifiedModule` opaco, resúmenes por `FunctionId`/SCC e intérprete de referencia fail-closed. El checker ya no emite E0601–E0609 ni conserva `moved`/`borrowed`; los dominios de préstamos/regiones, `unsafe`, closures e hilos emiten sobre la sesión de hechos del verificador. El codegen C++/JS consume la HIR congelada de `VerifiedModule.hir`; no usa AST fuente ni la IR legacy eliminada. Pendiente: bajar la HIR a instrucciones del CFG/planes de drops, serializar las obligaciones de la sesión en la IR y completar genéricos polimórficos e intérprete de toda la stdlib. |
 | Regiones inferidas y refs almacenadas | Implementado | `tests/checker/ref_origins.test.ts`, `tests/e2e/stored_refs.test.ts`, `tests/checker/flow.test.ts` | C | Préstamos compartidos XOR mutable, regiones léxicas inferidas y propagación conservadora por llamadas; las refs en campos, contenedores y omens se permiten con comprobación de región y préstamo. Las referencias almacenadas usan `::pengu::Ref<T>` (wrapper copiable/reasignable) y el acceso a miembros/índices desenvuelve con `.get()`. Las regiones siguen siendo conservadoras: no hay lifetimes polimórficos ni préstamos que sobrevivan a su ámbito. |
-| `shared<T>` inmutable + guardas | Implementado | `tests/checker/sync_guards.test.ts`, `tests/e2e/sync_guards.test.ts`, `tests/checker/thread_safety.test.ts` | — | Incluye `Mutex<T>`/`RwLock<T>`, guardas como préstamos y `unsafe impl Send/Sync` manual auditado. |
+| `shared<T>` inmutable + guardas | Implementado | `tests/checker/sync_guards.test.ts`, `tests/e2e/sync_guards.test.ts`, `tests/checker/thread_safety.test.ts` | — | Incluye `Mutex<T>`/`RwLock<T>`, guardas como préstamos y `unsafe inscribe Send/Sync` manual auditado. |
 | `Channel<T>`, `ThreadPool`, tareas y espera con guardas | Implementado | `tests/checker/concurrency_phase_d.test.ts`, `tests/e2e/concurrency_phase_d.test.ts`, `tests/e2e/cpp_async.test.ts` | D | Canal acotado al contrato `Send` de `T`, pool de hilos no capturable entre hilos, `submit` con `Task<T>`, `condition_variable.wait(MutexGuard)` RAII y `async`/`await` C++ con `Task<T>` eager. La ejecución asíncrona C++ no suspende el hilo llamante: el cuerpo se evalúa al crear la tarea y `await` espera/extrae el resultado. |
 | Enteros sin signo comprobados | Implementado | `tests/checker/arithmetic.test.ts`, `tests/e2e/arithmetic.test.ts`, `tests/e2e/js_parity.test.ts` | — | `+`, `-`, `*`, negación y desplazamientos con signo y sin signo comprueban overflow; `T::wrapping_*` es el único wrap y existe en C++ y JS. |
 | FFI solo en `unsafe` | Implementado | `tests/packages/audit.test.ts`, `tests/e2e/ffi.test.ts`, `tests/checker/callbacks.test.ts` | — | Toda llamada `extern "C"` exige `unsafe` (`E0603`); `pengu audit --unsafe` enumera usos y rechaza `unsafe`/`extern`/`raw`/`get_unchecked` en paquetes `kind = "pengu"`. |

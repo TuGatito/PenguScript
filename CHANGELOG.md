@@ -1,5 +1,17 @@
 # Changelog
 
+## Lenguaje 0.4.0 — palabras clave glyph / inscribe / mirror
+
+- Renombradas las palabras clave `concept` → `glyph`, `impl` → `inscribe` y
+  `descriptor` → `mirror` en el lexer, parser, checker, diagnósticos, ejemplos,
+  tests y documentación. La sintaxis de usuarios pasa a ser
+  `glyph Mostrable<T>`, `inscribe Mostrable for Punto` y `mirror<Usuario>`.
+- Actualizada la gramática TextMate de la extensión de VS Code y su
+  indentación para `glyph`, `inscribe` y `defer`; añadidos `Channel`,
+  `ThreadPool` y `Task` a los tipos reconocidos.
+- La versión de lenguaje sube a **0.4.0** por el cambio incompatible de
+  palabras clave. El cambio de versión de herramienta no varía (0.1.0).
+
 ## Fase 1.3 — base LIR target-neutral y validación del plan de drops
 
 - Nuevo `src/codegen/ir/` (`model.ts`, `lower.ts`, `validate.ts`): LIR

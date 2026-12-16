@@ -33,7 +33,7 @@ const fragments = [
   "    x = x + 1\n",
   "rune Caja\n",
   "  id: int\n",
-  "unsafe impl Send for Caja\n",
+  "unsafe inscribe Send for Caja\n",
 ];
 
 describe("fuzzing determinista del checker", () => {

@@ -68,7 +68,7 @@ Reglas para añadir un ejemplo:
 | 120 | `120_omens` | Omens | unitarios, flags, algebraicos, `match` | C++ + JS |
 | 130 | `130_echo_seal` | Echo y seal | alias nominales, `enchanting`, `as` | C++ + JS |
 | 140 | `140_sigils` | Genéricos | funciones, runes, omens, echoes, `needs`, seals | C++ + JS |
-| 145 | `145_concepts` | Conceptos | `concept`, `impl`, requisitos, `needs` de usuario | C++ + JS |
+| 145 | `145_concepts` | Conceptos | `glyph`, `inscribe`, requisitos, `needs` de usuario | C++ + JS |
 | 150 | `150_modules` | Módulos | `realm`, `invoke`, imports selectivos, varios archivos | C++ + JS |
 | 155 | `155_visibility` | Visibilidad | `private`, ámbito de realm, API pública | C++ + JS |
 | 160 | `160_ownership` | Ownership | `unique<T>`, move, `E0601` | C++ + JS |
@@ -76,7 +76,7 @@ Reglas para añadir un ejemplo:
 | 170 | `170_shared_weak` | Propiedad compartida | `shared<T>`, `weak<T>`, `lock`, expiración | Solo C++ |
 | 175 | `175_iterators` | Iterables personalizados | `iter()`, `next() -> T?`, `for` y comprensiones | C++ + JS |
 | 180 | `180_unsafe` | Código inseguro | `raw<T>`, `static mut`, bloques `unsafe` | Solo C++ |
-| 185 | `185_descriptors` | Descriptores de campos | `descriptor<Rune>`, `FieldDescriptor<T, V>`, lectura y escritura tipadas | C++ + JS |
+| 185 | `185_descriptors` | Descriptores de campos | `mirror<Rune>`, `FieldDescriptor<T, V>`, lectura y escritura tipadas | C++ + JS |
 | 187 | `187_system_io` | E/S de sistema portable | `size`, `write_at`, `read_at`, `truncate`, `sync`, `sync_data` | C++ + JS |
 | 188 | `188_mmap_locks` | Memoria mapeada y bloqueos | `MappedFile`, `mmap`/`msync`, `lock_exclusive`, `unlock` | Solo C++ |
 | 189 | `189_threads` | Hilos y Send/Sync | `thread`, `Send`/`Sync`, `shared<atomic<T>>`, mover `unique<T>` | Solo C++ |

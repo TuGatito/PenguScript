@@ -320,10 +320,10 @@ el socket con otra sesión. F11.B.2f añade el proxy HTTP para `http://`: conect
 con `tinta_tcp.c`, envía el request-target absoluto y conserva el `Host` del
 destino; no añade `CONNECT`, TLS contra el proxy, autenticación de proxy ni
 variables de entorno. F11.B.2g añade el túnel `CONNECT` para `https://`: el
-shim TCP transfiere el descriptor conectado al shim TLS
+shim TCP transfiere el mirror conectado al shim TLS
 (`tinta_tcp_detach_fd`, interno), el shim TLS hace SNI y verificación de cadena
 y nombre igual que en una conexión directa (`tinta_tls_connect_adopted`) y es
-el único dueño del descriptor. Si el handshake falla, el shim TLS cierra el
+el único dueño del mirror. Si el handshake falla, el shim TLS cierra el
 socket; un handle TCP inventado o ya transferido devuelve `closed` sin
 desreferenciar. TLS contra el proxy (`Https`) devuelve `proxy_tls_unsupported`;
 `Proxy-Authorization` sigue rechazado. El servidor no añade

@@ -2248,10 +2248,10 @@ autenticación de proxy, llhttp, HTTP/2, HTTP/3 ni B.3.
   `TlsOptions.ca_file()`; ALPN sigue siendo `http/1.1`. Una CA incorrecta
   devuelve `certificate_verification` y un nombre que no coincide con el
   certificado devuelve `hostname_mismatch`, igual que en TLS directo.
-- **Propiedad del descriptor:** el shim TCP transfiere el socket al shim TLS
+- **Propiedad del mirror:** el shim TCP transfiere el socket al shim TLS
   mediante una función interna (`tinta_tcp_detach_fd`), no pública. A partir de
   la transferencia el handle TCP queda cerrado; si el handshake falla, el shim
-  TLS cierra el descriptor, y si termina bien `tinta_tls_close` lo libera. Un
+  TLS cierra el mirror, y si termina bien `tinta_tls_close` lo libera. Un
   handle inventado o ya transferido devuelve `closed` sin desreferenciar.
   `tinta_tls_connect_adopted` se declara en `tinta_tls.h` y el `.d.pengu`
   generado se verifica con `pengu bindgen --check`.

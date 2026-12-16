@@ -162,10 +162,10 @@ export interface ConceptDecl {
 
 export interface ImplDecl {
   readonly kind: "impl_decl";
-  readonly concept: string;
+  readonly glyph: string;
   readonly target: string;
   readonly methods: readonly MethodDecl[];
-  /** `unsafe impl Send/Sync`: auto trait manual auditado. */
+  /** `unsafe inscribe Send/Sync`: auto trait manual auditado. */
   readonly unsafe: boolean;
   readonly span: Span;
 }

@@ -49,7 +49,7 @@ describe("contrato de seguridad", () => {
 
   test("documenta evidencia y migración de las fases pendientes", () => {
     expect(safety).toContain("[docs/safety-migration.md](safety-migration.md)");
-    expect(safety).toContain("| Área | Estado en 0.3.0 (objetivo) | Evidencia | Fase objetivo | Notas |");
+    expect(safety).toContain("| Área | Estado en 0.4.0 (objetivo) | Evidencia | Fase objetivo | Notas |");
     expect(read("docs/safety-migration.md")).toContain("## Política de versiones");
     expect(read("docs/safety-migration.md")).toContain("## Reglas futuras y programas afectados");
   });

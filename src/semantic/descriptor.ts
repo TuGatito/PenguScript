@@ -1,6 +1,6 @@
-// Descriptores de campos de runes: `descriptor<Rune>`.
+// Descriptores de campos de runes: `mirror<Rune>`.
 //
-// Un descriptor es un tuple estático con un `FieldDescriptor<Rune, V>` por
+// Un mirror es un tuple estático con un `FieldDescriptor<Rune, V>` por
 // cada campo visible del rune. El checker anota el resultado en el módulo y
 // ambos backends generan accesores tipados; no hay reflexión en tiempo de
 // ejecución ni acceso por nombre.
@@ -74,8 +74,8 @@ export function resolve_descriptor(
     return {
       error: {
         code: CODES.invalid_descriptor,
-        message: `«descriptor» espera un rune, recibió «${type_display(type)}»`,
-        notes: ["escribe «descriptor<NombreDelRune>»"],
+        message: `«mirror» espera un rune, recibió «${type_display(type)}»`,
+        notes: ["escribe «mirror<NombreDelRune>»"],
       },
     };
   }
@@ -115,7 +115,7 @@ export function resolve_descriptor(
         code: CODES.wrong_arity,
         message: `«${rune.name}» espera ${expectedArgs} argumento(s) de tipo, recibió ${type.args.length}`,
         notes: expectedArgs > 0
-          ? [`instancia el rune en el descriptor, por ejemplo «descriptor<${rune.name}<...>>»`]
+          ? [`instancia el rune en el mirror, por ejemplo «mirror<${rune.name}<...>>»`]
           : [],
       },
     };

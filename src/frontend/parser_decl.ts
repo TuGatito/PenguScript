@@ -160,16 +160,16 @@ export function parse_decl(c: Cursor): DeclNode | undefined {
       return parse_echo_decl(c, "seal");
     case "enchanting":
       return parse_enchanting(c);
-    case "concept":
+    case "glyph":
       return parse_concept(c);
-    case "impl":
+    case "inscribe":
       return parse_impl(c);
     case "operator": {
       return parse_free_operator(c, token.span);
     }
     case "unsafe": {
       advance(c);
-      if (at(c, "impl")) return parse_impl(c, token.span);
+      if (at(c, "inscribe")) return parse_impl(c, token.span);
       const name = expect_ident(c, "tras unsafe");
       if (!name) return undefined;
       expect(c, "=", "en la firma de la función");
@@ -872,7 +872,7 @@ function parse_echo_decl(c: Cursor, form: "echo" | "seal"): EchoDecl | SealDecl 
 
 function parse_concept(c: Cursor): ConceptDecl {
   const start = advance(c);
-  const name = expect_ident(c, "tras concept");
+  const name = expect_ident(c, "tras glyph");
   let sigil = "T";
   if (eat(c, "<")) {
     const target = expect_ident(c, "en el sigilo del concepto");
@@ -935,12 +935,12 @@ function parse_concept_requirement(c: Cursor): ConceptRequirementDecl {
 
 function parse_impl(c: Cursor, unsafe_start?: Span): ImplDecl | undefined {
   const start = advance(c);
-  const concept = expect_qualified_ident(c, "tras impl");
+  const glyph = expect_qualified_ident(c, "tras inscribe");
   expect(c, "for", "en la implementación del concepto");
   const target = expect_ident(c, "tras for");
   const methods: MethodDecl[] = [];
   if (at(c, "newline") && peek(c, 1).kind === "indent") {
-    open_indented(c, "del impl");
+    open_indented(c, "del inscribe");
     while (!at(c, "dedent") && !at(c, "eof")) {
       if (at(c, "newline")) {
         advance(c);
@@ -948,14 +948,14 @@ function parse_impl(c: Cursor, unsafe_start?: Span): ImplDecl | undefined {
       }
       const method = parse_method(c);
       methods.push(method);
-      accept_line_break(c, method.span, "en el impl");
+      accept_line_break(c, method.span, "en el inscribe");
     }
     if (at(c, "dedent")) advance(c);
   }
   const end = methods[methods.length - 1]?.span ?? target?.span ?? start.span;
   return {
     kind: "impl_decl",
-    concept: concept?.text ?? "__error__",
+    glyph: glyph?.text ?? "__error__",
     target: target?.text ?? "__error__",
     methods,
     unsafe: unsafe_start !== undefined,

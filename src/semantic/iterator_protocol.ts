@@ -63,7 +63,7 @@ export function resolve_iterator_protocol(
       error: {
         message: `«${type_display(iterable)}» no se puede recorrer con «for»: no tiene el método «iter»`,
         notes: [
-          "declara «iter = -> Iterador» con «enchanting» o «impl» sobre el tipo",
+          "declara «iter = -> Iterador» con «enchanting» o «inscribe» sobre el tipo",
           "el iterador debe tener «next = -> T?» y devolver «none» al terminar",
         ],
       },

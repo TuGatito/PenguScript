@@ -17,7 +17,7 @@ describe("arquitectura de seguridad", () => {
   test("declara el flujo oficial y separa estado actual de objetivo", () => {
     expect(architecture).toContain("fuente\n  → parseo y AST");
     expect(architecture).toContain("verificador único de seguridad de la IR");
-    expect(architecture).toContain("El flujo actual (0.3.0) es una transición:");
+    expect(architecture).toContain("El flujo actual (0.4.0) es una transición:");
     expect(architecture).toContain("El codegen consume la IR verificada");
     expect(architecture).toContain("VerifiedModule.hir");
   });

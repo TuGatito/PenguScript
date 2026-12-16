@@ -105,7 +105,7 @@ export interface ModuleInfo {
   readonly links: string[];
   // Tipos inferidos de parámetros con valor por defecto (prepass).
   readonly param_types: Map<ParamNode, PenguType>;
-  // Resultado resuelto de cada `descriptor<Rune>` para los codegens.
+  // Resultado resuelto de cada `mirror<Rune>` para los codegens.
   readonly descriptor_info: Map<unknown, DescriptorInfo>;
   defaults_prepared: boolean;
 }
@@ -390,7 +390,7 @@ function register_concept(decl: ConceptDecl, env: TypeEnv, sink: DiagnosticSink)
   });
   restore_sigils(env, previous);
   const info: ConceptInfo = {
-    kind: "concept",
+    kind: "glyph",
     name: decl.name,
     sigil: decl.sigil,
     needs: decl.needs,
@@ -403,17 +403,17 @@ function register_concept(decl: ConceptDecl, env: TypeEnv, sink: DiagnosticSink)
 
 function register_impl(decl: ImplDecl, env: TypeEnv, sink: DiagnosticSink, realm: string): void {
   const rune = env.runes.get(decl.target);
-  if (decl.concept === "Send" || decl.concept === "Sync") {
+  if (decl.glyph === "Send" || decl.glyph === "Sync") {
     if (!decl.unsafe) return;
     if (rune === undefined) {
       sink.add(make_error(
         CODES.concept_mismatch,
-        `«${decl.target}» no es un rune declarado en este módulo: «unsafe impl ${decl.concept}» solo admite runes`,
+        `«${decl.target}» no es un rune declarado en este módulo: «unsafe inscribe ${decl.glyph}» solo admite runes`,
         decl.span,
       ));
       return;
     }
-    if (decl.concept === "Send") env.manual_send.add(decl.target);
+    if (decl.glyph === "Send") env.manual_send.add(decl.target);
     else env.manual_sync.add(decl.target);
     return;
   }
@@ -443,10 +443,10 @@ function register_impl(decl: ImplDecl, env: TypeEnv, sink: DiagnosticSink, realm
       if (existing === undefined) omen_methods_set(omen, map);
     }
   }
-  const concept = env.concepts.get(decl.concept);
-  if (concept !== undefined) {
+  const glyph = env.concepts.get(decl.glyph);
+  if (glyph !== undefined) {
     const target = rune ? named(decl.target, rune.sigils.map((sigil) => generic_type(sigil))) : named(decl.target);
-    concept.implementations.set(concept_target_key(target), {
+    glyph.implementations.set(concept_target_key(target), {
       targetKey: concept_target_key(target),
       realm,
       span: decl.span,

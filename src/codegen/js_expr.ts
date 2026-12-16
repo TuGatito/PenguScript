@@ -119,10 +119,10 @@ export function emit_expr(g: JsContext, node: ExprNode, expected?: PenguType): s
     case "path": {
       return emit_path_reference(g, node.segments, node.span);
     }
-    case "descriptor": {
+    case "mirror": {
       const info = current_unit(g).module.descriptor_info.get(node);
       if (info === undefined) {
-        js_error(g, "descriptor sin resolver", node.span);
+        js_error(g, "mirror sin resolver", node.span);
         return "[]";
       }
       const runtime = info.fields.some((field) => needs_clone(field.type)) ? runtime_name(g) : undefined;

@@ -1,4 +1,4 @@
--- `descriptor<Rune>`: metadatos de campos con accesores tipados.
+-- `mirror<Rune>`: metadatos de campos con accesores tipados.
 --
 -- El tuple contiene un `FieldDescriptor<Rune, V>` por campo visible. Sirve
 -- para mapear modelos a columnas o hidratar runes sin reflexión dinámica.
@@ -14,7 +14,7 @@ mostrar_texto = (campo: FieldDescriptor<Usuario, string>, usuario: Usuario) -> v
   io::println("#{campo.name} (#{campo.type_name}): #{campo.get(usuario)}")
 
 main = ->
-  id_campo, nombre_campo, activo_campo = descriptor<Usuario>
+  id_campo, nombre_campo, activo_campo = mirror<Usuario>
   mut usuario = Usuario(1, "Ada")
 
   io::println("#{id_campo.name} (#{id_campo.type_name}): #{id_campo.get(usuario)}")

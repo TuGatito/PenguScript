@@ -1,4 +1,4 @@
-// Descriptores de campos: `descriptor<Rune>` (P6).
+// Descriptores de campos: `mirror<Rune>` (P6).
 
 import { describe, expect, test } from "bun:test";
 import { parse_text } from "../../src/frontend/parser.ts";
@@ -9,10 +9,10 @@ import type { ExprNode } from "../../src/frontend/ast_expr.ts";
 import type { PenguType } from "../../src/semantic/types.ts";
 
 function check(text: string): { codes: string[]; messages: string[]; module: ModuleInfo } {
-  const parsed = parse_text("descriptor.pengu", text);
+  const parsed = parse_text("mirror.pengu", text);
   const sink = make_sink({ max: 100 });
   for (const diagnostic of parsed.diagnostics) sink.add(diagnostic);
-  const module = check_program("descriptor.pengu", parsed.program, sink);
+  const module = check_program("mirror.pengu", parsed.program, sink);
   return {
     codes: sink.diagnostics.map((item) => item.code),
     messages: sink.diagnostics.map((item) => item.message),
@@ -27,7 +27,7 @@ rune Usuario
   activo: bool
 `;
 
-function descriptor_node(module: ModuleInfo): Extract<ExprNode, { kind: "descriptor" }> | undefined {
+function descriptor_node(module: ModuleInfo): Extract<ExprNode, { kind: "mirror" }> | undefined {
   const found: ExprNode[] = [];
   const walk = (value: unknown): void => {
     if (value === null || typeof value !== "object") return;
@@ -36,28 +36,28 @@ function descriptor_node(module: ModuleInfo): Extract<ExprNode, { kind: "descrip
       return;
     }
     const record = value as Record<string, unknown>;
-    if (record.kind === "descriptor") found.push(record as unknown as ExprNode);
+    if (record.kind === "mirror") found.push(record as unknown as ExprNode);
     for (const [key, item] of Object.entries(record)) {
       if (key === "span" || key === "kind") continue;
       walk(item);
     }
   };
   walk(module.descriptor_info.keys());
-  return found[0] as Extract<ExprNode, { kind: "descriptor" }> | undefined;
+  return found[0] as Extract<ExprNode, { kind: "mirror" }> | undefined;
 }
 
-describe("descriptor<Rune>", () => {
-  test("el parser acepta descriptor<Tipo> y exige un argumento", () => {
-    const parsed = parse_text("d.pengu", `f = -> descriptor<Usuario>\n`);
+describe("mirror<Rune>", () => {
+  test("el parser acepta mirror<Tipo> y exige un argumento", () => {
+    const parsed = parse_text("d.pengu", `f = -> mirror<Usuario>\n`);
     expect(parsed.diagnostics).toEqual([]);
-    const empty = parse_text("d.pengu", `f = -> descriptor<>\n`);
+    const empty = parse_text("d.pengu", `f = -> mirror<>\n`);
     expect(empty.diagnostics.map((item) => item.code)).toContain("E0504");
   });
 
   test("resuelve todos los campos en orden y con su tipo", () => {
     const result = check(`${USER}
 main = ->
-  a, b, c = descriptor<Usuario>
+  a, b, c = mirror<Usuario>
 `);
     expect(result.codes).toEqual([]);
     const infos = [...result.module.descriptor_info.values()];
@@ -67,13 +67,13 @@ main = ->
       .toEqual(["int", "string", "bool"]);
   });
 
-  test("el tipo del descriptor es un tuple de FieldDescriptor<Rune, V>", () => {
+  test("el tipo del mirror es un tuple de FieldDescriptor<Rune, V>", () => {
     const result = check(`${USER}
 obtener_id = (campo: FieldDescriptor<Usuario, int>, u: Usuario) -> int
   campo.get(u)
 
 main = ->
-  id_campo, nombre_campo, activo_campo = descriptor<Usuario>
+  id_campo, nombre_campo, activo_campo = mirror<Usuario>
   mut u = Usuario(1, "Ada", true)
   id_campo.set(mut u, 2)
   obtener_id(id_campo, u)
@@ -84,7 +84,7 @@ main = ->
   test("set exige un argumento declarado mut", () => {
     const result = check(`${USER}
 main = ->
-  id_campo, nombre_campo, activo_campo = descriptor<Usuario>
+  id_campo, nombre_campo, activo_campo = mirror<Usuario>
   mut u = Usuario(1, "Ada", true)
   id_campo.set(u, 2)
 `);
@@ -95,19 +95,19 @@ main = ->
   test("inferir mal el tipo del campo da E0501", () => {
     const result = check(`${USER}
 main = ->
-  id_campo, nombre_campo, activo_campo = descriptor<Usuario>
+  id_campo, nombre_campo, activo_campo = mirror<Usuario>
   mal: FieldDescriptor<Usuario, string> = id_campo
 `);
     expect(result.codes).toContain("E0501");
   });
 
-  test("rechaza descriptor de algo que no es un rune", () => {
-    const result = check(`main = ->\n  x = descriptor<int>\n`);
+  test("rechaza mirror de algo que no es un rune", () => {
+    const result = check(`main = ->\n  x = mirror<int>\n`);
     expect(result.codes).toContain("E0523");
   });
 
-  test("rechaza descriptor de un rune desconocido", () => {
-    const result = check(`main = ->\n  x = descriptor<NoExiste>\n`);
+  test("rechaza mirror de un rune desconocido", () => {
+    const result = check(`main = ->\n  x = mirror<NoExiste>\n`);
     expect(result.codes).toContain("E0523");
   });
 
@@ -118,7 +118,7 @@ rune Caja<T>
   etiqueta: string = ""
 
 main = ->
-  valor_campo, etiqueta_campo = descriptor<Caja<int>>
+  valor_campo, etiqueta_campo = mirror<Caja<int>>
   mut caja = Caja<int>(7)
   valor_campo.set(mut caja, 9)
   const s: string = etiqueta_campo.get(caja)
@@ -134,7 +134,7 @@ main = ->
 rune Caja<T>
   valor: T
 main = ->
-  x = descriptor<Caja>
+  x = mirror<Caja>
 `);
     expect(result.codes).toContain("E0504");
   });
@@ -146,7 +146,7 @@ rune Base
 rune Hijo heir Base
   nombre: string
 main = ->
-  a, b = descriptor<Hijo>
+  a, b = mirror<Hijo>
 `);
     expect(result.codes).toEqual([]);
     const infos = [...result.module.descriptor_info.values()];

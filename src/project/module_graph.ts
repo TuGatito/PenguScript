@@ -163,8 +163,8 @@ function merge_realm_envs(state: LoadState): void {
         for (const [name, alias] of source.info.env.aliases) {
           if (!target.info.env.aliases.has(name)) target.info.env.aliases.set(name, alias);
         }
-        for (const [name, concept] of source.info.env.concepts) {
-          if (!target.info.env.concepts.has(name)) target.info.env.concepts.set(name, concept);
+        for (const [name, glyph] of source.info.env.concepts) {
+          if (!target.info.env.concepts.has(name)) target.info.env.concepts.set(name, glyph);
         }
         for (const [name, fn] of source.info.functions) {
           if (!target.info.functions.has(name)) target.info.functions.set(name, fn);

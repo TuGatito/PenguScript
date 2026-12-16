@@ -314,7 +314,7 @@ mal = (u: unique<int>) -> void
   y: int
 
 rune ArchivoLocal
-  descriptor: int
+  mirror: int
 
 enviar = <T needs Send>(x: T) -> void
   pass

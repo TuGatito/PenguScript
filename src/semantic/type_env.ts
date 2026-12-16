@@ -152,7 +152,7 @@ export interface ImplInfo {
 }
 
 export interface ConceptInfo {
-  readonly kind: "concept";
+  readonly kind: "glyph";
   readonly name: string;
   readonly sigil: string;
   readonly needs: readonly string[];
@@ -212,7 +212,7 @@ export interface TypeEnv {
   readonly host_types: Map<string, HostTypeInfo>;
   readonly host_globals: Map<string, HostGlobalInfo>;
   readonly host_namespaces: Map<string, HostNamespaceInfo>;
-  // `unsafe impl Send/Sync for Tipo`: auto traits declarados manualmente.
+  // `unsafe inscribe Send/Sync for Tipo`: auto traits declarados manualmente.
   readonly manual_send: Set<string>;
   readonly manual_sync: Set<string>;
 }
@@ -346,7 +346,7 @@ export function resolve_named_type(
   // `Ordering` es el resultado de `<=>` y lo aporta el runtime.
   if (name === "Ordering" && args.length === 0) return named("Ordering");
 
-  // `FieldDescriptor<T, V>` es el descriptor tipado de un campo de rune.
+  // `FieldDescriptor<T, V>` es el mirror tipado de un campo de rune.
   if (name === "FieldDescriptor") {
     if (args.length !== 2) {
       sink.add(make_error(CODES.wrong_arity, "«FieldDescriptor» necesita dos argumentos de tipo: el rune y el campo", span));

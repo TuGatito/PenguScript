@@ -71,7 +71,7 @@
     ]
   ],
   "indentationRules": {
-    "increaseIndentPattern": "(->|then|else|do|match|switch|enchanting|rune|omen|seal|echo|extern|declare|flags|namespace|constructor|destructor)\\s*$|^\\s*(if|unless|while|until|for|repeat)\\b|^\\s*(rune|omen|echo|seal|enchanting|flags|declare|extern|switch|match|host|meld|callback)\\b.*$|^\\s*when\\b.*\\bthen\\s*$",
+    "increaseIndentPattern": "(->|then|else|do|match|switch|enchanting|rune|omen|seal|echo|extern|declare|flags|namespace|constructor|destructor|glyph|inscribe|defer)\\s*$|^\\s*(if|unless|while|until|for|repeat)\\b|^\\s*(rune|omen|echo|seal|enchanting|glyph|inscribe|flags|declare|extern|switch|match|host|meld|callback|defer)\\b.*$|^\\s*when\\b.*\\bthen\\s*$",
     "decreaseIndentPattern": "^\\s*(else|when|until)\\b"
   },
   "onEnterRules": [

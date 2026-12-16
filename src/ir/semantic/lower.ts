@@ -955,7 +955,7 @@ class SemanticLowerer {
         const inner = this.lower_value(expr.value, false);
         return this.lower_opaque(expr, [inner.place]);
       }
-      case "descriptor":
+      case "mirror":
         return this.lower_opaque(expr, []);
       case "parent_call": {
         const operands = expr.args.map((arg) => this.lower_value(arg.expr, false).place);

@@ -176,7 +176,7 @@ el compilador (verificado con `pengu check`/`pengu run`).
 - Doc: `:3641`.
 - Estado real: coherente; `needs` solo acepta las capacidades incorporadas
   (E0513).
-- Veredicto: **decisión de diseño**. Un `concept` de usuario abre la puerta a
+- Veredicto: **decisión de diseño**. Un `glyph` de usuario abre la puerta a
   un sistema de tipos mucho más grande; no entra en 0.1.0. Mantener y
   documentar el porqué.
 

@@ -12,10 +12,10 @@ classes and no implicit globals, and keeps its safety rules explicit. The goal
 is not to add every feature another language has; the goal is to write real
 applications quickly without lying about memory safety.
 
-Current toolchain version: **0.1.0**. The language specification is **0.3.0**.
+Current toolchain version: **0.1.0**. The language specification is **0.4.0**.
 
 ```text
-pengu 0.1.0 (PenguScript 0.3.0)
+pengu 0.1.0 (PenguScript 0.4.0)
 ```
 
 > **Pre-1.0 status.** The language and toolchain are usable, but APIs and

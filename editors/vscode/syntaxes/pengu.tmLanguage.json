@@ -216,7 +216,7 @@
         },
         {
           "name": "meta.type-declaration.pengu",
-          "match": "\\b(rune|omen|echo|seal|enchanting|concept|impl|meld|opaque|callback)\\b(\\s+)((?:[A-Za-z_][A-Za-z0-9_]*::)*[A-Za-z_][A-Za-z0-9_]*)",
+          "match": "\\b(rune|omen|echo|seal|enchanting|glyph|inscribe|meld|opaque|callback)\\b(\\s+)((?:[A-Za-z_][A-Za-z0-9_]*::)*[A-Za-z_][A-Za-z0-9_]*)",
           "captures": {
             "1": {
               "name": "keyword.declaration.type.pengu"
@@ -493,7 +493,7 @@
         },
         {
           "name": "keyword.control.pengu",
-          "match": "\\b(if|unless|else|then|switch|when|match|do|while|until|repeat|for|in|break|continue|return|pass|defer|private|descriptor|await)\\b"
+          "match": "\\b(if|unless|else|then|switch|when|match|do|while|until|repeat|for|in|break|continue|return|pass|defer|private|mirror|await)\\b"
         },
         {
           "name": "keyword.operator.word.pengu",
@@ -627,7 +627,7 @@
         },
         {
           "name": "support.type.container.pengu",
-          "match": "\\b(unordered_multimap|unordered_multiset|unordered_map|unordered_set|forward_list|priority_queue|condition_variable|shared_mutex|multimap|multiset|deque|array|bitset|complex|atomic|mutex|thread|Mutex|RwLock|MutexGuard|RwLockReadGuard|RwLockWriteGuard|vector|list|span|pair|tuple|map|set|stack|queue|unique|shared|weak|ref|raw|optional|variant|any|function|init_list|Ordering|future)\\b"
+          "match": "\\b(unordered_multimap|unordered_multiset|unordered_map|unordered_set|forward_list|priority_queue|condition_variable|shared_mutex|multimap|multiset|deque|array|bitset|complex|atomic|mutex|thread|Mutex|RwLock|MutexGuard|RwLockReadGuard|RwLockWriteGuard|vector|list|span|pair|tuple|map|set|stack|queue|unique|shared|weak|ref|raw|optional|variant|any|function|init_list|Ordering|future|Channel|ThreadPool|Task)\\b"
         },
         {
           "name": "meta.cast-type.pengu",

@@ -722,14 +722,14 @@ function check_method(
 }
 
 function register_impl_concept(ctx: CheckContext, decl: ImplDecl): void {
-  if (decl.concept === "Send" || decl.concept === "Sync") return;
-  const concept = find_concept(ctx, decl.concept);
-  if (concept === undefined) return;
+  if (decl.glyph === "Send" || decl.glyph === "Sync") return;
+  const glyph = find_concept(ctx, decl.glyph);
+  if (glyph === undefined) return;
   const rune = ctx.module.env.runes.get(decl.target);
   if (rune === undefined) return;
   const target = named(decl.target, rune.sigils.map((sigil) => generic_type(sigil)));
   const key = concept_target_key(target);
-  concept.implementations.set(key, { targetKey: key, realm: ctx.module.realm, span: decl.span });
+  glyph.implementations.set(key, { targetKey: key, realm: ctx.module.realm, span: decl.span });
 }
 
 function check_concept(ctx: CheckContext, decl: ConceptDecl): void {
@@ -788,18 +788,18 @@ function isBuiltinCapabilityName(name: string): boolean {
 }
 
 function check_impl(ctx: CheckContext, decl: ImplDecl): void {
-  if (decl.concept === "Send" || decl.concept === "Sync") {
+  if (decl.glyph === "Send" || decl.glyph === "Sync") {
     if (!decl.unsafe) {
       require_unsafe(
         ctx,
         decl.span,
-        `«impl ${decl.concept}» requiere «unsafe» y un invariante documentado`,
-        [`escribe «unsafe impl ${decl.concept} for ${decl.target}» solo si garantizas la propiedad`],
+        `«inscribe ${decl.glyph}» requiere «unsafe» y un invariante documentado`,
+        [`escribe «unsafe inscribe ${decl.glyph} for ${decl.target}» solo si garantizas la propiedad`],
       );
     } else if (decl.methods.length > 0) {
       ctx.sink.add(make_error(
         CODES.invalid_declaration,
-        `«unsafe impl ${decl.concept}» no admite métodos`,
+        `«unsafe inscribe ${decl.glyph}» no admite métodos`,
         decl.span,
       ));
     }
@@ -809,39 +809,39 @@ function check_impl(ctx: CheckContext, decl: ImplDecl): void {
   if (rune === undefined) {
     ctx.sink.add(make_error(
       CODES.concept_mismatch,
-      `«${decl.target}» no es un rune declarado en este módulo: «impl» solo admite runes en esta versión`,
+      `«${decl.target}» no es un rune declarado en este módulo: «inscribe» solo admite runes en esta versión`,
       decl.span,
       "declara el rune en el mismo realm o implementa el concepto sobre un rune",
     ));
     return;
   }
-  const concept = find_concept(ctx, decl.concept);
-  if (concept === undefined) {
+  const glyph = find_concept(ctx, decl.glyph);
+  if (glyph === undefined) {
     ctx.sink.add(make_error(
       CODES.concept_mismatch,
-      `no existe el concepto «${decl.concept}»`,
+      `no existe el concepto «${decl.glyph}»`,
       decl.span,
-      "declara el concepto con «concept Nombre<T>» o importa el módulo que lo declara",
+      "declara el concepto con «glyph Nombre<T>» o importa el módulo que lo declara",
     ));
   } else {
     const target_type = named(decl.target, rune.sigils.map((sigil) => generic_type(sigil)));
-    check_needs_for_type(ctx, concept.needs, target_type, concept.name, decl.span);
+    check_needs_for_type(ctx, glyph.needs, target_type, glyph.name, decl.span);
     const method_names = new Set<string>();
-    for (const requirement of concept.requirements) {
+    for (const requirement of glyph.requirements) {
       const method = decl.methods.find((candidate) => candidate.name === requirement.name);
       if (method === undefined) {
         ctx.sink.add(make_error(
           CODES.concept_mismatch,
-          `«impl ${decl.concept} for ${decl.target}» no implementa el requisito «${requirement.name}»`,
+          `«inscribe ${decl.glyph} for ${decl.target}» no implementa el requisito «${requirement.name}»`,
           decl.span,
-          `añade «${requirement.name} = (...) -> ...» al bloque impl`,
+          `añade «${requirement.name} = (...) -> ...» al bloque inscribe`,
         ));
         continue;
       }
       method_names.add(requirement.name);
       const info = rune.methods.get(method.name);
       if (info === undefined) continue;
-      const mapping = new Map<string, PenguType>([[concept.sigil, target_type]]);
+      const mapping = new Map<string, PenguType>([[glyph.sigil, target_type]]);
       const expected_params = requirement.params.map((param) => substituteConceptType(param, mapping));
       const expected_result = substituteConceptType(requirement.result, mapping);
       const same_params = expected_params.length === info.params.length &&
@@ -850,20 +850,20 @@ function check_impl(ctx: CheckContext, decl: ImplDecl): void {
       if (info.mutable !== requirement.mutable || !same_params || !same_result) {
         ctx.sink.add(make_error(
           CODES.concept_mismatch,
-          `el método «${decl.target}.${method.name}» no coincide con el requisito «${decl.concept}.${requirement.name}»`,
+          `el método «${decl.target}.${method.name}» no coincide con el requisito «${decl.glyph}.${requirement.name}»`,
           method.name_span,
           `el concepto exige (${requirement.params.map((param) => type_display(substituteConceptType(param, mapping))).join(", ")}) -> ${type_display(expected_result)}`,
-          `el impl declara (${info.params.map((param) => type_display(param)).join(", ")}) -> ${type_display(info.result)}`,
+          `el inscribe declara (${info.params.map((param) => type_display(param)).join(", ")}) -> ${type_display(info.result)}`,
         ));
       }
     }
     for (const method of decl.methods) {
-      if (method_names.has(method.name) || concept.requirements.some((req) => req.name === method.name)) continue;
+      if (method_names.has(method.name) || glyph.requirements.some((req) => req.name === method.name)) continue;
       ctx.sink.add(make_error(
         CODES.concept_mismatch,
-        `«${decl.target}.${method.name}» no forma parte del concepto «${decl.concept}»`,
+        `«${decl.target}.${method.name}» no forma parte del concepto «${decl.glyph}»`,
         method.name_span,
-        "un bloque impl solo puede declarar los métodos que exige el concepto",
+        "un bloque inscribe solo puede declarar los métodos que exige el concepto",
       ));
     }
   }
