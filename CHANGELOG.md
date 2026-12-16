@@ -1,5 +1,24 @@
 # Changelog
 
+## Fase 1.3 — base LIR target-neutral y validación del plan de drops
+
+- Nuevo `src/codegen/ir/` (`model.ts`, `lower.ts`, `validate.ts`): LIR
+  target-neutral derivada solo de `VerifiedModule` (CFG, instrucciones,
+  lugares, contratos y plan de drops por bloque), sin HIR ni AST.
+- `lower_verified_to_lir` marca `codegen_blockers` explícitos para rvalues
+  opacos, efectos sin operación y funciones `type_complete=false`;
+  `validate_lir` con `require_codegen_ready` los rechaza antes de emitir.
+- Tests `tests/codegen/lir.test.ts`: CFG/contratos, plan de drops adjunto,
+  bloqueo de operaciones opacas y ausencia de dependencias de HIR/AST.
+- Corregido el falso `E0610` de un `if` sin `else` en posición de valor
+  (inicialización `none` antes del `branch` en el lowering).
+- Documentación actualizada sobre el estado real: los emisores C++/JS todavía
+  consumen la HIR estructural; LIR es la base para el siguiente corte y el plan
+  de drops aún no se ejecuta instrucción por instrucción.
+- Pendiente: eliminar la emisión HIR, completar lowering de todas las
+  operaciones opacas y hacer que C++/JS emitan instrucciones LIR y planes de
+  limpieza.
+
 ## Fase 1.2 — codegen desde VerifiedModule (HIR congelada)
 
 - Nuevo `src/ir/semantic/hir.ts`: HIR tipada, validada y serializable dentro de

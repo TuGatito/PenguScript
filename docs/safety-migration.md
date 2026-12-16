@@ -60,6 +60,10 @@ autoridad es explícito y por familias:
 - La IR legacy (`src/ir/*.ts`), el callback `ir`, la opción `ir_diagnostics` y
   `lower_program` fueron eliminados. El intérprete y los diagnósticos de
   seguridad siguen usando la IR semántica de `src/ir/semantic/`.
+- Base LIR añadida en `src/codegen/ir/` (`lower_verified_to_lir`,
+  `validate_lir`): deriva del `VerifiedModule`, conserva CFG e instrucciones,
+  adjunta el plan de drops por bloque y bloquea explícitamente funciones con
+  operaciones opacas o tipos incompletos. No consulta HIR ni AST.
 - Pendiente de arquitectura: sustituir la emisión estructural desde la HIR por
   lowering directo de instrucciones/bloques con el plan de drops del
   verificador; hoy la seguridad se decide en el verificador y la HIR solo

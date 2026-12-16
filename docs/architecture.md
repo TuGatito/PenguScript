@@ -102,6 +102,15 @@ La migración de autoridad está completada:
   AST ni IR legacy, que una unidad sin HIR falla cerrada y que mutar el AST
   original no altera el código emitido.
 
+Se añadió la base del siguiente corte en `src/codegen/ir/`: un modelo LIR
+target-neutral derivado solo de `VerifiedModule`, que conserva el CFG, adjunta
+el plan de drops por bloque y marca `codegen_blockers` cuando una función aún
+contiene operaciones opacas o tipos incompletos. `validate_lir` puede exigir
+`require_codegen_ready`; los tests están en `tests/codegen/lir.test.ts`. Los
+emisores C++/JS todavía no consumen LIR: hoy emiten desde la HIR estructural, y
+el plan de drops se adjunta/valida pero aún no se ejecuta instrucción por
+instrucción en esos emisores.
+
 Pendiente explícito para siguientes incrementos: bajar la HIR a una
 representación target-neutral de instrucciones que consuma directamente el CFG
 y los planes de drops (hoy la HIR conserva la estructura del lenguaje y el
