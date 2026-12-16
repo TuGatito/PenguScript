@@ -139,6 +139,20 @@ describe("capas por target", () => {
   });
 });
 
+describe("linkage en dependencias", () => {
+  test("[native] linkage solo se admite en el proyecto raíz", () => {
+    const base = mkdtempSync(join(tmpdir(), "pengu_layers_"));
+    repo(
+      base,
+      "mi-lib",
+      '[package]\nname = "mi-lib"\nversion = "0.1.0"\ntype = "lib"\nkind = "cpp"\nentry = "src/lib.pengu"\n\n[native]\nlinkage = "static-runtime"\n',
+      { "src/lib.pengu": "realm mi_lib\nvalor = (x: int) -> int\n  x\n" },
+    );
+    const root = project(base, 'invoke "mi-lib"\nmain = -> int\n  mi_lib::valor(1)\n');
+    expect(run(root, "cpp").codes).toContain(CODES.manifest_invalid);
+  });
+});
+
 describe("arca en dependencias", () => {
   test("[arca] solo se admite en el proyecto raíz", () => {
     const base = mkdtempSync(join(tmpdir(), "pengu_layers_"));

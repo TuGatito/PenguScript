@@ -10,7 +10,7 @@ import { delimiter, dirname, join, relative, resolve } from "node:path";
 import type { Diagnostic } from "../diagnostics/diagnostic.ts";
 import { error as make_error } from "../diagnostics/diagnostic.ts";
 import { CODES } from "../diagnostics/codes.ts";
-import type { NativeInfo, NativePaths } from "../project/manifest.ts";
+import type { NativeInfo, NativeLinkage, NativePaths } from "../project/manifest.ts";
 import type { PackageRecord, ProjectLayout } from "../project/layout.ts";
 import type { Target } from "./target.ts";
 import { find_cc } from "./toolchain.ts";
@@ -46,6 +46,7 @@ export interface NativePlan {
   readonly objects: readonly string[];
   readonly link_args: readonly string[];
   readonly runtime_dirs: readonly string[];
+  readonly linkage: NativeLinkage;
   readonly fingerprint: string;
 }
 
@@ -60,6 +61,8 @@ export interface NativeOptions {
   // Paquetes realmente alcanzados por el grafo de módulos. Si se indica, las
   // dependencias declaradas pero no importadas no aportan rutas ni librerías.
   readonly used_packages?: ReadonlySet<string>;
+  // Una biblioteca no fija la política de enlace de un ejecutable final.
+  readonly library?: "static" | "shared";
 }
 
 interface ResolvedNative {
@@ -81,7 +84,7 @@ const EMPTY_PATHS: NativePaths = {
 };
 
 export function empty_native_plan(): NativePlan {
-  return { paths: EMPTY_PATHS, objects: [], link_args: [], runtime_dirs: [], fingerprint: "" };
+  return { paths: EMPTY_PATHS, objects: [], link_args: [], runtime_dirs: [], linkage: "system", fingerprint: "" };
 }
 
 function default_platform(): NativePlatform {
@@ -131,7 +134,7 @@ function combine_layers(layers: readonly NativeInfo[]): NativePaths {
   return out;
 }
 
-function merged_native(pkg: PackageRecord, platform: NativePlatform): NativePaths {
+function merged_layers(pkg: PackageRecord, platform: NativePlatform): NativeInfo[] {
   const native = pkg.manifest.native;
   // En un build cruzado, [native] es la capa del host y no debe filtrarse:
   // solo aplican [native.android] / [native.emscripten] y sus arquitecturas.
@@ -147,7 +150,19 @@ function merged_native(pkg: PackageRecord, platform: NativePlatform): NativePath
       }
     }
   }
-  return combine_layers(layers);
+  return layers;
+}
+
+function merged_native(pkg: PackageRecord, platform: NativePlatform): NativePaths {
+  return combine_layers(merged_layers(pkg, platform));
+}
+
+function effective_linkage(layers: readonly NativeInfo[]): NativeLinkage {
+  let value: NativeLinkage = "system";
+  for (const layer of layers) {
+    if (layer.linkage !== undefined) value = layer.linkage;
+  }
+  return value;
 }
 
 function sha256(value: string): string {
@@ -387,12 +402,37 @@ function shared_runtime_dirs(lib_dirs: readonly string[], shared_args: readonly 
 
 export function plan_native(layout: ProjectLayout | undefined, target: Target, options: NativeOptions = {}): NativeResult {
   if (target !== "cpp" || layout === undefined) {
-    return { ok: true, plan: { paths: EMPTY_PATHS, objects: [], link_args: [], runtime_dirs: [], fingerprint: sha256("") } };
+    return {
+      ok: true,
+      plan: { paths: EMPTY_PATHS, objects: [], link_args: [], runtime_dirs: [], linkage: "system", fingerprint: sha256("") },
+    };
   }
   const platform = options.platform ?? default_platform();
   const cross = is_cross(platform);
   const packages = collect_order(layout, options.used_packages);
   const diagnostics: Diagnostic[] = [];
+  const linkage = effective_linkage(merged_layers(layout.root, platform));
+  if (linkage !== "system") {
+    if (options.library !== undefined) {
+      diagnostics.push(
+        make_error(
+          CODES.native_build,
+          "linkage = \"" + linkage + "\" solo se admite en el ejecutable final",
+          layout.root.manifest.native.span,
+          "--lib/--cdylib generan una biblioteca; el enlace lo decide el ejecutable que la consume",
+        ),
+      );
+    } else if (platform.os !== "linux" || cross) {
+      diagnostics.push(
+        make_error(
+          CODES.native_build,
+          "linkage = \"" + linkage + "\" solo se admite en host Linux",
+          layout.root.manifest.native.span,
+          'usa linkage = "system" o compila para host Linux',
+        ),
+      );
+    }
+  }
   const include_dirs: string[] = [];
   const lib_dirs: string[] = [];
   const static_args: string[] = [];
@@ -415,11 +455,27 @@ export function plan_native(layout: ProjectLayout | undefined, target: Target, o
   const libs = unique(lib_dirs);
   const static_libs = unique(static_args);
   const shared_libs = unique(shared_args);
+  if (linkage === "static" && shared_libs.length > 0) {
+    diagnostics.push(
+      make_error(
+        CODES.native_build,
+        'linkage = "static" no admite shared_libs',
+        layout.root.manifest.native.span,
+        "usa static_libs o cambia linkage a system/static-runtime",
+      ),
+    );
+    return { ok: false, diagnostics };
+  }
   const compiled = compile_c_sources(layout, c_sources, dirs, options, platform);
   if (!compiled.ok) return compiled;
 
   const runtime_dirs = cross ? [] : shared_runtime_dirs(libs, shared_libs);
   const link_args: string[] = [];
+  if (linkage === "static-runtime") {
+    link_args.push("-static-libstdc++", "-static-libgcc");
+  } else if (linkage === "static") {
+    link_args.push("-static");
+  }
   for (const dir of [...libs].sort()) link_args.push("-L" + dir);
   link_args.push(...compiled.objects);
   link_args.push(...static_libs);
@@ -435,6 +491,7 @@ export function plan_native(layout: ProjectLayout | undefined, target: Target, o
     ...libs,
     ...final_link_args,
     ...runtime_dirs,
+    linkage,
     options.release === true ? "release" : "debug",
     native_platform_tag(platform),
     c_sources.length > 0 ? (find_cc(options.cc) ?? "sin-cc") : "sin-c",
@@ -464,6 +521,7 @@ export function plan_native(layout: ProjectLayout | undefined, target: Target, o
       objects: compiled.objects,
       link_args: final_link_args,
       runtime_dirs,
+      linkage,
       fingerprint: sha256(fingerprint_parts.join("\u0000")),
     },
   };

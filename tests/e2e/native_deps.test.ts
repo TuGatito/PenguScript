@@ -140,6 +140,10 @@ describe("dependencias nativas E2E", () => {
     const result = run_build(parse_args(["build", file]));
     expect(result.exit_code).toBe(0);
     expect(result.output).toContain("dinámicas:");
+    if (process.platform === "linux") {
+      expect(result.output).toContain("dependencias:");
+      expect(result.output).toContain("libdemo.so");
+    }
   }, 60000);
 
   test("una fuente C inválida falla con E0810", () => {

@@ -233,6 +233,27 @@ main = ->
     expect(out.length).toBeGreaterThan(0);
   }, 30_000);
 
+  test.skipIf(process.platform === "win32")("std/process: run_argv sin shell", () => {
+    const out = expect_parity(
+      "process_argv",
+      `invoke "std/io"
+invoke "std/process"
+invoke "std/string"
+invoke "std/vector"
+
+main = ->
+  const args = vector<string>["hola mundo", "; echo inyectado"]
+  const r = process::run_argv("/bin/echo", args)
+  io::println("ok=#{r.is_ok()} code=#{r.code} out=#{r.stdout.trim()} err=#{r.stderr == ""} started=#{r.started}")
+  const malo = process::run_argv("/no/existe/pengu", vector<string>[])
+  io::println("malo=#{malo.started} #{malo.code} #{malo.error != ""} #{malo.is_ok()}")
+  const sh = process::run_argv("/bin/sh", vector<string>["-c", "echo err >&2; exit 7"])
+  io::println("sh=#{sh.started} #{sh.code} err=#{sh.stderr.trim()}")
+`,
+    );
+    expect(out).toContain("ok=true code=0");
+  }, 30_000);
+
   test("std/assert: un fallo termina con «panic»", () => {
     if (!has_node) return;
     const dir = mkdtempSync(join(tmpdir(), "pengu_std_assert_"));

@@ -299,6 +299,42 @@ y se deduplican. Los sistemas son `linux`, `windows` y `macos`; las
 arquitecturas base son `x86_64` y `aarch64` (se aceptan `x64`, `amd64` y
 `arm64` como alias).
 
+`[native]` también acepta `linkage`, la política de enlace del ejecutable final:
+
+```toml
+[package]
+name = "mi-app"
+version = "0.1.0"
+type = "bin"
+kind = "cpp"
+entry = "src/main.pengu"
+
+[native]
+linkage = "system"        # system (defecto), static-runtime o static
+```
+
+- `system`: enlace dinámico del sistema; binario pequeño y comportamiento
+  histórico.
+- `static-runtime`: añade `-static-libstdc++` y `-static-libgcc`, conservando
+  libc y las demás librerías del sistema.
+- `static`: añade `-static` para un enlace totalmente estático. No admite
+  `shared_libs`; con glibc hay que revisar los límites de NSS/`dlopen` y los
+  bindings que cargan bibliotecas compartidas.
+
+`linkage` sigue la misma herencia de capas (gana la última capa que lo
+declare). Solo se admite en el proyecto raíz y, si no es `system`, solo en
+host Linux; en builds cruzados `[native]` base se ignora como siempre. Las
+bibliotecas `--lib`/`--cdylib` conservan `system`: el enlace lo decide el
+ejecutable que las consume. `pengu build` en host Linux muestra además
+`  dependencias:` con las bibliotecas dinámicas restantes detectadas con `ldd`
+(informativo y best-effort; no altera el enlace).
+
+Para que `static-runtime` o `static` funcionen, el toolchain debe tener las
+bibliotecas estáticas instaladas (por ejemplo `libstdc++-static` en Fedora).
+Si faltan, el enlazador falla con `E0811` y su stderr. La salida de
+`dependencias:` permite comprobar que la política elegida realmente eliminó lo
+que se quería quitar y qué librerías siguen siendo del sistema.
+
 Cuando el target es `js`, `[native]` se ignora por completo y no se exige
 compilador de C.
 

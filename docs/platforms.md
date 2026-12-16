@@ -128,7 +128,7 @@ y ejecuta el `.cjs` con los argumentos posteriores a `--`.
 | `os::cpu_count()` | CPUs reales, mínimo 1 | 1 sin `--threads`; con pthreads, el valor del runtime |
 | `os::temp_dir()` | `TMPDIR` si existe y es un directorio; si no, `none` | `/tmp` de MEMFS |
 | Filesystem | Sandbox de Android; las rutas del host no aplican | MEMFS efímero salvo montaje explícito |
-| `std/process` | Bionic tiene `system`/`popen`, pero las apps tienen restricciones | Disponible con el glue de Node; no en navegador |
+| `std/process` | Bionic tiene `system`/`popen`; `run_argv` usa `fork`/`execvp` según permisos de ejecución de la app | Disponible con el glue de Node (`run_argv` funciona en Node); no en navegador |
 | `std/crypto` | `/dev/urandom` de Android | `/dev/urandom` emulado con el glue JS |
 | Hilos | pthreads de Bionic | `--threads`; en navegador exige COOP/COEP |
 | `os::pid()` | PID del proceso en el dispositivo | PID del proceso Node |

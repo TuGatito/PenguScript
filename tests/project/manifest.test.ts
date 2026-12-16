@@ -304,6 +304,42 @@ include_dirs = ["include"]
     expect(messages(text).join("\n")).toContain("solo se admite");
   });
 
+  test("acepta linkage en [native] y sus capas", () => {
+    const manifest = ok(`
+[package]
+name = "mi-app"
+version = "0.1.0"
+type = "bin"
+kind = "cpp"
+entry = "src/main.pengu"
+
+[native]
+linkage = "system"
+
+[native.linux]
+linkage = "static-runtime"
+`);
+    expect(manifest.native.linkage).toBe("system");
+    expect(manifest.native.platforms.get("linux")?.linkage).toBe("static-runtime");
+  });
+
+  test("rechaza linkage desconocido o de tipo incorrecto", () => {
+    for (const value of ['"dynamic"', "true"]) {
+      const text = `
+[package]
+name = "mi-app"
+version = "0.1.0"
+type = "bin"
+kind = "cpp"
+entry = "src/main.pengu"
+
+[native]
+linkage = ${value}
+`;
+      expect(codes(text)).toContain(CODES.manifest_invalid);
+    }
+  });
+
   test("acepta capas nativas de Android y Emscripten con sus arquitecturas", () => {
     const manifest = ok(`
 [package]

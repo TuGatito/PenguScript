@@ -82,6 +82,50 @@ llamadas siguientes reutilizan la misma vista. `text()` y `bytes()` descomprimen
 en local y no retienen memoria en esa caché. Si un bloque está corrupto,
 devuelven `none`, nunca producen UB.
 
+### Ejecutar un recurso
+
+Arca puede guardar cualquier archivo regular, incluidos scripts con shebang y
+ejecutables ELF de Linux. Para ejecutarlo desde el programa:
+
+```pengu
+invoke "std/arca"
+invoke "std/io"
+invoke "std/process"
+invoke "std/vector"
+
+main = -> void
+  const tool = arca::find("tools/cli").value()
+  const resultado = arca::run(tool, vector<string>["--json", "entrada.txt"])
+  if not resultado.is_ok()
+    io::println("falló: #{resultado.code} #{resultado.error}")
+  0
+```
+
+`arca::run(asset, args)` devuelve un `process::CommandResult` (hay que invocar
+también `std/process` para usar sus tipos). Si el recurso no existe, está
+corrupto, no se puede extraer o el programa no arranca, devuelve
+`started = false`, `code = -1` y un `error` explicativo. El ejecutable se lanza
+con `argv` explícito, **sin shell**, por lo que los argumentos no se interpretan
+ni se interpolan.
+
+Internamente, Arca:
+
+1. crea un directorio temporal privado `0700` bajo `$TMPDIR` (o `/tmp`);
+2. escribe el recurso con un nombre fijo, sin usar nunca su nombre lógico como
+   ruta, con `O_CREAT | O_EXCL | O_NOFOLLOW`;
+3. marca solo ese archivo extraído como ejecutable `0700` — no depende del bit
+   ejecutable del archivo original;
+4. espera al proceso capturando stdout y stderr por separado;
+5. borra el archivo y el directorio temporales siempre, tanto si el proceso
+   termina bien como si falla.
+
+Si el proceso muere por una señal, `code` es `128 + señal`. Si el directorio
+temporal está montado con `noexec`, `started` es `false` y `error` indica el
+fallo de `execvp`. Windows y Emscripten no ejecutan recursos Arca: devuelven un
+resultado con `started = false` y error claro. La extracción temporal es la
+estrategia inicial; no usa `memfd_create` ni expone la ruta temporal en la API
+pública.
+
 Para liberar la memoria de un recurso comprimido, usa `bytes()` en lugar de
 `view()` y deja que el vector muera. Para zero-copy estricto, usa
 `compress = "none"`.
@@ -166,6 +210,10 @@ para ELF.
 - `view()` de un recurso comprimido retiene su descompresión hasta el final
   del proceso. Usa `bytes()` si necesitas liberar memoria.
 - Sin backend JavaScript: `--target js` produce `E0817`.
+- `arca::run` requiere un sistema POSIX con `fork`/`execvp`; en la práctica
+  Linux y macOS. Windows/Emscripten devuelven error; Android depende de que la
+  app pueda ejecutar un binario desde su directorio temporal.
+- El archivo se extrae en cada llamada; no hay caché persistente de ejecutables.
 - Solo el proyecto raíz; las dependencias no pueden declarar `[arca]`.
 - No hay APK/AAR/JNI/Gradle automático; `emit-cpp` es la vía para un proyecto
   Android propio.

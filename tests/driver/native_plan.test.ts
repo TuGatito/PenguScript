@@ -141,12 +141,70 @@ describe("plan_native", () => {
     expect(plan.plan.link_args).toContain("-lm");
   });
 
+  test("linkage static-runtime añade los flags al inicio del enlace", () => {
+    const base = mkdtempSync(join(tmpdir(), "pengu_native_"));
+    const root = package_record(
+      join(base, "app"),
+      "app",
+      '[native]\nlinkage = "static-runtime"\nlinks = ["m"]\n',
+    );
+    const plan = plan_native(layout_of(root, [root]), "cpp", {
+      platform: { os: "linux", arch: "x86_64" },
+    });
+    if (!plan.ok) throw new Error(plan.diagnostics.map((item) => item.message).join("\n"));
+    expect(plan.plan.linkage).toBe("static-runtime");
+    expect(plan.plan.link_args.slice(0, 2)).toEqual(["-static-libstdc++", "-static-libgcc"]);
+    expect(plan.plan.link_args).toContain("-lm");
+  });
+
+  test("linkage static rechaza shared_libs con E0810", () => {
+    const base = mkdtempSync(join(tmpdir(), "pengu_native_"));
+    const dep = package_record(
+      join(base, "dep"),
+      "demo",
+      '[native]\nshared_libs = ["lib/libdemo.so"]\n',
+    );
+    write_file(join(dep.root, "lib", "libdemo.so"));
+    const root = package_record(
+      join(base, "app"),
+      "app",
+      '[native]\nlinkage = "static"\n',
+      new Map([["demo", dep]]),
+    );
+    const plan = plan_native(layout_of(root, [root, dep]), "cpp", {
+      platform: { os: "linux", arch: "x86_64" },
+    });
+    expect(plan.ok).toBe(false);
+    if (!plan.ok) expect(plan.diagnostics[0]?.code).toBe(CODES.native_build);
+  });
+
+  test("linkage distinto de system solo se admite en host Linux", () => {
+    const base = mkdtempSync(join(tmpdir(), "pengu_native_"));
+    const root = package_record(
+      join(base, "app"),
+      "app",
+      '[native]\nlinkage = "static-runtime"\n',
+    );
+    const mac = plan_native(layout_of(root, [root]), "cpp", {
+      platform: { os: "macos", arch: "aarch64" },
+    });
+    expect(mac.ok).toBe(false);
+    if (!mac.ok) expect(mac.diagnostics[0]?.code).toBe(CODES.native_build);
+    const lib = plan_native(layout_of(root, [root]), "cpp", {
+      platform: { os: "linux", arch: "x86_64" },
+      library: "shared",
+    });
+    expect(lib.ok).toBe(false);
+    if (!lib.ok) expect(lib.diagnostics[0]?.code).toBe(CODES.native_build);
+  });
+
   test("runtime_env conserva y deduplica el valor anterior", () => {
     const plan: NativePlan = {
       paths: { include_dirs: [], lib_dirs: [], static_libs: [], shared_libs: [], links: [], c_sources: [] },
       objects: [],
       link_args: [],
       runtime_dirs: ["/opt/demo/lib", "/opt/demo/lib"],
+      linkage: "system",
       fingerprint: "x",
     };
     const env = runtime_env(plan, { LD_LIBRARY_PATH: "/usr/lib" });

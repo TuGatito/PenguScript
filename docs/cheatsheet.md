@@ -85,6 +85,30 @@ devuelve contenido para UTF-8 válido; `view` es un `string_view` de solo
 lectura y `bytes` una copia propietaria. Para pasar bytes a una API C
 (Raylib/WebUI), usa `ffi::bytes_ptr(asset.view().value())` dentro de `unsafe`.
 
+Arca también puede ejecutar un recurso (script o ELF) en runtime. `arca::run`
+extrae a un temporal privado `0700`, lo marca ejecutable, lo lanza con `argv`
+explícito sin shell y lo borra siempre. Devuelve `process::CommandResult`
+(`started`, `code`, `stdout`, `stderr`, `error`, `is_ok()`); hay que invocar
+`std/process` para usar el tipo:
+
+```pengu
+invoke "std/arca"
+invoke "std/io"
+invoke "std/process"
+invoke "std/vector"
+
+main = -> void
+  const r = arca::run(arca::find("tools/cli").value(), vector<string>["--version"])
+  io::println("#{r.code} #{r.stdout.trim()}")
+  0
+```
+
+`std/process::run_argv(programa, args)` expone la misma ejecución directa sin
+shell para programas del sistema. `[native] linkage = "system" |
+"static-runtime" | "static"` elige el enlace del ejecutable final: `system`
+(defecto), runtime C++ estático o binario totalmente estático; `pengu build`
+muestra las dependencias dinámicas restantes en Linux.
+
 ```sh
 pengu arca list
 pengu arca list --json

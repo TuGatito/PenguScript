@@ -305,6 +305,13 @@ for the rest of the process; `text()` and `bytes()` decompress locally without
 retaining that cache. For strict zero-copy or tight embedded memory, use
 `compress = "none"`, or use `bytes()` and let the vector die.
 
+`arca::run(asset, args)` executes an embedded Linux script or ELF at runtime:
+it extracts to a private `0700` temporary directory, marks it executable, runs
+it with an explicit `argv` (no shell), captures stdout/stderr and always
+removes the temporary files. `[native] linkage = "system" | "static-runtime" |
+"static"` selects how much of the final Linux executable is linked statically,
+and `pengu build` reports the remaining dynamic dependencies.
+
 > **Decoder cost:** `max` generates a complete DEFLATE decoder in
 > `arca_codec.cpp`. `auto` only adds the small LZ4 decoder. Neither links zlib
 > or adds a runtime dependency. The DEFLATE decoder costs several kilobytes,

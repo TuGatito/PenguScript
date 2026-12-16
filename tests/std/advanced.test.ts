@@ -91,6 +91,31 @@ main = -> void
     );
     expect(output).toBe("salida: hola\n" + "estado: true false\n" + "codigo: 3\n");
   });
+
+  test.skipIf(process.platform === "win32")("run_argv lanza sin shell y captura salida y error", () => {
+    const output = run_source(
+      "process_argv",
+      `invoke "std/io"
+invoke "std/process"
+invoke "std/string"
+invoke "std/vector"
+
+main = -> void
+  const args = vector<string>["hola mundo", "; echo inyectado"]
+  const r = process::run_argv("/bin/echo", args)
+  io::println("ok=#{r.is_ok()} code=#{r.code} out=#{r.stdout.trim()} err=#{r.stderr == ""} started=#{r.started}")
+  const malo = process::run_argv("/no/existe/pengu", vector<string>[])
+  io::println("malo=#{malo.started} #{malo.code} #{malo.error != ""} #{malo.is_ok()}")
+  const sh = process::run_argv("/bin/sh", vector<string>["-c", "echo err >&2; exit 7"])
+  io::println("sh=#{sh.started} #{sh.code} err=#{sh.stderr.trim()}")
+`,
+    );
+    expect(output).toBe(
+      "ok=true code=0 out=hola mundo ; echo inyectado err=true started=true\n" +
+        "malo=false -1 true false\n" +
+        "sh=true 7 err=err\n",
+    );
+  });
 });
 
 describe("crypto", () => {

@@ -2,17 +2,47 @@
 --
 -- `run`/`status` ejecutan una orden con el shell y devuelven el código de
 -- salida; `output` captura la salida estándar. `exit` termina el proceso.
+-- `run_argv` lanza un programa directamente, sin shell, con argv explícito y
+-- captura separada de stdout/stderr.
 
 realm process
 
 invoke "std/int"
 invoke "std/string"
+invoke "std/vector"
 
 declare
   run_raw = (comando: string) -> int
   output_raw = (comando: string) -> string
   status_raw = (comando: string) -> bool
   exit_raw = (codigo: int) -> void
+
+  run_argv_raw = (programa: string, args: vector<string>) -> int64_t
+  _result_started_raw = (token: int64_t) -> bool
+  _result_code_raw = (token: int64_t) -> int
+  _result_stdout_raw = (token: int64_t) -> string
+  _result_stderr_raw = (token: int64_t) -> string
+  _result_error_raw = (token: int64_t) -> string
+  _result_release_raw = (token: int64_t) -> bool
+
+rune CommandResult
+  started: bool
+  code: int
+  stdout: string
+  stderr: string
+  error: string
+
+  constructor(started: bool, code: int, stdout: string, stderr: string, error: string)
+    @started = started
+    @code = code
+    @stdout = stdout
+    @stderr = stderr
+    @error = error
+
+enchanting CommandResult
+  -- `true` solo si el proceso arrancó y terminó con código 0.
+  is_ok = -> bool
+    @started and @code == 0
 
 run = (comando: string) -> int
   process::run_raw(comando)
@@ -25,3 +55,19 @@ output = (comando: string) -> string
 
 exit = (codigo: int) -> void
   process::exit_raw(codigo)
+
+-- Lanza `programa` con `args` sin pasar por el shell.
+--
+-- Si no se puede ejecutar, `started` es `false`, `code` es `-1` y `error`
+-- explica el motivo. Si el proceso muere por señal, `code` es 128 + señal.
+run_argv = (programa: string, args: vector<string>) -> CommandResult
+  const token = process::run_argv_raw(programa, args)
+  const resultado = CommandResult(
+    process::_result_started_raw(token),
+    process::_result_code_raw(token),
+    process::_result_stdout_raw(token),
+    process::_result_stderr_raw(token),
+    process::_result_error_raw(token)
+  )
+  process::_result_release_raw(token)
+  resultado

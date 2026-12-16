@@ -8,6 +8,7 @@ realm arca
 
 invoke "std/vector"
 invoke "std/string"
+invoke "std/process"
 
 declare
   count = -> int
@@ -17,6 +18,7 @@ declare
   _view_at = (indice: int) -> string_view?
   _bytes_at = (indice: int) -> vector<uint8_t>?
   _valid_at = (indice: int) -> bool
+  _run_raw = (indice: int, args: vector<string>) -> int64_t
 
 seal Asset = int
 
@@ -51,6 +53,24 @@ assets = -> vector<Asset>
     salida.push(Asset(indice))
     indice += 1
   salida
+
+-- Extrae el recurso a un directorio temporal privado y lo ejecuta sin shell.
+--
+-- El archivo extraído se marca ejecutable solo durante la llamada y se borra
+-- siempre al terminar. Si el recurso no existe, está corrupto, no se puede
+-- extraer o el proceso no arranca, devuelve un resultado con `started = false`
+-- y `error` explicativo.
+run = (asset: Asset, args: vector<string>) -> process::CommandResult
+  const token = _run_raw(asset as int, args)
+  const resultado = process::CommandResult(
+    process::_result_started_raw(token),
+    process::_result_code_raw(token),
+    process::_result_stdout_raw(token),
+    process::_result_stderr_raw(token),
+    process::_result_error_raw(token)
+  )
+  process::_result_release_raw(token)
+  resultado
 
 -- Búsqueda binaria por nombre lógico.
 find = (nombre: string) -> Asset?

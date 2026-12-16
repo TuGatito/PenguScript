@@ -1,5 +1,33 @@
 # Changelog
 
+## Arca ejecutable y enlace selectivo
+
+- **Arca en runtime:** `std/arca` añade `arca::run(asset, args)`, que extrae el
+  recurso a un directorio temporal privado `0700`, lo marca ejecutable solo
+  durante la llamada, lo lanza con `argv` explícito sin shell, captura
+  stdout/stderr y borra siempre el temporal. Sirve para scripts y ELF de Linux
+  embebidos en el binario.
+- **Procesos sin shell:** `std/process` añade `run_argv(programa, args)` y el
+  rune `CommandResult` (`started`, `code`, `stdout`, `stderr`, `error`,
+  `is_ok()`), con implementación C++ POSIX (`fork`/`execvp` y pipes con `poll`)
+  y paridad en el runtime JS (`spawnSync` con `shell: false`).
+- **Enlace selectivo:** `[native] linkage = "system" | "static-runtime" |
+  "static"` en el proyecto raíz. `system` conserva el enlace por defecto;
+  `static-runtime` añade `-static-libstdc++ -static-libgcc`; `static` usa
+  `-static` y rechaza `shared_libs`. Solo host Linux admite políticas distintas
+  de `system`; las bibliotecas `--lib`/`--cdylib` conservan `system` y las
+  dependencias no pueden declarar `linkage` (E0310/E0810).
+- **Diagnóstico de build:** `pengu build` en host Linux muestra
+  `  dependencias:` con las bibliotecas dinámicas restantes según `ldd`, de
+  forma informativa y best-effort.
+- Tests nuevos/ampliados en `tests/e2e/arca_exec.test.ts`,
+  `tests/std/advanced.test.ts`, `tests/e2e/js_std_parity.test.ts`,
+  `tests/project/manifest.test.ts`, `tests/project/layers.test.ts`,
+  `tests/driver/native_plan.test.ts` y `tests/e2e/native_deps.test.ts`.
+  Documentación actualizada en `docs/arca.md`, `docs/packages.md`,
+  `docs/stdlib.md`, `docs/cheatsheet.md`, `docs/errors.md`,
+  `docs/platforms.md` y las referencias generadas de stdlib.
+
 ## Lenguaje 0.4.0 — palabras clave glyph / inscribe / mirror
 
 - Renombradas las palabras clave `concept` → `glyph`, `impl` → `inscribe` y

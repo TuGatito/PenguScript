@@ -155,6 +155,18 @@ function discover_workspace(root: string): WorkspaceDiscovery {
       ]);
       continue;
     }
+    if (manifest.native.linkage !== undefined) {
+      issues.set(entry.name, [
+        workspace_manifest_error(
+          manifest_file,
+          text,
+          CODES.manifest_invalid,
+          "[native] linkage solo se admite en el proyecto raíz",
+          "la política de enlace pertenece al ejecutable que compila, no a un paquete local",
+        ),
+      ]);
+      continue;
+    }
     const previous = names.get(manifest.package.name);
     if (previous !== undefined) {
       const diagnostic = workspace_manifest_error(
@@ -292,6 +304,17 @@ export function load_layout(manifest_path: string, options: LayoutOptions = {}):
           "[arca] solo se admite en el proyecto raíz",
           package_parsed.manifest.arca.span,
           "los recursos embebidos pertenecen al ejecutable que compila, no a una dependencia",
+        ),
+      );
+      continue;
+    }
+    if (package_parsed.manifest.native.linkage !== undefined) {
+      diagnostics.push(
+        make_error(
+          CODES.manifest_invalid,
+          "[native] linkage solo se admite en el proyecto raíz",
+          package_parsed.manifest.native.span,
+          "la política de enlace pertenece al ejecutable que compila, no a una dependencia",
         ),
       );
       continue;

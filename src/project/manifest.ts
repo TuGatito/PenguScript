@@ -54,7 +54,10 @@ export interface NativePaths {
   readonly c_sources: readonly string[];
 }
 
+export type NativeLinkage = "system" | "static-runtime" | "static";
+
 export interface NativeInfo extends NativePaths {
+  readonly linkage?: NativeLinkage;
   readonly span: Span;
   readonly platforms: ReadonlyMap<string, NativeInfo>;
   readonly architectures: ReadonlyMap<string, NativeInfo>;
@@ -160,6 +163,7 @@ const NATIVE_ARRAY_KEYS = new Set([
   "links",
   "c_sources",
 ]);
+const NATIVE_LINKAGES = new Set<NativeLinkage>(["system", "static-runtime", "static"]);
 const OS_NAMES = new Set(["linux", "windows", "macos", "android", "emscripten"]);
 const ARCH_NAMES = new Set([
   "x86_64",
@@ -460,9 +464,26 @@ function parse_native_layer(
   };
   const platforms = new Map<string, NativeInfo>();
   const architectures = new Map<string, NativeInfo>();
+  let linkage: NativeLinkage | undefined;
   for (const [key, node] of table.entries) {
     if (NATIVE_ARRAY_KEYS.has(key)) {
       set_native_array(paths, key, read_string_array(state, table, key));
+      continue;
+    }
+    if (key === "linkage") {
+      const value = read_string(state, table, "linkage", true, "[native]");
+      if (value !== undefined) {
+        if (!NATIVE_LINKAGES.has(value.value as NativeLinkage)) {
+          report(
+            state,
+            "«linkage» inválido: «" + value.value + "»",
+            value.span,
+            "valores válidos: system, static-runtime o static",
+          );
+        } else {
+          linkage = value.value as NativeLinkage;
+        }
+      }
       continue;
     }
     if (allow_platforms && is_table(node) && OS_NAMES.has(key)) {
@@ -490,6 +511,7 @@ function parse_native_layer(
     shared_libs: paths.shared_libs,
     links: paths.links,
     c_sources: paths.c_sources,
+    ...(linkage === undefined ? {} : { linkage }),
     span: table.span,
     platforms,
     architectures,

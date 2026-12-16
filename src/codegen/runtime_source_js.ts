@@ -895,6 +895,104 @@ export function process_exit(codigo) {
   process.exit(Number(codigo));
 }
 
+const PROCESS_RESULTS = new Map();
+let PROCESS_NEXT_TOKEN = 1n;
+
+function process_store_result(resultado) {
+  const token = PROCESS_NEXT_TOKEN;
+  PROCESS_NEXT_TOKEN += 1n;
+  PROCESS_RESULTS.set(token, resultado);
+  return token;
+}
+
+function process_get_result(token) {
+  try {
+    return PROCESS_RESULTS.get(BigInt(token));
+  } catch {
+    return undefined;
+  }
+}
+
+export function process_run_argv(programa, args) {
+  const textoPrograma = String(text_of(programa));
+  const listaArgs = Array.isArray(args) ? args.map((arg) => String(text_of(arg))) : [];
+  if (textoPrograma.length === 0) {
+    return process_store_result({ started: false, code: -1, stdout: "", stderr: "", error: "programa vacío" });
+  }
+  if (textoPrograma.includes("\\0")) {
+    return process_store_result({ started: false, code: -1, stdout: "", stderr: "", error: "el programa contiene un byte NUL" });
+  }
+  if (listaArgs.some((arg) => arg.includes("\\0"))) {
+    return process_store_result({ started: false, code: -1, stdout: "", stderr: "", error: "un argumento contiene un byte NUL" });
+  }
+  let resultado;
+  try {
+    resultado = child_process.spawnSync(textoPrograma, listaArgs, {
+      shell: false,
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+    });
+  } catch (error) {
+    return process_store_result({
+      started: false,
+      code: -1,
+      stdout: "",
+      stderr: "",
+      error: String(error && error.message ? error.message : error),
+    });
+  }
+  const started = resultado.error === undefined || resultado.error === null;
+  let code = -1;
+  if (started) {
+    if (typeof resultado.status === "number") {
+      code = resultado.status;
+    } else if (typeof resultado.signal === "string") {
+      const numero = os.constants && os.constants.signals ? os.constants.signals[resultado.signal] : undefined;
+      code = typeof numero === "number" ? 128 + numero : 1;
+    }
+  }
+  return process_store_result({
+    started,
+    code,
+    stdout: typeof resultado.stdout === "string" ? resultado.stdout : "",
+    stderr: typeof resultado.stderr === "string" ? resultado.stderr : "",
+    error: started ? "" : String(resultado.error && resultado.error.message ? resultado.error.message : resultado.error),
+  });
+}
+
+export function process_result_started(token) {
+  const resultado = process_get_result(token);
+  return resultado === undefined ? false : resultado.started;
+}
+
+export function process_result_code(token) {
+  const resultado = process_get_result(token);
+  return resultado === undefined ? -1 : resultado.code;
+}
+
+export function process_result_stdout(token) {
+  const resultado = process_get_result(token);
+  return resultado === undefined ? "" : resultado.stdout;
+}
+
+export function process_result_stderr(token) {
+  const resultado = process_get_result(token);
+  return resultado === undefined ? "" : resultado.stderr;
+}
+
+export function process_result_error(token) {
+  const resultado = process_get_result(token);
+  return resultado === undefined ? "" : resultado.error;
+}
+
+export function process_result_release(token) {
+  try {
+    return PROCESS_RESULTS.delete(BigInt(token));
+  } catch {
+    return false;
+  }
+}
+
 // --- Codificación -------------------------------------------------------
 
 export function base64_raw(texto) {

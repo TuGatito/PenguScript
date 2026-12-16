@@ -264,9 +264,13 @@ export function cpp_param_type(type: PenguType, mutable: boolean, realms?: TypeR
 }
 
 // Un identificador de PenguScript puede llamarse `union` o `template`; en
-// C++ eso no compila, así que se escapa con un sufijo.
+// C++ eso no compila, así que se escapa con un sufijo. Algunos nombres también
+// son macros de <cstdio>/<cerrno> (`stdout`, `stderr`, `stdin`, `errno`) que
+// rompen campos, parámetros y variables si se emiten tal cual.
+const CXX_MACRO_IDENTIFIERS: ReadonlySet<string> = new Set(["stdout", "stderr", "stdin", "errno"]);
+
 export function cpp_identifier(name: string): string {
   if (name.startsWith("_")) return "p" + name;
-  if (CXX_KEYWORDS.has(name)) return `${name}_`;
+  if (CXX_KEYWORDS.has(name) || CXX_MACRO_IDENTIFIERS.has(name)) return `${name}_`;
   return name;
 }

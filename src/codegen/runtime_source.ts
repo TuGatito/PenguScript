@@ -67,6 +67,10 @@ export const RUNTIME_HEADER = `// Runtime generado por pengu 0.1.0. No editar a 
 #include <sys/stat.h>
 #include <sys/mman.h>
 #include <sys/file.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <sys/types.h>
 #endif
 #include <functional>
 #include <future>
@@ -1397,6 +1401,250 @@ inline bool file_map_flush_raw(std::int64_t token) {
 
 // ---- Procesos (F8) -------------------------------------------------------
 
+struct ProcessResult {
+  bool started = false;
+  int code = -1;
+  std::string out;
+  std::string err;
+  std::string error;
+};
+
+inline std::mutex& process_mutex() {
+  static std::mutex value;
+  return value;
+}
+
+inline std::map<std::int64_t, ProcessResult>& process_results() {
+  static std::map<std::int64_t, ProcessResult> value;
+  return value;
+}
+
+inline std::atomic<std::int64_t>& process_next_token() {
+  static std::atomic<std::int64_t> value{1};
+  return value;
+}
+
+inline std::int64_t process_store_result(ProcessResult result) {
+  const std::int64_t token = process_next_token().fetch_add(1, std::memory_order_relaxed);
+  std::lock_guard<std::mutex> lock(process_mutex());
+  process_results().emplace(token, std::move(result));
+  return token;
+}
+
+inline ProcessResult process_result_copy(std::int64_t token) {
+  std::lock_guard<std::mutex> lock(process_mutex());
+  const auto found = process_results().find(token);
+  if (found == process_results().end()) return {};
+  return found->second;
+}
+
+inline bool process_release_result(std::int64_t token) {
+  std::lock_guard<std::mutex> lock(process_mutex());
+  return process_results().erase(token) > 0;
+}
+
+inline std::string process_errno_text(int value) {
+  const char* text = std::strerror(value);
+  return text == nullptr ? std::string("error del sistema ") + std::to_string(value) : std::string(text);
+}
+
+inline bool process_has_nul(const std::string& text) {
+  return text.find('\\0') != std::string::npos;
+}
+
+inline ProcessResult process_execute_capture(const std::string& program, const std::vector<std::string>& args) {
+  ProcessResult result;
+  if (program.empty()) {
+    result.error = "programa vacío";
+    return result;
+  }
+  if (process_has_nul(program)) {
+    result.error = "el programa contiene un byte NUL";
+    return result;
+  }
+  for (const auto& arg : args) {
+    if (process_has_nul(arg)) {
+      result.error = "un argumento contiene un byte NUL";
+      return result;
+    }
+  }
+#if defined(_WIN32) || defined(__EMSCRIPTEN__)
+  result.error = "la ejecución directa con argv no está disponible en esta plataforma";
+  return result;
+#else
+  int out_pipe[2] = {-1, -1};
+  int err_pipe[2] = {-1, -1};
+  int exec_pipe[2] = {-1, -1};
+  auto close_fd = [](int& fd) {
+    if (fd >= 0) {
+      ::close(fd);
+      fd = -1;
+    }
+  };
+  auto close_pipes = [&]() {
+    close_fd(out_pipe[0]);
+    close_fd(out_pipe[1]);
+    close_fd(err_pipe[0]);
+    close_fd(err_pipe[1]);
+    close_fd(exec_pipe[0]);
+    close_fd(exec_pipe[1]);
+  };
+  if (::pipe(out_pipe) != 0) {
+    const int code = errno;
+    close_pipes();
+    result.error = "no se pudo crear el pipe de stdout: " + process_errno_text(code);
+    return result;
+  }
+  if (::pipe(err_pipe) != 0) {
+    const int code = errno;
+    close_pipes();
+    result.error = "no se pudo crear el pipe de stderr: " + process_errno_text(code);
+    return result;
+  }
+  if (::pipe(exec_pipe) != 0) {
+    const int code = errno;
+    close_pipes();
+    result.error = "no se pudo crear el pipe de ejecución: " + process_errno_text(code);
+    return result;
+  }
+  if (::fcntl(exec_pipe[1], F_SETFD, FD_CLOEXEC) != 0) {
+    const int code = errno;
+    close_pipes();
+    result.error = "no se pudo marcar el pipe de ejecución: " + process_errno_text(code);
+    return result;
+  }
+  std::vector<std::string> storage;
+  storage.reserve(args.size() + 1);
+  storage.push_back(program);
+  for (const auto& arg : args) storage.push_back(arg);
+  std::vector<char*> argv;
+  argv.reserve(storage.size() + 1);
+  for (auto& item : storage) argv.push_back(item.data());
+  argv.push_back(nullptr);
+
+  const pid_t pid = ::fork();
+  if (pid < 0) {
+    const int code = errno;
+    close_pipes();
+    result.error = "no se pudo crear el proceso: " + process_errno_text(code);
+    return result;
+  }
+  if (pid == 0) {
+    ::close(out_pipe[0]);
+    ::close(err_pipe[0]);
+    ::close(exec_pipe[0]);
+    if (::dup2(out_pipe[1], STDOUT_FILENO) < 0 || ::dup2(err_pipe[1], STDERR_FILENO) < 0) {
+      const int code = errno;
+      (void)::write(exec_pipe[1], &code, sizeof(code));
+      ::_exit(127);
+    }
+    ::close(out_pipe[1]);
+    ::close(err_pipe[1]);
+    ::execvp(argv[0], argv.data());
+    const int code = errno;
+    (void)::write(exec_pipe[1], &code, sizeof(code));
+    ::_exit(127);
+  }
+
+  close_fd(out_pipe[1]);
+  close_fd(err_pipe[1]);
+  close_fd(exec_pipe[1]);
+
+  int exec_error = 0;
+  std::size_t exec_read = 0;
+  bool exec_failed = false;
+  for (;;) {
+    const ssize_t count = ::read(
+        exec_pipe[0],
+        reinterpret_cast<char*>(&exec_error) + exec_read,
+        sizeof(exec_error) - exec_read);
+    if (count > 0) {
+      exec_read += static_cast<std::size_t>(count);
+      if (exec_read == sizeof(exec_error)) {
+        exec_failed = true;
+        break;
+      }
+      continue;
+    }
+    if (count == 0) {
+      if (exec_read > 0) {
+        exec_failed = true;
+        exec_error = EIO;
+      }
+      break;
+    }
+    if (errno == EINTR) continue;
+    exec_failed = true;
+    exec_error = errno;
+    break;
+  }
+  close_fd(exec_pipe[0]);
+  if (exec_failed) {
+    close_fd(out_pipe[0]);
+    close_fd(err_pipe[0]);
+    int status = 0;
+    for (;;) {
+      if (::waitpid(pid, &status, 0) >= 0) break;
+      if (errno != EINTR) break;
+    }
+    result.error = "execvp falló: " + process_errno_text(exec_error);
+    return result;
+  }
+
+  struct pollfd fds[2];
+  fds[0].fd = out_pipe[0];
+  fds[0].events = POLLIN;
+  fds[0].revents = 0;
+  fds[1].fd = err_pipe[0];
+  fds[1].events = POLLIN;
+  fds[1].revents = 0;
+  int open_count = 2;
+  char buffer[4096];
+  while (open_count > 0) {
+    const int ready = ::poll(fds, 2, -1);
+    if (ready < 0) {
+      if (errno == EINTR) continue;
+      break;
+    }
+    for (int index = 0; index < 2; ++index) {
+      if (fds[index].fd < 0 || fds[index].revents == 0) continue;
+      if ((fds[index].revents & (POLLIN | POLLHUP | POLLERR)) == 0) continue;
+      const ssize_t count = ::read(fds[index].fd, buffer, sizeof(buffer));
+      if (count > 0) {
+        (index == 0 ? result.out : result.err).append(buffer, static_cast<std::size_t>(count));
+      } else if (count == 0 || (errno != EINTR && errno != EAGAIN)) {
+        ::close(fds[index].fd);
+        fds[index].fd = -1;
+        --open_count;
+      }
+    }
+  }
+  for (int index = 0; index < 2; ++index) {
+    if (fds[index].fd >= 0) ::close(fds[index].fd);
+  }
+  int status = 0;
+  pid_t waited = -1;
+  for (;;) {
+    waited = ::waitpid(pid, &status, 0);
+    if (waited >= 0 || errno != EINTR) break;
+  }
+  result.started = true;
+  if (waited < 0) {
+    result.code = -1;
+    result.error = "waitpid falló: " + process_errno_text(errno);
+    return result;
+  }
+  if (WIFEXITED(status)) {
+    result.code = WEXITSTATUS(status);
+  } else if (WIFSIGNALED(status)) {
+    result.code = 128 + WTERMSIG(status);
+  } else {
+    result.code = -1;
+  }
+  return result;
+#endif
+}
+
 inline int process_run_raw(const std::string& command) {
   const int status = std::system(command.c_str());
   if (status == -1) return -1;
@@ -1423,6 +1671,34 @@ inline bool process_status_raw(const std::string& command) {
 
 inline void process_exit_raw(int code) {
   std::exit(code);
+}
+
+inline std::int64_t process_run_argv_raw(const std::string& program, const std::vector<std::string>& args) {
+  return process_store_result(process_execute_capture(program, args));
+}
+
+inline bool process_result_started_raw(std::int64_t token) {
+  return process_result_copy(token).started;
+}
+
+inline int process_result_code_raw(std::int64_t token) {
+  return process_result_copy(token).code;
+}
+
+inline std::string process_result_stdout_raw(std::int64_t token) {
+  return process_result_copy(token).out;
+}
+
+inline std::string process_result_stderr_raw(std::int64_t token) {
+  return process_result_copy(token).err;
+}
+
+inline std::string process_result_error_raw(std::int64_t token) {
+  return process_result_copy(token).error;
+}
+
+inline bool process_result_release_raw(std::int64_t token) {
+  return process_release_result(token);
 }
 
 // ---- Entropía y borrado seguro ------------------------------------------
@@ -2518,6 +2794,82 @@ inline std::optional<std::vector<std::uint8_t>> arca_bytes_at(std::size_t index)
 }
 
 inline bool arca_valid_at(std::size_t index) { return arca_entry_at(index) != nullptr; }
+
+// Extrae un recurso a un directorio temporal privado, lo ejecuta sin shell y
+// lo borra siempre. El nombre lógico nunca se usa como ruta.
+inline std::int64_t arca_run_asset_raw(std::size_t index, const std::vector<std::string>& args) {
+  ProcessResult result;
+  const arca_detail::ArcaEntry* entry = arca_entry_at(index);
+  if (entry == nullptr) {
+    result.error = "recurso Arca inexistente";
+    return process_store_result(std::move(result));
+  }
+  auto decoded = arca_decode(entry);
+  if (!decoded.has_value() || decoded->size() != entry->size) {
+    result.error = "recurso Arca corrupto";
+    return process_store_result(std::move(result));
+  }
+#if defined(_WIN32) || defined(__EMSCRIPTEN__)
+  result.error = "la ejecución de recursos Arca no está disponible en esta plataforma";
+  return process_store_result(std::move(result));
+#else
+  const char* temp_env = std::getenv("TMPDIR");
+  std::string base = (temp_env != nullptr && temp_env[0] != '\\0') ? temp_env : "/tmp";
+  while (base.size() > 1 && base.back() == '/') base.pop_back();
+  std::string pattern = base + "/pengu-arca-XXXXXX";
+  std::vector<char> directory_buffer(pattern.begin(), pattern.end());
+  directory_buffer.push_back('\\0');
+  char* created = ::mkdtemp(directory_buffer.data());
+  if (created == nullptr) {
+    result.error = "no se pudo crear el directorio temporal: " + process_errno_text(errno);
+    return process_store_result(std::move(result));
+  }
+  struct TempGuard {
+    std::string directory;
+    std::string file;
+    ~TempGuard() {
+      if (!file.empty()) ::unlink(file.c_str());
+      if (!directory.empty()) ::rmdir(directory.c_str());
+    }
+  } guard;
+  guard.directory = created;
+  guard.file = guard.directory + "/asset";
+  int fd = ::open(guard.file.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0700);
+  if (fd < 0) {
+    result.error = "no se pudo crear el archivo temporal: " + process_errno_text(errno);
+    return process_store_result(std::move(result));
+  }
+  if (::fchmod(fd, 0700) != 0) {
+    const int code = errno;
+    ::close(fd);
+    result.error = "no se pudo marcar el archivo temporal como ejecutable: " + process_errno_text(code);
+    return process_store_result(std::move(result));
+  }
+  std::size_t written = 0;
+  while (written < decoded->size()) {
+    const ssize_t count = ::write(fd, decoded->data() + written, decoded->size() - written);
+    if (count < 0) {
+      if (errno == EINTR) continue;
+      const int code = errno;
+      ::close(fd);
+      result.error = "no se pudo escribir el recurso temporal: " + process_errno_text(code);
+      return process_store_result(std::move(result));
+    }
+    if (count == 0) {
+      ::close(fd);
+      result.error = "escritura incompleta del recurso temporal";
+      return process_store_result(std::move(result));
+    }
+    written += static_cast<std::size_t>(count);
+  }
+  if (::close(fd) != 0) {
+    result.error = "no se pudo cerrar el recurso temporal: " + process_errno_text(errno);
+    return process_store_result(std::move(result));
+  }
+  ProcessResult executed = process_execute_capture(guard.file, args);
+  return process_store_result(std::move(executed));
+#endif
+}
 
 // El puntero es de solo lectura y vive todo el proceso. La API C no debe
 // escribirlo ni liberarlo.

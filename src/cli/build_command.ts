@@ -2,6 +2,7 @@
 // C++) o a un conjunto de módulos ESM (backend JavaScript).
 
 import { copyFileSync, cpSync, existsSync, mkdirSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { basename, dirname, join, resolve } from "node:path";
 import { compile_file } from "../driver/compile.ts";
 import { render_diagnostics } from "../diagnostics/render.ts";
@@ -82,6 +83,38 @@ function emscripten_message(platform: BuildPlatform, result: ReturnType<typeof c
   if (platform !== "emscripten" || result.binary_path === undefined || result.wasm_path === undefined) return undefined;
   const artifacts = [result.binary_path, ...(result.js_path === undefined ? [] : [result.js_path]), result.wasm_path];
   return `  artefactos: ${artifacts.join(", ")}`;
+}
+
+// Informa de las dependencias dinámicas reales del binario Linux. Es una
+// lectura best-effort de `ldd`: si no está disponible no se rompe el build.
+function dependency_report(binary: string): string | undefined {
+  if (process.platform !== "linux" || !existsSync(binary)) return undefined;
+  const ldd = spawnSync("ldd", [binary], { encoding: "utf8" });
+  if (ldd.error !== undefined) return undefined;
+  const text = `${ldd.stdout ?? ""}\n${ldd.stderr ?? ""}`;
+  if (/not a dynamic executable|statically linked|not a dynamic object/i.test(text)) {
+    return "  dependencias: estático";
+  }
+  const names = new Set<string>();
+  for (const line of text.split("\n")) {
+    const trimmed = line.trim();
+    if (trimmed === "") continue;
+    const arrow = trimmed.match(/^(\S+)\s+=>\s+(\S+)/);
+    if (arrow !== null) {
+      const name = arrow[1]!;
+      if (name.startsWith("linux-vdso") || name.startsWith("linux-gate")) continue;
+      names.add(name);
+      continue;
+    }
+    const direct = trimmed.match(/^(\/\S+)\s+\(0x/);
+    if (direct !== null) {
+      const name = basename(direct[1]!);
+      if (name.startsWith("ld-linux") || name.startsWith("ld-musl")) continue;
+      names.add(name);
+    }
+  }
+  if (names.size === 0) return ldd.status === 0 ? "  dependencias: estático" : undefined;
+  return "  dependencias: " + [...names].sort().join(", ");
 }
 
 export function run_build(args: ParsedArgs): CommandResult {
@@ -243,8 +276,13 @@ export function run_build(args: ParsedArgs): CommandResult {
   const extra = emit_cpp_notice(args, file, result);
   const runtime = result.native_plan?.runtime_dirs ?? [];
   const dynamic = runtime.length === 0 ? undefined : `  dinámicas: ${runtime.join(", ")}`;
+  const deps_binary =
+    library === undefined && platform.value.platform === "host"
+      ? (out === undefined ? result.binary_path : out)
+      : undefined;
+  const dependencies = deps_binary === undefined ? undefined : dependency_report(deps_binary);
   const artifacts = out === undefined ? emscripten_message(platform.value.platform, result) : undefined;
-  const output = [message, dynamic, artifacts, extra].filter((line) => line !== undefined).join("\n");
+  const output = [message, dynamic, dependencies, artifacts, extra].filter((line) => line !== undefined).join("\n");
   return { exit_code: 0, output };
 }
 

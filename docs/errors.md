@@ -54,7 +54,7 @@ Formato: `archivo:línea:columna: severidad[código]: mensaje`.
 | E0307 | `unknown_symbol` | El módulo importado no exporta ese símbolo. |
 | E0308 | `not_const_evaluable` | `define` con un valor que no se puede calcular en compilación. |
 | E0309 | `manifest_syntax` | `pengu.toml` no es TOML válido (clave duplicada, tabla repetida, cadena sin cerrar…). |
-| E0310 | `manifest_invalid` | El manifiesto no cumple el esquema: clave desconocida, tipo incorrecto, combinación bin/lib o nativa inválida, ruta `entry` fuera del paquete, `ref` y `version` juntas, rango semver no soportado, mezcla de `[binding]` simple con `[binding.upstreams.*]`, upstream agregado sin entradas, id/checksum/licencia inválidos. |
+| E0310 | `manifest_invalid` | El manifiesto no cumple el esquema: clave desconocida, tipo incorrecto, combinación bin/lib o nativa inválida, `linkage` desconocido, `[native] linkage` en una dependencia, ruta `entry` fuera del paquete, `ref` y `version` juntas, rango semver no soportado, mezcla de `[binding]` simple con `[binding.upstreams.*]`, upstream agregado sin entradas, id/checksum/licencia inválidos. |
 | E0311 | `dependency_spec` | Spec Git/GitHub no reconocido, ref inválido, subpath fuera del repositorio, rango semver sin coincidencias o tags ambiguos. |
 | E0312 | `dependency_lock` | Lock ausente con `--frozen`, manifiesto desincronizado, checksum distinto o lock corrupto. |
 | E0313 | `dependency_conflict` | Mismo source con commits distintos, alias con fuentes distintas en el mismo paquete, ciclo de paquetes o nombre de paquete local/dependencia ambiguo bajo `std/`. |
@@ -160,7 +160,7 @@ Formato: `archivo:línea:columna: severidad[código]: mensaje`.
 | E0807 | `js_target_unsupported` | El backend JS todavía no cubre esa construcción o ese comando. |
 | E0808 | `js_intrinsic_missing` | Un `declare` de la stdlib no tiene equivalente en el runtime JS. |
 | E0809 | `js_emit_failed` | El generador de JavaScript no puede traducir una construcción. |
-| E0810 | `native_build` | El compilador de C rechazó una fuente de `c_sources`. |
+| E0810 | `native_build` | El compilador de C rechazó una fuente de `c_sources`, o la política `[native] linkage` es incompatible (fuera de host Linux, en una biblioteca o `static` con `shared_libs`). |
 | E0811 | `native_link` | El enlazador rechazó el plan nativo (símbolo ausente, lib incompatible). |
 | E0812 | `package_layer` | El paquete no tiene capa C++/JS para el target solicitado, se compila una capa con el backend contrario o el núcleo de un híbrido usa host/FFI/`link`/`meld`. |
 | E0813 | `platform_unsupported` | `--target js` con una plataforma cruzada o ejecución Android sin dispositivo. |

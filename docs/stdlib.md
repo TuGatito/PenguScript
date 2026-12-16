@@ -111,7 +111,7 @@ All `.pengu`, built on `std/sys` and `std/ffi`.
 | `std/io` | `.pengu` | `print`, `println`, `eprint`, `eprintln`, `read_line`, `read`, `write`, `flush`. `File` rune (`open`, `read`, `write`, `seek`, `close`). `BufReader`, `BufWriter`. |
 | `std/fs` | `.pengu` | `read_file`, `write_file`, `append_file`, `remove`, `rename`, `copy`, `exists`, `is_file`, `is_dir`, `mkdir`, `rmdir`, `read_dir`, `list_dir`, `symlink`, `read_link`, `canonicalize`, `metadata`. |
 | `std/file` | `.pengu` | `File` con `open`, `create`, `append`, `read_line`, `read_all`, `write`, `write_line`, `flush`, `is_eof`, `close`, `sync`, `sync_data`, `size`, `read_at`, `write_at`, `truncate`, `lock_exclusive`, `try_lock_exclusive`, `lock_shared`, `unlock`, `map`; rune `MappedFile` (`len`, `is_writable`, `is_open`, `read_at`, `write_at`, `flush`, `close`); libres `read_text`, `write_text`, `append_text`. |
-| `std/process` | `.pengu` | `run` (código de salida), `status`, `output` (captura la salida estándar) y `exit`. |
+| `std/process` | `.pengu` | `run` (código de salida), `status`, `output` (captura la salida estándar), `exit` y `run_argv` (programa + `vector<string>` sin shell; devuelve `CommandResult` con `started`, `code`, `stdout`, `stderr`, `error` e `is_ok`). |
 | `std/crypto` | `.pengu` | `sha256` y `sha256_hex` (SHA-256 en hexadecimal). |
 | `std/path` | `.pengu` | `Path` rune: `join`, `parent`, `file_name`, `stem`, `extension`, `is_absolute`, `components`, `normalize`, `to_string`. |
 | `std/math` | `.pengu` | `<cmath>` wrappers: `sqrt`, `pow`, `cbrt`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `log`, `log2`, `log10`, `exp`, `floor`, `ceil`, `round`, `trunc`, `abs`, `min`, `max`, `clamp`. Constants: `pi`, `e`, `inf`, `nan`. Integers: `gcd`, `lcm`, `factorial`. |

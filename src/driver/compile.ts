@@ -510,6 +510,7 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
     cc: build_platform === "host" ? options.cc : cross_cc,
     platform: native_platform,
     used_packages,
+    library: options.library,
   });
   if (!native.ok) {
     for (const diagnostic of native.diagnostics) sink.add(diagnostic);

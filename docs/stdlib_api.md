@@ -18,9 +18,10 @@ Métodos (enchantings):
 Funciones:
 
 - `assets() -> vector<Asset>`
+- `run(asset: Asset, args: vector<string>) -> process::CommandResult`
 - `find(nombre: string) -> Asset?`
 
-Intrínsecos (`declare`): `count`, `_name_at`, `_size_at`, `_text_at`, `_view_at`, `_bytes_at`, `_valid_at`.
+Intrínsecos (`declare`): `count`, `_name_at`, `_size_at`, `_text_at`, `_view_at`, `_bytes_at`, `_valid_at`, `_run_raw`.
 
 ## `std/array`
 
@@ -709,9 +710,17 @@ Funciones:
 
 ## `std/process`
 
-Procesos del sistema (F8).  `run`/`status` ejecutan una orden con el shell y devuelven el código de salida; `output` captura la salida estándar. `exit` termina el proceso.
+Procesos del sistema (F8).  `run`/`status` ejecutan una orden con el shell y devuelven el código de salida; `output` captura la salida estándar. `exit` termina el proceso. `run_argv` lanza un programa directamente, sin shell, con argv explícito y captura separada de stdout/stderr.
 
 Realm: `process`.
+
+Runes:
+
+- `rune CommandResult` — campos: `started: bool`, `code: int`, `stdout: string`, `stderr: string`, `error: string` · constructor `CommandResult(started: bool, code: int, stdout: string, stderr: string, error: string)`
+
+Métodos (enchantings):
+
+- `enchanting CommandResult` — `is_ok() -> bool`
 
 Funciones:
 
@@ -719,8 +728,9 @@ Funciones:
 - `status(comando: string) -> bool`
 - `output(comando: string) -> string`
 - `exit(codigo: int) -> void`
+- `run_argv(programa: string, args: vector<string>) -> CommandResult`
 
-Intrínsecos (`declare`): `run_raw`, `output_raw`, `status_raw`, `exit_raw`.
+Intrínsecos (`declare`): `run_raw`, `output_raw`, `status_raw`, `exit_raw`, `run_argv_raw`, `_result_started_raw`, `_result_code_raw`, `_result_stdout_raw`, `_result_stderr_raw`, `_result_error_raw`, `_result_release_raw`.
 
 ## `std/random`
 
