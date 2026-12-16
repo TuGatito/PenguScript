@@ -6,7 +6,7 @@
 // que llegan a un parámetro `any` se boxean para que la presentación conserve
 // el tipo estático (C++ lo resuelve con `Value`).
 
-import type { ArgNode, ExprNode } from "../frontend/ast_expr.ts";
+import type { ArgNode, ExprNode } from "../ir/semantic/hir.ts";
 import type { PenguType } from "../semantic/types.ts";
 import type { Span } from "../util/span.ts";
 import { integer_shape, is_any, is_float, is_integer, is_numeric, is_string, primitive } from "../semantic/types.ts";
@@ -53,7 +53,7 @@ import {
   is_value_base,
   object_lvalue,
 } from "./js_enchant.ts";
-import { type_node_name } from "../frontend/ast_type.ts";
+import { type_node_name } from "../ir/semantic/hir.ts";
 import { realm_of_type } from "./js_context.ts";
 
 type CallNode = Extract<ExprNode, { kind: "call" }>;

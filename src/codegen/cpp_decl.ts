@@ -14,11 +14,11 @@ import type {
   OmenDecl,
   RuneDecl,
   SealDecl,
-} from "../frontend/ast_decl.ts";
-import type { ParamNode } from "../frontend/ast_param.ts";
-import type { ExprNode } from "../frontend/ast_expr.ts";
-import type { TypeNode } from "../frontend/ast_type.ts";
-import type { Block } from "../frontend/ast_stmt.ts";
+} from "../ir/semantic/hir.ts";
+import type { ParamNode } from "../ir/semantic/hir.ts";
+import type { ExprNode } from "../ir/semantic/hir.ts";
+import type { TypeNode } from "../ir/semantic/hir.ts";
+import type { Block } from "../ir/semantic/hir.ts";
 import type { GenContext } from "./cpp_context.ts";
 import { declare_local, line, pop_scope, push_scope } from "./cpp_context.ts";
 import { cpp_identifier, cpp_type, cpp_type_node, sanitize_namespace } from "./cpp_types.ts";

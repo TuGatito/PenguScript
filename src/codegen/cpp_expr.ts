@@ -13,8 +13,8 @@ import type {
   ForClauseNode,
   MatchNode,
   SwitchNode,
-} from "../frontend/ast_expr.ts";
-import type { PatternNode } from "../frontend/ast_pattern.ts";
+} from "../ir/semantic/hir.ts";
+import type { PatternNode } from "../ir/semantic/hir.ts";
 import type { GenContext } from "./cpp_context.ts";
 import {
   declare_local,
@@ -37,8 +37,8 @@ import { type_display } from "../semantic/types.ts";
 import { UNKNOWN, is_float, is_numeric, is_string, named, primitive, type_equals } from "../semantic/types.ts";
 import { is_conversion_target } from "../semantic/checker_expr.ts";
 import { resolve_type_node } from "../semantic/type_env.ts";
-import { STRING_TYPES } from "../frontend/ast_type.ts";
-import type { TypeNode } from "../frontend/ast_type.ts";
+import { STRING_TYPES } from "../ir/semantic/hir.ts";
+import type { TypeNode } from "../ir/semantic/hir.ts";
 import { emit_block, emit_value_block } from "./cpp_stmt.ts";
 import { BUILTIN_FUNCTIONS } from "./builtins_emit.ts";
 import { emit_binary, emit_call, emit_cast, emit_chained_compare, emit_index, emit_map_lit, emit_path, emit_set_lit, emit_unary, emit_vector_lit } from "./cpp_expr_call.ts";
@@ -294,7 +294,7 @@ function cpp_char(text: string): string {
   return `'${text}'`;
 }
 
-function emit_string(g: GenContext, parts: readonly import("../frontend/ast_expr.ts").StringPartNode[]): string {
+function emit_string(g: GenContext, parts: readonly import("../ir/semantic/hir.ts").StringPartNode[]): string {
   if (parts.length === 1 && parts[0] !== undefined && parts[0].kind === "text_part") {
     return `std::string(${cpp_string((parts[0] as { text: string }).text)})`;
   }

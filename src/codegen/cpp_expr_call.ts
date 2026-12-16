@@ -10,8 +10,8 @@ import type {
   ForClauseNode,
   MatchNode,
   SwitchNode,
-} from "../frontend/ast_expr.ts";
-import type { PatternNode } from "../frontend/ast_pattern.ts";
+} from "../ir/semantic/hir.ts";
+import type { PatternNode } from "../ir/semantic/hir.ts";
 import type { GenContext } from "./cpp_context.ts";
 import {
   declare_local,
@@ -40,8 +40,8 @@ import { UNKNOWN, integer_shape, is_float, is_integer, is_numeric, is_string, na
 import { is_conversion_target } from "../semantic/checker_expr.ts";
 import { is_wrapping_target, WRAPPING_OPS } from "../semantic/checker_ops.ts";
 import { resolve_type_node } from "../semantic/type_env.ts";
-import { STRING_TYPES } from "../frontend/ast_type.ts";
-import type { TypeNode } from "../frontend/ast_type.ts";
+import { STRING_TYPES } from "../ir/semantic/hir.ts";
+import type { TypeNode } from "../ir/semantic/hir.ts";
 import { emit_block, emit_value_block } from "./cpp_stmt.ts";
 
 
@@ -727,7 +727,7 @@ export function emit_member_call(
   }
 }
 
-export function emit_unary(g: GenContext, node: import("../frontend/ast_expr.ts").UnaryNode): string {
+export function emit_unary(g: GenContext, node: import("../ir/semantic/hir.ts").UnaryNode): string {
   const operand = emit_expr(g, node.operand);
   switch (node.op) {
     case "not":
@@ -756,7 +756,7 @@ export function emit_unary(g: GenContext, node: import("../frontend/ast_expr.ts"
 }
 
 
-export function emit_chained_compare(g: GenContext, node: import("../frontend/ast_expr.ts").ChainedCompareNode): string {
+export function emit_chained_compare(g: GenContext, node: import("../ir/semantic/hir.ts").ChainedCompareNode): string {
   const parts: string[] = ["([&]() -> bool {"];
   const names: string[] = [];
   for (let index = 0; index < node.operands.length; index += 1) {
@@ -841,7 +841,7 @@ export function emit_cast(g: GenContext, node: CastNode): string {
   return `static_cast<${target}>(${value})`;
 }
 
-export function emit_vector_lit(g: GenContext, node: import("../frontend/ast_expr.ts").VectorLitNode): string {
+export function emit_vector_lit(g: GenContext, node: import("../ir/semantic/hir.ts").VectorLitNode): string {
   const type = type_of(g, node);
   if (type.kind === "array") {
     const prefix = `std::array<${cpp_type(type.element, g.type_realms)}, ${type.size}>`;
@@ -854,7 +854,7 @@ export function emit_vector_lit(g: GenContext, node: import("../frontend/ast_exp
   return `std::vector<auto>{${node.items.map((item) => emit_expr(g, item)).join(", ")}}`;
 }
 
-export function emit_map_lit(g: GenContext, node: import("../frontend/ast_expr.ts").MapLitNode): string {
+export function emit_map_lit(g: GenContext, node: import("../ir/semantic/hir.ts").MapLitNode): string {
   const type = type_of(g, node);
   const prefix = type.kind === "named" && type.args.length === 2 ? cpp_type(type, g.type_realms) : "std::map<auto, auto>";
   const entries = node.entries
@@ -863,7 +863,7 @@ export function emit_map_lit(g: GenContext, node: import("../frontend/ast_expr.t
   return `${prefix}{${entries}}`;
 }
 
-export function emit_set_lit(g: GenContext, node: import("../frontend/ast_expr.ts").SetLitNode): string {
+export function emit_set_lit(g: GenContext, node: import("../ir/semantic/hir.ts").SetLitNode): string {
   const type = type_of(g, node);
   const prefix = type.kind === "named" && type.args.length === 1 ? cpp_type(type, g.type_realms) : "std::set<auto>";
   return `${prefix}{${node.items.map((item) => emit_expr(g, item)).join(", ")}}`;

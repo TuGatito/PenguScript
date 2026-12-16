@@ -9,10 +9,10 @@
 // Los imports se acumulan por archivo y la cabecera se escribe al final
 // (cabecera diferida): el orden de emisión no importa.
 
-import type { ExprNode } from "../frontend/ast_expr.ts";
+import type { ExprNode } from "../ir/semantic/hir.ts";
 import { make_sink, type DiagnosticSink } from "../diagnostics/sink.ts";
 import { resolve_type_node } from "../semantic/type_env.ts";
-import type { TypeNode } from "../frontend/ast_type.ts";
+import type { TypeNode } from "../ir/semantic/hir.ts";
 import { error as diagnostic_error } from "../diagnostics/diagnostic.ts";
 import { CODES } from "../diagnostics/codes.ts";
 import type { ProgramUnit } from "./cpp_module.ts";

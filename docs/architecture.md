@@ -31,18 +31,27 @@ El flujo actual (0.3.0) es una transición:
 fuente → AST → checker (tipos + hechos tipados)
        → lowering a IR semántica + sesión de verificación
        → validador estructural → verificador único de seguridad de la IR
-       → IR verificada (E0601–E0611 con autoridad del verificador)
-       → codegen C++ o JS desde AST
+       → IR verificada (CFG + HIR congelada; E0601–E0611)
+       → codegen C++ o JS desde VerifiedModule.hir
 ```
 
-La IR de `src/ir/` (legacy) se usa hoy como análisis de inicialización,
-movimientos, drops y resúmenes de consumo para el callback del codegen y los
-tests de transición. La IR semántica de `src/ir/semantic/` es la entrada del
-verificador único: decide E0601–E0611, con E0601–E0609 sobre hechos de la
-sesión de verificación (préstamos, regiones, capturas, hilos y fronteras
-`unsafe`) y E0610/E0611 sobre el CFG y los lugares de la IR. El checker ya no
-emite esos diagnósticos ni conserva `moved`/`borrowed`. El codegen todavía no la consume. Por tanto, la migración a la IR semántica es un
-cambio de núcleo, no un detalle de implementación.
+La antigua IR de `src/ir/` fue eliminada. La IR semántica de
+`src/ir/semantic/` es la entrada del verificador único: decide E0601–E0611, con
+E0601–E0609 sobre hechos de la sesión de verificación (préstamos, regiones,
+capturas, hilos y fronteras `unsafe`) y E0610/E0611 sobre el CFG y los lugares.
+El checker ya no emite esos diagnósticos ni conserva `moved`/`borrowed`.
+
+El codegen consume el **HIR congelado** (`VerifiedModule.hir`): una copia
+tipada y resuelta del programa que el lowering crea antes de verificar y que
+se transporta dentro del módulo verificado. Los emisores C++ y JS ya no
+importan el AST del parser, no leen cuerpos de `Program` y fallan cerrados si
+una unidad no lleva su HIR verificada; el driver ya no llama a `lower_program`
+ni expone el callback `ir`. El codegen consume la IR verificada y no la
+re-baja desde el AST fuente. Queda como siguiente hito bajar esta HIR a una
+representación target-neutral de instrucciones para consumir directamente los
+planes de drops y préstamos del CFG, en lugar de reconstruir la estructura de
+control desde la HIR; es una optimización de arquitectura, no un segundo
+comprobador de seguridad.
 
 ### 1.2 Estado de la Fase 1
 
@@ -81,18 +90,26 @@ Lo implementado en la Fase 1 es un núcleo vertical deliberadamente acotado:
   y fallo cerrado (`InterpreterError`) ante `unsafe`, FFI, `await`, efectos
   opacos, préstamos en llamadas o funciones no verificadas.
 
-La migración de autoridad E0601–E0609 está completada: el checker solo emite
-diagnósticos de tipos, nombres y sintaxis; el estado mutable de movimientos de
-`VarInfo` y las emisiones de seguridad se trasladaron a la sesión y a los
-dominios del verificador. Las pruebas estructurales de
-`tests/ir/security_authority.test.ts` impiden reintroducir códigos o campos de
-seguridad en `src/semantic/`.
+La migración de autoridad está completada:
 
-Pendiente explícito para siguientes incrementos: serializar las obligaciones
-de la sesión de verificación dentro de la IR semántica, consumir la IR
-verificada desde C++/JS, compilar incrementalmente por contratos de módulo y
-ampliar el intérprete a toda la stdlib. Mientras tanto, el codegen no está
-bloqueado por una IR no verificada y el intérprete no modela toda la stdlib.
+- E0601–E0611 se deciden solo en el verificador; el checker no conserva estado
+  `moved`/`borrowed` ni emite códigos de seguridad.
+- El lowering congela la HIR tipada en `VerifiedModule.hir`; el driver la
+  entrega como única representación de cuerpos a C++ y JS.
+- `src/ir/` legacy, `lower_program`, `analyze_module`, el callback `ir` y la
+  opción `ir_diagnostics` fueron eliminados.
+- `tests/codegen/verified_hir.test.ts` comprueba que los emisores no importan
+  AST ni IR legacy, que una unidad sin HIR falla cerrada y que mutar el AST
+  original no altera el código emitido.
+
+Pendiente explícito para siguientes incrementos: bajar la HIR a una
+representación target-neutral de instrucciones que consuma directamente el CFG
+y los planes de drops (hoy la HIR conserva la estructura del lenguaje y el
+verificador decide la seguridad por separado), serializar las obligaciones de
+la sesión dentro de la IR semántica, compilar incrementalmente por contratos
+de módulo y ampliar el intérprete a toda la stdlib. El codegen ya no usa AST
+fuente ni IR legacy, pero todavía no traduce instrucción por instrucción el
+CFG.
 
 ### 1.1 Responsabilidades
 

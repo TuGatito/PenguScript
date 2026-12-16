@@ -5,7 +5,7 @@
 // indentación, scopes, contadores) vive aquí para no pasarlo por
 // todas las firmas.
 
-import type { ExprNode } from "../frontend/ast_expr.ts";
+import type { ExprNode } from "../ir/semantic/hir.ts";
 import type { DiagnosticSink } from "../diagnostics/sink.ts";
 import { error as diagnostic_error } from "../diagnostics/diagnostic.ts";
 import { CODES } from "../diagnostics/codes.ts";

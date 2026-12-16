@@ -5,7 +5,7 @@
 // (JS evalúa los módulos de arriba abajo y una referencia adelantada sería
 // un error de zona muerta temporal).
 
-import type { FunctionDecl } from "../frontend/ast_decl.ts";
+import type { FunctionDecl } from "../ir/semantic/hir.ts";
 import type { FunctionInfo } from "../semantic/module_info.ts";
 import type { ProgramUnit } from "./cpp_module.ts";
 import {
@@ -21,6 +21,7 @@ import {
 import { free_operator_name, js_identifier } from "./js_names.ts";
 import { emit_jsdoc, type DocParam } from "./js_doc.ts";
 import { future_inner } from "../semantic/types.ts";
+import { const_value_of } from "../ir/semantic/hir.ts";
 import { capture_lines, emit_expr, emit_js_try_boundary, emit_value_block } from "./js_expr.ts";
 import { emit_js_default_prologue } from "./js_defaults.ts";
 
@@ -80,10 +81,10 @@ export function emit_function(g: JsContext, unit: ProgramUnit, decl: FunctionDec
 // Constante de módulo: `const` salvo que sea mutable (`let`).
 export function emit_constant(g: JsContext, unit: ProgramUnit, name: string): void {
   const info = unit.module.consts.get(name);
-  const decl = info?.decl;
-  if (info === undefined || decl === undefined) return;
+  const initializer = const_value_of(unit.program, name);
+  if (info === undefined || initializer === undefined) return;
   const local = symbol_name(g, name);
-  const value = emit_expr(g, decl.value, info.type);
+  const value = emit_expr(g, initializer, info.type);
   const keyword = info.mutable ? "let" : "const";
   // Las constantes viven en la cabecera del módulo, sin importar desde qué
   // profundidad de llamada se emitan.
@@ -101,13 +102,14 @@ export function emit_constants(g: JsContext, unit: ProgramUnit): void {
   const visit = (name: string): void => {
     if (emitted.has(name) || visiting.has(name)) return;
     const info = unit.module.consts.get(name);
-    if (info?.decl === undefined) {
+    const initializer = const_value_of(unit.program, name);
+    if (info === undefined || initializer === undefined) {
       emitted.add(name);
       return;
     }
     visiting.add(name);
     const references = new Set<string>();
-    collect_idents(info.decl.value, references);
+    collect_idents(initializer, references);
     for (const reference of references) {
       if (unit.module.consts.has(reference)) visit(reference);
     }

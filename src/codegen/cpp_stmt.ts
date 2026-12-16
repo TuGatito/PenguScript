@@ -4,8 +4,8 @@
 // el bloque produce el valor de una función o de una rama, su última
 // expresión se convierte en `return`.
 
-import type { Block, StmtNode } from "../frontend/ast_stmt.ts";
-import type { ExprNode } from "../frontend/ast_expr.ts";
+import type { Block, StmtNode } from "../ir/semantic/hir.ts";
+import type { ExprNode } from "../ir/semantic/hir.ts";
 import { emit_expr } from "./cpp_expr.ts";
 import { has_user_index } from "./cpp_expr_call.ts";
 import { cpp_type_node, cpp_identifier } from "./cpp_types.ts";
@@ -291,7 +291,7 @@ interface AssignLike {
   readonly op: string;
   readonly value: ExprNode;
   readonly mutable: boolean;
-  readonly declared_type: import("../frontend/ast_type.ts").TypeNode | undefined;
+  readonly declared_type: import("../ir/semantic/hir.ts").TypeNode | undefined;
 }
 
 function assignment_target(g: GenContext, target: ExprNode): string {

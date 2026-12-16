@@ -73,8 +73,6 @@ import { future_inner } from "./types.ts";
 import type { ExternalImports } from "./external.ts";
 import type { LocalSymbol } from "./symbols.ts";
 import type { Span } from "../util/span.ts";
-import { lower_program } from "../ir/index.ts";
-import type { IrModule } from "../ir/index.ts";
 import { CODES } from "../diagnostics/codes.ts";
 import { build_typed_unit } from "./typed_unit.ts";
 import {
@@ -93,13 +91,7 @@ export interface CheckOptions {
   readonly external?: ExternalImports;
   // Si se pasa, el checker acumula las declaraciones locales aquí.
   readonly locals?: LocalSymbol[];
-  // Recibe la IR ya preparada con resúmenes interprocedurales. El codegen
-  // puede consumirla sin volver a bajar el AST.
-  readonly ir?: (module: IrModule) => void;
-  // Permite desactivar los diagnósticos de la IR (E0610/E0611) cuando el
-  // llamador solo quiere los diagnósticos del checker.
-  readonly ir_diagnostics?: boolean;
-  // Recibe la IR semántica ya verificada (Fase 1).
+  // Recibe el módulo verificado (IR semántica + HIR congelada para codegen).
   readonly semantic_ir?: (module: VerifiedModule) => void;
 }
 
@@ -148,14 +140,12 @@ export function check_loaded_module(
   // conservar la vista de tipos para codegen/LSP. En ese caso el mapa es
   // local y no cambia la API observable.
   try {
-    const unit = build_typed_unit(module.file, program, module, types);
+    const unit = build_typed_unit(module.file, program, module, types, options.member_targets);
     const semantic = lower_semantic_unit(unit);
     const verified = verify_module(semantic, {
       additional_diagnostics: collect_security_diagnostics(sink, module.file),
     });
-    if (options.ir_diagnostics !== false) {
-      publish_verified_diagnostics(sink, verified);
-    }
+    publish_verified_diagnostics(sink, verified);
     options.semantic_ir?.(verified);
   } catch (error) {
     // Un programa que ya tiene errores de tipos/sintaxis puede producir una IR
@@ -165,10 +155,6 @@ export function check_loaded_module(
     // propaga con el volcado de IR.
     if (!(error instanceof IrInternalError) || sink.diagnostics.length === 0) throw error;
   }
-  // La IR legacy sigue alimentando el callback del codegen/LSP durante la
-  // transición; no decide diagnósticos de seguridad.
-  const ir = lower_program(program, { types });
-  options.ir?.(ir);
 }
 
 function check_decl(ctx: CheckContext, decl: DeclNode): void {

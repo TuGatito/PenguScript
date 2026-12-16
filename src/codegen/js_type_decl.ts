@@ -9,9 +9,9 @@
 // `seal` y `echo` no existen en runtime: se borran y sus constructores se
 // resuelven en el punto de uso.
 
-import type { Block } from "../frontend/ast_stmt.ts";
-import type { DeclNode, MethodDecl, OmenDecl, RuneDecl } from "../frontend/ast_decl.ts";
-import type { ExprNode } from "../frontend/ast_expr.ts";
+import type { Block } from "../ir/semantic/hir.ts";
+import type { DeclNode, MethodDecl, OmenDecl, RuneDecl } from "../ir/semantic/hir.ts";
+import type { ExprNode } from "../ir/semantic/hir.ts";
 import type { PenguType } from "../semantic/types.ts";
 import { UNKNOWN, future_inner } from "../semantic/types.ts";
 import { omen_methods_of } from "../semantic/module_info.ts";

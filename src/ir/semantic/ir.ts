@@ -8,6 +8,8 @@
 import type { Span } from "../../util/span.ts";
 import type { PenguType } from "../../semantic/types.ts";
 import { is_any } from "../../semantic/types.ts";
+import type { CodegenHirModule } from "./hir.ts";
+import { rebuild_codegen_hir_maps } from "./hir.ts";
 
 export const SEMANTIC_IR_FORMAT = "pengu.semantic-ir" as const;
 export const SEMANTIC_IR_VERSION = 1 as const;
@@ -267,6 +269,9 @@ export interface SemanticIrModule {
   readonly file: string;
   readonly symbols: readonly SemanticSymbol[];
   readonly functions: readonly SemanticFunction[];
+  // HIR tipada y congelada para el emisor; no es la autoridad de seguridad,
+  // pero es la única representación de cuerpos que consume codegen.
+  readonly hir?: CodegenHirModule;
 }
 
 export interface SemanticDiagnostic {
@@ -321,6 +326,7 @@ export interface VerifiedModule {
   readonly drop_plans: ReadonlyMap<FunctionId, readonly DropPlanEntry[]>;
   readonly contracts: ModuleContracts;
   readonly type_complete: boolean;
+  readonly hir?: CodegenHirModule;
 }
 
 // Solo el verificador (y el validador que lo invoca) deben llamar a esta
@@ -389,7 +395,18 @@ export function has_unknown_type(type: PenguType): boolean {
 }
 
 export function serialize_semantic_ir(module: SemanticIrModule): string {
-  return JSON.stringify(module, null, 2);
+  if (module.hir === undefined) return JSON.stringify(module, null, 2);
+  const { types: _types, member_targets: _targets, ...hir_rest } = module.hir;
+  return JSON.stringify({
+    ...module,
+    hir: {
+      ...hir_rest,
+      // Las anotaciones viven en los nodos; los mapas se reconstruyen al leer
+      // para conservar la identidad nodo → tipo sin duplicar el árbol.
+      types: null,
+      member_targets: null,
+    },
+  }, null, 2);
 }
 
 export function parse_semantic_ir(text: string): SemanticIrModule {
@@ -407,7 +424,25 @@ export function parse_semantic_ir(text: string): SemanticIrModule {
       empty_module(),
     );
   }
-  return data as SemanticIrModule;
+  const module = data as SemanticIrModule;
+  if (module.hir !== undefined && module.hir !== null) {
+    // La reconstrucción de mapas se hace en `parse` para que el round-trip
+    // conserve exactamente los nodos anotados.
+    const rebuilt = rebuild_hir_maps_from_parsed(module.hir);
+    return { ...module, hir: rebuilt };
+  }
+  return module;
+}
+
+function rebuild_hir_maps_from_parsed(raw: unknown): CodegenHirModule {
+  const candidate = raw as CodegenHirModule;
+  return rebuild_codegen_hir_maps({
+    format: candidate.format,
+    version: candidate.version,
+    program: candidate.program,
+    types: new Map(),
+    member_targets: new Map(),
+  });
 }
 
 function empty_module(): SemanticIrModule {

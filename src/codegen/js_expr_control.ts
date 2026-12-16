@@ -10,9 +10,9 @@ import type {
   ForClauseNode,
   MatchNode,
   SwitchNode,
-} from "../frontend/ast_expr.ts";
-import type { PatternNode } from "../frontend/ast_pattern.ts";
-import type { Block } from "../frontend/ast_stmt.ts";
+} from "../ir/semantic/hir.ts";
+import type { PatternNode } from "../ir/semantic/hir.ts";
+import type { Block } from "../ir/semantic/hir.ts";
 import type { PenguType } from "../semantic/types.ts";
 import { is_void } from "../semantic/types.ts";
 import {

@@ -10,8 +10,8 @@ import type {
   ForClauseNode,
   MatchNode,
   SwitchNode,
-} from "../frontend/ast_expr.ts";
-import type { PatternNode } from "../frontend/ast_pattern.ts";
+} from "../ir/semantic/hir.ts";
+import type { PatternNode } from "../ir/semantic/hir.ts";
 import type { GenContext } from "./cpp_context.ts";
 import {
   declare_local,
@@ -31,8 +31,8 @@ import type { PenguType } from "../semantic/types.ts";
 import { UNKNOWN, is_float, is_numeric, is_string, named, primitive, type_equals } from "../semantic/types.ts";
 import { is_conversion_target } from "../semantic/checker_expr.ts";
 import { resolve_type_node } from "../semantic/type_env.ts";
-import { STRING_TYPES } from "../frontend/ast_type.ts";
-import type { TypeNode } from "../frontend/ast_type.ts";
+import { STRING_TYPES } from "../ir/semantic/hir.ts";
+import type { TypeNode } from "../ir/semantic/hir.ts";
 import { default_slots, emit_default_prologue, emit_param } from "./cpp_decl.ts";
 import { emit_cpp_try_boundary } from "./cpp_try.ts";
 import { emit_block, emit_value_block } from "./cpp_stmt.ts";
@@ -152,7 +152,7 @@ export function emit_comprehension_clauses(g: GenContext, node: ComprehensionNod
 // se descarta: así `break`/`continue` siguen dentro del bucle real.
 export function emit_as_statement(
   g: GenContext,
-  node: import("../frontend/ast_expr.ts").ExprNode,
+  node: import("../ir/semantic/hir.ts").ExprNode,
 ): boolean {
   if (node.kind === "if") {
     const condition = condition_code(g, node.condition);
@@ -195,7 +195,7 @@ export function emit_as_statement(
   }
 }
 
-export function emit_if(g: GenContext, node: import("../frontend/ast_expr.ts").IfNode): string {
+export function emit_if(g: GenContext, node: import("../ir/semantic/hir.ts").IfNode): string {
   const result = cpp_value_type(type_of(g, node), g.type_realms);
   return build_lambda(g, "", result, () => {
     const condition = condition_code(g, node.condition);
@@ -334,7 +334,7 @@ export function emit_match(g: GenContext, node: MatchNode): string {
 
 export function emit_guard_and_body(
   g: GenContext,
-  arm: import("../frontend/ast_expr.ts").MatchArm,
+  arm: import("../ir/semantic/hir.ts").MatchArm,
   result: string,
   bind: () => void,
   matched?: () => void,
@@ -394,7 +394,7 @@ function emit_loop(
 
 export function emit_while(
   g: GenContext,
-  node: import("../frontend/ast_expr.ts").WhileNode,
+  node: import("../ir/semantic/hir.ts").WhileNode,
   as_value = true,
 ): string {
   return emit_loop(g, node, as_value, (result_type) => {
@@ -411,7 +411,7 @@ export function emit_while(
 
 export function emit_repeat(
   g: GenContext,
-  node: import("../frontend/ast_expr.ts").RepeatNode,
+  node: import("../ir/semantic/hir.ts").RepeatNode,
   as_value = true,
 ): string {
   return emit_loop(g, node, as_value, (result_type) => {
@@ -427,7 +427,7 @@ export function emit_repeat(
 
 export function emit_for_numeric(
   g: GenContext,
-  node: import("../frontend/ast_expr.ts").ForNumericNode,
+  node: import("../ir/semantic/hir.ts").ForNumericNode,
   as_value = true,
 ): string {
   return emit_loop(g, node, as_value, (result_type) => {
@@ -460,7 +460,7 @@ export function emit_for_numeric(
 
 export function emit_for_iter(
   g: GenContext,
-  node: import("../frontend/ast_expr.ts").ForIterNode,
+  node: import("../ir/semantic/hir.ts").ForIterNode,
   as_value = true,
 ): string {
   return emit_loop(g, node, as_value, (result_type) => {
@@ -535,7 +535,7 @@ export function emit_for_iter(
   });
 }
 
-export function emit_lambda(g: GenContext, node: import("../frontend/ast_expr.ts").LambdaNode): string {
+export function emit_lambda(g: GenContext, node: import("../ir/semantic/hir.ts").LambdaNode): string {
   const slots = default_slots(g, node.params);
   const by_param = new Map(slots.map((slot) => [slot.param, slot]));
   const params = node.params

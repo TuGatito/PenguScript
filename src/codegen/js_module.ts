@@ -5,11 +5,12 @@
 // que no se usa. En JS no hay enlazador: aquí se emite un `.mjs` por realm y
 // solo se escriben los símbolos a los que el programa llega desde `main`.
 
-import type { FunctionDecl } from "../frontend/ast_decl.ts";
+import type { FunctionDecl } from "../ir/semantic/hir.ts";
 import type { DiagnosticSink } from "../diagnostics/sink.ts";
 import { error as diagnostic_error } from "../diagnostics/diagnostic.ts";
 import { CODES } from "../diagnostics/codes.ts";
 import type { ProgramUnit } from "./cpp_module.ts";
+import { assert_codegen_units } from "./cpp_module.ts";
 import type { Int64Mode } from "./js_types.ts";
 import { DEFAULT_INT64_MODE } from "./js_types.ts";
 import { RUNTIME_JS } from "./runtime_source_js.ts";
@@ -164,6 +165,7 @@ export function generate_js_program(
   sink: DiagnosticSink,
   options: JsProgramOptions = {},
 ): JsProgram {
+  assert_codegen_units(units);
   const by_realm = merge_units_by_realm(units);
   const entry_unit = by_realm.get(entry.module.realm) ?? entry;
   const g = make_js_context(entry_unit, sink, {

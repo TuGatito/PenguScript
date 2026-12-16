@@ -10,7 +10,7 @@ import type { ExprNode, FunctionDecl, MethodDecl, Program } from "../frontend/as
 import type { DeclNode, ImplDecl } from "../frontend/ast_decl.ts";
 import type { ParamNode } from "../frontend/ast_param.ts";
 import type { ModuleInfo } from "./module_info.ts";
-import type { MethodInfo, TypeEnv } from "./type_env.ts";
+import type { MethodInfo, MethodTarget, TypeEnv } from "./type_env.ts";
 import type { PenguType } from "./types.ts";
 import { UNKNOWN, VOID, is_any } from "./types.ts";
 import type { Span } from "../util/span.ts";
@@ -49,6 +49,7 @@ export interface TypedUnit {
   readonly program: Program;
   readonly module: ModuleInfo;
   readonly types: ReadonlyMap<ExprNode, PenguType>;
+  readonly member_targets?: ReadonlyMap<ExprNode, MethodTarget>;
   readonly functions: readonly TypedFunction[];
   readonly consts: readonly TypedConst[];
 }
@@ -130,6 +131,7 @@ export function build_typed_unit(
   program: Program,
   module: ModuleInfo,
   types: ReadonlyMap<ExprNode, PenguType>,
+  member_targets?: ReadonlyMap<ExprNode, MethodTarget>,
 ): TypedUnit {
   const functions: TypedFunction[] = [];
   const consts: TypedConst[] = [];
@@ -183,5 +185,5 @@ export function build_typed_unit(
 
   for (const decl of program.decls) visit(decl);
 
-  return { file, program, module, types, functions, consts };
+  return { file, program, module, types, member_targets, functions, consts };
 }

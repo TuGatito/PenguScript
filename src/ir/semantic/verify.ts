@@ -563,5 +563,6 @@ export function verify_module(module: SemanticIrModule, options: VerifyOptions =
     drop_plans: plans,
     contracts,
     type_complete: module.functions.every((fn) => fn.type_complete),
+    ...(module.hir === undefined ? {} : { hir: module.hir }),
   });
 }

@@ -6,8 +6,8 @@
 // La división entera se traduce a `Math.trunc(a / b)` porque `/` en JS es
 // siempre flotante.
 
-import type { ExprNode, StringPartNode } from "../frontend/ast_expr.ts";
-import type { Block } from "../frontend/ast_stmt.ts";
+import type { ExprNode, StringPartNode } from "../ir/semantic/hir.ts";
+import type { Block } from "../ir/semantic/hir.ts";
 import type { PenguType } from "../semantic/types.ts";
 import { INT, integer_shape, is_char, is_float, is_integer, is_string, is_void, type_equals, type_display } from "../semantic/types.ts";
 import { is_map_type, map_key_value } from "../semantic/builtin_members.ts";

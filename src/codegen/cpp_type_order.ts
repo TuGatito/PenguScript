@@ -5,7 +5,7 @@
 // código de PenguScript no obliga a declararlos en orden, así que aquí
 // se ordenan topológicamente antes de emitirlos.
 
-import type { DeclNode } from "../frontend/ast_decl.ts";
+import type { DeclNode } from "../ir/semantic/hir.ts";
 
 export type TypeDecl = Extract<DeclNode, { kind: "rune_decl" | "meld_decl" | "omen_decl" | "echo_decl" | "seal_decl" }>;
 

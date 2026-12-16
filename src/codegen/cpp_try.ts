@@ -5,7 +5,7 @@
 // genera el emisor (control, comprensiones) no capturan: la señal atraviesa
 // sus lambdas hasta la función real.
 
-import type { Block } from "../frontend/ast_stmt.ts";
+import type { Block } from "../ir/semantic/hir.ts";
 import type { PenguType } from "../semantic/types.ts";
 import { line } from "./cpp_context.ts";
 import { cpp_type } from "./cpp_types.ts";

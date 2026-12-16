@@ -5,7 +5,7 @@
 // se traducen a `auto` y nunca deben usarse como tipo de retorno de
 // una lambda.
 
-import type { TypeNode } from "../frontend/ast_type.ts";
+import type { TypeNode } from "../ir/semantic/hir.ts";
 import type { TypeEnv } from "../semantic/type_env.ts";
 import { resolve_type_node } from "../semantic/type_env.ts";
 import type { PenguType } from "../semantic/types.ts";

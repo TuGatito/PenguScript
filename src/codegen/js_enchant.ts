@@ -10,10 +10,10 @@
 // `rt.Ref` para poder devolver el cambio a la variable del llamante (§4.3); en
 // el cuerpo, `@` es `self.value`.
 
-import type { EnchantingDecl, MethodDecl } from "../frontend/ast_decl.ts";
-import type { Block } from "../frontend/ast_stmt.ts";
+import type { EnchantingDecl, MethodDecl } from "../ir/semantic/hir.ts";
+import type { Block } from "../ir/semantic/hir.ts";
 import { emit_js_default_prologue } from "./js_defaults.ts";
-import { STRING_TYPES, is_primitive_type } from "../frontend/ast_type.ts";
+import { STRING_TYPES, is_primitive_type } from "../ir/semantic/hir.ts";
 import { UNKNOWN, VOID, primitive } from "../semantic/types.ts";
 import type { PenguType } from "../semantic/types.ts";
 import type { ProgramUnit } from "./cpp_module.ts";

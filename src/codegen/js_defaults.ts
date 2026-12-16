@@ -2,7 +2,7 @@
 // en orden de declaración. Así pueden referirse a parámetros anteriores y solo
 // se evalúan cuando el argumento se omite (`undefined`).
 
-import type { ParamNode } from "../frontend/ast_param.ts";
+import type { ParamNode } from "../ir/semantic/hir.ts";
 import type { JsContext } from "./js_context.ts";
 import { line } from "./js_context.ts";
 import { js_identifier } from "./js_names.ts";

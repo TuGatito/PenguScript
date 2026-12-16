@@ -15,6 +15,7 @@ import type {
   SemanticTerminator,
 } from "./ir.ts";
 import { IrInternalError, SEMANTIC_IR_FORMAT, SEMANTIC_IR_VERSION, has_unknown_type } from "./ir.ts";
+import { validate_codegen_hir } from "./hir.ts";
 
 export interface ValidateOptions {
   // El checker puede bajar programas con errores de tipos; esas funciones se
@@ -35,6 +36,9 @@ export function validate_semantic_ir(module: SemanticIrModule, options: Validate
     issue("$.version", `versión no soportada «${String(module.version)}»`);
   }
   if (typeof module.file !== "string") issue("$.file", "el archivo debe ser texto");
+  if (module.hir !== undefined) {
+    for (const message of validate_codegen_hir(module.hir)) issue("$.hir", message);
+  }
 
   const symbols = new Set<string>();
   if (!Array.isArray(module.symbols)) {

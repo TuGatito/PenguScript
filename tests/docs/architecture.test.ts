@@ -18,7 +18,8 @@ describe("arquitectura de seguridad", () => {
     expect(architecture).toContain("fuente\n  → parseo y AST");
     expect(architecture).toContain("verificador único de seguridad de la IR");
     expect(architecture).toContain("El flujo actual (0.3.0) es una transición:");
-    expect(architecture).toContain("El codegen todavía no la consume");
+    expect(architecture).toContain("El codegen consume la IR verificada");
+    expect(architecture).toContain("VerifiedModule.hir");
   });
 
   test("fija una sola autoridad y prohíbe UNKNOWN en código seguro", () => {

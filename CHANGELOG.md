@@ -1,5 +1,25 @@
 # Changelog
 
+## Fase 1.2 — codegen desde VerifiedModule (HIR congelada)
+
+- Nuevo `src/ir/semantic/hir.ts`: HIR tipada, validada y serializable dentro de
+  `SemanticIrModule`/`VerifiedModule`, con tipos por nodo, destinos de métodos
+  remapeados y utilidades de validación/fallo cerrado.
+- El lowering congela la HIR desde la unidad tipada; el driver la entrega al
+  codegen mediante `VerifiedModule.hir`. C++ y JS ya no importan el AST fuente
+  ni la IR legacy en sus emisores.
+- Eliminados la IR legacy (`src/ir/ir.ts`, `lower.ts`, `analysis.ts`,
+  `summary.ts`, `index.ts`), el callback `ir`, `ir_diagnostics` y
+  `lower_program`; `tests/ir/ir_cfg.test.ts` se retiró con la IR legacy.
+- `tests/codegen/verified_hir.test.ts` cubre la unidad con HIR congelada, la
+  independencia de mutaciones del AST, el fail-closed sin `VerifiedModule`, la
+  validación del HIR y la ausencia de imports de AST/IR legacy en emisores.
+- Documentación actualizada: flujo actual de arquitectura, estado de
+  seguridad, migración de codegen y test de arquitectura.
+- Pendiente explícito: lowering instruction-level HIR→target usando el CFG y
+  planes de drops; serialización de obligaciones de la sesión dentro de la IR;
+  compilación incremental por contratos e intérprete de toda la stdlib.
+
 ## Fase 1.1 — migración de E0601–E0609 al verificador único
 
 - El checker de tipos ya no emite ningún diagnóstico de seguridad E0601–E0609

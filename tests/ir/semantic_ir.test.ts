@@ -6,7 +6,6 @@ import { parse_text } from "../../src/frontend/parser.ts";
 import { check_program } from "../../src/semantic/checker.ts";
 import { make_sink } from "../../src/diagnostics/sink.ts";
 import { build_typed_unit } from "../../src/semantic/typed_unit.ts";
-import { analyze_module, lower_program } from "../../src/ir/index.ts";
 import {
   InterpreterError,
   IrInternalError,
@@ -31,7 +30,7 @@ import type { Span } from "../../src/util/span.ts";
 import type { PenguType } from "../../src/semantic/types.ts";
 import type { ExprNode } from "../../src/frontend/ast.ts";
 
-function parse_and_check(text: string, options: { readonly ir_diagnostics?: boolean } = {}): {
+function parse_and_check(text: string): {
   readonly types: Map<ExprNode, PenguType>;
   readonly sink: ReturnType<typeof make_sink>;
 } {
@@ -39,7 +38,7 @@ function parse_and_check(text: string, options: { readonly ir_diagnostics?: bool
   const sink = make_sink({ max: 200 });
   for (const diagnostic of parsed.diagnostics) sink.add(diagnostic);
   const types = new Map<ExprNode, PenguType>();
-  check_program("semantic.pengu", parsed.program, sink, { types, ...options });
+  check_program("semantic.pengu", parsed.program, sink, { types });
   return { types, sink };
 }
 
@@ -229,36 +228,6 @@ probar = (cond: bool) -> int
     expect(keys.size).toBe(safety.length);
     const noted = safety.find((item) => item.message.includes("se usó después de moverse"));
     expect(noted?.notes.join(" ")).toContain("verificador único de seguridad de la IR");
-  });
-
-  test("ir_diagnostics: false desactiva los diagnósticos de la IR sin desactivar el callback verificado", () => {
-    const parsed = parse_text(
-      "semantic.pengu",
-      `rune Caja
-  valor: int
-consumir = (c: unique<Caja>) -> int
-  c.valor
-probar = (cond: bool) -> int
-  const caja = unique<Caja>(1)
-  if cond
-    consumir(caja)
-  consumir(caja)
-  0
-`,
-    );
-    const sink = make_sink({ max: 100 });
-    const types = new Map<ExprNode, PenguType>();
-    let seen: VerifiedModule | undefined;
-    check_program("semantic.pengu", parsed.program, sink, {
-      types,
-      ir_diagnostics: false,
-      semantic_ir: (module) => {
-        seen = module;
-      },
-    });
-    expect(sink.diagnostics.some((item) => item.code === "E0601")).toBe(false);
-    expect(seen).toBeDefined();
-    expect(seen?.diagnostics.some((item) => item.code === "E0601")).toBe(true);
   });
 
   test("detecta uso no inicializado y doble drop en IR sintética", () => {
@@ -479,63 +448,5 @@ async main = -> int
     }
     expect(caught).toBeInstanceOf(InterpreterError);
     expect((caught as InterpreterError).kind).toBe("step_limit");
-  });
-});
-
-describe("diferencial de aceptación y rechazo frente a la IR legacy", () => {
-  test("la aceptación/rechazo coincide con la IR legacy en un corpus representativo", () => {
-    const programs = [
-      `f = -> int
-  1
-`,
-      `rune Caja
-  valor: int
-f = -> int
-  const caja = unique<Caja>(1)
-  caja.valor
-`,
-      `rune Caja
-  valor: int
-consumir = (c: unique<Caja>) -> int
-  c.valor
-f = (cond: bool) -> int
-  const caja = unique<Caja>(1)
-  if cond
-    consumir(caja)
-  consumir(caja)
-  0
-`,
-      `rune Caja
-  valor: int
-consumir = (c: unique<Caja>) -> int
-  c.valor
-f = (cond: bool) -> int
-  const caja = unique<Caja>(1)
-  if cond
-    consumir(caja)
-    return 1
-  consumir(caja)
-  0
-`,
-      `f = (x: int) -> int
-  const y = x + 1
-  y * 2
-`,
-    ];
-    for (const text of programs) {
-      const parsed = parse_text("semantic.pengu", text);
-      const base_sink = make_sink({ max: 200 });
-      const base_types = new Map<ExprNode, PenguType>();
-      check_program("semantic.pengu", parsed.program, base_sink, { types: base_types, ir_diagnostics: false });
-      const legacy = analyze_module(lower_program(parsed.program, { types: base_types }));
-      const legacy_codes = new Set(legacy.diagnostics.map((item) => item.code));
-      const new_sink = make_sink({ max: 200 });
-      const new_types = new Map<ExprNode, PenguType>();
-      check_program("semantic.pengu", parsed.program, new_sink, { types: new_types });
-      const new_rejected = new_sink.diagnostics.some((item) =>
-        item.code === "E0601" || item.code === "E0610" || item.code === "E0611",
-      );
-      expect(new_rejected).toBe(legacy_codes.size > 0);
-    }
   });
 });

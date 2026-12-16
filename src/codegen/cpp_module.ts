@@ -5,13 +5,14 @@
 // llama a `main` del módulo de entrada.
 
 import type { DiagnosticSink } from "../diagnostics/sink.ts";
-import type { ExprNode } from "../frontend/ast_expr.ts";
-import type { Program } from "../frontend/ast.ts";
+import type { ExprNode } from "../ir/semantic/hir.ts";
+import type { Program } from "../ir/semantic/hir.ts";
 import type { ModuleInfo } from "../semantic/module_info.ts";
 import type { PenguType } from "../semantic/types.ts";
 import type { MethodTarget } from "../semantic/type_env.ts";
 import type { ExternalImports } from "../semantic/external.ts";
-import type { IrModule } from "../ir/ir.ts";
+import type { VerifiedModule } from "../ir/semantic/index.ts";
+import { function_decl_of, require_hir } from "../ir/semantic/hir.ts";
 import { cpp_type, sanitize_namespace } from "./cpp_types.ts";
 import type { TypeRealms } from "./cpp_types.ts";
 import { make_gen_context, line } from "./cpp_context.ts";
@@ -32,14 +33,27 @@ export interface ProgramUnit {
   // Símbolos importados con su tipo, tal como los vio el checker. El emisor
   // lo usa para resolver `realm::simbolo` sin repetir búsquedas.
   readonly external?: ExternalImports;
-  // IR tipada del módulo con resúmenes interprocedurales ya aplicados.
-  readonly ir?: IrModule;
+  // Verificador completo del que procede el HIR de emisión. `program`,
+  // `types` y `member_targets` son la copia congelada de `verified.hir`.
+  readonly verified?: VerifiedModule;
 }
 
 export interface GeneratedModule {
   readonly code: string;
   readonly has_main: boolean;
   readonly c_header?: string;
+}
+
+// El emisor no puede aceptar una unidad sin HIR congelado ni una copia que
+// no coincida con la verificada. Es una comprobación de integración interna,
+// no un diagnóstico de usuario.
+export function assert_codegen_units(units: readonly ProgramUnit[]): void {
+  for (const unit of units) {
+    const hir = require_hir(unit.verified?.hir);
+    if (unit.program !== hir.program || unit.types !== hir.types || unit.member_targets !== hir.member_targets) {
+      throw new Error("Codegen interno: la unidad no usa el HIR congelado de su VerifiedModule");
+    }
+  }
 }
 
 // Reúne los tipos de usuario de todos los módulos para cualificarlos.
@@ -117,6 +131,7 @@ export function generate_program(
   sink: DiagnosticSink,
   options: GenerateOptions = {},
 ): GeneratedModule {
+  assert_codegen_units(units);
   const type_realms = collect_type_realms(units);
   const header: string[] = ['#include "pengu_rt.hpp"', "#include <cmath>", ""];
   const body: string[] = [];
@@ -212,8 +227,9 @@ export function generate_program(
     ];
     const wrappers: string[] = [];
     const c_name = (name: string): string => `pengu_${name}`;
+    const entry_unit = units.find((unit) => unit.module === entry);
     for (const fn of entry.functions.values()) {
-      const decl = fn.decl;
+      const decl = entry_unit === undefined ? undefined : function_decl_of(entry_unit.program, fn.name);
       if (
         decl === undefined ||
         decl.is_private === true ||

@@ -16,6 +16,7 @@ import type {
   ForClauseNode,
 } from "../../frontend/ast.ts";
 import type { TypedFunction, TypedUnit } from "../../semantic/typed_unit.ts";
+import { build_codegen_hir } from "./hir.ts";
 import type { PenguType } from "../../semantic/types.ts";
 import { UNKNOWN, VOID, primitive } from "../../semantic/types.ts";
 import type { Span } from "../../util/span.ts";
@@ -619,6 +620,17 @@ class SemanticLowerer {
     const then_block = this.new_block("if_then", expr.then_block.span);
     const else_block = this.new_block("if_else", expr.else_block?.span ?? expr.span);
     const join = this.new_block("if_join", expr.span);
+    const result_type = this.type_of(expr);
+    let result: Value | undefined;
+    if (want_value) {
+      result = this.temp(result_type, expr.span);
+      // Un `if`/`unless` sin `else` en posición de valor produce `none` en el
+      // camino que no entra en la rama. Inicializar el temporal en el bloque
+      // previo (antes de terminar el branch) evita un falso E0610 en el join.
+      if (expr.else_block === undefined) {
+        this.emit_init(result.place, { kind: "literal", value: null, type: result_type }, expr.span);
+      }
+    }
     this.terminate({
       kind: "branch",
       condition: condition.place,
@@ -626,11 +638,6 @@ class SemanticLowerer {
       else_target: expr.unless ? then_block.id : else_block.id,
       span: expr.span,
     });
-    const result_type = this.type_of(expr);
-    let result: Value | undefined;
-    if (want_value) {
-      result = this.temp(result_type, expr.span);
-    }
 
     this.current = then_block;
     const then_value = this.lower_block(expr.then_block, want_value);
@@ -1210,5 +1217,6 @@ export function lower_semantic_unit(unit: TypedUnit): SemanticIrModule {
     file: unit.file,
     symbols,
     functions,
+    hir: build_codegen_hir(unit.program, unit.types, unit.member_targets ?? new Map()),
   };
 }

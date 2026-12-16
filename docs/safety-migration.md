@@ -49,6 +49,22 @@ autoridad es explícito y por familias:
   regla nueva; las pruebas diferenciales comparan aceptación/rechazo con la IR
   legacy.
 
+## Estado del codegen tras la migración de entrada
+
+- El driver recibe `VerifiedModule` por el callback `semantic_ir` y construye
+  cada unidad de emisión con `VerifiedModule.hir`: copia tipada congelada con
+  tipos y destinos de métodos remapeados. `ProgramUnit.program` ya no es el AST
+  del parser.
+- C++ y JS importan sus tipos de nodo desde `src/ir/semantic/hir.ts`, no de
+  `src/frontend/ast*`. El emisor rechaza una unidad sin HIR verificada.
+- La IR legacy (`src/ir/*.ts`), el callback `ir`, la opción `ir_diagnostics` y
+  `lower_program` fueron eliminados. El intérprete y los diagnósticos de
+  seguridad siguen usando la IR semántica de `src/ir/semantic/`.
+- Pendiente de arquitectura: sustituir la emisión estructural desde la HIR por
+  lowering directo de instrucciones/bloques con el plan de drops del
+  verificador; hoy la seguridad se decide en el verificador y la HIR solo
+  transporta el programa tipado congelado.
+
 ## Reglas futuras y programas afectados
 
 | Fase | Regla futura | Programas que podrían verse afectados | Estrategia de migración |

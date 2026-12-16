@@ -5,7 +5,7 @@
 // (`js::Document` → `document`, `js::Array<T>` → `T[]`) y no clonar ni
 // convertir nada en la frontera.
 
-import type { CallNode, ExprNode } from "../frontend/ast_expr.ts";
+import type { CallNode, ExprNode } from "../ir/semantic/hir.ts";
 import type { TypeEnv } from "../semantic/type_env.ts";
 import type {
   HostGlobalInfo,

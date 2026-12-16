@@ -4,9 +4,9 @@
 // es la última expresión. `emit_value_block` reproduce eso devolviendo la
 // última expresión, igual que el backend C++ (que emite `return`).
 
-import type { StmtNode } from "../frontend/ast_stmt.ts";
-import type { ExprNode } from "../frontend/ast_expr.ts";
-import type { TypeNode } from "../frontend/ast_type.ts";
+import type { StmtNode } from "../ir/semantic/hir.ts";
+import type { ExprNode } from "../ir/semantic/hir.ts";
+import type { TypeNode } from "../ir/semantic/hir.ts";
 import type { PenguType } from "../semantic/types.ts";
 import { is_integer, is_void } from "../semantic/types.ts";
 import { is_bigint_type } from "./js_types.ts";

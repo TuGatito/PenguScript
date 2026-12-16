@@ -21,7 +21,7 @@ import type { MethodTarget } from "../semantic/type_env.ts";
 import type { ModuleGraph } from "../project/module_graph.ts";
 import type { LocalSymbol } from "../semantic/symbols.ts";
 import type { ExternalImports } from "../semantic/external.ts";
-import type { IrModule } from "../ir/ir.ts";
+import type { VerifiedModule } from "../ir/semantic/index.ts";
 
 // Lo que el LSP necesita de un archivo: su programa, su módulo, los tipos
 // anotados, sus locales y sus diagnósticos, sin volver a analizar nada.
@@ -158,30 +158,34 @@ export function analyze_project(source_path: string, options: AnalyzeOptions = {
   }
 
   const modules: LoadedAnalysis[] = [];
-  const module_irs = new Map<PendingModule, IrModule>();
   for (const item of pending) {
     item.module.defaults_prepared = true;
+    let verified: VerifiedModule | undefined;
     check_loaded_module(item.module, item.loaded.program, item.sink, {
       types: item.types,
       member_targets: item.member_targets,
       locals: item.locals,
       external: item.external,
-      ir: (module_ir) => {
-        module_irs.set(item, module_ir);
+      semantic_ir: (module) => {
+        verified = module;
       },
     });
+    const hir = verified?.hir;
     modules.push({
       loaded: item.loaded,
       unit: {
-        program: item.loaded.program,
+        // La única copia que llega al emisor es el HIR congelado del
+        // VerifiedModule. Si el módulo tiene errores y no llegó a verificarse,
+        // el codegen falla cerrado al no encontrar HIR.
+        program: hir?.program ?? item.loaded.program,
         module: item.module,
-        types: item.types,
-        member_targets: item.member_targets,
+        types: hir?.types ?? item.types,
+        member_targets: hir?.member_targets ?? item.member_targets,
         external_realms: item.external_realms,
         selective_symbols: item.selective_symbols,
         external_modules: item.external_modules,
         external: item.external,
-        ir: module_irs.get(item),
+        verified,
       },
       types: item.types,
       member_targets: item.member_targets,

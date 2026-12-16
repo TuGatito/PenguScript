@@ -126,19 +126,4 @@ describe("autoridad única de E0601–E0609", () => {
     }
   });
 
-  test("ir_diagnostics:false no suprime los diagnósticos de seguridad del verificador", () => {
-    const parsed = parse_text("authority.pengu", CASES[1]?.source ?? "");
-    const sink = make_sink({ max: 100 });
-    let verified: VerifiedModule | undefined;
-    check_program("authority.pengu", parsed.program, sink, {
-      ir_diagnostics: false,
-      semantic_ir: (module) => {
-        verified = module;
-      },
-    });
-    expect(verified?.diagnostics.some((diagnostic) => diagnostic.code === "E0602")).toBe(true);
-    // E0602 es un hecho de la sesión de verificación y se publica en el sink
-    // durante el recorrido; el interruptor de la IR no lo silencia.
-    expect(sink.diagnostics.filter((diagnostic) => diagnostic.code === "E0602").length).toBe(1);
-  });
 });
