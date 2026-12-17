@@ -181,6 +181,8 @@ export function analyze_project(source_path: string, options: AnalyzeOptions = {
         module: item.module,
         types: hir?.types ?? item.types,
         member_targets: hir?.member_targets ?? item.member_targets,
+        param_types: hir?.param_types ?? new Map(),
+        descriptor_info: hir?.descriptor_info ?? new Map(),
         external_realms: item.external_realms,
         selective_symbols: item.selective_symbols,
         external_modules: item.external_modules,

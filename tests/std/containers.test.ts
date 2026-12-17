@@ -298,7 +298,7 @@ main = ->
     );
     const result = compile_file(file);
     expect(result.ok).toBe(false);
-    expect(result.diagnostics[0]?.code).toBe("E0602");
+    expect(result.diagnostics[0]?.code).toBe("E0604");
     expect(result.diagnostics[0]?.message).toContain("mientras se recorre");
   });
 });

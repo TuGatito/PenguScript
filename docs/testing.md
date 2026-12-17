@@ -90,12 +90,14 @@ Los tests de Android y Emscripten no fingen disponibilidad:
   si falta el toolchain, el test se salta con un motivo visible.
 - `tests/e2e/cross_runtime.test.ts` comprueba `platform`, `arch`, CPUs,
   directorios, aleatoriedad y PID reales.
+- `tests/e2e/arca.test.ts` ejecuta un recurso del binario en un dispositivo
+  Android solo con `PENGU_ANDROID_RUN=1` y `adb` disponible.
 - La ejecución en un dispositivo Android solo ocurre con
   `PENGU_ANDROID_RUN=1`; nunca se ejecuta en el móvil de un usuario por
   sorpresa.
 
 ```sh
-PENGU_ANDROID_RUN=1 bun test tests/e2e/cross_platform.test.ts tests/e2e/cross_runtime.test.ts
+PENGU_ANDROID_RUN=1 bun test tests/e2e/cross_platform.test.ts tests/e2e/cross_runtime.test.ts tests/e2e/arca.test.ts
 ```
 
 Los límites de cada plataforma están en [platforms.md](platforms.md).

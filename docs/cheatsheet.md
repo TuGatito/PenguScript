@@ -1427,7 +1427,7 @@ Rules:
 
 - **Ley de Exclusividad**: `r = ref(x)` registra un préstamo de `x` en el ámbito actual; mutar `x` (`x = …`, `x += …`, `x.campo = …`, un método `mut` o `f(mut x)`) mientras el préstamo viva da `E0602`. El préstamo termina al cerrar el ámbito: un bloque `do` lo libera (`do { r = ref(n) }; n = 2` compila).
 - **Origen de referencias**: un `ref<T>` devuelto solo puede venir de un parámetro `ref`/`mut` o del receptor de una `rune`, `unique<T>` o `shared<T>`. Un origen local o un parámetro por valor da `E0605`. Las refs almacenadas en campos, contenedores y omens se permiten si su región no escapa a un ámbito más interno; es un análisis conservador de regiones, no lifetimes completos.
-- **Recorrer y mutar**: `for x in xs` bloquea la mutación estructural de `xs` durante el bucle (`E0602`).
+- **Recorrer y mutar**: `for x in xs` bloquea la mutación estructural de `xs` durante el bucle (`E0604`).
 - **Contrato `mut`**: si la función declara `mut n`, la llamada debe escribir `incrementar(mut n)`; pasa una variable `mut`, no una expresión. Escribir `mut` sobre un parámetro que no lo declara también es error (`E0406`).
 - **Campos y métodos**: `p.x = …` y `p.metodo_mut()` exigen que `p` se declare `mut` (o que sea `ref`/`shared`/`unique`/`raw`). Se exime a `atomic`, `mutex`, `shared_mutex` y `condition_variable`, que tienen mutabilidad interior.
 - **Movimiento**: pasar un `unique<T>` a un parámetro por valor lo mueve, también a través de `campo` e `índice`; usar la raíz después da `E0601`.

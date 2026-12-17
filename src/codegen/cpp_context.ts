@@ -5,11 +5,12 @@
 // indentación, scopes, contadores) vive aquí para no pasarlo por
 // todas las firmas.
 
-import type { ExprNode } from "../ir/semantic/hir.ts";
+import type { ExprNode, ParamNode } from "../ir/semantic/hir.ts";
 import type { DiagnosticSink } from "../diagnostics/sink.ts";
 import { error as diagnostic_error } from "../diagnostics/diagnostic.ts";
 import { CODES } from "../diagnostics/codes.ts";
 import type { ModuleInfo } from "../semantic/module_info.ts";
+import type { DescriptorInfo } from "../semantic/descriptor.ts";
 import type { PenguType } from "../semantic/types.ts";
 import type { MethodTarget } from "../semantic/type_env.ts";
 import { UNKNOWN } from "../semantic/types.ts";
@@ -22,6 +23,8 @@ export interface GenContext {
   std_extra: string[];
   readonly module: ModuleInfo;
   readonly types: ReadonlyMap<ExprNode, PenguType>;
+  readonly param_types: ReadonlyMap<ParamNode, PenguType>;
+  readonly descriptor_info: ReadonlyMap<ExprNode, DescriptorInfo>;
   readonly sink: DiagnosticSink;
   lines: string[];
   readonly scopes: string[][];
@@ -61,10 +64,14 @@ export function make_gen_context(
   selective_symbols: ReadonlyMap<string, { readonly realm: string; readonly name: string }> = new Map(),
   member_targets: ReadonlyMap<ExprNode, MethodTarget> = new Map(),
   external_modules: ReadonlyMap<string, ModuleInfo> = new Map(),
+  param_types: ReadonlyMap<ParamNode, PenguType> = new Map(),
+  descriptor_info: ReadonlyMap<ExprNode, DescriptorInfo> = new Map(),
 ): GenContext {
   return {
     module,
     types,
+    param_types,
+    descriptor_info,
     sink,
     lines: [],
     scopes: [[]],

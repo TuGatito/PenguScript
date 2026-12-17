@@ -117,7 +117,7 @@ Formato: `archivo:línea:columna: severidad[código]: mensaje`.
 | Código | Nombre | Cuándo aparece |
 | --- | --- | --- |
 | E0601 | `use_after_move` | Uso de un valor `unique` después de moverlo. Lo decide el dominio de movimientos del verificador único; un movimiento seguido de uso no emite también E0610. |
-| E0602 | `exclusive_borrow` | Mutación mientras hay un préstamo activo o mientras se recorre un contenedor. |
+| E0602 | `exclusive_borrow` | Mutación mientras hay un préstamo activo sobre el mismo lugar. |
 | E0603 | `unsafe_required` | Operación `unsafe` fuera de un bloque `unsafe`. |
 | E0604 | `mutation_during_iteration` | Mutación estructural durante la iteración. |
 | E0605 | `dangling_reference` | Referencia que sobreviviría a su valor: retorno de un origen local, `return @` desde un sello/eco sin identidad, o una referencia almacenada que apunta a una variable de un ámbito más interno. Es un análisis conservador de regiones, no un sistema de lifetimes completo. |

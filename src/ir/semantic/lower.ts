@@ -1217,6 +1217,12 @@ export function lower_semantic_unit(unit: TypedUnit): SemanticIrModule {
     file: unit.file,
     symbols,
     functions,
-    hir: build_codegen_hir(unit.program, unit.types, unit.member_targets ?? new Map()),
+    hir: build_codegen_hir(
+      unit.program,
+      unit.types,
+      unit.member_targets ?? new Map(),
+      unit.module.param_types,
+      unit.module.descriptor_info,
+    ),
   };
 }

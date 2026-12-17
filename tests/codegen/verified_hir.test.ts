@@ -39,6 +39,60 @@ describe("codegen desde HIR verificada", () => {
     expect(unit?.member_targets).toBe(unit?.verified?.hir?.member_targets);
   });
 
+  test("el HIR conserva tipos inferidos de parámetros y descriptores sobre sus propios nodos", () => {
+    const file = temp_project(`rune Caja
+  valor: int
+
+sumar = (a, b = 2) -> int
+  a + b
+
+main = ->
+  campos = mirror<Caja>
+  sumar(1)
+`);
+    const project = analyze_project(file);
+    const unit = project.modules[0]?.unit;
+    const hir = unit?.verified?.hir;
+    expect(hir).toBeDefined();
+    if (unit === undefined || hir === undefined) return;
+    expect(unit.param_types).toBe(hir.param_types);
+    expect(unit.descriptor_info).toBe(hir.descriptor_info);
+    expect(hir.param_types.size).toBeGreaterThan(0);
+    expect(hir.descriptor_info.size).toBeGreaterThan(0);
+    const nodes = new Set<object>();
+    const visit = (value: unknown): void => {
+      if (Array.isArray(value)) {
+        for (const item of value) visit(item);
+        return;
+      }
+      if (typeof value !== "object" || value === null || nodes.has(value)) return;
+      nodes.add(value);
+      for (const item of Object.values(value)) visit(item);
+    };
+    visit(hir.program);
+    for (const param of hir.param_types.keys()) expect(nodes.has(param)).toBe(true);
+    for (const expr of hir.descriptor_info.keys()) expect(nodes.has(expr)).toBe(true);
+  });
+
+  test("los parámetros ref conservan su mutabilidad en C++", () => {
+    const file = temp_project(`mutar = (mut xs: ref<vector<int>>) -> void
+  xs.push(1)
+
+leer = (xs: ref<vector<int>>) -> int
+  xs.size()
+
+main = -> 0
+`);
+    const project = analyze_project(file);
+    const units = project.modules.map((item) => item.unit);
+    const entry = project.entry?.loaded.info;
+    expect(entry).toBeDefined();
+    if (entry === undefined) return;
+    const generated = generate_program(units, entry, make_sink({ max: 100 }));
+    expect(generated.code).toContain("::pengu::Ref<std::vector<int>> xs");
+    expect(generated.code).toContain("::pengu::Ref<const std::vector<int>> xs");
+  });
+
   test("el HIR está separado del AST original: mutar el AST no cambia el código emitido", () => {
     const file = temp_project(`main = ->
   x = 1 + 2

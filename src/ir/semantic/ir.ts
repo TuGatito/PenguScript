@@ -396,7 +396,13 @@ export function has_unknown_type(type: PenguType): boolean {
 
 export function serialize_semantic_ir(module: SemanticIrModule): string {
   if (module.hir === undefined) return JSON.stringify(module, null, 2);
-  const { types: _types, member_targets: _targets, ...hir_rest } = module.hir;
+  const {
+    types: _types,
+    member_targets: _targets,
+    param_types: _param_types,
+    descriptor_info: _descriptor_info,
+    ...hir_rest
+  } = module.hir;
   return JSON.stringify({
     ...module,
     hir: {
@@ -405,6 +411,8 @@ export function serialize_semantic_ir(module: SemanticIrModule): string {
       // para conservar la identidad nodo → tipo sin duplicar el árbol.
       types: null,
       member_targets: null,
+      param_types: null,
+      descriptor_info: null,
     },
   }, null, 2);
 }
@@ -442,6 +450,8 @@ function rebuild_hir_maps_from_parsed(raw: unknown): CodegenHirModule {
     program: candidate.program,
     types: new Map(),
     member_targets: new Map(),
+    param_types: new Map(),
+    descriptor_info: new Map(),
   });
 }
 

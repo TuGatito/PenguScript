@@ -5,12 +5,13 @@
 // llama a `main` del módulo de entrada.
 
 import type { DiagnosticSink } from "../diagnostics/sink.ts";
-import type { ExprNode } from "../ir/semantic/hir.ts";
+import type { ExprNode, ParamNode } from "../ir/semantic/hir.ts";
 import type { Program } from "../ir/semantic/hir.ts";
 import type { ModuleInfo } from "../semantic/module_info.ts";
 import type { PenguType } from "../semantic/types.ts";
 import type { MethodTarget } from "../semantic/type_env.ts";
 import type { ExternalImports } from "../semantic/external.ts";
+import type { DescriptorInfo } from "../semantic/descriptor.ts";
 import type { VerifiedModule } from "../ir/semantic/index.ts";
 import { function_decl_of, require_hir } from "../ir/semantic/hir.ts";
 import { cpp_type, sanitize_namespace } from "./cpp_types.ts";
@@ -24,6 +25,10 @@ export interface ProgramUnit {
   readonly types: ReadonlyMap<ExprNode, PenguType>;
   // Nodo del miembro → `realm::nombre` para métodos enhechizados.
   readonly member_targets: ReadonlyMap<ExprNode, MethodTarget>;
+  // Tipos inferidos de parámetros con valor por defecto, ya sobre el HIR.
+  readonly param_types: ReadonlyMap<ParamNode, PenguType>;
+  // Resultado de `mirror<Rune>` ya sobre el HIR.
+  readonly descriptor_info: ReadonlyMap<ExprNode, DescriptorInfo>;
   // Alias de `invoke` del módulo → realm importado.
   readonly external_realms: ReadonlyMap<string, string>;
   // Símbolo importado de forma selectiva → realm de origen y nombre real.
@@ -50,7 +55,13 @@ export interface GeneratedModule {
 export function assert_codegen_units(units: readonly ProgramUnit[]): void {
   for (const unit of units) {
     const hir = require_hir(unit.verified?.hir);
-    if (unit.program !== hir.program || unit.types !== hir.types || unit.member_targets !== hir.member_targets) {
+    if (
+      unit.program !== hir.program ||
+      unit.types !== hir.types ||
+      unit.member_targets !== hir.member_targets ||
+      unit.param_types !== hir.param_types ||
+      unit.descriptor_info !== hir.descriptor_info
+    ) {
       throw new Error("Codegen interno: la unidad no usa el HIR congelado de su VerifiedModule");
     }
   }
@@ -147,6 +158,8 @@ export function generate_program(
       unit.selective_symbols,
       unit.member_targets,
       unit.external_modules,
+      unit.param_types,
+      unit.descriptor_info,
     );
     const realm = sanitize_namespace(unit.module.realm);
     body.push(`namespace ${realm} {`);

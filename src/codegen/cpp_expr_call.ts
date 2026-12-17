@@ -182,7 +182,9 @@ function emit_extern_args(g: GenContext, node: CallNode, fn: FunctionInfo): stri
         rendered = emit_callback_adapter(g, arg.expr, param.type) ?? rendered;
       }
       if (param !== undefined && is_cstring_buffer(param.type, g)) {
-        return `${rendered}.ptr()`;
+        // `mut ref(buffer)` se emite como `::pengu::Ref<ffi::CString>(buffer)`;
+        // el wrapper expone `get()`, que devuelve el `CString` interior.
+        return arg_type.kind === "ref" ? `${rendered}.get().ptr()` : `${rendered}.ptr()`;
       }
       // Un enum de C (`omen` unitario) pasado a un entero se convierte
       // explícitamente, como haría C con el enum subyacente.

@@ -74,6 +74,8 @@ function merge_units_by_realm(units: readonly ProgramUnit[]): Map<string, Progra
     const links = new Set(first.module.links);
     const types = new Map(first.types);
     const member_targets = new Map(first.member_targets);
+    const param_types = new Map(first.param_types);
+    const descriptor_info = new Map(first.descriptor_info);
     const external_realms = new Map(first.external_realms);
     const selective_symbols = new Map(first.selective_symbols);
     const external_modules = new Map(first.external_modules);
@@ -111,6 +113,8 @@ function merge_units_by_realm(units: readonly ProgramUnit[]): Map<string, Progra
       for (const link of unit.module.links) links.add(link);
       merge_map(types, unit.types);
       merge_map(member_targets, unit.member_targets);
+      merge_map(param_types, unit.param_types);
+      merge_map(descriptor_info, unit.descriptor_info);
       merge_map(external_realms, unit.external_realms);
       merge_map(selective_symbols, unit.selective_symbols);
       merge_map(external_modules, unit.external_modules);
@@ -138,6 +142,8 @@ function merge_units_by_realm(units: readonly ProgramUnit[]): Map<string, Progra
       module,
       types,
       member_targets,
+      param_types,
+      descriptor_info,
       external_realms,
       selective_symbols,
       external_modules,

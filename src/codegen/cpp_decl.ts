@@ -527,7 +527,7 @@ export function emit_function_prototypes(g: GenContext, decls: readonly DeclNode
     if (decl.kind !== "function_decl") continue;
     // Un parámetro sin tipo se emite como `auto`, que no vale en un prototipo.
     // Los parámetros con valor por defecto y tipo inferido ya tienen tipo.
-    if (decl.params.some((param) => param.type === undefined && !g.module.param_types.has(param))) continue;
+    if (decl.params.some((param) => param.type === undefined && !g.param_types.has(param))) continue;
     // En una plantilla, C++ solo permite los valores por defecto en la
     // primera declaración: van en el prototipo y no en la definición.
     const sig = render_function_signature(g, decl, false);
@@ -694,10 +694,10 @@ export interface DefaultSlot {
 }
 
 // Tipo C++ del parámetro. Si no lleva anotación, el checker guardó el tipo
-// inferido desde el valor por defecto en `module.param_types`.
+// inferido desde el valor por defecto en `param_types` del HIR.
 function default_slot_base(g: GenContext, param: ParamNode): string {
   if (param.type !== undefined) return cpp_type_node(param.type, g.module.env, g.type_realms);
-  const inferred = g.module.param_types.get(param);
+  const inferred = g.param_types.get(param);
   return inferred === undefined ? "::pengu::Value" : cpp_type(inferred, g.type_realms);
 }
 
@@ -760,7 +760,11 @@ export function emit_param(
   // Un parámetro `ref<T>` usa el wrapper `::pengu::Ref<T>`; la mutabilidad
   // del préstamo decide si el parámetro interno es `const T` o `T`.
   if (param.type?.kind === "ref_type") {
-    const rendered = cpp_type_node(param.type, g.module.env, g.type_realms);
+    // El `mut` del parámetro (`mut x: ref<T>`) también hace mutable el
+    // préstamo; no depende solo de que el tipo escriba `mut ref<T>`.
+    const mutable = param.mutable || param.type.mutable;
+    const ref_node = mutable === param.type.mutable ? param.type : { ...param.type, mutable };
+    const rendered = cpp_type_node(ref_node, g.module.env, g.type_realms);
     return wrap
       ? `std::type_identity_t<${rendered}> ${name}`
       : `${rendered} ${name}`;

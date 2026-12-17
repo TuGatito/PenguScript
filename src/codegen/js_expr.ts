@@ -120,7 +120,7 @@ export function emit_expr(g: JsContext, node: ExprNode, expected?: PenguType): s
       return emit_path_reference(g, node.segments, node.span);
     }
     case "mirror": {
-      const info = current_unit(g).module.descriptor_info.get(node);
+      const info = current_unit(g).descriptor_info.get(node);
       if (info === undefined) {
         js_error(g, "mirror sin resolver", node.span);
         return "[]";

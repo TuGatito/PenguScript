@@ -1,5 +1,26 @@
 # Changelog
 
+## Codegen: metadatos HIR, `ref` mutable y buffers `CString`
+
+- **Metadatos HIR:** el HIR de codegen conserva `param_types` y
+  `descriptor_info` mediante anotaciones en los nodos clonados, y los
+  propaga por `ProgramUnit`, `GenContext` y el merge de unidades JS. Así los
+  parámetros con valor por defecto sin anotar mantienen su tipo y `mirror`
+  encuentra su descriptor (`examples/075_defaults`, `185_descriptors`).
+- **Referencias mutables:** `emit_param` respeta `mut`/`param.type.mutable` al
+  emitir `ref<T>` como `Ref<T>` y no como `Ref<const T>` (`std/sort`).
+- **Buffers FFI:** un argumento `ref<ffi::CString>` se emite como
+  `.get().ptr()` en lugar de `.ptr()` (`bindgen`, `bruma-yaml`, `sello-*`,
+  `tinta`).
+- **Diagnósticos E0604:** los tests de mutación durante iteración esperan
+  `mutation_during_iteration`; `docs/cheatsheet.md` y `docs/errors.md`
+  distinguen E0602 (préstamo activo) de E0604 (iteración).
+- **Tests:** nuevos casos en `tests/codegen/verified_hir.test.ts` para
+  preservar metadatos HIR y emitir referencias mutables; actualizados
+  `tests/regression/f7.test.ts` y `tests/std/containers.test.ts`. Los skips de
+  Android en `tests/e2e/arca.test.ts` y `cross_runtime.test.ts` siguen siendo
+  intencionales sin `PENGU_ANDROID_RUN=1` (documentado en `docs/testing.md`).
+
 ## Paquetes externos fuera de `std/`
 
 - **Resolución:** `std/` queda reservado a la biblioteca estándar: la copia

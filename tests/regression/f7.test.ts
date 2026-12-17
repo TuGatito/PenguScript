@@ -74,7 +74,7 @@ main = ->
   for x in xs
     xs.push(x)
 `);
-    expect(found).toContain(CODES.exclusive_borrow);
+    expect(found).toContain(CODES.mutation_during_iteration);
   });
 });
 
