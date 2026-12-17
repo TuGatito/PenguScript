@@ -8,6 +8,8 @@ import { pathToFileURL } from "node:url";
 import { spawnSync } from "node:child_process";
 import { parse_args } from "../../src/cli/args.ts";
 import { run_add } from "../../src/cli/add_command.ts";
+import { run_audit } from "../../src/cli/audit_command.ts";
+import { run_install } from "../../src/cli/install_command.ts";
 import { run_remove } from "../../src/cli/remove_command.ts";
 import { run_update } from "../../src/cli/update_command.ts";
 import { parse_lock } from "../../src/packages/lock.ts";
@@ -44,6 +46,24 @@ function make_repo(base: string, name: string, subpath = ""): Repo {
   git(["add", "."], root);
   git(["-c", "user.name=Pengu", "-c", "user.email=pengu@example.com", "commit", "-qm", "init"], root);
   git(["tag", "v1.0.0"], root);
+  return { path: root, url: pathToFileURL(root).href, commit: git(["rev-parse", "HEAD"], root) };
+}
+
+function make_cpp_repo(base: string, repo_name: string, package_name: string): Repo {
+  const root = join(base, repo_name);
+  mkdirSync(join(root, "src"), { recursive: true });
+  mkdirSync(join(root, "native", "lib"), { recursive: true });
+  writeFileSync(
+    join(root, "pengu.toml"),
+    '[package]\nname = "' + package_name + '"\nversion = "0.1.0"\ntype = "lib"\nkind = "cpp"\nentry = "src/lib.pengu"\n\n[native]\nstatic_libs = ["native/lib/libdemo.a"]\n',
+  );
+  writeFileSync(join(root, "src", "lib.pengu"), "realm " + package_name.replace(/-/g, "_") + "\n");
+  writeFileSync(join(root, "native", "demo.d.pengu"), 'realm demo\n\nextern "C"\n  demo_value = -> int\n');
+  writeFileSync(join(root, "native", "lib", "libdemo.a"), "placeholder");
+  git(["init", "-q"], root);
+  git(["branch", "-M", "main"], root);
+  git(["add", "."], root);
+  git(["-c", "user.name=Pengu", "-c", "user.email=pengu@example.com", "commit", "-qm", "init"], root);
   return { path: root, url: pathToFileURL(root).href, commit: git(["rev-parse", "HEAD"], root) };
 }
 
@@ -97,6 +117,32 @@ describe("pengu add/remove/update", () => {
     expect(manifest).toContain("[dev-dependencies.core]");
     expect(manifest).toContain('subpath = "packages/core"');
     expect(lock_commit(root, "core")).toBe(sub.commit);
+  }, 60000);
+
+  test("add acepta un binding cpp, deriva el alias y el lock queda auditable", () => {
+    const { base, root } = setup();
+    const binding = make_cpp_repo(base, "mi-binding-pgk", "mi-binding");
+    const added = run_add(parse_args(["add", binding.url]), root);
+    expect(added.exit_code).toBe(0);
+    expect(added.output).toContain("mi_binding_pgk");
+    const manifest = readFileSync(join(root, "pengu.toml"), "utf8");
+    expect(manifest).toContain("[dependencies.mi_binding_pgk]");
+    expect(manifest).toContain('git = "' + binding.url + '"');
+
+    const lock = parse_lock(join(root, "pengu.lock"), readFileSync(join(root, "pengu.lock"), "utf8"));
+    if (!lock.ok) throw new Error(lock.diagnostics.map((item) => item.message).join("\n"));
+    const id = lock.lock.root_requires.get("mi_binding_pgk");
+    expect(id).toBeDefined();
+    if (id === undefined) return;
+    const pkg = lock.lock.packages.get(id);
+    expect(pkg?.kind).toBe("cpp");
+    expect(pkg?.name).toBe("mi-binding");
+    expect(pkg?.commit).toBe(binding.commit);
+
+    const installed = run_install(parse_args(["install", "--frozen"]), root);
+    expect(installed.exit_code).toBe(0);
+    const audited = run_audit(parse_args(["audit"]), root);
+    expect(audited.exit_code).toBe(0);
   }, 60000);
 
   test("add --version declara un rango y el lock fija el tag mayor", () => {

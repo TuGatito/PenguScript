@@ -1,5 +1,17 @@
 # Changelog
 
+## Documentación de `pengu add` para bindings
+
+- `README.md`: añade la guía de `pengu add` en la sección del CLI con specs,
+  flags (`--name`, `--version`, `--subpath`, `--dev`), resolución antes de
+  escribir, ejemplos con `raylib-penguscript` y `webui-penguscript`, alias por
+  defecto y límites de los bindings nativos (sin scripts de instalación/build,
+  artefactos `.a`/`.so` necesarios, checksum inmutable de la caché y E0318).
+- Tests: `tests/docs/packages.test.ts` verifica la guía del README y
+  `tests/e2e/add_remove_update.test.ts` cubre el alta de una dependencia
+  `kind = "cpp"` con alias derivado del repositorio, lock auditable,
+  `install --frozen` y `audit`.
+
 ## Arca ejecutable y enlace selectivo
 
 - **Arca en runtime:** `std/arca` añade `arca::run(asset, args)`, que extrae el

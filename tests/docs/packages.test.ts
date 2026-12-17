@@ -53,6 +53,39 @@ describe("docs/packages.md", () => {
   });
 });
 
+describe("README: guía CLI de pengu add", () => {
+  test("documenta sintaxis, flags, ejemplos de bindings e instalación verificada", () => {
+    const text = read("../../README.md");
+    for (const needle of [
+      "pengu add <spec>",
+      "--version <range>",
+      "--subpath <path>",
+      "--dev",
+      "--name <alias>",
+      "TuGatito/raylib-penguscript --name raylib",
+      "TuGatito/webui-penguscript --name webui",
+      'invoke "std/raylib"',
+      'invoke "std/webui"',
+      "pengu install --frozen",
+      "pengu audit",
+    ]) {
+      expect(text).toContain(needle);
+    }
+  });
+
+  test("explica que add no ejecuta scripts ni aporta artefactos nativos", () => {
+    const text = read("../../README.md");
+    for (const needle of [
+      "runs setup/build scripts",
+      "native `.a`/`.so` artifacts",
+      "changes its checksum",
+      "E0318",
+    ]) {
+      expect(text).toContain(needle);
+    }
+  });
+});
+
 describe("docs/templates.md", () => {
   test("lista las cinco plantillas del registro", () => {
     const text = read("../../docs/templates.md");

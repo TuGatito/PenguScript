@@ -385,6 +385,65 @@ pengu install --frozen
 pengu run
 ```
 
+#### Adding dependencies with `pengu add`
+
+`pengu add` resolves a Git dependency before touching the project. On success it
+upserts `[dependencies.<alias>]` (or `[dev-dependencies.<alias>]`) in `pengu.toml`
+and writes `pengu.lock`; on failure neither file changes. Re-running with the
+same alias replaces that entry instead of duplicating it.
+
+```sh
+pengu add <spec> [--version <range>] [--subpath <path>] [--dev] [--name <alias>]
+```
+
+Accepted specs:
+
+- `usuario/repo` (GitHub shorthand), optionally with `#ref` or `@ref` (tag,
+  branch, or commit); without a ref it resolves the default branch;
+- `github:usuario/repo#ref`;
+- full `https://`, `ssh://`, or `git@host:path` Git URLs;
+- `file:///path/to/repo` for local repositories and mirrors.
+
+`http://`, `git://`, `ext::`, embedded credentials, and refs starting with `-`
+are rejected with `E0311`.
+
+| Option | Meaning |
+| --- | --- |
+| `--name <alias>` | Dependency alias and `std/<alias>` import name. The default is the repository name in lowercase with `-` replaced by `_`. |
+| `--version <range>` | Declare a semver range (`^1.2.0`, `~1.2.0`, `>=1.0.0`, `*`) and resolve the highest stable `vX.Y.Z` or `X.Y.Z` tag. Cannot be combined with a ref in the spec. |
+| `--subpath <path>` | Package directory inside a monorepo; relative only. |
+| `--dev` | Add to `[dev-dependencies]` instead of `[dependencies]`. |
+
+Example with the native bindings (using explicit aliases matching the import
+paths):
+
+```sh
+pengu new app
+cd app
+pengu add TuGatito/raylib-penguscript --name raylib
+pengu add TuGatito/webui-penguscript --name webui
+pengu install --frozen
+pengu audit
+```
+
+```pengu
+invoke "std/raylib"
+invoke "std/webui"
+```
+
+Without `--name`, the aliases would be `raylib_penguscript` and
+`webui_penguscript`. Both repositories are native bindings, not pure PenguScript
+libraries: `pengu add` only resolves Git metadata and locks a commit; it never
+runs setup/build scripts and does not fetch missing native `.a`/`.so` artifacts.
+Native libraries must be committed to the dependency or already available on the
+system as declared by its `[native]` table. Adding files inside the cached
+checkout changes its checksum and breaks `pengu audit`/`install --frozen`; a
+missing library fails later with `E0318` during `pengu check`/`pengu build`. At
+the time of writing, neither repository publishes `vX.Y.Z` tags (use a branch,
+commit, or the default branch instead of `--version`), and
+`webui-penguscript`'s wrapper still needs its `extern` calls wrapped in `unsafe`
+before `pengu check` passes.
+
 Other package commands:
 
 | Command | Purpose |
