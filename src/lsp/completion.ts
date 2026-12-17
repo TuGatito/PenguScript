@@ -96,21 +96,14 @@ function module_spec_completions(project: ProjectState, context: ModuleSpecConte
   const seen = new Set<string>();
   const push = (full: string, detail: string, documentation: string | undefined): void => {
     if (seen.has(full)) return;
-    const short = full.startsWith("std/") ? full.slice("std/".length) : full;
-    if (
-      context.prefix !== "" &&
-      !full.startsWith(context.prefix) &&
-      !short.startsWith(context.prefix)
-    ) {
-      return;
-    }
+    if (context.prefix !== "" && !full.startsWith(context.prefix)) return;
     seen.add(full);
     items.push({
       label: full,
       kind: COMPLETION_KIND.module,
       detail,
       documentation,
-      filterText: context.prefix.startsWith("std/") ? full : short,
+      filterText: full,
       sortText: `0${full}`,
       textEdit: { start: context.start, end: context.end, new_text: full },
     });
@@ -129,19 +122,21 @@ function module_spec_completions(project: ProjectState, context: ModuleSpecConte
 
   const layout = project.layout;
   if (layout !== undefined) {
+    // Los paquetes oficiales del workspace viven en el espacio `std/`.
     for (const pkg of layout.workspace) {
       if (pkg.name === "js" || std_names.has(pkg.name)) continue;
       push(`std/${pkg.name}`, "paquete local", pkg.manifest.package.description);
     }
+    // Las dependencias externas se importan por su alias, sin `std/`.
     const added = new Set<string>();
     for (const [alias, pkg] of layout.root.requires) {
-      if (pkg.origin !== "lock" || alias === "js" || std_names.has(alias)) continue;
+      if (pkg.origin !== "lock") continue;
       added.add(pkg.id);
-      push(`std/${alias}`, "dependencia instalada", pkg.manifest.package.description);
+      push(alias, "dependencia instalada", pkg.manifest.package.description);
     }
     for (const pkg of layout.packages) {
-      if (pkg.origin !== "lock" || pkg.name === "js" || added.has(pkg.id) || std_names.has(pkg.name)) continue;
-      push(`std/${pkg.name}`, "dependencia instalada", pkg.manifest.package.description);
+      if (pkg.origin !== "lock" || added.has(pkg.id)) continue;
+      push(pkg.name, "dependencia instalada", pkg.manifest.package.description);
     }
   }
 

@@ -460,10 +460,10 @@ c_sources = ["native/src/demo.c"]
 
 `entry` es el núcleo portable. No puede importar `std/js/*`, declarar
 `extern "C"`, usar `link` ni declarar `meld`; esos usos se reportan con E0812
-antes de generar código. `invoke "std/mi-hybrid"` usa el núcleo;
-`std/mi-hybrid/cpp` y `std/mi-hybrid/js` piden una capa concreta y solo se
-aceptan con su target. Para una dependencia instalada también vale el alias
-(`invoke "mi-hybrid"`).
+antes de generar código. En el workspace, `invoke "std/mi-hybrid"` usa el
+núcleo; `std/mi-hybrid/cpp` y `std/mi-hybrid/js` piden una capa concreta y solo
+se aceptan con su target. Para una dependencia externa instalada se usa su
+alias sin `std/` (`invoke "mi-hybrid"`, `invoke "mi-hybrid/cpp"`).
 
 ## `pengu.lock`
 
@@ -553,29 +553,33 @@ Dos proyectos que piden el mismo commit reutilizan el mismo checkout.
 
 ## Resolución
 
-`std/` es el espacio de nombres de módulos del proyecto: primero se busca la
-stdlib real y, si no existe, un paquete local del workspace o una dependencia
-instalada.
+`std/` es el espacio de nombres de la biblioteca estándar: primero se busca la
+stdlib real y, si no existe, un paquete del workspace en `packages/`. Las
+dependencias externas instaladas se importan por su alias, sin `std/`.
 
-- `invoke "std/pkg"` usa el `entry` del paquete. En un híbrido usa el núcleo.
+- `invoke "std/pkg"` usa el `entry` del paquete del workspace. En un híbrido
+  usa el núcleo.
 - `invoke "std/pkg/src/archivo"` entra en una ruta interna del paquete.
 - `invoke "std/pkg/cpp"` e `invoke "std/pkg/js"` eligen capa y target.
 - Los paquetes locales son los directorios inmediatos de `packages/` con un
   `pengu.toml` válido y `type = "lib"`. Se pueden importar por el nombre del
   directorio o, si es único, por `[package] name`.
-- Las dependencias instaladas siguen funcionando con `invoke "alias"` y también
-  con `invoke "std/alias"`. Si el nombre del manifiesto es único, se acepta
-  `invoke "std/nombre-instalado"`.
-- La stdlib real siempre gana. Un paquete llamado `io` queda sombreado por
-  `std/io`; `std/js/...` está reservado para la superficie JavaScript.
+- Las dependencias externas instaladas usan su alias sin `std/`:
+  `invoke "alias"` usa su `entry`, `invoke "alias/src/archivo"` entra en una
+  ruta interna y `invoke "alias/cpp"` o `invoke "alias/js"` eligen capa. El
+  nombre del manifiesto no se usa como alias implícito.
+- `std/<alias>` no resuelve dependencias externas: falla con E0301 y sugiere el
+  alias sin prefijo. `std/js/...` está reservado para la superficie JavaScript.
+- La stdlib real siempre gana dentro de `std/`. Un paquete del workspace
+  llamado `io` queda sombreado por `std/io`.
 - Un nombre de paquete local duplicado, o un manifiesto local inválido, no se
   elige al azar: el import falla con E0315 (manifiesto) o E0313 (ambigüedad).
 - Un paquete `cpp` en target `js`, o uno `js` en `cpp`, es E0812 antes del
   codegen.
 - Un ciclo, el mismo source con commits distintos o dos fuentes para el mismo
   alias en un paquete son E0313.
-- El comportamiento anterior de `invoke "pkg"` se conserva para dependencias
-  instaladas; `invoke "pkg"` **no** busca paquetes locales del workspace.
+- `invoke "pkg"` sin `std/` busca en el paquete actual y en sus dependencias
+  declaradas; no busca paquetes del workspace.
 
 ## Seguridad
 

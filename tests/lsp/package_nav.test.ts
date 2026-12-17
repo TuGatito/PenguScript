@@ -80,6 +80,19 @@ describe("LSP con paquetes", () => {
     expect(labels).toContain("sumar");
   });
 
+  test("completion de invoke ofrece el alias externo sin std/", () => {
+    const { root, entry } = setup();
+    const project = build_project(entry, undefined, { root });
+    const main = project.files.get(entry)!;
+    const offset = main.source.text.indexOf('invoke "mi-lib"') + 'invoke "mi-l'.length;
+    const items = completions_at(project, main, offset);
+    const item = items.find((candidate) => candidate.label === "mi-lib");
+    expect(item).toBeDefined();
+    expect(item!.detail).toBe("dependencia instalada");
+    expect(item!.textEdit?.new_text).toBe("mi-lib");
+    expect(items.some((candidate) => candidate.label === "std/mi-lib")).toBe(false);
+  });
+
   test("renombrar un símbolo del checkout se rechaza", () => {
     const { root, entry } = setup();
     const project = build_project(entry, undefined, { root });

@@ -8,6 +8,7 @@ import { pathToFileURL } from "node:url";
 import { spawnSync } from "node:child_process";
 import { make_sink } from "../../src/diagnostics/sink.ts";
 import { CODES } from "../../src/diagnostics/codes.ts";
+import type { Diagnostic } from "../../src/diagnostics/diagnostic.ts";
 import { analyze_graph } from "../../src/driver/analyze.ts";
 import type { Target } from "../../src/driver/target.ts";
 import { install_project } from "../../src/packages/install.ts";
@@ -73,10 +74,17 @@ function project(base: string, dependency: string | undefined, main: string, ins
   return root;
 }
 
-function diagnostics(root: string, target: Target = "cpp"): { codes: readonly string[]; graph: ReturnType<typeof analyze_graph>["graph"] } {
+function diagnostics(
+  root: string,
+  target: Target = "cpp",
+): { codes: readonly string[]; graph: ReturnType<typeof analyze_graph>["graph"]; diagnostics: readonly Diagnostic[] } {
   const sink = make_sink({ max: 100 });
   const analysis = analyze_graph(join(root, "src", "main.pengu"), sink, { target });
-  return { codes: sink.diagnostics.map((diagnostic) => diagnostic.code), graph: analysis.graph };
+  return {
+    codes: sink.diagnostics.map((diagnostic) => diagnostic.code),
+    graph: analysis.graph,
+    diagnostics: sink.diagnostics,
+  };
 }
 
 const LIB_MANIFEST = [
@@ -99,6 +107,18 @@ describe("paquetes instalados en el loader", () => {
     expect(result.codes).not.toContain(CODES.module_not_found);
     expect(result.codes).not.toContain(CODES.unknown_identifier);
     expect(result.graph.order.some((module) => module.package?.name === "mi-lib")).toBe(true);
+  });
+
+  test("std/ no resuelve dependencias externas y sugiere el alias sin prefijo", () => {
+    const base = mkdtempSync(join(tmpdir(), "pengu_pkg_"));
+    const dep = repo(base, "mi-lib", LIB_MANIFEST, {
+      "src/lib.pengu": "realm mi_lib\nsumar = (a: int, b: int) -> int\n  a + b\n",
+    });
+    const root = project(base, pathToFileURL(dep).href, 'invoke "std/mi-lib"\nmain = -> int\n  1\n');
+    const result = diagnostics(root);
+    expect(result.codes).toContain(CODES.module_not_found);
+    const missing = result.diagnostics.find((item) => item.code === CODES.module_not_found);
+    expect(missing?.notes?.join("\n")).toContain("usa «mi-lib»");
   });
 
   test("invoke con ruta interna llega al mismo paquete", () => {

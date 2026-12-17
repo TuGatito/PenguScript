@@ -39,13 +39,14 @@ marcaría errores que el CLI no ve.
 No se anuncian `completionItem/resolve`, `codeAction/resolve`, `documentLink/resolve`
 ni `codeLens/resolve`: los ítems ya viajan completos desde el servidor.
 
-Dentro del string de un `invoke`, el autocompletado ofrece módulos bajo `std/`:
-la stdlib real, los paquetes locales de `packages/` y las dependencias
-instaladas. Los paquetes locales aparecen como `paquete local` y las
-dependencias como `dependencia instalada`; la stdlib gana si hay colisión. El
-ítem reemplaza el prefijo escrito con la ruta completa mediante `textEdit`, así
-que no hace falta borrar el string a mano. No se ofrece el prefijo `packages/`:
-esa carpeta es la ubicación física, no un espacio de nombres de importación.
+Dentro del string de un `invoke`, el autocompletado ofrece la stdlib y los
+paquetes locales de `packages/` bajo `std/`, y las dependencias externas
+instaladas por su alias sin prefijo. Los paquetes locales aparecen como
+`paquete local` y las dependencias como `dependencia instalada`; la stdlib gana
+si hay colisión. El ítem reemplaza el prefijo escrito con la ruta completa
+mediante `textEdit`, así que no hace falta borrar el string a mano. No se ofrece
+el prefijo `packages/`: esa carpeta es la ubicación física, no un espacio de
+nombres de importación.
 
 En una cadena multilínea, el autocompletado mira la última línea con contenido
 para resolver el receptor. Después de `ref<T>` inmutable solo ofrece métodos de

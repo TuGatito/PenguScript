@@ -1,5 +1,25 @@
 # Changelog
 
+## Paquetes externos fuera de `std/`
+
+- **Resolución:** `std/` queda reservado a la biblioteca estándar: la copia
+  empotrada o del proyecto en `std/` y los paquetes del workspace en
+  `packages/`. Las dependencias externas instaladas se importan por su alias
+  sin prefijo (`invoke "raylib_penguscript/native/raylib.d"`,
+  `invoke "raylib/src/raylib_ext"`). `std/<alias>` ya no busca dependencias
+  instaladas; devuelve E0301 con una nota que sugiere el alias sin `std/`.
+- **LSP:** el autocompletado de `invoke` ofrece bajo `std/` la stdlib y los
+  paquetes del workspace, y las dependencias instaladas por su alias sin
+  prefijo. El filtrado distingue ambos espacios.
+- **Documentación:** `README.md`, `docs/cheatsheet.md`, `docs/packages.md`,
+  `docs/libraries.md`, `docs/errors.md` y `docs/lsp.md` distinguen el espacio
+  `std/` de los alias externos.
+- **Tests:** `tests/project/std_packages.test.ts`,
+  `tests/project/packages.test.ts`, `tests/lsp/std_packages.test.ts`,
+  `tests/lsp/package_nav.test.ts` y `tests/docs/packages.test.ts` cubren la
+  separación de espacios, la finalización sin prefijo y el rechazo de
+  `std/<dependencia-externa>`.
+
 ## Documentación de `pengu add` para bindings
 
 - `README.md`: añade la guía de `pengu add` en la sección del CLI con specs,

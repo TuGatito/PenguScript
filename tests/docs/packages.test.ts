@@ -64,8 +64,8 @@ describe("README: guía CLI de pengu add", () => {
       "--name <alias>",
       "TuGatito/raylib-penguscript --name raylib",
       "TuGatito/webui-penguscript --name webui",
-      'invoke "std/raylib"',
-      'invoke "std/webui"',
+      'invoke "raylib"',
+      'invoke "webui"',
       "pengu install --frozen",
       "pengu audit",
     ]) {

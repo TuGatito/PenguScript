@@ -45,7 +45,7 @@ Formato: `archivo:línea:columna: severidad[código]: mensaje`.
 
 | Código | Nombre | Cuándo aparece |
 | --- | --- | --- |
-| E0301 | `module_not_found` | `invoke` apunta a un módulo que no existe (se listan las rutas probadas). Un `std/<nombre>` que no es stdlib ni paquete local/instalado también termina aquí. |
+| E0301 | `module_not_found` | `invoke` apunta a un módulo que no existe (se listan las rutas probadas). Un `std/<nombre>` que no es stdlib ni paquete del workspace también termina aquí; si es una dependencia externa, la nota sugiere importarla sin `std/`. |
 | E0302 | `import_cycle` | Ciclo de importaciones. |
 | E0303 | `import_not_top_level` | `invoke` fuera del nivel superior. |
 | E0304 | `realm_duplicate` | Un tipo declarado dos veces en el mismo realm (aunque sea en archivos distintos). |
@@ -57,7 +57,7 @@ Formato: `archivo:línea:columna: severidad[código]: mensaje`.
 | E0310 | `manifest_invalid` | El manifiesto no cumple el esquema: clave desconocida, tipo incorrecto, combinación bin/lib o nativa inválida, `linkage` desconocido, `[native] linkage` en una dependencia, ruta `entry` fuera del paquete, `ref` y `version` juntas, rango semver no soportado, mezcla de `[binding]` simple con `[binding.upstreams.*]`, upstream agregado sin entradas, id/checksum/licencia inválidos. |
 | E0311 | `dependency_spec` | Spec Git/GitHub no reconocido, ref inválido, subpath fuera del repositorio, rango semver sin coincidencias o tags ambiguos. |
 | E0312 | `dependency_lock` | Lock ausente con `--frozen`, manifiesto desincronizado, checksum distinto o lock corrupto. |
-| E0313 | `dependency_conflict` | Mismo source con commits distintos, alias con fuentes distintas en el mismo paquete, ciclo de paquetes o nombre de paquete local/dependencia ambiguo bajo `std/`. |
+| E0313 | `dependency_conflict` | Mismo source con commits distintos, alias con fuentes distintas en el mismo paquete, ciclo de paquetes o nombre de paquete del workspace ambiguo bajo `std/`. |
 | E0314 | `dependency_fetch` | Git no disponible, fallo de red/autenticación, tag que no apunta a un commit o límite de resolución superado. |
 | E0315 | `dependency_manifest` | El paquete descargado o local no tiene un `pengu.toml` válido en su ruta, o dos paquetes locales declaran el mismo nombre. |
 | E0316 | `template_unknown` | `--template` con un tipo que no existe; se listan las plantillas oficiales. |

@@ -409,7 +409,7 @@ are rejected with `E0311`.
 
 | Option | Meaning |
 | --- | --- |
-| `--name <alias>` | Dependency alias and `std/<alias>` import name. The default is the repository name in lowercase with `-` replaced by `_`. |
+| `--name <alias>` | Dependency alias used by `invoke "<alias>"` (external dependencies never use `std/`). The default is the repository name in lowercase with `-` replaced by `_`. |
 | `--version <range>` | Declare a semver range (`^1.2.0`, `~1.2.0`, `>=1.0.0`, `*`) and resolve the highest stable `vX.Y.Z` or `X.Y.Z` tag. Cannot be combined with a ref in the spec. |
 | `--subpath <path>` | Package directory inside a monorepo; relative only. |
 | `--dev` | Add to `[dev-dependencies]` instead of `[dependencies]`. |
@@ -427,8 +427,8 @@ pengu audit
 ```
 
 ```pengu
-invoke "std/raylib"
-invoke "std/webui"
+invoke "raylib"
+invoke "webui"
 ```
 
 Without `--name`, the aliases would be `raylib_penguscript` and
@@ -461,18 +461,27 @@ cache.
 
 Local packages are first-class. Any immediate `packages/<name>/` directory with
 a valid `pengu.toml` and `type = "lib"` is importable under `std/`, alongside
-the real standard library and installed dependencies:
+the real standard library:
 
 ```pengu
 invoke "std/bruma"
 invoke "std/tinta/cpp"
 ```
 
-The real stdlib always wins a name collision. Local packages keep their own
-`[native]` identity; a hybrid only contributes native code when its `cpp` layer
-is imported. The LSP completes `std/…` inside `invoke "..."` and edits the full
-path for you. See [docs/packages.md](docs/packages.md#paquetes-locales) for the
-resolution order.
+External dependencies installed from Git or a registry are imported by their
+dependency alias, without `std/`:
+
+```pengu
+invoke "raylib"
+invoke "raylib_penguscript/native/raylib.d"
+```
+
+The real stdlib always wins a name collision under `std/`. Local packages keep
+their own `[native]` identity; a hybrid only contributes native code when its
+`cpp` layer is imported. The LSP completes `std/…` for the standard library and
+workspace packages, and bare aliases for installed dependencies, inside
+`invoke "..."`, and edits the full path for you. See
+[docs/packages.md](docs/packages.md#paquetes-locales) for the resolution order.
 
 ### Tools for native and TypeScript interop
 

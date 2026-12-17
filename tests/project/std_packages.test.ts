@@ -1,5 +1,5 @@
-// Imports unificados `std/<paquete>`: la stdlib real siempre gana; después se
-// buscan paquetes locales del workspace y dependencias instaladas.
+// Paquetes del workspace en `std/<paquete>`: la stdlib real siempre gana. Las
+// dependencias externas se importan por alias, sin `std/`.
 
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
@@ -125,7 +125,7 @@ describe("imports std/<paquete>", () => {
     if (!result.ok) expect(result.failure.kind).toBe("package_manifest");
   });
 
-  test("un alias instalado también funciona bajo std/", () => {
+  test("un alias instalado se importa sin std/ y std/ ya no busca dependencias externas", () => {
     const root = mkdtempSync(join(tmpdir(), "pengu_std_alias_"));
     write(join(root, "pengu.toml"), root_manifest());
     write(join(root, "src", "main.pengu"), "realm app\n");
@@ -151,15 +151,21 @@ describe("imports std/<paquete>", () => {
       root: owner,
       packages: [owner, dep],
     };
-    const result = resolve(layout, "std/aliased", owner);
-    expect(result.ok).toBe(true);
-    if (result.ok) expect(result.file).toBe(join(dep_root, "src", "lib.pengu"));
     const direct = resolve(layout, "aliased", owner);
     expect(direct.ok).toBe(true);
     if (direct.ok) expect(direct.file).toBe(join(dep_root, "src", "lib.pengu"));
-    const by_name = resolve(layout, "std/mi-lib", owner);
-    expect(by_name.ok).toBe(true);
-    if (by_name.ok) expect(by_name.file).toBe(join(dep_root, "src", "lib.pengu"));
+
+    const prefixed_alias = resolve(layout, "std/aliased", owner);
+    expect(prefixed_alias.ok).toBe(false);
+    if (!prefixed_alias.ok) {
+      expect(prefixed_alias.failure.kind).toBe("not_found");
+      if (prefixed_alias.failure.kind === "not_found") {
+        expect(prefixed_alias.failure.suggestion).toContain('usa «aliased»');
+      }
+    }
+    const prefixed_name = resolve(layout, "std/mi-lib", owner);
+    expect(prefixed_name.ok).toBe(false);
+    if (!prefixed_name.ok) expect(prefixed_name.failure.kind).toBe("not_found");
   });
 
   test("las rutas relativas y los alias directos no cambian", () => {

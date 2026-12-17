@@ -251,6 +251,7 @@ function resolution_error(failure: ResolveFailure, span: Span): Diagnostic {
     CODES.module_not_found,
     "no se encuentra el módulo",
     span,
+    ...(failure.suggestion === undefined ? [] : [failure.suggestion]),
     "se buscó: " + failure.tried.slice(0, 8).join(", "),
   );
 }

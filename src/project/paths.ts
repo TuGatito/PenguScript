@@ -57,7 +57,7 @@ export interface ResolveContext {
 }
 
 export type ResolveFailure =
-  | { readonly kind: "not_found"; readonly tried: readonly string[] }
+  | { readonly kind: "not_found"; readonly tried: readonly string[]; readonly suggestion?: string }
   | { readonly kind: "not_installed"; readonly alias: string; readonly tried: readonly string[] }
   | { readonly kind: "layer"; readonly alias: string; readonly layer: string; readonly target: ManifestTarget }
   | { readonly kind: "package_manifest"; readonly name: string; readonly details: readonly string[] }
@@ -104,7 +104,7 @@ interface PackageCandidate {
   readonly problem?: ResolveFailure;
 }
 
-function find_import_package(layout: ProjectLayout, owner: PackageRecord, name: string): PackageCandidate {
+function find_workspace_package(layout: ProjectLayout, name: string): PackageCandidate {
   const issue = layout.workspace_issues.get(name);
   if (issue !== undefined && issue.length > 0) {
     return { problem: { kind: "package_manifest", name, details: issue.map((item) => item.message) } };
@@ -115,16 +115,13 @@ function find_import_package(layout: ProjectLayout, owner: PackageRecord, name: 
   if (local.length > 1) {
     return { problem: { kind: "ambiguous", name, candidates: local.map((pkg) => pkg.root) } };
   }
-
-  const dependency = owner.requires.get(name);
-  if (dependency !== undefined) return { package: dependency };
-
-  const installed = layout.packages.filter((pkg) => pkg.origin === "lock" && pkg.name === name);
-  if (installed.length === 1) return { package: installed[0] };
-  if (installed.length > 1) {
-    return { problem: { kind: "ambiguous", name, candidates: installed.map((pkg) => pkg.root) } };
-  }
   return {};
+}
+
+// El alias declarado por el proyecto corresponde a una dependencia externa.
+// Sirve solo para dar una nota accionable si alguien conserva el prefijo `std/`.
+function has_external_alias(owner: PackageRecord, name: string): boolean {
+  return owner.requires.has(name);
 }
 
 function resolve_package_spec(pkg: PackageRecord, rest: readonly string[], target: ManifestTarget): ResolveResult {
@@ -179,19 +176,23 @@ export function resolve_module_spec(context: ResolveContext): ResolveResult {
     return file === undefined ? { ok: false, failure: { kind: "not_found", tried: tried_for([base]) } } : { ok: true, file };
   }
 
-  // 2. std/ es intocable: primero la stdlib real; después un paquete local o
-  // una dependencia instalada. Esto permite `invoke "std/bruma"` sin mover
-  // archivos ni convertirlos en parte del bundle de la stdlib.
+  // 2. `std/` es exclusivo de la biblioteca estándar: la copia empotrada o la
+  // del proyecto en `std/`, más los paquetes oficiales del workspace en
+  // `packages/`. Las dependencias externas se importan por su alias, sin `std/`.
   if (spec.startsWith("std/")) {
     const file = resolve_module_file(from_file, spec, layout.root.root);
     if (file !== undefined) return { ok: true, file };
     const parsed = parse_std_spec(spec);
     if (parsed !== undefined) {
-      const candidate = find_import_package(layout, owner, parsed.name);
+      const candidate = find_workspace_package(layout, parsed.name);
       if (candidate.problem !== undefined) return { ok: false, failure: candidate.problem };
       if (candidate.package !== undefined) return resolve_package_spec(candidate.package, parsed.rest, target);
     }
     const base = join(layout.root.root, spec);
+    const suggestion =
+      parsed !== undefined && has_external_alias(owner, parsed.name)
+        ? "los paquetes externos se importan sin «std/»: usa «" + spec.slice("std/".length) + "»"
+        : undefined;
     return {
       ok: false,
       failure: {
@@ -201,6 +202,7 @@ export function resolve_module_spec(context: ResolveContext): ResolveResult {
           join(layout.root.root, "packages", parsed?.name ?? ""),
           join(BUNDLED_STD, spec.slice(4)),
         ]),
+        ...(suggestion === undefined ? {} : { suggestion }),
       },
     };
   }

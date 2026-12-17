@@ -19,7 +19,9 @@ implementado.
 Las familias oficiales de este repositorio se importan con su nombre bajo `std/`
 (`invoke "std/bruma"`, `invoke "std/tinta/cpp"`). No se copian a `std/`: el
 compilador resuelve el paquete local de `packages/` y conserva su identidad
-nativa. La stdlib real siempre gana si hay colisión de nombres.
+nativa. La stdlib real siempre gana si hay colisión de nombres. Los bindings y
+librerías satélite externos no viven en `std/`: se importan por su alias de
+dependencia (`invoke "raylib_penguscript/native/raylib.d"`).
 
 F8 fijó la constitución
 del ecosistema: qué es una librería pura, un binding y una capa híbrida. F10.0
