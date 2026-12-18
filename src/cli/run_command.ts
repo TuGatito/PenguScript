@@ -14,7 +14,7 @@ import { run_js_entry } from "../driver/js_runner.ts";
 import { runtime_env } from "../driver/native.ts";
 import { read_platform_options } from "./platform_options.ts";
 import { read_build_profile } from "./build_profile.ts";
-import { resolve_adb, run_android, select_device } from "../driver/android.ts";
+import { resolve_adb, run_android, run_android_apk, select_device } from "../driver/android.ts";
 import { resolve_node, run_node } from "../driver/emscripten.ts";
 
 export interface RunResult {
@@ -54,6 +54,8 @@ export function run_run(args: ParsedArgs): RunResult {
     pch: profile.value.pch,
     int64: int64.mode,
     platform: platform.value.platform,
+    target_os: platform.value.target_os,
+    target_arch: platform.value.target_arch,
     android_abi: platform.value.android_abi,
     android_api: platform.value.android_api,
     ndk: platform.value.ndk,
@@ -84,6 +86,15 @@ export function run_run(args: ParsedArgs): RunResult {
     if (!adb.ok) return { exit_code: 1, output: `error: ${adb.message}` };
     const device = select_device(adb.value, platform.value.device);
     if (!device.ok) return { exit_code: 1, output: `error: ${device.message}` };
+    if (/\.apk$/i.test(result.binary_path)) {
+      return run_android_apk({
+        adb: adb.value,
+        device: device.value,
+        package_name: result.android_application_id ?? "org.pengu.app",
+        apk_path: result.binary_path,
+        args: args.passthrough,
+      });
+    }
     return run_android({
       adb: adb.value,
       device: device.value,

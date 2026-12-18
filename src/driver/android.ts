@@ -262,3 +262,29 @@ export function run_android(options: AndroidRunOptions): CommandExecution {
   const run = spawnSync(options.adb, [...adb_args, "shell", command], { stdio: "inherit" });
   return { exit_code: run.status ?? 1, output: "" };
 }
+
+export interface AndroidApkRunOptions {
+  readonly adb: string;
+  readonly device: string;
+  readonly package_name: string;
+  readonly apk_path: string;
+  readonly args: readonly string[];
+}
+
+export function run_android_apk(options: AndroidApkRunOptions): CommandExecution {
+  const adb_args = ["-s", options.device];
+  const install = spawnSync(options.adb, [...adb_args, "install", "-r", options.apk_path], { encoding: "utf8" });
+  if (install.status !== 0) {
+    return { exit_code: 1, output: (install.stderr ?? "").trim() || "adb no pudo instalar el APK" };
+  }
+  const component = `${options.package_name}/android.app.NativeActivity`;
+  const start = spawnSync(
+    options.adb,
+    [...adb_args, "shell", "am", "start", "-n", component, ...(options.args.length === 0 ? [] : ["--es", "args", options.args.join(" ")])],
+    { encoding: "utf8" },
+  );
+  if (start.status !== 0) {
+    return { exit_code: 1, output: (start.stderr ?? start.stdout ?? "").trim() || "adb no pudo lanzar la actividad" };
+  }
+  return { exit_code: 0, output: (start.stdout ?? "").trim() };
+}

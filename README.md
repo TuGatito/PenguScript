@@ -178,8 +178,9 @@ backend when you build for Android or WebAssembly.
 | Backend | Command | Output |
 | --- | --- | --- |
 | Native C++20 | `pengu build app.pengu` | Host executable |
+| Native target | `pengu build app.pengu --target-os windows` | Target executable (`--target-os`/`--target-arch`, e.g. MinGW-w64) |
 | JavaScript ESM | `pengu build app.pengu --target js` | ES modules plus runtime |
-| Android | `pengu build app.pengu --platform android` | Android ELF executable |
+| Android | `pengu build app.pengu --platform android` | Android ELF executable or APK (`[android] package = "apk"`) |
 | Emscripten | `pengu build app.pengu --platform emscripten` | `.cjs`/`.js` + `.wasm`, or `.html` + assets |
 
 ### Native, JavaScript, and custom C++
@@ -200,8 +201,10 @@ CMake, NDK, Gradle, or JNI integration.
 
 ### Android
 
-Requirements: NDK **r29 or newer** (r30 tested) and Android platform-tools for
-`adb`.
+Requirements: NDK **r29 or newer** (r30 tested), Android platform-tools for
+`adb`, and for APK builds the Android SDK `build-tools` + a platform
+`android.jar` (`ANDROID_HOME`/`ANDROID_SDK_ROOT`), `zip`, and a JDK
+(`keytool`/`apksigner`).
 
 ```sh
 pengu build app.pengu --platform android --android-abi arm64-v8a --out build/app
@@ -211,6 +214,26 @@ pengu run app.pengu --platform android --device emulator-5554
 pengu build app.pengu --platform android --android-abi all --out build/android
 ```
 
+By default Android produces a standalone ELF executable. To package a real
+Android application (NativeActivity, no Java code), declare `[android]` in the
+project manifest:
+
+```toml
+[android]
+package = "apk"
+application_id = "org.example.juego"
+label = "Mi juego"
+assets = "assets"          # opcional
+orientation = "landscape"  # landscape | portrait | sensor | unspecified
+```
+
+With `package = "apk"`, `pengu build` links `libmain.so` with
+`android_native_app_glue`, packages it under `lib/<abi>/`, compiles `assets/`,
+and signs the APK with a generated debug keystore (`aapt2`, `zipalign`,
+`apksigner`). `pengu run --platform android` installs the APK with `adb install
+-r` and launches `android.app.NativeActivity`. The same commands apply to any
+C++ package using `[native.android]` (for example raylib).
+
 Supported ABIs: `arm64-v8a`, `armeabi-v7a`, `x86_64`, and `x86`. The default API
 level is 24 (minimum 21). The toolchain is discovered from `--ndk`,
 `ANDROID_NDK_HOME`, `ANDROID_NDK_ROOT`, or `ANDROID_HOME`/`ANDROID_SDK_ROOT`.
@@ -219,9 +242,9 @@ level is 24 (minimum 21). The toolchain is discovered from `--ndk`,
 runs it through `adb`. Device selection uses `--device`, `ANDROID_SERIAL`, or the
 single connected device. PenguScript does not create emulators.
 
-PenguScript produces executables, not APKs or AARs. It does not generate a JNI
-bridge or Gradle project: each application has different native needs. Use
-`pengu emit-cpp` with your own NDK/Gradle build for those.
+PenguScript does not generate AARs, a JNI bridge, or a Gradle project. For
+custom Java/Kotlin integration use `pengu emit-cpp` with your own NDK/Gradle
+build.
 
 ### Emscripten / WebAssembly
 
@@ -243,7 +266,9 @@ supported yet.
 The Emscripten filesystem is in-memory and non-persistent unless you mount or
 preload data. Randomness, filesystem access, and process APIs need the
 JavaScript glue; a standalone `.wasm` module is not enough. Browser threads
-require `--threads` and cross-origin isolation (`COOP`/`COEP`).
+require `--threads` and cross-origin isolation (`COOP`/`COEP`). Native packages
+can pass `-s` flags (for example GLFW or `-sASYNCIFY` for blocking raylib loops)
+through `[native.emscripten] cflags`/`link_args`.
 
 ### Native packages and cross builds
 
@@ -260,11 +285,17 @@ include_dirs = ["native/include"]
 static_libs = ["native/libfoo.a"]
 ```
 
+Per-platform layers accept `include_dirs`, `lib_dirs`, `static_libs`,
+`shared_libs`, `links`, `c_sources`, `objc_sources`, `defines`, `cflags`,
+`frameworks`, `link_args`, and `linkage`. `frameworks` emits `-framework`
+pairs on macOS; `objc_sources` compiles `.c`/`.m`/`.mm` as Objective-C.
 `c_sources` are compiled with the NDK or Emscripten C compiler. Object caches
 include the platform, ABI, API level, and flags. Android accepts static and
-shared libraries; Emscripten accepts static libraries only. Existing optional
-bindings such as `tinta` and `raylib` are not cross-compiled for Android or
-WebAssembly; do not assume they work there.
+shared libraries; Emscripten accepts static libraries only. For native PC
+cross-builds use `--target-os`/`--target-arch` (for example MinGW-w64
+`x86_64-w64-mingw32-g++`), optionally with `--cxx`/`--cc`. Bindings must publish
+and verify their own per-platform layers; compiling a layer does not imply the
+binding is runtime-tested on that platform.
 
 See [docs/platforms.md](docs/platforms.md) for the full matrix and limits.
 
@@ -358,6 +389,8 @@ See [docs/arca.md](docs/arca.md) for the API, assembly formats, and limits.
 | --- | --- |
 | `--target <cpp\|js>` | Code generator; default `cpp`. |
 | `--platform <host\|android\|emscripten>` | Build platform; default `host`. |
+| `--target-os <os>` | Native target OS for `--platform host` (`linux`, `windows`, `macos`, BSD). |
+| `--target-arch <arch>` | Native target architecture (`x86_64`, `aarch64`, `armv7`, `x86`). |
 | `--out`, `-o <path>` | Copy the artifact to a path. Multi-ABI Android requires a directory. |
 | `--release` | `-O2`, `NDEBUG`, section GC, strip, and LLD when available. |
 | `--size` | Optimize for size (`-Os`, or `-Oz` on Emscripten). |
@@ -644,12 +677,13 @@ but the following limits are real and documented:
   semantics.
 - Integer arithmetic in C++ is checked; JavaScript uses `BigInt` by default and
   `Number` only with `--int64 number`.
-- Android builds are executables. APK, AAR, JNI, and Gradle integration are
-  user-side.
+- Android supports standalone executables and NativeActivity APK packages.
+  AAR, JNI, and Gradle integration are user-side.
 - Emscripten output requires its JavaScript glue for filesystem, randomness, and
   process support. The filesystem is not persistent by default.
-- Existing native bindings are not automatically cross-compiled for Android or
-  WebAssembly.
+- Native bindings must provide their own per-platform `[native.*]` layers;
+  compilation is not a runtime guarantee. Windows native host runtime remains
+  unverified even though MinGW-w64 cross-compilation is supported.
 - The remote registry and package signing are not part of 0.1.0.
 
 When in doubt, the [cheat sheet](docs/cheatsheet.md) and the error catalog are

@@ -8,6 +8,10 @@ import { statSync } from "node:fs";
 import { delimiter, join } from "node:path";
 
 export const BUILD_PLATFORMS = ["host", "android", "emscripten"] as const;
+export const TARGET_OSES = ["linux", "windows", "macos", "freebsd", "openbsd", "netbsd", "dragonfly"] as const;
+export type TargetOs = (typeof TARGET_OSES)[number];
+export const TARGET_ARCHES = ["x86_64", "aarch64", "armv7", "x86", "wasm32"] as const;
+export type TargetArch = (typeof TARGET_ARCHES)[number];
 export type BuildPlatform = (typeof BUILD_PLATFORMS)[number];
 export const DEFAULT_PLATFORM: BuildPlatform = "host";
 
@@ -43,6 +47,43 @@ export function parse_platform(value: string | undefined): PlatformResult<BuildP
     };
   }
   return { ok: true, value: normalized };
+}
+
+export function parse_target_os(value: string | undefined): PlatformResult<TargetOs | undefined> {
+  if (value === undefined || value.trim() === "") return { ok: true, value: undefined };
+  const normalized = value.trim().toLowerCase();
+  if (!(TARGET_OSES as readonly string[]).includes(normalized)) {
+    return {
+      ok: false,
+      kind: "invalid",
+      message: `SO de destino desconocido «${value}»; usa ${TARGET_OSES.map((item) => `«${item}»`).join(", ")}`,
+    };
+  }
+  return { ok: true, value: normalized as TargetOs };
+}
+
+export function parse_target_arch(value: string | undefined): PlatformResult<TargetArch | undefined> {
+  if (value === undefined || value.trim() === "") return { ok: true, value: undefined };
+  const normalized = value.trim().toLowerCase();
+  const alias = normalized === "x64" || normalized === "amd64"
+    ? "x86_64"
+    : normalized === "arm64" || normalized === "arm64-v8a"
+      ? "aarch64"
+      : normalized === "armeabi-v7a" || normalized === "arm"
+        ? "armv7"
+        : normalized === "i686" || normalized === "i386"
+          ? "x86"
+          : normalized === "wasm"
+            ? "wasm32"
+            : normalized;
+  if (!(TARGET_ARCHES as readonly string[]).includes(alias)) {
+    return {
+      ok: false,
+      kind: "invalid",
+      message: `arquitectura de destino desconocida «${value}»; usa ${TARGET_ARCHES.map((item) => `«${item}»`).join(", ")}`,
+    };
+  }
+  return { ok: true, value: alias as TargetArch };
 }
 
 export function is_android_abi(value: string): value is AndroidAbi {

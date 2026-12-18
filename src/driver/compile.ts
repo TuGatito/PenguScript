@@ -28,13 +28,13 @@ import { make_source, span_from } from "../util/span.ts";
 import { find_cxx } from "./toolchain.ts";
 import { link_flags } from "./link.ts";
 import { compile_js_file } from "./compile_js.ts";
-import type { NativePlan, NativePlatform, NativeArch } from "./native.ts";
-import { plan_native } from "./native.ts";
+import type { NativePlan, NativePlatform, NativeArch, NativeOS } from "./native.ts";
+import { default_platform, plan_native } from "./native.ts";
 import { package_of } from "../project/layout.ts";
 import type { Target } from "./target.ts";
 import { DEFAULT_TARGET } from "./target.ts";
 import type { Int64Mode } from "../codegen/js_types.ts";
-import type { AndroidAbi, BuildPlatform } from "./platform.ts";
+import type { AndroidAbi, BuildPlatform, TargetArch, TargetOs } from "./platform.ts";
 import {
   DEFAULT_PLATFORM,
   find_executable,
@@ -44,6 +44,8 @@ import {
   platform_label,
 } from "./platform.ts";
 import { resolve_android, android_c_compiler } from "./android.ts";
+import type { AndroidToolchain } from "./android.ts";
+import { compile_android_native_glue, package_android_apk, resolve_android_sdk_tools } from "./android_package.ts";
 import { resolve_emscripten, emscripten_c_compiler } from "./emscripten.ts";
 import { scan_arca } from "../project/arca.ts";
 import type { ArcaCatalog } from "../project/arca.ts";
@@ -78,6 +80,8 @@ export interface CompileOptions {
   // Plataforma del backend C++ (`--platform`). Host conserva el camino
   // histórico; Android y Emscripten usan su propio toolchain.
   readonly platform?: BuildPlatform;
+  readonly target_os?: TargetOs;
+  readonly target_arch?: TargetArch;
   readonly android_abi?: AndroidAbi;
   readonly android_api?: number;
   readonly ndk?: string;
@@ -114,6 +118,9 @@ export interface CompileResult {
   readonly files?: readonly string[];
   readonly native_plan?: NativePlan;
   readonly platform?: BuildPlatform;
+  readonly android_application_id?: string;
+  readonly target_os?: string;
+  readonly target_arch?: string;
   readonly wasm_path?: string;
   // Emscripten con `--out app.html`: glue JS que acompaña al HTML.
   readonly js_path?: string;
@@ -358,6 +365,24 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
     };
   }
   const build_platform = platform.value;
+  const android_config = analysis.graph.layout?.root.manifest.android;
+  const android_apk = build_platform === "android" && android_config?.package === "apk";
+  if (android_apk && options.library !== undefined) {
+    return {
+      ok: false,
+      target: "cpp",
+      diagnostics: [
+        make_diagnostic({
+          code: CODES.target_invalid,
+          message: "[android] package = \"apk\" no se combina con --lib ni --cdylib",
+          span: span_from(source, 0, 0),
+          notes: ["quita package = \"apk\" o compila sin --lib/--cdylib"],
+        }),
+      ],
+      output: "",
+      source_path,
+    };
+  }
   if (build_platform !== "host") {
     if (options.compiler !== undefined) {
       return {
@@ -427,8 +452,34 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
   let cross_cc: string | undefined;
   let toolchain_version = "";
   let shell = false;
+  let android_toolchain: AndroidToolchain | undefined;
+  const host_native = default_platform();
+  let host_target: NativePlatform | undefined;
   if (build_platform === "host") {
-    compiler = options.compiler ?? find_cxx();
+    const target_os = options.target_os ?? host_native.os;
+    const target_arch = options.target_arch ?? host_native.arch;
+    if (target_arch === "wasm32") {
+      return {
+        ok: false,
+        target: "cpp",
+        diagnostics: [make_diagnostic({ code: CODES.target_invalid, message: "la arquitectura wasm32 solo se aplica a --platform emscripten", span: span_from(source, 0, 0) })],
+        output: "",
+        source_path,
+      };
+    }
+    const cross = target_os !== host_native.os || target_arch !== host_native.arch;
+    host_target = { os: target_os, arch: target_arch, cross };
+    const cross_cxx = cross ? cross_tool_name("g++", target_os, target_arch) : undefined;
+    const cross_clang = cross ? cross_tool_name("clang++", target_os, target_arch) : undefined;
+    compiler =
+      options.compiler ??
+      (cross
+        ? (cross_cxx !== undefined && find_executable(cross_cxx) !== undefined
+            ? cross_cxx
+            : cross_clang !== undefined && find_executable(cross_clang) !== undefined
+              ? cross_clang
+              : undefined)
+        : find_cxx());
     if (compiler === undefined) {
       return {
         ok: false,
@@ -437,13 +488,23 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
         diagnostics: [
           make_diagnostic({
             code: CODES.toolchain_missing,
-            message: "no se encontró un compilador de C++20 (g++ o clang++)",
+            message: cross
+              ? `no se encontró un compilador C++ para ${target_os}/${target_arch}`
+              : "no se encontró un compilador de C++20 (g++ o clang++)",
             span: span_from(source, 0, 0),
-            notes: ["instala g++ o clang++ y vuelve a intentarlo"],
+            notes: [
+              cross
+                ? `instala el toolchain cruzado (por ejemplo ${cross_cxx ?? "x86_64-w64-mingw32-g++"}) o pasa --cxx`
+                : "instala g++ o clang++ y vuelve a intentarlo",
+            ],
           }),
         ],
         source_path,
       };
+    }
+    if (cross && options.cc === undefined) {
+      const cc_name = cross_tool_name("gcc", target_os, target_arch);
+      if (cc_name !== undefined && find_executable(cc_name) !== undefined) cross_cc = cc_name;
     }
   } else if (build_platform === "android") {
     const resolved = resolve_android({ ndk: options.ndk, abi: abi_choice.value, api: api_choice.value });
@@ -468,6 +529,7 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
     }
     compiler = resolved.value.compiler;
     cross_cc = android_c_compiler(resolved.value);
+    android_toolchain = resolved.value;
     toolchain_version = resolved.value.version;
     shell = /\.cmd$/i.test(compiler);
   } else {
@@ -504,10 +566,14 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
         }
       : build_platform === "emscripten"
         ? { os: "emscripten", arch: "wasm32" }
-        : undefined;
+        : host_target;
   const native = plan_native(analysis.graph.layout, "cpp", {
     release: options.release === true,
-    cc: build_platform === "host" ? options.cc : cross_cc,
+    cc: build_platform === "host" ? (options.cc ?? cross_cc) : cross_cc,
+    include_dirs:
+      build_platform === "android" && android_toolchain !== undefined
+        ? [join(android_toolchain.ndk_root, "sources", "android", "native_app_glue")]
+        : undefined,
     platform: native_platform,
     used_packages,
     library: options.library,
@@ -516,11 +582,13 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
     for (const diagnostic of native.diagnostics) sink.add(diagnostic);
     return { ok: false, target: "cpp", diagnostics: sink.diagnostics, output: "", source_path };
   }
-  const link = link_flags([
+  const link = [
     ...native.plan.link_args,
-    ...units.flatMap((unit) => unit.module.links),
-    ...(options.link ?? []),
-  ]);
+    ...link_flags([
+      ...units.flatMap((unit) => unit.module.links),
+      ...(options.link ?? []),
+    ]),
+  ];
 
   // Arca: el catálogo se lee antes de calcular la caché. El hash de los
   // recursos forma parte de la clave, igual que el C++ generado.
@@ -545,8 +613,9 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
     );
     return { ok: false, target: "cpp", diagnostics: sink.diagnostics, output: "", source_path };
   }
-  const arca_format = arca_catalog === undefined ? undefined : arca_format_for(build_platform);
-
+  const target_os = native_platform?.os ?? host_native.os;
+  const target_arch = native_platform?.arch ?? host_native.arch;
+  const arca_format = arca_catalog === undefined ? undefined : arca_format_for(build_platform, target_os);
   const optimized = options.release === true || options.size === true;
   const debug = options.debug === true;
   const optimization =
@@ -567,7 +636,9 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
     (optimized || options.mode === "run") &&
     options.lto !== true &&
     build_platform === "host" &&
-    process.platform !== "darwin" &&
+    target_os === "linux" &&
+    target_arch === host_native.arch &&
+    process.platform === "linux" &&
     find_executable("ld.lld") !== undefined;
   const user_flags = extra_cxx_flags();
   const profile_flags = [
@@ -580,12 +651,12 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
   const profile_link_flags = [
     ...user_flags,
     ...(use_lld ? ["-fuse-ld=lld"] : []),
-    ...(optimized && process.platform === "darwin" ? ["-Wl,-dead_strip"] : []),
-    ...(optimized && process.platform !== "darwin" ? ["-Wl,--gc-sections"] : []),
-    ...(optimized && (build_platform === "android" || (build_platform === "host" && process.platform === "linux"))
+    ...(optimized && target_os === "macos" ? ["-Wl,-dead_strip"] : []),
+    ...(optimized && target_os !== "macos" ? ["-Wl,--gc-sections"] : []),
+    ...(optimized && (build_platform === "android" || target_os === "linux" || target_os === "freebsd" || target_os === "openbsd" || target_os === "netbsd" || target_os === "dragonfly")
       ? ["-Wl,--as-needed"]
       : []),
-    ...(optimized && build_platform !== "emscripten" ? ["-s"] : []),
+    ...(optimized && build_platform !== "emscripten" && target_os !== "windows" && target_os !== "macos" ? ["-s"] : []),
     ...(options.lto === true ? ["-flto"] : []),
   ];
 
@@ -654,23 +725,42 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
     );
     if (arca_info!.compress === "max") cache_parts.push("zlib", process.versions.zlib ?? "unknown");
   }
+  if (build_platform === "host" && (target_os !== host_native.os || target_arch !== host_native.arch)) {
+    cache_parts.push("target", target_os, target_arch);
+  }
   if (build_platform !== "host") {
     cache_parts.push(build_platform, toolchain_version, options.threads === true ? "pthread" : "single");
     if (build_platform === "android") cache_parts.push(abi_choice.value, String(api_choice.value));
+    if (android_apk && android_config !== undefined) {
+      cache_parts.push(
+        "apk",
+        android_config.application_id,
+        android_config.label,
+        android_config.orientation,
+        android_config.assets,
+      );
+    }
     if (emscripten_name !== undefined) cache_parts.push(emscripten_name);
   }
   const cache_key = cache_parts.join("\u0000");
   const cache_dir = options.out_dir ?? join(dirname(source_path), ".pengu-cache", content_hash(source_path, cache_key));
   mkdirSync(cache_dir, { recursive: true });
   const cpp_path = join(cache_dir, "module.cpp");
-  const binary_path = join(
+  const raw_binary_path = join(
     cache_dir,
     options.library === "static"
       ? "libprogram.a"
       : options.library === "shared"
-        ? "libprogram.so"
-        : emscripten_name ?? "program",
+        ? target_os === "macos"
+          ? "libprogram.dylib"
+          : target_os === "windows"
+            ? "libprogram.dll"
+            : "libprogram.so"
+        : android_apk
+          ? "libmain.so"
+          : emscripten_name ?? (target_os === "windows" ? "program.exe" : "program"),
   );
+  const binary_path = android_apk ? join(cache_dir, "app.apk") : raw_binary_path;
   const js_path =
     emscripten_html && emscripten_name !== undefined
       ? join(cache_dir, emscripten_name.replace(/\.html$/i, ".js"))
@@ -701,6 +791,9 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
       reused: true,
       native_plan: native.plan,
       platform: build_platform,
+      target_os,
+      target_arch,
+      ...(android_apk && android_config !== undefined ? { android_application_id: android_config.application_id } : {}),
       artifacts,
       ...(wasm_path === undefined ? {} : { wasm_path }),
       ...(js_path === undefined ? {} : { js_path }),
@@ -764,13 +857,44 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
   // absolutizan para no romper `--link ./foo.a` ni `-Llib`.
   const spawn_link = arca_assets === undefined ? link : absolute_link_args(link);
   const object_path = join(cache_dir, "module.o");
+  let android_glue: string | undefined;
+  if (android_apk) {
+    if (android_toolchain === undefined) {
+      return { ok: false, target: "cpp", diagnostics: sink.diagnostics, output: "falta el toolchain Android", source_path };
+    }
+    const glue = compile_android_native_glue(android_toolchain, cache_dir);
+    if (!glue.ok || glue.object === undefined) {
+      return {
+        ok: false,
+        target: "cpp",
+        output: "",
+        diagnostics: [
+          make_diagnostic({
+            code: CODES.native_build,
+            message: "no se pudo compilar android_native_app_glue",
+            span: span_from(source, 0, 0),
+            notes: [glue.message ?? "el NDK no contiene native_app_glue"],
+          }),
+        ],
+        source_path,
+        cache_dir,
+        platform: build_platform,
+        artifacts,
+      };
+    }
+    android_glue = glue.object;
+  }
+  const pic_flags = target_os === "windows" || build_platform === "emscripten" ? [] : ["-fPIC"];
+  const static_flags = target_os === "windows" ? [] : ["-fPIC"];
   const compile_args =
     options.library === "static"
-      ? [...common_args, "-fPIC", "-c", "-o", object_path]
+      ? [...common_args, ...static_flags, "-c", "-o", object_path]
       : options.library === "shared"
-        ? [...common_args, "-fPIC", "-shared", ...profile_flags, ...profile_link_flags, "-o", binary_path, ...spawn_link]
-        : build_platform === "android"
-      ? [...common_args, "-fPIE", "-pie", "-static-libstdc++", ...profile_link_flags, "-o", binary_path, ...spawn_link]
+        ? [...common_args, ...pic_flags, target_os === "macos" ? "-dynamiclib" : "-shared", ...profile_flags, ...profile_link_flags, "-o", raw_binary_path, ...spawn_link]
+        : android_apk
+      ? [...common_args, ...pic_flags, "-shared", "-static-libstdc++", "-landroid", "-llog", "-Wl,-z,max-page-size=16384", "-Wl,--wrap=fopen", "-u", "ANativeActivity_onCreate", ...(android_glue === undefined ? [] : [android_glue]), ...profile_link_flags, "-o", raw_binary_path, ...spawn_link]
+      : build_platform === "android"
+      ? [...common_args, "-fPIE", "-pie", "-static-libstdc++", ...profile_link_flags, "-o", raw_binary_path, ...spawn_link]
       : build_platform === "emscripten"
         ? [
             ...common_args,
@@ -785,7 +909,7 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
             binary_path,
             ...spawn_link,
           ]
-        : [...common_args, ...profile_link_flags, "-o", binary_path, ...spawn_link];
+        : [...common_args, ...profile_link_flags, "-o", raw_binary_path, ...spawn_link];
   const compile = spawnSync(compiler, compile_args, {
     encoding: "utf8",
     shell,
@@ -796,7 +920,8 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
   writeFileSync(join(cache_dir, "pengu_rt.hpp"), RUNTIME_HEADER);
 
   if (compile.status === 0 && options.library === "static") {
-    const archive = spawnSync("ar", ["rcs", binary_path, object_path], { encoding: "utf8" });
+    const ar = archive_tool(native_platform, compiler);
+    const archive = spawnSync(ar, ["rcs", binary_path, object_path], { encoding: "utf8" });
     if (archive.status !== 0) {
       return {
         ok: false,
@@ -840,6 +965,9 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
       cpp_path,
       cache_dir,
       platform: build_platform,
+      target_os,
+      target_arch,
+      ...(android_apk && android_config !== undefined ? { android_application_id: android_config.application_id } : {}),
       artifacts,
       ...(wasm_path === undefined ? {} : { wasm_path }),
       ...(js_path === undefined ? {} : { js_path }),
@@ -847,6 +975,65 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
     };
   }
 
+  if (android_apk && android_config !== undefined && android_toolchain !== undefined) {
+    const sdk_tools = resolve_android_sdk_tools({ api: api_choice.value });
+    if (!sdk_tools.ok) {
+      return {
+        ok: false,
+        target: "cpp",
+        output: "",
+        diagnostics: [
+          make_diagnostic({
+            code: CODES.toolchain_missing,
+            message: sdk_tools.message,
+            span: span_from(source, 0, 0),
+            notes: ["instala Android SDK build-tools y platform; define ANDROID_HOME o ANDROID_SDK_ROOT"],
+          }),
+        ],
+        source_path,
+        cpp_path,
+        cache_dir,
+        platform: build_platform,
+        artifacts,
+      };
+    }
+    const assets_dir =
+      android_config.assets === ""
+        ? undefined
+        : resolve(analysis.graph.layout!.root.root, android_config.assets);
+    const packaged = package_android_apk({
+      toolchain: android_toolchain,
+      tools: sdk_tools.value,
+      api: api_choice.value,
+      package_name: android_config.application_id,
+      label: android_config.label,
+      orientation: android_config.orientation,
+      library_path: raw_binary_path,
+      output_path: binary_path,
+      ...(assets_dir === undefined ? {} : { assets_dir }),
+      work_dir: cache_dir,
+    });
+    if (!packaged.ok) {
+      return {
+        ok: false,
+        target: "cpp",
+        output: "",
+        diagnostics: [
+          make_diagnostic({
+            code: CODES.native_build,
+            message: "no se pudo empaquetar el APK de Android",
+            span: span_from(source, 0, 0),
+            notes: [packaged.message ?? "aapt2/zipalign/apksigner fallaron"],
+          }),
+        ],
+        source_path,
+        cpp_path,
+        cache_dir,
+        platform: build_platform,
+        artifacts,
+      };
+    }
+  }
   return {
     ok: true,
     target: "cpp",
@@ -859,6 +1046,9 @@ function compile_cpp_file(path: string, options: CompileOptions): CompileResult 
     cache_dir,
     native_plan: native.plan,
     platform: build_platform,
+    target_os,
+    target_arch,
+    ...(android_apk && android_config !== undefined ? { android_application_id: android_config.application_id } : {}),
     artifacts,
     ...(wasm_path === undefined ? {} : { wasm_path }),
     ...(js_path === undefined ? {} : { js_path }),
@@ -872,11 +1062,12 @@ function compiler_version(compiler: string, shell: boolean): string {
   return (result.stdout ?? "").trim().split("\n")[0] ?? "";
 }
 
-function arca_format_for(platform: BuildPlatform): ArcaFormat {
+function arca_format_for(platform: BuildPlatform, target_os?: string): ArcaFormat {
   if (platform === "android") return "elf";
   if (platform === "emscripten") return "wasm";
-  if (process.platform === "darwin") return "macho";
-  if (process.platform === "win32") return "coff";
+  const os = target_os ?? (process.platform === "darwin" ? "macos" : process.platform === "win32" ? "windows" : "linux");
+  if (os === "macos") return "macho";
+  if (os === "windows") return "coff";
   return "elf";
 }
 
@@ -909,4 +1100,32 @@ function content_hash(path: string, text: string): string {
     hash = Math.imul(hash, 16777619) >>> 0;
   }
   return hash.toString(16).padStart(8, "0");
+}
+
+function cross_tool_name(base: "gcc" | "g++" | "clang++", os: TargetOs | NativeOS, arch: TargetArch | NativeArch): string | undefined {
+  if (os === "windows" && arch === "x86_64") {
+    return base === "clang++" ? "x86_64-w64-mingw32-clang++" : `x86_64-w64-mingw32-${base}`;
+  }
+  if (os === "windows" && arch === "x86") return base === "clang++" ? "i686-w64-mingw32-clang++" : `i686-w64-mingw32-${base}`;
+  if (os === "windows" && arch === "aarch64") return base === "clang++" ? "aarch64-w64-mingw32-clang++" : `aarch64-w64-mingw32-${base}`;
+  if (os === "linux" && arch === "aarch64") return `${base === "clang++" ? "aarch64-linux-gnu-clang++" : `aarch64-linux-gnu-${base}`}`;
+  return undefined;
+}
+
+function archive_tool(platform: NativePlatform | undefined, compiler: string): string {
+  const env = process.env.PENGU_AR;
+  if (env !== undefined && env.trim() !== "") return env.trim();
+  if (platform?.os === "android") {
+    return join(dirname(compiler), "llvm-ar");
+  }
+  if (platform?.os === "emscripten") {
+    const name = process.platform === "win32" ? "emar.bat" : "emar";
+    return join(dirname(compiler), name);
+  }
+  if (platform?.os === "windows") {
+    const prefix = platform.arch === "x86" ? "i686-w64-mingw32" : platform.arch === "aarch64" ? "aarch64-w64-mingw32" : "x86_64-w64-mingw32";
+    const candidate = `${prefix}-ar`;
+    if (find_executable(candidate) !== undefined) return candidate;
+  }
+  return "ar";
 }

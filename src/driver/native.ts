@@ -16,7 +16,7 @@ import type { Target } from "./target.ts";
 import { find_cc } from "./toolchain.ts";
 import { link_flag } from "./link.ts";
 
-export type NativeOS = "linux" | "windows" | "macos" | "android" | "emscripten";
+export type NativeOS = "linux" | "windows" | "macos" | "android" | "emscripten" | "freebsd" | "openbsd" | "netbsd" | "dragonfly";
 export type NativeArch = "x86_64" | "aarch64" | "armv7" | "x86" | "wasm32";
 
 export interface NativePlatform {
@@ -26,10 +26,13 @@ export interface NativePlatform {
   // conservar las rutas históricas de `.pengu-cache/native`.
   readonly abi?: string;
   readonly api?: number;
+  // Un target distinto del host ignora [native] raíz. Se marca explícitamente
+  // para que los tests que planifican otro SO sin cruzado conserven la semántica.
+  readonly cross?: boolean;
 }
 
 function is_cross(platform: NativePlatform): boolean {
-  return platform.os === "android" || platform.os === "emscripten";
+  return platform.cross === true || platform.os === "android" || platform.os === "emscripten";
 }
 
 export function native_platform_tag(platform: NativePlatform): string {
@@ -57,6 +60,8 @@ export type NativeResult =
 export interface NativeOptions {
   readonly release?: boolean;
   readonly cc?: string;
+  readonly ar?: string;
+  readonly include_dirs?: readonly string[];
   readonly platform?: NativePlatform;
   // Paquetes realmente alcanzados por el grafo de módulos. Si se indica, las
   // dependencias declaradas pero no importadas no aportan rutas ni librerías.
@@ -65,13 +70,23 @@ export interface NativeOptions {
   readonly library?: "static" | "shared";
 }
 
+interface NativeSource {
+  readonly pkg: PackageRecord;
+  readonly source: string;
+  readonly objc: boolean;
+  readonly defines: readonly string[];
+  readonly cflags: readonly string[];
+}
+
 interface ResolvedNative {
   readonly include_dirs: string[];
   readonly lib_dirs: string[];
   readonly static_args: string[];
   readonly shared_args: string[];
   readonly links: string[];
-  readonly c_sources: string[];
+  readonly c_sources: NativeSource[];
+  readonly frameworks: string[];
+  readonly link_args: string[];
 }
 
 const EMPTY_PATHS: NativePaths = {
@@ -81,14 +96,33 @@ const EMPTY_PATHS: NativePaths = {
   shared_libs: [],
   links: [],
   c_sources: [],
+  objc_sources: [],
+  defines: [],
+  cflags: [],
+  frameworks: [],
+  link_args: [],
 };
 
 export function empty_native_plan(): NativePlan {
   return { paths: EMPTY_PATHS, objects: [], link_args: [], runtime_dirs: [], linkage: "system", fingerprint: "" };
 }
 
-function default_platform(): NativePlatform {
-  const os: NativeOS = process.platform === "win32" ? "windows" : process.platform === "darwin" ? "macos" : "linux";
+export function default_platform(): NativePlatform {
+  const raw: string = process.platform;
+  const os: NativeOS =
+    raw === "win32"
+      ? "windows"
+      : raw === "darwin"
+        ? "macos"
+        : raw === "freebsd"
+          ? "freebsd"
+          : raw === "openbsd"
+            ? "openbsd"
+            : raw === "netbsd"
+              ? "netbsd"
+              : raw === "dragonfly"
+                ? "dragonfly"
+                : "linux";
   const arch: NativeArch =
     process.arch === "arm64" || String(process.arch) === "aarch64"
       ? "aarch64"
@@ -121,6 +155,11 @@ function combine_layers(layers: readonly NativeInfo[]): NativePaths {
     shared_libs: [] as string[],
     links: [] as string[],
     c_sources: [] as string[],
+    objc_sources: [] as string[],
+    defines: [] as string[],
+    cflags: [] as string[],
+    frameworks: [] as string[],
+    link_args: [] as string[],
   };
   for (const layer of layers) {
     out.include_dirs.push(...layer.include_dirs);
@@ -129,8 +168,14 @@ function combine_layers(layers: readonly NativeInfo[]): NativePaths {
     out.shared_libs.push(...layer.shared_libs);
     out.links.push(...layer.links);
     out.c_sources.push(...layer.c_sources);
+    out.objc_sources.push(...layer.objc_sources);
+    out.defines.push(...layer.defines);
+    out.cflags.push(...layer.cflags);
+    out.frameworks.push(...layer.frameworks);
+    out.link_args.push(...layer.link_args);
   }
   out.links = [...new Set(out.links)];
+  out.frameworks = [...new Set(out.frameworks)];
   return out;
 }
 
@@ -201,7 +246,7 @@ function resolve_package_paths(
   const lib_dirs: string[] = [];
   const static_args: string[] = [];
   const shared_args: string[] = [];
-  const c_sources: string[] = [];
+  const c_sources: NativeSource[] = [];
 
   for (const value of merged.include_dirs) {
     const path = resolve(pkg.root, value);
@@ -251,7 +296,21 @@ function resolve_package_paths(
     if (!is_file || !/\.(c|cc|cpp|cxx)$/i.test(path)) {
       diagnostics.push(path_error(pkg, "fuente C/C++ no válida «" + value + "»", "usa .c, .cc, .cpp o .cxx"));
     } else {
-      c_sources.push(path);
+      c_sources.push({ pkg, source: path, objc: false, defines: [...merged.defines], cflags: [...merged.cflags] });
+    }
+  }
+  for (const value of merged.objc_sources) {
+    const path = resolve(pkg.root, value);
+    let is_file = false;
+    try {
+      is_file = statSync(path).isFile();
+    } catch {
+      is_file = false;
+    }
+    if (!is_file || !/\.(c|m|mm)$/i.test(path)) {
+      diagnostics.push(path_error(pkg, "fuente Objective-C no válida «" + value + "»", "usa .c, .m o .mm en objc_sources"));
+    } else {
+      c_sources.push({ pkg, source: path, objc: true, defines: [...merged.defines], cflags: [...merged.cflags] });
     }
   }
   return {
@@ -261,9 +320,10 @@ function resolve_package_paths(
     shared_args,
     links: [...merged.links],
     c_sources,
+    frameworks: [...merged.frameworks],
+    link_args: [...merged.link_args],
   };
 }
-
 function collect_order(layout: ProjectLayout, used: ReadonlySet<string> | undefined): PackageRecord[] {
   const seen = new Set<string>();
   const order: PackageRecord[] = [];
@@ -311,7 +371,7 @@ function object_path(layout: ProjectLayout, pkg: PackageRecord, source: string, 
 
 function compile_c_sources(
   layout: ProjectLayout,
-  sources: readonly { readonly pkg: PackageRecord; readonly source: string }[],
+  sources: readonly NativeSource[],
   include_dirs: readonly string[],
   options: NativeOptions,
   platform: NativePlatform,
@@ -339,22 +399,32 @@ function compile_c_sources(
   const raw = process.env.PENGU_CFLAGS?.trim() ?? "";
   const userFlags = raw === "" ? [] : raw.split(/\s+/);
   const includeArgs = unique(include_dirs).map((dir) => "-I" + dir);
-  const pic = platform.os === "emscripten" ? [] : ["-fPIC"];
+  const pic = platform.os === "emscripten" || platform.os === "windows" ? [] : ["-fPIC"];
   const tag = native_platform_tag(platform);
   const objects: string[] = [];
   for (const item of sources) {
     const object = object_path(layout, item.pkg, item.source, platform);
     const key_file = object + ".key";
     const content = readFileSync(item.source, "utf8");
-    const key = sha256([item.source, content, cc, optimization, tag, ...userFlags, ...includeArgs].join("\u0000"));
+    const defines = item.defines.map((value) => "-D" + value);
+    const lang = item.objc
+      ? /\.mm$/i.test(item.source)
+        ? ["-x", "objective-c++"]
+        : ["-x", "objective-c"]
+      : [];
+    const key = sha256(
+      [item.source, content, cc, optimization, tag, ...userFlags, ...pic, ...defines, ...item.cflags, ...lang, ...includeArgs].join("\u0000"),
+    );
     if (existsSync(object) && existsSync(key_file) && readFileSync(key_file, "utf8") === key) {
       objects.push(object);
       continue;
     }
     mkdirSync(dirname(object), { recursive: true });
-    const result = spawnSync(cc, ["-c", optimization, ...userFlags, ...pic, ...includeArgs, "-o", object, item.source], {
-      encoding: "utf8",
-    });
+    const result = spawnSync(
+      cc,
+      ["-c", ...lang, optimization, ...userFlags, ...pic, ...defines, ...item.cflags, ...includeArgs, "-o", object, item.source],
+      { encoding: "utf8" },
+    );
     if (result.status !== 0) {
       try {
         rmSync(object, { force: true });
@@ -438,7 +508,9 @@ export function plan_native(layout: ProjectLayout | undefined, target: Target, o
   const static_args: string[] = [];
   const shared_args: string[] = [];
   const links: string[] = [];
-  const c_sources: { pkg: PackageRecord; source: string }[] = [];
+  const frameworks: string[] = [];
+  const raw_link_args: string[] = [];
+  const c_sources: NativeSource[] = [];
 
   for (const pkg of packages) {
     const resolved = resolve_package_paths(pkg, platform, diagnostics);
@@ -447,11 +519,13 @@ export function plan_native(layout: ProjectLayout | undefined, target: Target, o
     static_args.push(...resolved.static_args);
     shared_args.push(...resolved.shared_args);
     links.push(...resolved.links);
-    for (const source of resolved.c_sources) c_sources.push({ pkg, source });
+    frameworks.push(...resolved.frameworks);
+    raw_link_args.push(...resolved.link_args);
+    c_sources.push(...resolved.c_sources);
   }
   if (diagnostics.length > 0) return { ok: false, diagnostics };
 
-  const dirs = unique(include_dirs);
+  const dirs = unique([...include_dirs, ...(options.include_dirs ?? [])]);
   const libs = unique(lib_dirs);
   const static_libs = unique(static_args);
   const shared_libs = unique(shared_args);
@@ -481,7 +555,14 @@ export function plan_native(layout: ProjectLayout | undefined, target: Target, o
   link_args.push(...static_libs);
   link_args.push(...shared_libs);
   for (const value of links) link_args.push(link_flag(value));
-  if (!cross && platform.os !== "windows") {
+  for (const framework of unique(frameworks)) link_args.push("-framework", framework);
+  link_args.push(...raw_link_args);
+  const linux_like = platform.os === "linux" || platform.os === "freebsd" || platform.os === "openbsd" || platform.os === "netbsd" || platform.os === "dragonfly";
+  if (!cross && linux_like) {
+    for (const dir of runtime_dirs) {
+      link_args.push("-Wl,-rpath," + dir);
+    }
+  } else if (!cross && platform.os === "macos") {
     for (const dir of runtime_dirs) link_args.push("-Wl,-rpath," + dir);
   }
   const final_link_args = unique(link_args);
@@ -490,13 +571,17 @@ export function plan_native(layout: ProjectLayout | undefined, target: Target, o
     ...dirs,
     ...libs,
     ...final_link_args,
+    ...unique(frameworks),
+    ...raw_link_args,
     ...runtime_dirs,
     linkage,
     options.release === true ? "release" : "debug",
     native_platform_tag(platform),
     c_sources.length > 0 ? (find_cc(options.cc) ?? "sin-cc") : "sin-c",
   ];
-  for (const source of c_sources) fingerprint_parts.push(source.source, sha256(readFileSync(source.source, "utf8")));
+  for (const source of c_sources) {
+    fingerprint_parts.push(source.source, sha256(readFileSync(source.source, "utf8")), ...source.defines, ...source.cflags);
+  }
   for (const lib of [...static_libs, ...shared_libs]) {
     if (lib.startsWith("-")) continue;
     try {
@@ -512,7 +597,12 @@ export function plan_native(layout: ProjectLayout | undefined, target: Target, o
     static_libs,
     shared_libs,
     links,
-    c_sources: c_sources.map((item) => item.source),
+    c_sources: c_sources.filter((item) => !item.objc).map((item) => item.source),
+    objc_sources: c_sources.filter((item) => item.objc).map((item) => item.source),
+    defines: unique(c_sources.flatMap((item) => [...item.defines])),
+    cflags: unique(c_sources.flatMap((item) => [...item.cflags])),
+    frameworks: unique(frameworks),
+    link_args: raw_link_args,
   };
   return {
     ok: true,

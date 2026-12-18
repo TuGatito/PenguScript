@@ -175,6 +175,8 @@ export function run_build(args: ParsedArgs): CommandResult {
         int64: int64.mode,
         jsdoc: flag_bool(args, "jsdoc"),
         platform: platform.value.platform,
+        target_os: platform.value.target_os,
+        target_arch: platform.value.target_arch,
         android_abi: abi,
         android_api: platform.value.android_api,
         ndk: platform.value.ndk,
@@ -184,7 +186,8 @@ export function run_build(args: ParsedArgs): CommandResult {
       if (!built.ok) return { exit_code: 1, output: explain_failure(built, file) };
       first ??= built;
       if (out_dir !== undefined && built.binary_path !== undefined) {
-        const destination = join(out_dir, `${stem}-${abi}`);
+        const suffix = /\.apk$/i.test(built.binary_path) ? `${stem}-${abi}.apk` : `${stem}-${abi}`;
+        const destination = join(out_dir, suffix);
         copyFileSync(built.binary_path, destination);
         lines.push(`✓ ${abi}: ${destination}`);
       } else {
@@ -210,6 +213,8 @@ export function run_build(args: ParsedArgs): CommandResult {
     int64: int64.mode,
     jsdoc: flag_bool(args, "jsdoc"),
     platform: platform.value.platform,
+    target_os: platform.value.target_os,
+    target_arch: platform.value.target_arch,
     android_abi: platform.value.android_abi,
     android_api: platform.value.android_api,
     ndk: platform.value.ndk,

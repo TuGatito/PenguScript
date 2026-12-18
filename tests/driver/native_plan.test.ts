@@ -198,9 +198,86 @@ describe("plan_native", () => {
     if (!lib.ok) expect(lib.diagnostics[0]?.code).toBe(CODES.native_build);
   });
 
+  test("acepta defines, cflags, frameworks, link_args y fuentes Objective-C", () => {
+    const base = mkdtempSync(join(tmpdir(), "pengu_native_"));
+    const root = package_record(
+      join(base, "app"),
+      "app",
+      [
+        "[native.macos]",
+        'objc_sources = ["native/glue.c"]',
+        'defines = ["FOO=1"]',
+        'cflags = ["-O0"]',
+        'frameworks = ["Cocoa", "OpenGL"]',
+        'link_args = ["-Wl,-dead_strip"]',
+        "",
+      ].join("\n"),
+    );
+    write_file(join(root.root, "native", "glue.c"), "#if !defined(FOO)\n#error\n#endif\n");
+    const parsed = parse_manifest(
+      join(root.root, "pengu.toml"),
+      [
+        "[package]",
+        'name = "app"',
+        'version = "0.1.0"',
+        'type = "bin"',
+        'kind = "cpp"',
+        'entry = "src/main.pengu"',
+        "",
+        "[native.macos]",
+        'objc_sources = ["native/glue.c"]',
+        'defines = ["FOO=1"]',
+        'cflags = ["-O0"]',
+        'frameworks = ["Cocoa", "OpenGL"]',
+        'link_args = ["-Wl,-dead_strip"]',
+        "",
+      ].join("\n"),
+    );
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    const layer = parsed.manifest.native.platforms.get("macos");
+    expect(layer?.objc_sources).toEqual(["native/glue.c"]);
+    expect(layer?.defines).toEqual(["FOO=1"]);
+    expect(layer?.cflags).toEqual(["-O0"]);
+    expect(layer?.frameworks).toEqual(["Cocoa", "OpenGL"]);
+    expect(layer?.link_args).toEqual(["-Wl,-dead_strip"]);
+  });
+
+  test("las frameworks se emiten como pares -framework", () => {
+    const base = mkdtempSync(join(tmpdir(), "pengu_native_"));
+    const root = package_record(
+      join(base, "app"),
+      "app",
+      '[native]\nframeworks = ["Cocoa", "OpenGL"]\nlink_args = ["-Wl,-dead_strip"]\n',
+    );
+    const plan = plan_native(layout_of(root, [root]), "cpp", {
+      platform: { os: "macos", arch: "aarch64" },
+    });
+    if (!plan.ok) throw new Error(plan.diagnostics.map((item) => item.message).join("\n"));
+    expect(plan.plan.link_args).toContain("-framework");
+    expect(plan.plan.link_args).toContain("Cocoa");
+    expect(plan.plan.link_args).toContain("OpenGL");
+    expect(plan.plan.link_args).toContain("-Wl,-dead_strip");
+  });
+
+  test("cross ignora [native] raíz y aplica la capa de destino", () => {
+    const base = mkdtempSync(join(tmpdir(), "pengu_native_"));
+    const root = package_record(
+      join(base, "app"),
+      "app",
+      '[native]\nlinks = ["hostonly"]\n[native.windows]\nlinks = ["user32"]\n',
+    );
+    const plan = plan_native(layout_of(root, [root]), "cpp", {
+      platform: { os: "windows", arch: "x86_64", cross: true },
+    });
+    if (!plan.ok) throw new Error(plan.diagnostics.map((item) => item.message).join("\n"));
+    expect(plan.plan.link_args).toContain("-luser32");
+    expect(plan.plan.link_args).not.toContain("-lhostonly");
+  });
+
   test("runtime_env conserva y deduplica el valor anterior", () => {
     const plan: NativePlan = {
-      paths: { include_dirs: [], lib_dirs: [], static_libs: [], shared_libs: [], links: [], c_sources: [] },
+      paths: { include_dirs: [], lib_dirs: [], static_libs: [], shared_libs: [], links: [], c_sources: [], objc_sources: [], defines: [], cflags: [], frameworks: [], link_args: [] },
       objects: [],
       link_args: [],
       runtime_dirs: ["/opt/demo/lib", "/opt/demo/lib"],

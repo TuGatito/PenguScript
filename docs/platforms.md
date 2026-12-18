@@ -1,4 +1,4 @@
-# Plataformas: Android y Emscripten
+# Plataformas: Android, APK, Emscripten y targets nativos
 
 PenguScript mantiene `--target` para elegir el backend (`cpp` o `js`) y añade
 `--platform` para elegir la plataforma del backend C++. El valor por defecto
@@ -10,16 +10,21 @@ pengu build app.pengu --platform android
 pengu build app.pengu --platform emscripten
 ```
 
-Esta fase cubre **ejecutables y artefactos web básicos**:
+Además de `host`, se admiten:
 
-- Android: un ELF compilado con el NDK y ejecutado con `adb`.
-- Emscripten: un `.cjs` + `.wasm` ejecutado con Node, o un shell `.html` +
+- **Targets nativos**: `--platform host --target-os <os> --target-arch <arch>`
+  (por ejemplo Windows x64 con MinGW-w64). El SO/arquitectura por defecto es el
+  host; un target distinto es un build cruzado e ignora `[native]` raíz.
+- **Android**: un ELF ejecutado con `adb`, o un APK NativeActivity si
+  `[android] package = "apk"`.
+- **Emscripten**: un `.cjs` + `.wasm` ejecutado con Node, o un shell `.html` +
   `.js` + `.wasm` para abrirlo en un navegador.
 
-No se genera un APK, un AAR ni un puente JNI. Tampoco se compilan bindings
-nativos como `raylib` o `tinta` para estas plataformas. Para integrar C++ en
-una app Android o en una página web, usa `pengu emit-cpp` y el CMake, Gradle
-o emsdk del proyecto.
+Los bindings nativos pueden declarar capas `[native.android]`,
+`[native.emscripten]`, `[native.windows]`, `[native.macos]`, `[native.linux]`
+o capas BSD con `defines`, `cflags`, `objc_sources`, `frameworks` y
+`link_args`. No se genera un AAR ni un puente JNI/Gradle; para eso sigue
+disponible `pengu emit-cpp`.
 
 ## Requisitos
 
@@ -27,6 +32,7 @@ o emsdk del proyecto.
 | --- | --- | --- |
 | Android | NDK r29+ | `--ndk`, `ANDROID_NDK_HOME`, `ANDROID_NDK_ROOT`, `ANDROID_HOME/ndk/*`, `ANDROID_SDK_ROOT/ndk/*` |
 | Android adb | platform-tools | `--adb`, `ANDROID_HOME/platform-tools/adb`, `ANDROID_SDK_ROOT/platform-tools/adb`, PATH |
+| Android APK | SDK build-tools + platform + JDK + `zip` | `ANDROID_HOME`/`ANDROID_SDK_ROOT`; `aapt2`, `zipalign`, `apksigner`, `keytool` |
 | Emscripten | 4.0+ | `--emsdk`, `EMSDK`, `EMSCRIPTEN_ROOT`, `~/emsdk`, `em++` en PATH |
 | Node | cualquiera reciente | `--node`, `PENGU_NODE`, PATH |
 
@@ -66,11 +72,29 @@ El ejecutable se enlaza con `-static-libstdc++` para no depender de
 `libc++_shared.so` al copiarlo a `/data/local/tmp`. El artefacto es un ELF
 normal; puedes inspeccionarlo con `readelf` o `file`.
 
+Para un APK, añade al `pengu.toml` del proyecto:
+
+```toml
+[android]
+package = "apk"
+application_id = "org.example.juego"
+label = "Mi juego"
+assets = "assets"          # opcional
+orientation = "landscape"  # landscape | portrait | sensor | unspecified
+```
+
+`pengu build` enlaza `libmain.so` con `android_native_app_glue`, lo coloca en
+`lib/<abi>/`, compila `assets/`, genera el `AndroidManifest.xml` NativeActivity
+y firma con un keystore de depuración (`aapt2`, `zip`, `zipalign`,
+`apksigner`). `--out` copia el `.apk`; con varias ABIs se generan
+`<stem>-<abi>.apk`.
+
 `pengu run --platform android` compila, elige un dispositivo y ejecuta:
 
-1. `adb push` a `/data/local/tmp/pengu-<hash>/program`.
-2. `chmod 755`.
-3. `adb shell` con los argumentos posteriores a `--`.
+- Con `[android] package = "apk"`: `adb install -r` y lanza
+  `android.app.NativeActivity`.
+- Si no: `adb push` a `/data/local/tmp/pengu-<hash>/program`, `chmod 755` y
+  `adb shell` con los argumentos posteriores a `--`.
 
 La selección del dispositivo sigue este orden: `--device`, `ANDROID_SERIAL`,
 el único dispositivo conectado. Si hay cero o varios, falla con un mensaje
@@ -145,9 +169,12 @@ Solo aplican las capas de la plataforma:
 ```toml
 [native.android]
 c_sources = ["native/android.c"]
+defines = ["PLATFORM_ANDROID"]
 
 [native.emscripten]
 static_libs = ["native/libfoo.a"]
+cflags = ["-sUSE_GLFW=3"]
+link_args = ["-sASYNCIFY"]
 ```
 
 `c_sources` se compila con el `clang` del NDK o con `emcc`, nunca con el `cc`
@@ -159,11 +186,10 @@ Android acepta `.a` y `.so`; una `.so` compartida debe empaquetarse con la app o
 copiarse al dispositivo con su dependencia resuelta. Emscripten solo acepta
 bibliotecas estáticas `.a`; `shared_libs` en `[native.emscripten]` es `E0810`.
 
-Los bindings actuales (`tinta`, `raylib`, etc.) no se presentan como
-cross-compilados. Que el proyecto pueda compilar su propio `[native.android]`
-no significa que un binding existente tenga artefactos para esa ABI. Si un
-binding quiere soportar Android o wasm, debe publicar sus artefactos y su
-política de enlace; no se promete seguridad sobre código nativo.
+Que el proyecto pueda compilar su propio `[native.android]` o
+`[native.emscripten]` no significa que un binding existente esté probado en esa
+plataforma. Los bindings que quieran soportarlas deben publicar capas y
+artefactos por plataforma, documentar sus límites y verificar runtime/CI.
 
 Para una integración que no encaje en `[native]` (JNI, Gradle, un `.so` con API
 propia), la vía sigue siendo:
@@ -194,16 +220,18 @@ Gradle o el glue de emsdk.
 - E2E Android: compila `arm64-v8a`, `armeabi-v7a` y `x86_64`; la ejecución en
   dispositivo solo ocurre con `PENGU_ANDROID_RUN=1`. El build multi-ABI se
   prueba con una lista de dos ABIs y un directorio de salida.
+- E2E APK: si hay SDK/NDK, comprueba que `[android] package = "apk"` genera un
+  APK firmado con NativeActivity.
 - `pengu doctor` muestra el NDK, emsdk, `adb`, dispositivos y versiones.
 
 ## Límites explícitos
 
-- Sin APK, AAR, JNI automático ni Gradle.
+- Sin AAR, JNI automático ni Gradle; el APK usa NativeActivity sin Java.
+- El APK se prueba con herramientas locales y empaquetado; la ejecución en
+  dispositivo/emulador sigue siendo manual.
 - Sin `.mjs` ni `.wasm` standalone; el HTML se genera pero no se prueba en un
   navegador real.
-- Sin bindings nativos cross-compilados.
 - Sin emulador automático ni descarga de SDKs.
-- En multi-ABI, `--out` es un directorio; no se genera un APK ni un artefacto
-  “fat” con las cuatro ABIs.
+- En multi-ABI se generan APKs por ABI; no hay APK “fat” universal todavía.
 - El filesystem de Emscripten no persiste por defecto.
 - Los procesos y el filesystem de Android dependen del sandbox de la app.

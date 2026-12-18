@@ -10,6 +10,8 @@ import {
   parse_android_abis,
   parse_android_api,
   parse_platform,
+  parse_target_arch,
+  parse_target_os,
 } from "../../src/driver/platform.ts";
 import { find_executable } from "../../src/driver/platform.ts";
 
@@ -56,6 +58,18 @@ describe("plataforma del backend C++", () => {
     expect(parse_android_api("21")).toEqual({ ok: true, value: 21 });
     expect(parse_android_api("20").ok).toBe(false);
     expect(parse_android_api("veinticuatro").ok).toBe(false);
+  });
+
+  test("SO y arquitectura de destino", () => {
+    expect(parse_target_os(undefined)).toEqual({ ok: true, value: undefined });
+    expect(parse_target_os("Windows")).toEqual({ ok: true, value: "windows" });
+    expect(parse_target_os("freebsd")).toEqual({ ok: true, value: "freebsd" });
+    expect(parse_target_os("plan9").ok).toBe(false);
+    expect(parse_target_arch(undefined)).toEqual({ ok: true, value: undefined });
+    expect(parse_target_arch("amd64")).toEqual({ ok: true, value: "x86_64" });
+    expect(parse_target_arch("arm64")).toEqual({ ok: true, value: "aarch64" });
+    expect(parse_target_arch("wasm")).toEqual({ ok: true, value: "wasm32" });
+    expect(parse_target_arch("mips").ok).toBe(false);
   });
 
   test("find_executable encuentra un archivo del PATH", () => {

@@ -284,6 +284,11 @@ lib_dirs = ["native/lib"]
 static_libs = ["native/lib/libdemo.a"]
 shared_libs = ["native/lib/libdemo.so"]
 c_sources = ["native/src/demo.c"]
+defines = ["DEMO_LINUX=1"]
+cflags = ["-O0"]
+frameworks = ["Cocoa"]          # macOS → -framework Cocoa
+objc_sources = ["native/cocoa.m"] # se compila como Objective-C
+link_args = ["-Wl,--as-needed"]
 links = ["m"]
 
 [native.linux]
@@ -295,9 +300,18 @@ static_libs = ["native/lib/linux-x86_64/libdemo.a"]
 
 Las rutas son relativas al `pengu.toml` que las declara. La mezcla es
 `[native]` → `[native.<os>]` → `[native.<os>.<arch>]`; los arrays se concatenan
-y se deduplican. Los sistemas son `linux`, `windows` y `macos`; las
-arquitecturas base son `x86_64` y `aarch64` (se aceptan `x64`, `amd64` y
-`arm64` como alias).
+y se deduplican. Los sistemas son `linux`, `windows`, `macos`, `android`,
+`emscripten`, `freebsd`, `openbsd`, `netbsd` y `dragonfly`; las arquitecturas
+base son `x86_64`, `aarch64`, `armv7`, `x86` y `wasm32` (se aceptan `x64`,
+`amd64`, `arm64`, `arm64-v8a`, `armeabi-v7a`, `i686` y `wasm` como alias).
+
+Además de las rutas, cada capa admite `defines`, `cflags`, `c_sources`,
+`objc_sources`, `frameworks` y `link_args`. `objc_sources` acepta `.c`, `.m` y
+`.mm`; el compilador añade `-x objective-c`/`-x objective-c++` y `frameworks`
+se traduce a pares `-framework <nombre>` (útil en macOS). En `--platform host`,
+`--target-os`/`--target-arch` eligen un target distinto del host: el compilador
+busca el toolchain cruzado (por ejemplo `x86_64-w64-mingw32-g++` para Windows)
+o usa `--cxx`/`--cc`.
 
 `[native]` también acepta `linkage`, la política de enlace del ejecutable final:
 

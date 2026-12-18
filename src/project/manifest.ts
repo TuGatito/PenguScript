@@ -52,6 +52,23 @@ export interface NativePaths {
   readonly shared_libs: readonly string[];
   readonly links: readonly string[];
   readonly c_sources: readonly string[];
+  readonly objc_sources: readonly string[];
+  readonly defines: readonly string[];
+  readonly cflags: readonly string[];
+  readonly frameworks: readonly string[];
+  readonly link_args: readonly string[];
+}
+
+export type AndroidPackage = "executable" | "apk";
+export type AndroidOrientation = "landscape" | "portrait" | "sensor" | "unspecified";
+
+export interface AndroidInfo {
+  readonly package: AndroidPackage;
+  readonly application_id: string;
+  readonly label: string;
+  readonly assets: string;
+  readonly orientation: AndroidOrientation;
+  readonly span: Span;
 }
 
 export type NativeLinkage = "system" | "static-runtime" | "static";
@@ -126,6 +143,7 @@ export interface Manifest {
   readonly package: PackageInfo;
   readonly targets: ReadonlyMap<ManifestTarget, TargetInfo>;
   readonly native: NativeInfo;
+  readonly android: AndroidInfo | undefined;
   readonly arca: ArcaInfo | undefined;
   readonly registry: RegistryInfo | undefined;
   readonly binding: BindingInfo | undefined;
@@ -137,7 +155,7 @@ export type ManifestParse =
   | { readonly ok: true; readonly manifest: Manifest; readonly source: Source }
   | { readonly ok: false; readonly source: Source; readonly diagnostics: readonly Diagnostic[] };
 
-const TOP_LEVEL = new Set(["package", "targets", "native", "arca", "registry", "binding", "dependencies", "dev-dependencies"]);
+const TOP_LEVEL = new Set(["package", "targets", "native", "android", "arca", "registry", "binding", "dependencies", "dev-dependencies"]);
 const PACKAGE_KEYS = new Set(["name", "version", "type", "kind", "entry", "description", "license"]);
 const TARGET_KEYS = new Set(["entry"]);
 const ARCA_KEYS = new Set(["dir", "exclude", "compress"]);
@@ -162,9 +180,17 @@ const NATIVE_ARRAY_KEYS = new Set([
   "shared_libs",
   "links",
   "c_sources",
+  "objc_sources",
+  "defines",
+  "cflags",
+  "frameworks",
+  "link_args",
 ]);
 const NATIVE_LINKAGES = new Set<NativeLinkage>(["system", "static-runtime", "static"]);
-const OS_NAMES = new Set(["linux", "windows", "macos", "android", "emscripten"]);
+const OS_NAMES = new Set(["linux", "windows", "macos", "android", "emscripten", "freebsd", "openbsd", "netbsd", "dragonfly"]);
+const ANDROID_KEYS = new Set(["package", "application_id", "label", "assets", "orientation"]);
+const ANDROID_PACKAGES = new Set<AndroidPackage>(["executable", "apk"]);
+const ANDROID_ORIENTATIONS = new Set<AndroidOrientation>(["landscape", "portrait", "sensor", "unspecified"]);
 const ARCH_NAMES = new Set([
   "x86_64",
   "x64",
@@ -408,6 +434,11 @@ function empty_native(span: Span): NativeInfo {
     shared_libs: [],
     links: [],
     c_sources: [],
+    objc_sources: [],
+    defines: [],
+    cflags: [],
+    frameworks: [],
+    link_args: [],
     span,
     platforms: new Map(),
     architectures: new Map(),
@@ -422,6 +453,11 @@ function set_native_array(
     shared_libs: string[];
     links: string[];
     c_sources: string[];
+    objc_sources: string[];
+    defines: string[];
+    cflags: string[];
+    frameworks: string[];
+    link_args: string[];
   },
   key: string,
   values: readonly string[],
@@ -445,6 +481,21 @@ function set_native_array(
     case "c_sources":
       paths.c_sources = [...values];
       return;
+    case "objc_sources":
+      paths.objc_sources = [...values];
+      return;
+    case "defines":
+      paths.defines = [...values];
+      return;
+    case "cflags":
+      paths.cflags = [...values];
+      return;
+    case "frameworks":
+      paths.frameworks = [...values];
+      return;
+    case "link_args":
+      paths.link_args = [...values];
+      return;
   }
 }
 
@@ -461,6 +512,11 @@ function parse_native_layer(
     shared_libs: [] as string[],
     links: [] as string[],
     c_sources: [] as string[],
+    objc_sources: [] as string[],
+    defines: [] as string[],
+    cflags: [] as string[],
+    frameworks: [] as string[],
+    link_args: [] as string[],
   };
   const platforms = new Map<string, NativeInfo>();
   const architectures = new Map<string, NativeInfo>();
@@ -495,7 +551,7 @@ function parse_native_layer(
       continue;
     }
     if (allow_platforms && is_table(node)) {
-      report(state, "sistema operativo desconocido «" + key + "»", node.span, "usa «linux», «windows», «macos», «android» o «emscripten»");
+      report(state, "sistema operativo desconocido «" + key + "»", node.span, "usa «linux», «windows», «macos», «android», «emscripten», «freebsd», «openbsd», «netbsd» o «dragonfly»");
       continue;
     }
     if (allow_architectures && is_table(node)) {
@@ -511,6 +567,11 @@ function parse_native_layer(
     shared_libs: paths.shared_libs,
     links: paths.links,
     c_sources: paths.c_sources,
+    objc_sources: paths.objc_sources,
+    defines: paths.defines,
+    cflags: paths.cflags,
+    frameworks: paths.frameworks,
+    link_args: paths.link_args,
     ...(linkage === undefined ? {} : { linkage }),
     span: table.span,
     platforms,
@@ -535,6 +596,41 @@ function parse_native(state: ManifestState, root: TomlTable, kind: PackageKind):
     return empty_native(node.span);
   }
   return parse_native_layer(state, node, true, false);
+}
+
+function parse_android(state: ManifestState, root: TomlTable): AndroidInfo | undefined {
+  const node = root.entries.get("android");
+  if (node === undefined) return undefined;
+  if (!is_table(node)) {
+    report(state, "«android» debe ser una tabla", node.span);
+    return undefined;
+  }
+  check_unknown(state, node, ANDROID_KEYS, "la tabla [android]");
+  const package_value = read_string(state, node, "package", false, "[android]");
+  const application_id = read_string(state, node, "application_id", false, "[android]");
+  const label = read_string(state, node, "label", false, "[android]");
+  const assets = read_string(state, node, "assets", false, "[android]");
+  const orientation = read_string(state, node, "orientation", false, "[android]");
+  const pkg = (package_value?.value ?? "executable").trim().toLowerCase();
+  if (!ANDROID_PACKAGES.has(pkg as AndroidPackage)) {
+    report(state, "«package» inválido en [android]: «" + pkg + "»", package_value?.span ?? node.span, "usa «executable» o «apk»");
+  }
+  const ori = (orientation?.value ?? "unspecified").trim().toLowerCase();
+  if (!ANDROID_ORIENTATIONS.has(ori as AndroidOrientation)) {
+    report(state, "«orientation» inválido en [android]: «" + ori + "»", orientation?.span ?? node.span, "usa landscape, portrait, sensor o unspecified");
+  }
+  const id = (application_id?.value ?? "org.pengu.app").trim();
+  if (!/^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/.test(id)) {
+    report(state, "application_id inválido «" + id + "»", application_id?.span ?? node.span, "usa un identificador de paquete Android, por ejemplo org.example.juego");
+  }
+  return {
+    package: ANDROID_PACKAGES.has(pkg as AndroidPackage) ? (pkg as AndroidPackage) : "executable",
+    application_id: id,
+    label: (label?.value ?? "PenguScript").trim() || "PenguScript",
+    assets: (assets?.value ?? "").trim(),
+    orientation: ANDROID_ORIENTATIONS.has(ori as AndroidOrientation) ? (ori as AndroidOrientation) : "unspecified",
+    span: node.span,
+  };
 }
 
 function parse_registry(state: ManifestState, root: TomlTable): RegistryInfo | undefined {
@@ -956,6 +1052,7 @@ export function parse_manifest(file: string, text: string): ManifestParse {
   const targets =
     targets_table === undefined ? new Map<ManifestTarget, TargetInfo>() : parse_targets(state, targets_table);
   const native = parse_native(state, root, pkg.kind);
+  const android = parse_android(state, root);
   const arca = parse_arca(state, root);
   const registry = parse_registry(state, root);
   const binding = parse_binding(state, root, pkg.kind);
@@ -975,6 +1072,7 @@ export function parse_manifest(file: string, text: string): ManifestParse {
       package: pkg,
       targets,
       native,
+      android,
       arca,
       registry,
       binding,

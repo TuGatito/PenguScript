@@ -257,8 +257,10 @@ backend no puede presentar como paridad una diferencia de seguridad.
   runtime documentado.
 - **Parciales:** Android y Emscripten según [docs/platforms.md](platforms.md);
   sus garantías de runtime no se extrapolan sin pruebas y sanitizers propios.
-- **Fuera de alcance:** Windows nativo hasta que exista CI y runtime verificado.
-  No se promete seguridad nativa en esa plataforma.
+- **Parcial:** Windows como host nativo sigue fuera de alcance hasta que exista
+  CI y runtime verificado; el target cruzado Windows x64 con MinGW-w64
+  (`--target-os windows`) está soportado a nivel de compilación, sin prometer
+  seguridad de runtime en esa plataforma.
 
 La TCB incluye checker, lowering, verificador, validador estructural, emisores,
 runtimes, stdlib núcleo, concurrencia, FFI, aritmética y caché incremental en

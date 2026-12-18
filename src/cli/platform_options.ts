@@ -5,12 +5,14 @@
 
 import type { ParsedArgs } from "./args.ts";
 import { flag_bool, flag_string } from "./args.ts";
-import type { AndroidAbi, BuildPlatform } from "../driver/platform.ts";
-import { parse_android_abis, parse_android_api, parse_platform } from "../driver/platform.ts";
+import type { AndroidAbi, BuildPlatform, TargetArch, TargetOs } from "../driver/platform.ts";
+import { parse_android_abis, parse_android_api, parse_platform, parse_target_arch, parse_target_os } from "../driver/platform.ts";
 import type { Target } from "../driver/target.ts";
 
 export interface PlatformCliOptions {
   readonly platform: BuildPlatform;
+  readonly target_os?: TargetOs;
+  readonly target_arch?: TargetArch;
   readonly android_abi: AndroidAbi;
   readonly android_abis: readonly AndroidAbi[];
   readonly android_api: number;
@@ -37,6 +39,13 @@ export function read_platform_options(
 ): PlatformCliResult {
   const platform = parse_platform(flag_string(args, "platform"));
   if (!platform.ok) return { ok: false, message: platform.message };
+  const target_os = parse_target_os(flag_string(args, "target-os"));
+  if (!target_os.ok) return { ok: false, message: target_os.message };
+  const target_arch = parse_target_arch(flag_string(args, "target-arch"));
+  if (!target_arch.ok) return { ok: false, message: target_arch.message };
+  if (platform.value !== "host" && (has(args, "target-os") || has(args, "target-arch"))) {
+    return { ok: false, message: "--target-os y --target-arch solo se aplican a --platform host" };
+  }
   if (target === "js" && platform.value !== "host") {
     return { ok: false, message: `--platform ${platform.value} no se aplica a --target js` };
   }
@@ -82,6 +91,8 @@ export function read_platform_options(
     ok: true,
     value: {
       platform: platform.value,
+      target_os: target_os.value,
+      target_arch: target_arch.value,
       android_abi: first_abi,
       android_abis: abi.value,
       android_api: api.value,

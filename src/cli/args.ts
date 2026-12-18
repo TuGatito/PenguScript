@@ -42,6 +42,8 @@ const VALUE_FLAGS = new Set([
   "node",
   "adb",
   "device",
+  "target-os",
+  "target-arch",
 ]);
 
 // Estos flags aceptan valores que empiezan por `-` (`--link -lraylib`).
