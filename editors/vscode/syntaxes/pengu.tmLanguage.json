@@ -175,7 +175,7 @@
           "match": "^(\\s*)(realm)(\\s+)([A-Za-z_][A-Za-z0-9_\\/]*)",
           "captures": {
             "2": {
-              "name": "keyword.declaration.realm.pengu"
+              "name": "storage.type.realm.pengu"
             },
             "3": {
               "name": "punctuation.whitespace.pengu"
@@ -190,7 +190,7 @@
           "match": "\\b(enchanting)\\b(\\s+)(unordered_map|unordered_set|priority_queue|vector|deque|list|array|map|set|string|optional|future|any|int|double|float|bool|char|long)\\b",
           "captures": {
             "1": {
-              "name": "keyword.declaration.type.pengu"
+              "name": "storage.type.pengu"
             }
           }
         },
@@ -199,7 +199,7 @@
           "match": "(\\bextern)\\b(\\s+)(\"[^\"]*\")",
           "captures": {
             "1": {
-              "name": "keyword.other.declare.pengu"
+              "name": "storage.modifier.extern.pengu"
             },
             "3": {
               "name": "string.quoted.double.abi.pengu"
@@ -211,15 +211,51 @@
           "match": "\\b(invoke|from|as)\\b"
         },
         {
-          "name": "keyword.other.declare.pengu",
+          "name": "storage.type.declare.pengu",
           "match": "\\b(declare|extern|link|define)\\b"
         },
         {
-          "name": "meta.type-declaration.pengu",
-          "match": "\\b(rune|omen|echo|seal|enchanting|glyph|inscribe|meld|opaque|callback)\\b(\\s+)((?:[A-Za-z_][A-Za-z0-9_]*::)*[A-Za-z_][A-Za-z0-9_]*)",
+          "name": "meta.inscribe.pengu",
+          "match": "\\b(inscribe)\\b(\\s+)((?:[A-Za-z_][A-Za-z0-9_]*::)*[A-Za-z_][A-Za-z0-9_]*)(\\s+)(for)\\b(\\s+)((?:[A-Za-z_][A-Za-z0-9_]*::)*[A-Za-z_][A-Za-z0-9_]*)",
           "captures": {
             "1": {
-              "name": "keyword.declaration.type.pengu"
+              "name": "storage.type.inscribe.pengu"
+            },
+            "3": {
+              "name": "entity.name.type.pengu"
+            },
+            "5": {
+              "name": "keyword.control.pengu"
+            },
+            "7": {
+              "name": "entity.name.type.pengu"
+            }
+          }
+        },
+        {
+          "name": "meta.mirror.pengu",
+          "match": "\\b(mirror)\\b(<)((?:[A-Za-z_][A-Za-z0-9_]*::)*[A-Za-z_][A-Za-z0-9_]*(?:<[^<>]*>)?)(>)",
+          "captures": {
+            "1": {
+              "name": "storage.type.mirror.pengu"
+            },
+            "2": {
+              "name": "punctuation.definition.typeparameters.begin.pengu"
+            },
+            "3": {
+              "name": "entity.name.type.pengu"
+            },
+            "4": {
+              "name": "punctuation.definition.typeparameters.end.pengu"
+            }
+          }
+        },
+        {
+          "name": "meta.type-declaration.pengu",
+          "match": "\\b(rune|omen|echo|seal|enchanting|glyph|inscribe|meld|opaque|callback|mirror)\\b(\\s+)((?:[A-Za-z_][A-Za-z0-9_]*::)*[A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "storage.type.pengu"
             },
             "3": {
               "name": "entity.name.type.pengu"
@@ -231,7 +267,7 @@
           "match": "\\b(heir)\\b(\\s+)((?:[A-Za-z_][A-Za-z0-9_]*::)*[A-Za-z_][A-Za-z0-9_]*)",
           "captures": {
             "1": {
-              "name": "keyword.declaration.heir.pengu"
+              "name": "storage.modifier.heir.pengu"
             },
             "3": {
               "name": "entity.name.type.pengu"
@@ -493,7 +529,15 @@
         },
         {
           "name": "keyword.control.pengu",
-          "match": "\\b(if|unless|else|then|switch|when|match|do|while|until|repeat|for|in|break|continue|return|pass|defer|private|mirror|await)\\b"
+          "match": "\\b(if|unless|else|then|switch|when|match|do|while|until|repeat|for|in|break|continue|return|pass|defer|await)\\b"
+        },
+        {
+          "name": "storage.modifier.access.pengu",
+          "match": "\\b(private)\\b"
+        },
+        {
+          "name": "storage.type.reflection.pengu",
+          "match": "\\b(mirror)\\b"
         },
         {
           "name": "keyword.operator.word.pengu",
@@ -644,6 +688,18 @@
           "captures": {
             "1": {
               "name": "keyword.operator.pengu"
+            },
+            "3": {
+              "name": "entity.name.type.pengu"
+            }
+          }
+        },
+        {
+          "name": "meta.type-annotation.pengu",
+          "match": "(:)(\\s+)((?:mut\\s+)?(?:[A-Za-z_][A-Za-z0-9_]*::)*[A-Z][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "punctuation.separator.type.pengu"
             },
             "3": {
               "name": "entity.name.type.pengu"

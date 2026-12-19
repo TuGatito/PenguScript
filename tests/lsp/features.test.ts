@@ -95,6 +95,29 @@ describe("hover", () => {
     expect(hover?.markdown).toContain("Suma dos enteros");
   });
 
+  test("muestra documentación de variables locales y estructuras", () => {
+    const fixture = make_project({
+      "main.pengu": [
+        "-- Punto en el plano.",
+        "rune Punto",
+        "  -- Coordenada horizontal.",
+        "  x: int",
+        "main = ->",
+        "  -- Radio inicial.",
+        "  mut radio = 5",
+        "  p = Punto(radio)",
+        "  p.x + radio",
+      ].join("\n"),
+    });
+    const file = file_of(fixture);
+    const hover_var = hover_at(fixture.project, file, file.source.text.lastIndexOf("radio"));
+    expect(hover_var?.markdown).toContain("Radio inicial.");
+    const hover_rune = hover_at(fixture.project, file, file.source.text.indexOf("Punto(radio)"));
+    expect(hover_rune?.markdown).toContain("Punto en el plano.");
+    const hover_field = hover_at(fixture.project, file, file.source.text.indexOf("p.x") + 2);
+    expect(hover_field?.markdown).toContain("Coordenada horizontal.");
+  });
+
   test("muestra el tamaño de una rune y el desplazamiento de su campo", () => {
     const fixture = make_project({
       "main.pengu": [
@@ -235,9 +258,16 @@ describe("navegación", () => {
 
 describe("hints, tokens y plegado", () => {
   test("inlay hints para tipos inferidos", () => {
-    const fixture = make_project({ "main.pengu": "main = ->\n  total = 40 + 2\n" });
-    const hints = inlay_hints(file_of(fixture));
+    const fixture = make_project({
+      "main.pengu": "main = ->\n  total = 40 + 2\n  const PI = 3.14\n  items = [1, 2]\n  for item in items\n    item\n",
+    });
+    const file = file_of(fixture);
+    const hints = inlay_hints(file);
     expect(hints.map((item) => item.label)).toContain(": int");
+    expect(hints.map((item) => item.label)).toContain(": double");
+    const pi_hint = hints.find((item) => item.label === ": double");
+    expect(pi_hint?.position.line).toBe(2);
+    expect(pi_hint?.position.character).toBe("  const PI".length);
   });
 
   test("tokens semánticos en orden", () => {

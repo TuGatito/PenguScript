@@ -5,6 +5,7 @@ import { type_display } from "../semantic/types.ts";
 import { find_node_at, node_label } from "./query.ts";
 import type { FileAnalysis, ProjectState } from "./project.ts";
 import type { Symbol } from "../semantic/symbols.ts";
+import { docs_before } from "../semantic/docs.ts";
 import { existing_symbol, ident_at, signature_of, type_of_node } from "./features.ts";
 
 export interface HoverResult {
@@ -35,9 +36,11 @@ export function hover_at(
   const target = file.analysis.member_targets.get(node as never)
     ?? (node.kind === "call" ? file.analysis.member_targets.get((node as { callee?: unknown }).callee as never) : undefined);
   if (target !== undefined) {
-    const signature = enchanted_signature(file, target.realm, target.name);
-    if (signature !== undefined) {
-      return { markdown: `\`\`\`pengu\n${signature}\n\`\`\`\n\nrealm \`${target.realm}\``, symbol: undefined };
+    const enchanted = enchanted_info(project, file, target.realm, target.name);
+    if (enchanted !== undefined) {
+      const sections = [`\`\`\`pengu\n${enchanted.signature}\n\`\`\``, `realm \`${target.realm}\``];
+      if (enchanted.docs !== undefined) sections.push(enchanted.docs);
+      return { markdown: sections.join("\n\n"), symbol: undefined };
     }
   }
 
@@ -73,14 +76,24 @@ export function hover_at(
   return undefined;
 }
 
-function enchanted_signature(file: FileAnalysis, realm: string, name: string): string | undefined {
+function enchanted_info(
+  project: ProjectState,
+  file: FileAnalysis,
+  realm: string,
+  name: string,
+): { readonly signature: string; readonly docs: string | undefined } | undefined {
   for (const enchanted of [...file.module.env.enchants.values(), ...file.analysis.enchants.values()]) {
     for (const [method_name, methods] of enchanted.methods) {
       if (method_name !== name) continue;
       for (const method of methods) {
         if (method.realm !== realm) continue;
         const params = method.info.params.map((param) => type_display(param)).join(", ");
-        return `${method.info.mutable ? "mut " : ""}${name} = (${params}) -> ${type_display(method.info.result)}`;
+        const signature = `${method.info.mutable ? "mut " : ""}${name} = (${params}) -> ${type_display(method.info.result)}`;
+        const source = project.files.get(method.info.span.file)?.source ?? file.source;
+        const docs = method.info.span.file === source.file
+          ? docs_before(source, method.info.span.start.offset)
+          : undefined;
+        return { signature, docs };
       }
     }
   }

@@ -13,7 +13,7 @@ export function build_index(files: ReadonlyMap<string, FileAnalysis>): SymbolInd
       seen.add(symbol.id);
       symbols.push(symbol);
     }
-    for (const symbol of local_symbols(file.file, file.analysis.locals, file.module.realm)) {
+    for (const symbol of local_symbols(file.file, file.analysis.locals, file.module.realm, file.source)) {
       if (seen.has(symbol.id)) continue;
       seen.add(symbol.id);
       symbols.push(symbol);

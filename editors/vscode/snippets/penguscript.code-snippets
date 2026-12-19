@@ -437,5 +437,83 @@
       "${1:const respuesta = }await ${2:js_fetch::fetch(url)}"
     ],
     "description": "Espera un future<T> o un js::Promise<T>"
+  },
+  "glyph": {
+    "prefix": "glyph",
+    "body": [
+      "glyph ${1:Mostrable}<${2:T}>",
+      "  ${3:mostrar} = (${4:valor}: ${2:T}) -> ${5:string}"
+    ],
+    "description": "Declara un concepto (glyph) con requisitos de métodos"
+  },
+  "inscribe": {
+    "prefix": "inscribe",
+    "body": [
+      "inscribe ${1:Mostrable} for ${2:Punto}",
+      "  ${3:mostrar} = -> ${4:string}",
+      "    ${5:\"Punto\"}"
+    ],
+    "description": "Implementa un glyph para un rune"
+  },
+  "mirror": {
+    "prefix": "mirror",
+    "body": [
+      "${1:campos} = mirror<${2:Punto}>"
+    ],
+    "description": "Obtiene los descriptores de campos de un rune en compilación"
+  },
+  "defer": {
+    "prefix": "defer",
+    "body": [
+      "defer",
+      "  ${1:io::println(\"limpieza\")}"
+    ],
+    "description": "Ejecuta un bloque al salir del ámbito actual"
+  },
+  "opaque": {
+    "prefix": "opaque",
+    "body": [
+      "opaque ${1:Handle}"
+    ],
+    "description": "Declara un tipo opaco de C en .d.pengu"
+  },
+  "callback": {
+    "prefix": "callback",
+    "body": [
+      "callback ${1:OnEvent} = (${2:code}: ${3:int}) -> ${4:void}"
+    ],
+    "description": "Declara un tipo de callback de C"
+  },
+  "doc-comentario": {
+    "prefix": "doc",
+    "body": [
+      "-- ${1:Descripción del símbolo.}"
+    ],
+    "description": "Comentario de documentación encima de función, variable o estructura"
+  },
+  "fn-alias": {
+    "prefix": "fn",
+    "body": [
+      "${1:nombre} = (${2:x}: ${3:int}) -> ${4:int}",
+      "  ${5:x}"
+    ],
+    "description": "Atajo para declarar una función"
+  },
+  "struct-alias": {
+    "prefix": "struct",
+    "body": [
+      "rune ${1:Nombre}",
+      "  ${2:campo}: ${3:int}"
+    ],
+    "description": "Atajo para declarar una estructura (rune)"
+  },
+  "enum-alias": {
+    "prefix": "enum",
+    "body": [
+      "omen ${1:Estado}",
+      "  ${2:Activo}",
+      "  ${3:Inactivo}"
+    ],
+    "description": "Atajo para declarar una enumeración (omen)"
   }
 }

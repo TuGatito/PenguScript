@@ -70,17 +70,20 @@
       {
         "command": "pengu.runFile",
         "title": "ejecutar archivo",
-        "category": "PenguScript"
+        "category": "PenguScript",
+        "icon": "$(play)"
       },
       {
         "command": "pengu.buildFile",
         "title": "compilar archivo",
-        "category": "PenguScript"
+        "category": "PenguScript",
+        "icon": "$(tools)"
       },
       {
         "command": "pengu.checkFile",
         "title": "verificar archivo",
-        "category": "PenguScript"
+        "category": "PenguScript",
+        "icon": "$(check)"
       },
       {
         "command": "pengu.runProject",
@@ -129,6 +132,23 @@
       }
     ],
     "menus": {
+      "editor/title": [
+        {
+          "command": "pengu.runFile",
+          "when": "editorLangId == pengu",
+          "group": "navigation@1"
+        },
+        {
+          "command": "pengu.buildFile",
+          "when": "editorLangId == pengu",
+          "group": "navigation@2"
+        },
+        {
+          "command": "pengu.checkFile",
+          "when": "editorLangId == pengu",
+          "group": "navigation@3"
+        }
+      ],
       "editor/context": [
         {
           "command": "pengu.runFile",

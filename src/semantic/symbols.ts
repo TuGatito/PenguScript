@@ -264,17 +264,39 @@ export function module_symbols(file: string, module: ModuleInfo, source?: Source
     });
   }
 
+  for (const [name, concept] of module.env.concepts) {
+    symbols.push({
+      id: `module:${file}:glyph:${name}`,
+      name,
+      kind: "rune",
+      type: undefined,
+      signature: `glyph ${name}<${concept.sigil}>`,
+      docs: docs_at(concept.span),
+      file,
+      span: concept.span,
+      scope: undefined,
+      container: `realm ${realm}`,
+      mutable: false,
+      realm,
+    });
+  }
+
   return symbols;
 }
 
-export function local_symbols(file: string, locals: readonly LocalSymbol[], realm: string): Symbol[] {
+export function local_symbols(
+  file: string,
+  locals: readonly LocalSymbol[],
+  realm: string,
+  source?: Source,
+): Symbol[] {
   return locals.map((local) => ({
     id: `local:${file}:${local.span.start.offset}`,
     name: local.name,
     kind: local.kind,
     type: local.type,
     signature: `${local.mutable ? "mut " : ""}${local.name}: ${type_display(local.type)}`,
-    docs: undefined,
+    docs: source !== undefined && local.kind === "variable" ? docs_before(source, local.span.start.offset) : undefined,
     file,
     span: local.span,
     scope: local.scope,

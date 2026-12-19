@@ -53,18 +53,34 @@ function add_assignment_hint(file: FileAnalysis, node: { readonly declared_type?
   hints.push(hint_at(file, target.span.end.offset, type));
 }
 
-function add_const_hint(file: FileAnalysis, node: { readonly declared_type?: unknown; readonly value: ExprNode }, hints: InlayHint[]): void {
+function add_const_hint(
+  file: FileAnalysis,
+  node: { readonly name: string; readonly declared_type?: unknown; readonly value: ExprNode; readonly span: { readonly start: { readonly offset: number } } },
+  hints: InlayHint[],
+): void {
   if (node.declared_type !== undefined) return;
   const type = file.analysis.types.get(node.value);
   if (type === undefined) return;
-  hints.push(hint_at(file, node.value.span.end.offset, type));
+  const offset = file.source.text.indexOf(node.name, node.span.start.offset);
+  if (offset < 0) return;
+  hints.push(hint_at(file, offset + node.name.length, type));
 }
 
 function add_for_hint(file: FileAnalysis, node: ExprNode, hints: InlayHint[]): void {
-  if (node.kind !== "for_numeric" || node.variable_type !== undefined) return;
-  const offset = file.source.text.indexOf(node.variable, node.span.start.offset);
-  if (offset < 0) return;
-  hints.push(hint_at(file, offset + node.variable.length, INT_TYPE));
+  if (node.kind === "for_numeric") {
+    if (node.variable_type !== undefined) return;
+    const offset = file.source.text.indexOf(node.variable, node.span.start.offset);
+    if (offset < 0) return;
+    hints.push(hint_at(file, offset + node.variable.length, INT_TYPE));
+    return;
+  }
+  if (node.kind !== "for_iter") return;
+  for (const local of file.analysis.locals) {
+    if (local.kind !== "variable") continue;
+    if (local.span.start.offset < node.span.start.offset || local.span.end.offset > node.span.end.offset) continue;
+    if (!node.variables.includes(local.name)) continue;
+    hints.push(hint_at(file, local.span.end.offset, local.type));
+  }
 }
 
 function hint_at(file: FileAnalysis, offset: number, type: PenguType): InlayHint {
@@ -91,15 +107,27 @@ export function semantic_tokens(file: FileAnalysis): SemanticTokens {
   const data: number[] = [];
   let previous_line = 0;
   let previous_character = 0;
-  const file_symbols = new Map<string, string>();
-  for (const symbol of file.analysis.locals) file_symbols.set(`${symbol.span.start.offset}`, "parameter");
-  for (const [name, fn] of file.module.functions) file_symbols.set(`${fn.span.start.offset}`, "function");
-  for (const [name, rune] of file.module.env.runes) file_symbols.set(`${rune.span.start.offset}`, "type");
-  for (const [name, omen] of file.module.env.omens) file_symbols.set(`${omen.span.start.offset}`, "type");
+  const file_symbols = new Map<number, string>();
+  for (const symbol of file.analysis.locals) {
+    file_symbols.set(symbol.span.start.offset, symbol.kind === "parameter" ? "parameter" : "variable");
+  }
+  for (const fn of file.module.functions.values()) file_symbols.set(fn.span.start.offset, "function");
+  for (const rune of file.module.env.runes.values()) file_symbols.set(rune.span.start.offset, "type");
+  for (const omen of file.module.env.omens.values()) file_symbols.set(omen.span.start.offset, "type");
+  for (const alias of file.module.env.aliases.values()) file_symbols.set(alias.span.start.offset, "type");
+  for (const concept of file.module.env.concepts.values()) file_symbols.set(concept.span.start.offset, "type");
 
-  for (const token of lexed.tokens) {
-    if (token.kind === "newline" || token.kind === "indent" || token.kind === "dedent" || token.kind === "eof") continue;
-    const type = token_type(file, token.kind, token.text);
+  const tokens = lexed.tokens.filter(
+    (token) => token.kind !== "newline" && token.kind !== "indent" && token.kind !== "dedent" && token.kind !== "eof" && token.kind !== "comment",
+  );
+
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index]!;
+    if (token.kind !== "ident") continue;
+    const prev = index > 0 ? tokens[index - 1] : undefined;
+    const prev2 = index > 1 ? tokens[index - 2] : undefined;
+    const next = index + 1 < tokens.length ? tokens[index + 1] : undefined;
+    const type = ident_token_type(file, file_symbols, token.span.start.offset, token.text, prev?.text, prev2?.text, next?.text);
     if (type === undefined) continue;
     const range = to_lsp_range(file.source, token.span);
     const line = range.start.line;
@@ -117,18 +145,37 @@ export function semantic_tokens(file: FileAnalysis): SemanticTokens {
   return { data };
 }
 
-function token_type(file: FileAnalysis, kind: string, text: string): string | undefined {
-  if (kind === "comment") return "comment";
-  if (kind === "string" || kind === "char") return "string";
-  if (kind === "int" || kind === "float") return "number";
-  if (kind === "keyword") return "keyword";
-  if (kind === "ident") {
-    const symbol = symbol_at_offset(file, text);
-    if (symbol !== undefined) return symbol;
-    if (is_builtin_type_name(text)) return "type";
+function ident_token_type(
+  file: FileAnalysis,
+  file_symbols: ReadonlyMap<number, string>,
+  offset: number,
+  text: string,
+  prev_text: string | undefined,
+  prev2_text: string | undefined,
+  next_text: string | undefined,
+): string | undefined {
+  if (prev_text === "::") {
+    if (prev2_text !== undefined && (file.module.env.omens.has(prev2_text) || /^[A-Z]/.test(prev2_text))) {
+      return "enumMember";
+    }
+    if (next_text === "(") return "function";
+    if (is_builtin_type_name(text) || /^[A-Z]/.test(text)) return "type";
     return "variable";
   }
-  return "operator";
+  if (next_text === "::") {
+    return file.module.env.omens.has(text) || /^[A-Z]/.test(text) ? "type" : "namespace";
+  }
+  if (prev_text === "." || prev_text === "@") {
+    return next_text === "(" ? "method" : "property";
+  }
+  const exact = file_symbols.get(offset);
+  if (exact !== undefined) return exact;
+  const symbol = symbol_at_offset(file, text);
+  if (symbol !== undefined) return symbol;
+  if (is_builtin_type_name(text)) return "type";
+  if (next_text === "(") return /^[A-Z]/.test(text) ? "type" : "function";
+  if (/^[A-Z]/.test(text)) return "type";
+  return "variable";
 }
 
 function symbol_at_offset(file: FileAnalysis, name: string): string | undefined {
@@ -136,6 +183,8 @@ function symbol_at_offset(file: FileAnalysis, name: string): string | undefined 
   if (file.module.env.runes.has(name)) return "type";
   if (file.module.env.omens.has(name)) return "type";
   if (file.module.env.aliases.has(name)) return "type";
+  if (file.module.env.concepts.has(name)) return "type";
+  if (file.module.consts.has(name)) return "variable";
   return undefined;
 }
 
